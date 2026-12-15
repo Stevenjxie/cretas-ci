@@ -123,11 +123,24 @@ class FactoryChartAnalysisGatewayContractTest {
     }
 
 
+    private static Stream<Arguments> correlationHeaders() {
+        return Stream.of(Arguments.of("corr-fa-42", false), Arguments.of("", true),
+                Arguments.of("x".repeat(65), true), Arguments.of("bad\r\nvalue", true));
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = {"corr-fa-42", ""})
-    void correlatesPythonClarification(String correlation) throws Exception {
+    @MethodSource("correlationHeaders")
+    void correlatesPythonClarification(String correlation, boolean internal) throws Exception {
         var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(FactoryChartAnalysisController.class);
-        var events = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        var events = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>() {
+            @Override
+            protected void append(ch.qos.logback.classic.spi.ILoggingEvent event) {
+                // Snapshot lazy MDC before the controller restores the caller's userId.
+                event.prepareForDeferredProcessing();
+                super.append(event);
+            }
+        };
+        String previousUser = org.slf4j.MDC.get("userId");
         events.start();
         logger.addAppender(events);
         try (var server = new MockWebServer()) {
@@ -147,17 +160,33 @@ class FactoryChartAnalysisGatewayContractTest {
             var body = new ObjectMapper().createObjectNode().put("question", "private-question").put("source", "business");
             var post = factoryAnalysisPost(body);
             if (!correlation.isEmpty()) post.header("X-Correlation-ID", correlation);
+            org.slf4j.MDC.put("userId", "private-user");
             mockMvc(relay).perform(post).andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.reasonCode").value("FA_SUBJECT_UNKNOWN"));
+            assertThat(org.slf4j.MDC.get("userId")).isEqualTo("private-user");
             var outgoing = server.takeRequest(2, TimeUnit.SECONDS);
             assertThat(outgoing).isNotNull();
             String trace = outgoing.getHeader("X-Correlation-ID");
-            if (correlation.isEmpty()) assertThat(trace).startsWith("factory-analysis-").endsWith("-trace");
-            else assertThat(trace).isEqualTo(correlation);
-            assertThat(events.list).singleElement().satisfies(event ->
-                    assertThat(event.getFormattedMessage()).contains(trace, "reasonCode=FA_SUBJECT_UNKNOWN")
-                            .doesNotContain("private-question"));
+            assertThat(outgoing.getHeaders().values("X-Correlation-ID")).containsExactly(trace);
+            if (internal) {
+                assertThat(trace).matches("factory-analysis-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-trace");
+            } else {
+                assertThat(trace).isEqualTo(correlation);
+            }
+            assertThat(events.list).singleElement().satisfies(event -> {
+                assertThat(event.getMDCPropertyMap()).containsEntry("correlationId", trace)
+                        .doesNotContainKey("userId").doesNotContainValue("private-user");
+                assertThat(event.getFormattedMessage()).isEqualTo(
+                        "smartbi_factory_analysis finish factoryId=F006 traceId=" + trace + " reasonCode=FA_SUBJECT_UNKNOWN")
+                        .doesNotContain("private-question", "private-user");
+                if (internal && !correlation.isEmpty()) {
+                    assertThat(outgoing.getHeaders().toString()).doesNotContain(correlation);
+                    assertThat(event.getFormattedMessage()).doesNotContain(correlation);
+                }
+            });
         } finally {
+            if (previousUser == null) org.slf4j.MDC.remove("userId");
+            else org.slf4j.MDC.put("userId", previousUser);
             logger.detachAppender(events);
             events.stop();
         }
