@@ -1,6 +1,7 @@
 """HTTP regression for the Excel response boundary. Only remote/model results are deterministic."""
 import errno
 import json
+import re
 import secrets
 from io import BytesIO
 from types import SimpleNamespace as NS
@@ -475,9 +476,34 @@ def test_structure_financial_ratio(text):
     "免费 2025-12", "综合计划 2025-12",
     "款式A3", "款式A3 共20件", "款号B12", "新款 2025-12", "免费样品 20 件",
     "消费者 2025-12", "出勤率过半", "一季度成本", "第一车间运费",
+    "款号AB12 共3件", "原料切成五块", "一块地", "一块板", "对折后分八折", "半价",
 ])
 def test_structure_non_amount(text):
     assert excel._structure_text(text) == text
+
+
+@pytest.mark.parametrize("text", [
+    "运费五块", "货款八块钱", "押金三圆", "运费 十二块", "运费伍 块", "押金叁 圆",
+    "货款打八折", "运费八五折", "单价七折", "单价柒 折",
+    "款号AB12 共3件 单价三十", "款号12 货款五万",
+])
+def test_structure_currency_and_discount(text):
+    assert excel._structure_text(text) == "（金额已隐藏）"
+
+
+def test_structure_fee_payment_labels():
+    from smartbi.services.dashboard_price_projection import _MONEY_NAME, names_money
+    from smartbi_compat._rbac_strip import _MONEY_PATTERN
+
+    # Check both vocabularies used by names_money, independent of its fallback in Excel.
+    words = {word for pattern in (_MONEY_NAME, _MONEY_PATTERN)
+             for word in re.findall(r"[㐀-鿿]+", pattern.pattern)
+             if word.endswith(("费", "款")) and names_money(word)}
+    assert {"账款", "欠款", "回款", "货款"} <= words
+    for word in words | {"运费", "包装费", "尾款"}:
+        assert excel._STRUCTURE_FEE_PAYMENT.search(word), word
+    for word in ("免费", "消费者", "新款", "款式", "款号", "商品款式", "商品款号"):
+        assert not excel._STRUCTURE_FEE_PAYMENT.search(word), word
 
 
 @pytest.mark.parametrize("text", [
