@@ -1,6 +1,9 @@
 package com.cretas.aims.integration;
 
 import com.cretas.aims.dto.inventory.AdjustFinishedGoodsRequest;
+import com.cretas.aims.entity.Factory;
+import com.cretas.aims.entity.ProductType;
+import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.factory.FactoryWarehouse;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.service.factory.WarehouseResolver;
@@ -43,6 +46,7 @@ class FinishedGoodsAdjustmentPostgresContractTest {
     @Autowired EntityManager em;
     @Autowired SalesService sales;
     private FinishedGoodsBatch batch;
+    private Long operatorId;
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
@@ -52,6 +56,24 @@ class FinishedGoodsAdjustmentPostgresContractTest {
     @BeforeEach
     void shippedBatchWithOneLeft() {
         assertThat(em.createNativeQuery("select version()").getSingleResult().toString()).startsWith("PostgreSQL");
+        Factory factory = new Factory();
+        factory.setId(FACTORY);
+        factory.setName(FACTORY);
+        em.persist(factory);
+        User operator = new User();
+        operator.setFactoryId(FACTORY);
+        operator.setUsername(FACTORY);
+        operator.setPasswordHash("unused-test-fixture");
+        em.persist(operator);
+        operatorId = operator.getId();
+        ProductType product = new ProductType();
+        product.setId(SKU);
+        product.setFactoryId(FACTORY);
+        product.setCode(SKU);
+        product.setName(SKU);
+        product.setUnit("盒");
+        product.setCreatedBy(operatorId);
+        em.persist(product);
         FactoryWarehouse warehouse = new FactoryWarehouse();
         warehouse.setFactoryId(FACTORY);
         warehouse.setCode("WH-LOG");
@@ -98,7 +120,7 @@ class FinishedGoodsAdjustmentPostgresContractTest {
         em.flush();
         em.clear();
         sales.adjustFinishedGoodsQuantity(FACTORY, batch.getId(), new AdjustFinishedGoodsRequest(
-                BigDecimal.valueOf(delta), "盘点", AdjustFinishedGoodsRequest.ReferenceType.STOCKTAKE), 7L);
+                BigDecimal.valueOf(delta), "盘点", AdjustFinishedGoodsRequest.ReferenceType.STOCKTAKE), operatorId);
         em.flush();
         em.clear();
         batch = em.find(FinishedGoodsBatch.class, batch.getId());
