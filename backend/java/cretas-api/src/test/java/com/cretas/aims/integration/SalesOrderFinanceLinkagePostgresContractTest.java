@@ -183,6 +183,7 @@ class SalesOrderFinanceLinkagePostgresContractTest {
     @EnableJpaRepositories("com.cretas.aims.repository")
     @EnableAsync
     @Import({SalesServiceImpl.class, ApprovedSalesOrderCancellation.class, SupplyChainOrchestrator.class,
+            com.cretas.aims.service.production.SalesOrderPlanQuantityNormalizer.class,
             InventoryMatchingService.class, FgReservationLedgerService.class, SellableLineDomainResolver.class,
             WarehouseResolver.class, SalesOrderShortageReportListener.class, ShortageCaseListener.class,
             ShortageCaseService.class, ShortageAnalysisServiceImpl.class, CancelledPlanScheduleCascade.class,
@@ -2120,8 +2121,7 @@ class SalesOrderFinanceLinkagePostgresContractTest {
 
         assertThat(batchReserved(stock)).isEqualByComparingTo(reserved);
         assertThat(reservedFor(id)).isEqualByComparingTo(reserved);
-        // Replaying a short line still adds a plan (existing rule); a covered line never does.
-        assertThat(plans(id)).hasSize(plansBefore * 2);
+        assertThat(plans(id)).hasSize(plansBefore);
     }
 
     @Test
@@ -2698,6 +2698,273 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         assertThat(reservedFor(id)).isEqualByComparingTo("10");
         assertThat(plans(id)).hasSize(new BigDecimal(planned).signum());
         assertThat(planned(id)).isEqualByComparingTo(planned);
+    }
+
+    @Test
+    void sharedBatchShipsOnlyOwnStockAndReleasesCancelledRemainderAfterCommit() throws Exception {
+        String stock = batchIn("WH-FG", "10");
+        String first = orderOf("6", stockedProduct);
+        String second = orderOf("4", stockedProduct);
+        approveAndLink(first);
+        approveAndLink(second);
+        assertThat(reservedFor(first)).isEqualByComparingTo("6");
+        assertThat(reservedFor(second)).isEqualByComparingTo("4");
+        shipBy("RECOMMENDED", unallocated(first, "6"), first, stock, "6");
+        assertThat(batchReserved(stock)).isEqualByComparingTo("4");
+        assertThat(reservedFor(second)).isEqualByComparingTo("4");
+        cancel(second);
+        assertThat(orderStatus(second)).isEqualTo("CANCELLED");
+        assertThat(batchReserved(stock)).isEqualByComparingTo("4");
+        drain();
+        assertThat(batchReserved(stock)).isZero();
+        assertThat(batchQuantity(stock, "shipped_quantity")).isEqualByComparingTo("6");
+        assertThat(asyncFailureCount()).isZero();
+    }
+
+    @Test
+    void directShipmentLeavesUnneededCandidatesUnlocked() throws Exception {
+        String last = batchIn("WH-FG", "6");
+        String owner = orderOf("6", stockedProduct);
+        approveAndLink(owner);
+        String first = batchIn("WH-FG", "6");
+        jdbc.update("UPDATE finished_goods_batches SET expire_date = ? WHERE id = ?",
+                com.cretas.aims.util.InventoryExpiry.today().plusDays(1), first);
+        String freeOrder = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        // No ledger: stop after the first free batch. With a ledger: skip the earlier free batch.
+        assertOnlyBatchLocked(freeOrder, first, last);
+        assertOnlyBatchLocked(owner, last, first);
+        assertThat(reservedFor(owner)).isEqualByComparingTo("5");
+    }
+
+    private void assertOnlyBatchLocked(String orderId, String used, String untouched) {
+        String shipment = unallocated(orderId, "1");
+        tx().executeWithoutResult(status -> {
+            shipBy("DIRECT", shipment, orderId, used, "1");
+            var probe = tx();
+            probe.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            probe.executeWithoutResult(other -> assertThat(jdbc.queryForList(
+                    "SELECT id FROM finished_goods_batches WHERE id IN (?, ?) FOR UPDATE SKIP LOCKED",
+                    String.class, used, untouched)).containsExactly(untouched));
+        });
+        assertThat(batchQuantity(used, "shipped_quantity")).isEqualByComparingTo("1");
+    }
+
+    @Test
+    void legacyRepeatedProductCanShipFreeStockWithoutChoosingAnOrderLine() {
+        String stock = batchIn("WH-FG", "6");
+        String owner = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct, stockedProduct);
+        shipBy("DIRECT", unallocated(owner, "3"), owner, stock, "3");
+        assertThat(batchQuantity(stock, "shipped_quantity")).isEqualByComparingTo("3");
+    }
+
+    @SpyBean WarehouseResolver warehouseResolver;
+
+    @Test
+    void repairWithoutLedgerDoesNotResolveAReservationWarehouse() {
+        String owner = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        Long line = jdbc.queryForObject("SELECT id FROM sales_order_items WHERE sales_order_id = ?", Long.class, owner);
+        doThrow(new BusinessException(409, "WAREHOUSE_NOT_CONFIGURED")).when(warehouseResolver).resolveId(factory, "WH-LOG");
+        sales.repairMissingSourceWarehouse(factory, owner, line, "WH-LOG");
+        assertThat(jdbc.queryForObject("SELECT source_warehouse_code FROM sales_order_items WHERE id = ?",
+                String.class, line)).isEqualTo("WH-LOG");
+        verify(warehouseResolver, never()).resolveId(factory, "WH-LOG");
+    }
+
+    @Test
+    void packagingAutoPlanLeavesRemainingQuantityInOrderUnits() throws Exception {
+        batchIn("WH-FG", "6");
+        String owner = orderOf("4", stockedProduct);
+        jdbc.update("UPDATE sales_order_items SET unit = 'case', packaging_unit = 'case', "
+                + "packaging_base_unit = 'kg', packaging_factor = 6 WHERE sales_order_id = ?", owner);
+        approveAndLink(owner);
+        assertThat(reservedFor(owner)).isEqualByComparingTo("6");
+        assertThat(planned(owner)).isEqualByComparingTo("18");
+        var row = jdbc.queryForMap("SELECT p.source_display_unit, "
+                + "i.quantity - coalesce(i.delivered_quantity, 0) - coalesce(p.source_display_quantity, p.planned_quantity) AS remaining "
+                + "FROM production_plans p JOIN sales_order_items i ON i.id::text = p.source_order_item_id "
+                + "WHERE p.source_order_id = ?", owner);
+        assertThat((BigDecimal) row.get("remaining")).isEqualByComparingTo("1");
+        assertThat(row.get("source_display_unit")).isEqualTo("case");
+    }
+
+    @Test
+    void directShipmentConsumesOwnReservationBeforeFreeStock() throws Exception {
+        String stock = batchIn("WH-FG", "10");
+        String owner = orderOf("6", stockedProduct);
+        approveAndLink(owner);
+        shipBy("DIRECT", unallocated(owner, "3"), owner, stock, "3");
+        assertThat(batchQuantity(stock, "shipped_quantity")).isEqualByComparingTo("3");
+        assertThat(reservedFor(owner)).isEqualByComparingTo("3");
+        assertThat(batchReserved(stock)).isEqualByComparingTo("3");
+    }
+
+    @Test
+    void fifoExcludesOtherDraftButCanRecomputeTheCurrentLine() {
+        String stock = batchIn("WH-FG", "10");
+        String early = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        String current = itemOf(unallocated(early, "6"));
+        allocate(current, stock, "6");
+        String late = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        String other = itemOf(unallocated(late, "6"));
+        assertThat(allocations.recommendFifo(factory, current, stockedProduct, BigDecimal.TEN, "kg", null))
+                .singleElement().satisfies(pick -> assertThat((BigDecimal) pick.get("availableQuantity"))
+                        .isEqualByComparingTo("10"));
+        assertThat(allocations.recommendFifo(factory, other, stockedProduct, BigDecimal.TEN, "kg", null))
+                .singleElement().satisfies(pick -> assertThat((BigDecimal) pick.get("recommendedQuantity"))
+                        .isEqualByComparingTo("4"));
+    }
+
+    @Test
+    void repairCannotStrandAnActiveReservationInAnotherWarehouse() throws Exception {
+        String stock = batchIn("WH-FG", "6");
+        String owner = orderOf("6", stockedProduct);
+        approveAndLink(owner);
+        Long line = jdbc.queryForObject("SELECT id FROM sales_order_items WHERE sales_order_id = ?", Long.class, owner);
+        assertThatThrownBy(() -> sales.repairMissingSourceWarehouse(factory, owner, line, "WH-LOG"))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(409);
+                    assertThat(ex.getErrorCode()).isEqualTo("SOURCE_WAREHOUSE_RESERVATION_CONFLICT");
+                });
+        assertThat(batchReserved(stock)).isEqualByComparingTo("6");
+        sales.repairMissingSourceWarehouse(factory, owner, line, "WH-FG");
+    }
+
+    @Test
+    void sharedCountLossDoesNotSpendAnotherOrdersReservation() throws Exception {
+        String stock = batchIn("WH-FG", "10");
+        String first = orderOf("6", stockedProduct);
+        String second = orderOf("4", stockedProduct);
+        approveAndLink(first);
+        approveAndLink(second);
+        jdbc.update("UPDATE finished_goods_batches SET produced_quantity = 8 WHERE id = ?", stock);
+        String shipment = unallocated(first, "6");
+        assertThat(allocations.recommendFifo(factory, itemOf(shipment), stockedProduct, new BigDecimal("6"), "kg", null))
+                .singleElement().satisfies(p -> assertThat((BigDecimal) p.get("recommendedQuantity")).isEqualByComparingTo("4"));
+        assertThatThrownBy(() -> shipBy("DIRECT", shipment, first, stock, "6"))
+                .isInstanceOfSatisfying(BusinessException.class, ex ->
+                        assertThat(ex.getErrorCode()).isEqualTo("FG_SHIPMENT_RESERVATION_NOT_ATTRIBUTED"));
+        assertThat(batchQuantity(stock, "shipped_quantity")).isZero();
+        assertThat(reservedFor(second)).isEqualByComparingTo("4");
+    }
+
+    @Autowired com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository reservationBatches;
+
+    @Test
+    void transferAcrossFactoriesPreservesOpenSourceOrder() throws Exception {
+        String owner = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        String parent = batchIn("WH-FG", "6");
+        String child = batchIn("WH-FG", "6");
+        transferred(parent, child);
+        String source = "QA-461-" + UUID.randomUUID().toString().substring(0, 6);
+        tx().executeWithoutResult(status -> {
+            Factory other = new Factory();
+            other.setId(source);
+            other.setName(source);
+            em.persist(other);
+        });
+        jdbc.update("UPDATE sales_orders SET factory_id = ? WHERE id = ?", source, owner);
+        jdbc.update("UPDATE finished_goods_batches SET factory_id = ?, source_sales_order_id = ? WHERE id = ?",
+                source, owner, parent);
+        String later = orderOf("6", stockedProduct);
+        // A foreign batch id without a matching source factory on the transfer is not lineage.
+        assertThat(reservationBatches.findBatchIdsProducedForOtherOpenOrders(List.of(child), later)).isEmpty();
+        assertThat(jdbc.update("UPDATE internal_transfers SET source_factory_id = ?, status = 'DRAFT' WHERE id IN "
+                + "(SELECT transfer_id FROM internal_transfer_items WHERE target_batch_id = ?)", source, child)).isOne();
+        assertThat(reservationBatches.findBatchIdsProducedForOtherOpenOrders(List.of(child), later)).isEmpty();
+        jdbc.update("UPDATE internal_transfers SET status = 'CONFIRMED' WHERE id IN "
+                + "(SELECT transfer_id FROM internal_transfer_items WHERE target_batch_id = ?)", child);
+        assertThat(reservationBatches.findBatchIdsProducedForOtherOpenOrders(List.of(child), later))
+                .containsExactly(child);
+        approveAndLink(later);
+        assertThat(batchReserved(child)).isZero();
+        assertThat(planned(later)).isEqualByComparingTo("6");
+    }
+
+    @Test
+    void fifoReportsUnknownHoldAndOnlyRecommendsKnownStock() {
+        String stock = batchIn("WH-FG", "10");
+        String first = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        String item = itemOf(unallocated(first, "6"));
+        allocate(item, stock, "6");
+        jdbc.update("UPDATE sales_delivery_item_batch_allocations SET unit = 'unknown' WHERE delivery_item_id = ?", item);
+        String later = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        String other = itemOf(unallocated(later, "4"));
+        var warning = allocations.recommendFifo(factory, other, stockedProduct, BigDecimal.TEN, "kg", null);
+        assertThat(warning).singleElement().satisfies(row -> {
+            assertThat(row).containsOnlyKeys("skippedHolds");
+            assertThat((List<?>) row.get("skippedHolds")).singleElement().satisfies(detail -> {
+                assertThat(((Map<?, ?>) detail).get("batchId")).isEqualTo(stock);
+                assertThat(((Map<?, ?>) detail).get("code")).isEqualTo("FG_ALLOCATION_UNKNOWN");
+            });
+        });
+        String safe = batchIn("WH-FG", "2");
+        assertThat(allocations.recommendFifo(factory, other, stockedProduct, BigDecimal.TEN, "kg", null))
+                .singleElement().satisfies(row -> {
+                    assertThat(row).containsEntry("batchId", safe).containsKey("skippedHolds");
+                    assertThat((BigDecimal) row.get("recommendedQuantity")).isEqualByComparingTo("2");
+                });
+        assertThatThrownBy(() -> allocate(other, stock, "4")).isInstanceOfSatisfying(BusinessException.class,
+                ex -> assertThat(ex.getErrorCode()).isEqualTo("ACTIVE_BATCH_ALLOCATION_UNIT_UNRESOLVED"));
+        assertThatThrownBy(() -> allocations.heldByOtherOrders(List.of(reservationBatches.findById(stock).orElseThrow()), later))
+                .isInstanceOfSatisfying(BusinessException.class, ex ->
+                        assertThat(ex.getErrorCode()).isEqualTo("FG_ALLOCATION_UNKNOWN"));
+    }
+
+    @Test
+    void unresolvedDraftDoesNotTurnIntoAnInventedShortfall() throws Exception {
+        String stock = batchIn("WH-FG", "10");
+        String first = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        String item = itemOf(unallocated(first, "6"));
+        allocate(item, stock, "6");
+        assertThat(jdbc.update("UPDATE sales_delivery_item_batch_allocations SET unit = 'unknown' "
+                + "WHERE delivery_item_id = ?", item)).isOne();
+        String later = orderOf("4", stockedProduct);
+        approve(later);
+        drain();
+        assertThat(batchReserved(stock)).isZero();
+        assertThat(plans(later)).isEmpty();
+        assertThat(failedMethods()).anyMatch(method -> method.contains("SupplyChainOrchestrator"));
+        String number = jdbc.queryForObject("SELECT batch_number FROM finished_goods_batches WHERE id = ?",
+                String.class, stock);
+        assertThat(jdbc.queryForList("SELECT exception_message FROM async_task_failures WHERE factory_id = ? "
+                + "AND method_signature LIKE '%SupplyChainOrchestrator%'", String.class, factory))
+                .anyMatch(message -> message.contains(number));
+    }
+
+    @Test
+    void groupWarehouseAccountsForDraftFromAnotherFactory() {
+        String stock = batchIn("WH-LOG", "10");
+        String first = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        String item = itemOf(unallocated(first, "6"));
+        allocate(item, stock, "6");
+        String later = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        String other = "OTHER-" + factory;
+        tx().executeWithoutResult(status -> {
+            Factory target = new Factory();
+            target.setId(other);
+            target.setName(other);
+            em.persist(target);
+            em.flush();
+            jdbc.update("UPDATE sales_orders SET factory_id = ? WHERE id = ?", other, later);
+            assertThat(allocations.heldByOtherOrders(List.of(em.find(FinishedGoodsBatch.class, stock)), later)
+                    .get(stock)).isEqualByComparingTo("6");
+        });
+    }
+
+    @Test
+    void transferLookupHasLeadingTargetBatchIndex() throws Exception {
+        var migration = new org.springframework.core.io.ClassPathResource(
+                "db/flyway/V20261215_6761__internal_transfer_target_batch_index.sql");
+        String sql = migration.getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        tx().executeWithoutResult(status -> {
+            jdbc.execute("DROP INDEX IF EXISTS idx_iti_target_batch");
+            jdbc.execute(sql);
+            jdbc.execute(sql);
+            assertThat(jdbc.queryForObject("SHOW lock_timeout", String.class)).isEqualTo("3s");
+        });
+        assertThat(jdbc.queryForList("SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() "
+                + "AND tablename = 'internal_transfer_items'", String.class))
+                .anyMatch(def -> def.contains("(target_batch_id)"));
     }
 
     private void shortClose(String id) {

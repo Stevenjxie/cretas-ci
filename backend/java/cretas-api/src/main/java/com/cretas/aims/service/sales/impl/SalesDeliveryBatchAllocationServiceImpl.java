@@ -519,7 +519,11 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
 
         List<Map<String, Object>> result = new ArrayList<>();
         BigDecimal remaining = requiredQty;
+        ActiveAllocations holds = activeAllocations(factoryId, batches,
+                deliveryItem == null ? null : deliveryItem.getId().toString(),
+                salesOrder == null ? null : salesOrder.getId(), true);
         int skippedUnitMismatch = 0;
+        List<Map<String, Object>> skippedHolds = new ArrayList<>();
 
         for (var batch : batches) {
             if (remaining.compareTo(BigDecimal.ZERO) <= 0) break;
@@ -529,6 +533,16 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
                     ? reservationLedgerService.getActiveReservedForOrderAndBatch(
                             salesOrder.getId(), batch.getId())
                     : shippable(salesOrder, batch);
+            if (holds.problems().containsKey(batch.getId())) {
+                // Automatic allocation and its shortage diagnostic must fail before computing a deficit.
+                if (heldSkipped != null) requireKnownHold(holds, batch);
+                skippedHolds.add(Map.of("batchId", batch.getId(), "batchNumber", batch.getBatchNumber(),
+                        "code", "FG_ALLOCATION_UNKNOWN", "message", ErrorMessages.text("inventory.holdUnknown",
+                                "batch", batch.getBatchNumber()), "hint", ErrorMessages.text("inventory.holdUnknownHint")));
+                continue;
+            }
+            availableNative = availableNative.subtract(holds.quantities().getOrDefault(batch.getId(), BigDecimal.ZERO))
+                    .max(BigDecimal.ZERO);
             if (!includeUnavailable && availableNative.signum() <= 0) continue;
 
             // 🔴 C1: convert this batch's native available quantity into targetUnit BEFORE it's
@@ -577,6 +591,11 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
             remaining = remaining.subtract(allocate);
         }
 
+        // Preserve the list contract. With no picks, return diagnostics alone, without a fictitious quantity.
+        if (!skippedHolds.isEmpty()) {
+            if (result.isEmpty()) result.add(new LinkedHashMap<>());
+            result.getFirst().put("skippedHolds", skippedHolds);
+        }
         log.info("FIFO 成品推荐: factoryId={}, productTypeId={}, requiredQty={}, unit={}, batches={}, skippedUnitMismatch={}, skippedExpired={}, fulfilled={}",
                 factoryId, productTypeId, requiredQty, targetUnit, result.size(), skippedUnitMismatch,
                 expiredSkipped, remaining.compareTo(BigDecimal.ZERO) <= 0);
@@ -692,13 +711,19 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
                 .forEach((factoryId, ofFactory) -> {
                     ActiveAllocations active = activeAllocations(factoryId, ofFactory, null, salesOrderId, false);
                     held.putAll(active.quantities());
-                    ofFactory.stream().filter(batch -> active.problems().containsKey(batch.getId())).forEach(batch -> {
-                        log.warn("批次上有无法核算的发货占用，按全部占用处理: factoryId={}, batchId={}, reason={}",
-                                factoryId, batch.getId(), active.problems().get(batch.getId()).getMessage());
-                        held.put(batch.getId(), batch.physicalBalance().max(BigDecimal.ZERO));
-                    });
+                    ofFactory.forEach(batch -> requireKnownHold(active, batch));
                 });
         return held;
+    }
+
+    private static void requireKnownHold(ActiveAllocations active, FinishedGoodsBatch batch) {
+        BusinessException problem = active.problems().get(batch.getId());
+        if (problem != null) {
+            throw new BusinessException(409, ErrorMessages.text("inventory.holdUnknown",
+                    "batch", batch.getBatchNumber()), problem)
+                    .withCode("FG_ALLOCATION_UNKNOWN")
+                    .withHint(ErrorMessages.text("inventory.holdUnknownHint"));
+        }
     }
 
     /** 本行之外的有效占用（批次行已被调用方锁住）；无法核算时拒绝分配。 */

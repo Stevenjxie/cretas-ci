@@ -29,7 +29,8 @@ import org.hibernate.annotations.Where;
         indexes = {
                 @Index(name = "idx_iti_transfer", columnList = "transfer_id"),
                 @Index(name = "idx_iti_material", columnList = "material_type_id"),
-                @Index(name = "idx_iti_product", columnList = "product_type_id")
+                @Index(name = "idx_iti_product", columnList = "product_type_id"),
+        @Index(name = "idx_iti_target_batch", columnList = "target_batch_id")
         }
 )
 @Where(clause = "deleted_at IS NULL")
