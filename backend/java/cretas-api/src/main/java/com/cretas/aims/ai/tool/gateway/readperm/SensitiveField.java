@@ -16,7 +16,7 @@ public enum SensitiveField {
     RECEIVABLE(true, List.of("receivable", "payable", "arbalance", "apbalance", "aramount", "apamount",
             "advancereceipt", "应收", "应付", "预收")),
     /** 采购单价/采购价 (采购价可见性按权限配置, B382)。 */
-    UNIT_PRICE(true, List.of("unitprice", "purchaseprice", "unitcost", "单价", "采购价")),
+    UNIT_PRICE(true, List.of("unitprice", "purchaseprice", "unitcost", "单价", "采购价", "均价")),
     /** 成本。 */
     COST(false, List.of("cost", "成本")),
     /** 报表金额 (收入/利润/毛利/金额, 三张财务报表金额权限)。 */
@@ -34,33 +34,25 @@ public enum SensitiveField {
         return global;
     }
 
-    // Split JSON keys into words before applying the ordered field classifications.
-    private static final java.util.regex.Pattern CAMEL = java.util.regex.Pattern.compile("([a-z0-9])([A-Z])");
-    private static final java.util.regex.Pattern ACRONYM = java.util.regex.Pattern.compile("([A-Z])([A-Z][a-z])");
-    private static final java.util.regex.Pattern SEPARATOR = java.util.regex.Pattern.compile("[^a-z\\p{IsHan}]+");
-
     public static Optional<SensitiveField> classify(String key) {
-        if (key == null || key.isBlank()) {
-            return Optional.empty();
-        }
-        // Split before folding case. In particular yearAmount is not AR + amount.
-        String spaced = CAMEL.matcher(key).replaceAll("$1 $2");
-        String[] words = SEPARATOR.split(ACRONYM.matcher(spaced).replaceAll("$1 $2").toLowerCase(Locale.ROOT));
-        for (SensitiveField field : values()) {
-            for (int i = 0; i < words.length; i++) {
-                String word = words[i];
-                if (field.keyFragments.contains(word)
-                        || i + 1 < words.length && field.keyFragments.contains(word + words[i + 1])) {
-                    return Optional.of(field);
+        if (key == null || key.isBlank()) return Optional.empty();
+        String normalized = key.toLowerCase(Locale.ROOT).replace("_", "").replace("-", "").replace(" ", "");
+        // Exact exceptions only. Never exempt a compound key containing one of these names.
+        switch (normalized) {
+            case "yearamount": return Optional.of(AMOUNT); // annual amount, not an AR balance
+            case "costume":       // garment, not a cost
+            case "unprofitable":  // boolean status, not profit
+            case "unitpriceless": // adjective, not a unit price
+            case "preceivable":   // unrelated prefix collision with receivable
+            case "收入库时间":      // receipt timestamp, not income
+                return Optional.empty();
+            default:
+                for (SensitiveField field : values()) {
+                    if (field.keyFragments.stream().anyMatch(normalized::contains)) {
+                        return Optional.of(field);
+                    }
                 }
-            }
+                return Optional.empty();
         }
-        return switch (key) {
-            case "应收账款", "应付账款", "预收款", "应收余额", "应付余额", "应收金额", "应付金额" -> Optional.of(RECEIVABLE);
-            case "采购单价", "平均单价", "含税单价", "采购价格", "最新单价", "90天均价" -> Optional.of(UNIT_PRICE);
-            case "总成本", "单位成本", "生产成本", "材料成本" -> Optional.of(COST);
-            case "总金额", "销售金额", "销售收入", "营业收入", "净利润", "毛利率", "毛利额" -> Optional.of(AMOUNT);
-            default -> Optional.empty();
-        };
     }
 }

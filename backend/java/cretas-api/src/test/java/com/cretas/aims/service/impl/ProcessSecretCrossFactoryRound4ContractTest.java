@@ -14,6 +14,9 @@ import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.config.AIIntentConfigHistoryRepository;
 import com.cretas.aims.repository.config.AIIntentConfigRepository;
 import com.cretas.aims.repository.learning.AnnotationQueueRepository;
+import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.ai.tool.ToolRegistry;
+import com.cretas.aims.service.execution.ToolPermissionChain;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.service.AIIntentService;
@@ -301,15 +304,60 @@ class ProcessSecretCrossFactoryRound4ContractTest {
     }
 
     @Test
+    void platformPermissionRequestGetsStandardForbiddenBodyEvenInSameFactory() {
+        var request = new MockHttpServletRequest();
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 7L, FA, "platform_admin"));
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        AIIntentService service = mock(AIIntentService.class);
+        var response = controller(service, mock(IntentConfigRollbackService.class)).checkPermission(FA, "X", null);
+        assertThat(response.getStatusCode().value()).isEqualTo(403);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getSuccess()).isFalse();
+        assertThat(response.getBody().getData()).isNull();
+        assertThat(response.getBody().getMessage()).isNotBlank();
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void legacyIntentGrantCannotOverrideRuntimeToolDenial() {
+        bindActor("viewer");
+        var intent = row(FA, "[]");
+        intent.setToolName("production_query");
+        var service = mock(AIIntentService.class);
+        when(service.getIntentByCode(FA, intent.getIntentCode())).thenReturn(Optional.of(intent));
+        when(service.hasPermission(FA, intent.getIntentCode(), "viewer")).thenReturn(true);
+        var c = controller(service, mock(IntentConfigRollbackService.class));
+        ReflectionTestUtils.setField(c, "intentPermissionGate", new IntentPermissionGate());
+        var chain = wireTool(c, intent);
+        when(chain.denyReason(any(ToolExecutor.class), eq(FA), eq("viewer"), eq(intent),
+                eq(Map.of("userId", 7L, "factoryId", FA, "userRole", "viewer"))))
+                .thenReturn(Optional.of("denied"), Optional.empty());
+        assertThat(c.checkPermission(FA, intent.getIntentCode(), "manager").getBody().getData().isHasPermission()).isFalse();
+        assertThat(c.checkPermission(FA, intent.getIntentCode(), null).getBody().getData().isHasPermission()).isTrue();
+    }
+
+    private ToolPermissionChain wireTool(AIIntentConfigController controller, AIIntentConfig intent) {
+        var registry = mock(ToolRegistry.class);
+        var chain = mock(ToolPermissionChain.class);
+        when(registry.getExecutor(intent.getToolName())).thenReturn(Optional.of(mock(ToolExecutor.class)));
+        ReflectionTestUtils.setField(controller, "toolRegistry", registry);
+        ReflectionTestUtils.setField(controller, "toolPermissionChain", chain);
+        return chain;
+    }
+
+    @Test
     void permissionUsesRuntimeCodeAndSessionIdentity() {
         String code = "WORK_PROCESS_TASK_COMPLETE";
         AIIntentConfig intent = row(null, "[]");
         intent.setIntentCode(code);
+        intent.setToolName("work_process_task_complete");
         intent.setRequiredPermission("production:read_write");
         AIIntentService service = mock(AIIntentService.class);
         when(service.getIntentByCode(FA, code)).thenReturn(Optional.of(intent));
         when(service.hasPermission(FA, code, "viewer")).thenReturn(true);
         var c = controller(service, mock(IntentConfigRollbackService.class));
+        var chain = wireTool(c, intent);
         var gate = new IntentPermissionGate();
         var rbac = mock(ToolRbacGuard.class);
         ReflectionTestUtils.setField(gate, "rbacGuard", rbac);
@@ -321,6 +369,9 @@ class ProcessSecretCrossFactoryRound4ContractTest {
         bindActor("production_manager");
         when(rbac.hasAnyPermission(Map.of("userId", 7L), "production:read_write")).thenReturn(true);
         assertThat(c.checkPermission(FA, code, null).getBody().getData().isHasPermission()).isTrue();
+        when(chain.denyReason(any(ToolExecutor.class), eq(FA), eq("production_manager"), eq(intent), any()))
+                .thenReturn(Optional.of("denied"));
+        assertThat(c.checkPermission(FA, code, null).getBody().getData().isHasPermission()).isFalse();
         assertThat(c.checkPermission(FB, code, null).getStatusCode().value()).isEqualTo(403);
         verify(service, never()).getIntentByCode(FB, code);
         verify(service, never()).hasPermission(anyString(), anyString(), anyString());

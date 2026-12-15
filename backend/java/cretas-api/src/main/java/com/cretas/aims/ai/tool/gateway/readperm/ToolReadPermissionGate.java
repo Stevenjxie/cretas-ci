@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 /**
  * 读工具权限闸 (AI-LLM-TOOLS-P01 ②), 挂在统一工具入口上 ({@link ToolInvocationEntry.ReadPermissionHook})。
@@ -146,6 +147,8 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
         collect(root, "$", declared, purchase, hidden, stripped);
         if (!stripped.isEmpty() || declared.stream().anyMatch(hidden)) {
             if (root == null || !root.isContainerNode()) {
+                String text = root == null ? result : root.asText();
+                if (!containsAmount(text)) return result;
                 stripped.add("$[OPAQUE]");
                 root = objectMapper.createObjectNode();
             } else {
@@ -244,10 +247,25 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
         }
     }
 
-    private static final Set<String> OPAQUE = Set.of("message", "summary", "text", "formattedtext", "answer",
-            "description", "markdown", "html", "content", "reporttext", "resulttext", "narrative", "insights",
-            "analysis", "csv", "excel", "pdf", "xlsx", "attachment", "attachments", "file", "fileurl", "fileid",
-            "摘要", "汇总说明", "导出", "下载链接");
+    // Opaque downloads cannot be inspected like inline text. Keep the existing export guard.
+    private static final Set<String> EXPORT_KEYS = Set.of("csv", "excel", "pdf", "xlsx", "attachment",
+            "attachments", "file", "fileurl", "fileid", "导出", "下载链接");
+
+    // PriceFieldResponseAdvice amount shapes plus signed currency values in either order.
+    // Match the digit next to the currency, without trying to infer what the payment was for.
+    private static final String CURRENCY = "(?:\\p{Sc}|人民币|元|美元|欧元|英镑|日元|港币|块钱|RMB|"
+            + java.util.Currency.getAvailableCurrencies().stream().map(java.util.Currency::getCurrencyCode)
+                    .collect(java.util.stream.Collectors.joining("|")) + ")";
+    private static final Pattern AMOUNT_TEXT = Pattern.compile(
+            CURRENCY + "\\s*[-+−]?\\s*\\p{Nd}|\\p{Nd}\\s*(?:" + CURRENCY + "|万|亿)"
+            + "|\\p{Nd},\\p{Nd}{3}"
+            + "|(?:单价|现价|均价|价格|进价|采购价|金额|总价|成本|收入|利润|毛利|应收|应付|预收"
+            + "|price|cost|amount|revenue|profit|receivable|payable)\\s*[:：=为]?\\s*[-+−]?\\s*\\p{Nd}",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CHARACTER_CLASS);
+
+    private static boolean containsAmount(String text) {
+        return AMOUNT_TEXT.matcher(text).find();
+    }
 
     private static String normalize(String key) {
         return key.replace("_", "").replace("-", "").toLowerCase(java.util.Locale.ROOT);
@@ -262,8 +280,8 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                 String key = normalize(entry.getKey());
                 JsonNode value = entry.getValue();
                 if (key.startsWith("export") || key.startsWith("download") || key.endsWith("exporturl")
-                        || key.endsWith("downloadurl") || OPAQUE.contains(key)
-                        || value.isTextual() && (key.endsWith("summary") || key.equals("data") || key.equals("result"))) {
+                        || key.endsWith("downloadurl") || EXPORT_KEYS.contains(key)
+                        || value.isTextual() && containsAmount(value.textValue())) {
                     fields.remove();
                     stripped.add(child + "[OPAQUE]");
                 } else {
@@ -272,7 +290,7 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
             }
         } else if (node instanceof ArrayNode array) {
             for (int i = array.size() - 1; i >= 0; i--) {
-                if (array.get(i).isTextual()) {
+                if (array.get(i).isTextual() && containsAmount(array.get(i).textValue())) {
                     array.remove(i);
                     stripped.add(path + "[" + i + "][OPAQUE]");
                 } else {

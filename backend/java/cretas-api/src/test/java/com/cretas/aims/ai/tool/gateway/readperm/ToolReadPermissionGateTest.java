@@ -16,6 +16,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.env.MockEnvironment;
 
 import java.time.Clock;
@@ -127,7 +129,7 @@ class ToolReadPermissionGateTest {
     @Test
     void restrictedContainersSummariesAndExportsAreRemovedRegardlessOfOrder() throws Exception {
         String data = """
-                {"summary":"private","data":[{"exportUrl":"private","message":"private",
+                {"summary":"private ¥42","data":[{"exportUrl":"private","message":"private ¥42",
                  "accountsReceivable":{"rows":[42]},"name":"kept"}],"export":{"file":"private"}}""";
         var tool = readTool("report_finance", Set.of(), data);
         assertThat(run(tool)).isEqualTo(data);
@@ -135,11 +137,90 @@ class ToolReadPermissionGateTest {
                 assertThat(event.fields().toString()).contains("summary", "exportUrl"));
         env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");
         assertThat(run(tool)).isEqualTo("{\"data\":[{\"name\":\"kept\"}]}");
-        for (String text : List.of("private", "\"private\"", "[\"private\"]", "{\"data\":\"private\"}")) {
+        for (String text : List.of("private ¥42", "\"private ¥42\"", "[\"private ¥42\"]", "{\"data\":\"private ¥42\"}")) {
             assertThat(run(readTool("report_finance", Set.of(), text))).doesNotContain("private");
         }
         assertThat(run(readTool("customer_list", Set.of(), data))).doesNotContain("private");
         assertThat(run(readTool("customer_list", Set.of(), "{\"message\":\"ok\"}"))).contains("ok");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"supplier_price_alert", "purchase_order_list", "purchase_order_detail"})
+    void prefilteredTextSurvivesWithoutShadowNoise(String name) throws Exception {
+        String data = """
+                {"message":"发现 2 项异常，涨幅 12.5%","data":[{"价格":"无权限查看","quantity":2}],
+                 "summary":"近90天无异常","notes":["正常","待确认"]}""";
+        for (String mode : List.of("off", "shadow", "enforce")) {
+            env.setProperty(ReadPermModeResolver.PROPERTY, mode);
+            assertThat(run(readTool(name, Set.of(), data))).isEqualTo(data);
+        }
+        assertThat(ReadPermShadowLedger.evaluations()).isEqualTo(2);
+        assertThat(ReadPermShadowLedger.recent()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"补贴 €12", "￥-20", "9.9 元", "USD 3", "12 SGD",
+            "现价 12.5/kg", "90天均价 5", "单价：11", "1,234.56", "金额 43", "¥8", "5美元", "人民币 45", "4.2万"})
+    void restrictedTextOnlyRemovesMatchingLeaves(String amount) throws Exception {
+        String data = """
+                {"message":"%s","summary":"正常","notes":["安全","%s"],"description":"2 条"}""".formatted(amount, amount);
+        var tool = readTool("supplier_price_alert", Set.of(), data);
+        env.setProperty(ReadPermModeResolver.PROPERTY, "off");
+        assertThat(run(tool)).isEqualTo(data);
+        assertThat(ReadPermShadowLedger.recent()).isEmpty();
+        env.setProperty(ReadPermModeResolver.PROPERTY, "shadow");
+        assertThat(run(tool)).isEqualTo(data);
+        assertThat(ReadPermShadowLedger.recent()).singleElement().satisfies(event -> {
+            assertThat(event.decision()).isEqualTo(ToolReadPermissionGate.Decision.WOULD_STRIP);
+            assertThat(event.fields()).containsExactly("$.message[OPAQUE]", "$.notes[1][OPAQUE]");
+        });
+        env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");
+        assertThat(run(tool)).isEqualTo("""
+                {"summary":"正常","notes":["安全"],"description":"2 条"}""");
+        when(prices.canViewPurchasePrices(viewer)).thenReturn(true);
+        assertThat(run(tool)).isEqualTo(data);
+    }
+
+    @Test
+    void restrictedKeyDoesNotEraseSafeExplanation() throws Exception {
+        env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");
+        assertThat(run(readTool("purchase_order_list", Set.of(),
+                "{\"totalAmount\":18,\"message\":\"共 3 单\"}"))).isEqualTo("{\"message\":\"共 3 单\"}");
+    }
+
+    @Test
+    void compoundAndPluralKeysKeepOrderedClassification() {
+        for (String key : List.of("costs", "成本合计")) {
+            assertThat(SensitiveField.classify(key)).as(key).contains(SensitiveField.COST);
+        }
+        for (String key : List.of("revenues", "amounts", "totalamount", "lineamount", "销售总金额")) {
+            assertThat(SensitiveField.classify(key)).as(key).contains(SensitiveField.AMOUNT);
+        }
+        for (String key : List.of("unitCosts", "unit prices", "90天均价", "含税采购单价合计")) {
+            assertThat(SensitiveField.classify(key)).as(key).contains(SensitiveField.UNIT_PRICE);
+        }
+        for (String key : List.of("receivables", "本期应收", "应收账款余额")) {
+            assertThat(SensitiveField.classify(key)).as(key).contains(SensitiveField.RECEIVABLE);
+        }
+    }
+
+    @Test
+    void platformWithMatchingFactoryAndIdStillHasNoFactoryGrants() throws Exception {
+        var context = ctx();
+        context.put(com.cretas.aims.ai.tool.ToolRbacGuard.SUBJECT_KEY, new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, 7L, FACTORY, "platform_admin"));
+        assertThat(gate.denyReason(readTool("supplier_list", Set.of(), "{}"), context))
+                .contains(ToolReadPermissionGate.DenyReason.UNKNOWN_ACTOR);
+        verify(users, never()).findById(7L);
+    }
+
+    @Test
+    void factorySubjectMustMatchContextFactory() throws Exception {
+        var context = ctx();
+        context.put(com.cretas.aims.ai.tool.ToolRbacGuard.SUBJECT_KEY, new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 7L, "OTHER", "viewer"));
+        assertThat(gate.denyReason(readTool("supplier_list", Set.of(), "{}"), context))
+                .contains(ToolReadPermissionGate.DenyReason.UNKNOWN_ACTOR);
     }
 
     @Test
