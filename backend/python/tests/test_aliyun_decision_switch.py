@@ -65,7 +65,7 @@ def test_base_slots(model, monkeypatch):
         expected = [] if slot.value in ("vl", "warehouse_vl") else [("local_canada", "qwen3:8b")]
         if slot.value in ("chat", "insights"):
             expected = []
-        if model and slot.value in ("chat", "extraction", "insights", "review"):
+        if model and slot.value in ("chat", "insights", "review"):  # extraction: 8B only since B803
             expected.insert(0, ("local_canada", model))
         assert router._build_chain(slot) == expected, slot
 

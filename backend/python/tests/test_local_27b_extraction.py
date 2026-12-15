@@ -15,15 +15,49 @@ pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline", 'egress_as_factor
 P27 = ('local_canada', 'qwen3.8:27b-cretas16k')
 P8 = ('local_canada', 'qwen3:8b')
 
-def test_enabled_model_is_scoped_to_chat_and_extraction(configured_router):
+def test_enabled_model_is_scoped_to_chat_and_insights(configured_router):
     router = configured_router
     assert router.local_tier_status()[0]['pair'] == P27
     assert router._refuse_reason(*P27) is None
-    for slot in (router.SLOT.SIMPLE_TEXT, router.SLOT.CHART, router.SLOT.MAPPER, router.SLOT.REVIEW,
+    # B803: EXTRACTION is on the 8B only. A new extraction prompt takes the 27B 6-9 s against a 4 s cap.
+    for slot in (router.SLOT.EXTRACTION, router.SLOT.SIMPLE_TEXT, router.SLOT.CHART, router.SLOT.MAPPER, router.SLOT.REVIEW,
                  router.SLOT.REASONING, router.SLOT.DECISION, router.SLOT.VL, router.SLOT.WAREHOUSE_VL):
         assert P27 not in router.SLOT_MODELS[slot], slot
-    for slot in (router.SLOT.CHAT, router.SLOT.EXTRACTION, router.SLOT.INSIGHTS):
+    assert router.SLOT_MODELS[router.SLOT.EXTRACTION][-1] == P8
+    for slot in (router.SLOT.CHAT, router.SLOT.INSIGHTS):
         assert router.SLOT_MODELS[slot][-2:] == [P27, P8], slot
+
+
+def test_cloud_off_extraction_is_8b_only_and_the_other_27b_slots_keep_the_27b(configured_router, monkeypatch):
+    router = configured_router
+    monkeypatch.delenv('LLM_ALIYUN_ENABLED', raising=False)
+    assert router._Q1_LOCAL_27B == [P27]
+    assert router._build_chain(router.SLOT.EXTRACTION) == [P8]
+    assert router._build_chain(router.SLOT.CHAT) == [P27]
+    assert router._build_chain(router.SLOT.INSIGHTS) == [P27]
+    assert router._build_chain(router.SLOT.REVIEW) == [P27, P8]
+
+
+@pytest.mark.parametrize('cloud', ['on', 'off'])
+def test_extraction_call_never_reaches_the_27b(configured_router, monkeypatch, cloud):
+    router = configured_router
+    if cloud == 'off':
+        monkeypatch.delenv('LLM_ALIYUN_ENABLED', raising=False)
+    attempts = []
+
+    async def post(url, json, timeout, **kwargs):
+        account = url.split('/')[3]
+        attempts.append(((account, json['model']), timeout.read))
+        if account != P8[0]:
+            return httpx.Response(503, json={'error': 'unavailable'})
+        return httpx.Response(200, json={'model': json['model'], 'choices': [{'message': {'content': '{"ok": true}'}}]})
+
+    monkeypatch.setattr(router, '_client_for', lambda account: mock.Mock(post=post))
+    body = asyncio.run(router.call_chain(router.SLOT.EXTRACTION, {'messages': [{'role': 'user', 'content': 'hi'}]}))
+    local = [(pair, cap) for pair, cap in attempts if pair[0] == P8[0]]
+    assert local == [(P8, 8)]
+    assert body['model'] == P8[1]
+    assert (len(attempts) > 1) == (cloud == 'on')  # cloud on: the cloud hops were really tried before the 8B
 
 
 @pytest.mark.parametrize('outcome', ['success', 'timeout'])
@@ -183,7 +217,7 @@ def configured_router(monkeypatch):
     return router
 
 
-@pytest.mark.parametrize('slot_name', ['CHAT', 'EXTRACTION'])
+@pytest.mark.parametrize('slot_name', ['CHAT'])
 @pytest.mark.parametrize('outcome', ['success', 'cold', 'timeout'])
 def test_configured_27b_uses_real_chain_and_falls_back(configured_router, monkeypatch, slot_name, outcome):
     router = configured_router
@@ -216,7 +250,6 @@ def test_configured_27b_uses_real_chain_and_falls_back(configured_router, monkey
 
 @pytest.mark.parametrize('slot_name, elapsed, cap', [
     ('CHAT', 2.0, 3.0), ('CHAT', 5.0, None),
-    ('EXTRACTION', 5.0, 4.0), ('EXTRACTION', 12.1, None),
 ])
 def test_27b_budget_accounts_for_time_already_spent_on_cloud(configured_router, monkeypatch, slot_name, elapsed, cap):
     router = configured_router
