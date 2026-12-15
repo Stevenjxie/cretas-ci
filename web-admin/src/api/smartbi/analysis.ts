@@ -1853,10 +1853,6 @@ async function _doEnrichSheetAnalysis(
         signal: abortController.signal,
         onPreview: (text: string) => {
           onProgress?.({ phase: 'ai-streaming', partial: { aiAnalysis: text } });
-        },
-        onChunk: (chunk: string) => {
-          // Emit each SSE text chunk so the UI can render progressively (typewriter effect)
-          onProgress?.({ phase: 'ai-streaming', partial: { aiStreamChunk: chunk } });
         }
       });
       if (insightRes.success && insightRes.insights?.length) {
