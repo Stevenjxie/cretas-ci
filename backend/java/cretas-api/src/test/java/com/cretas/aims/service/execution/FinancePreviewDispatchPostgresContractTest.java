@@ -229,6 +229,34 @@ class FinancePreviewDispatchPostgresContractTest {
     }
 
     @Test
+    void migrationNarrowsOnlyTheStandardPaymentConfiguration() throws Exception {
+        jdbc.execute("""
+                CREATE TEMP TABLE ai_intent_configs (
+                    id int primary key, intent_code text default 'FINANCE_PAYMENT_RECORD',
+                    tool_name text default 'finance_payment_record', required_permission text,
+                    deleted_at timestamp, updated_at timestamp
+                ) ON COMMIT DROP
+                """);
+        jdbc.execute("""
+                INSERT INTO ai_intent_configs(id, required_permission) VALUES
+                (1, 'finance:read_write,sales:read_write'), (2, NULL), (3, 'custom:read_write'),
+                (4, NULL), (5, NULL), (6, NULL)
+                """);
+        jdbc.update("update ai_intent_configs set deleted_at=now() where id=4");
+        jdbc.update("update ai_intent_configs set tool_name='other' where id=5");
+        jdbc.update("update ai_intent_configs set intent_code='OTHER' where id=6");
+        String sql = new org.springframework.core.io.ClassPathResource(
+                "db/flyway/V20261215_6784__finance_payment_record_permission.sql")
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        jdbc.execute(sql);
+        jdbc.execute(sql);
+        assertThat(jdbc.queryForList("select required_permission from ai_intent_configs order by id", String.class))
+                .containsExactly("finance:read_write", "finance:read_write", "custom:read_write", null, null, null);
+        assertThat(jdbc.queryForList("select old_required_permission from ai_payment_permission_bak_20261215 order by id",
+                String.class)).containsExactly("finance:read_write,sales:read_write", null);
+    }
+
+    @Test
     void salesOnlyCannotPreviewOrConfirm() {
         var params = Map.<String,Object>of("salesOrderId", orderId, "amount", 20);
         for (boolean preview : List.of(true, false)) {
