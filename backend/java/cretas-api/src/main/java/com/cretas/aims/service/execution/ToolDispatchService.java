@@ -123,7 +123,8 @@ public class ToolDispatchService {
     private static final java.util.Set<String> GUARDED_OPTIONAL_TOOLS = java.util.Set.of(
             "quality_stats_query", "report_production", "material_low_stock_alert", "production_progress_dashboard",
             "production_plan_open_list", "report_kpi",
-            "income_statement_query", "balance_sheet_query", "cashflow_statement_query");
+            "income_statement_query", "balance_sheet_query", "cashflow_statement_query",
+            "report_sales", "report_finance", "report_inventory");
 
     // Extraction-only when the business schema has no week field. Never make a numbered
     // week look like the relative period "week" by extending the executable enum.

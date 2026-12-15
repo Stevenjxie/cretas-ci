@@ -142,15 +142,12 @@ class FinanceReportConditionGuardContractTest {
             Map.entry("ReportCostTrendAnalysisTool", NO_EXTRACTION),
             Map.entry("ReportDashboardOverviewTool", NO_EXTRACTION),
             Map.entry("ReportEfficiencyTool", NO_EXTRACTION),
-            Map.entry("ReportFinanceTool", NO_EXTRACTION),
-            Map.entry("ReportInventoryTool", NO_EXTRACTION),
             Map.entry("ReportMrpCalculationTool", NO_EXTRACTION),
             Map.entry("ReportOeeTool", NO_EXTRACTION),
             Map.entry("ReportOnlineStaffCountTool", NO_EXTRACTION),
             Map.entry("ReportPaymentStatusTool", NO_EXTRACTION),
             Map.entry("ReportProductionWeeklyComparisonTool", NO_EXTRACTION),
             Map.entry("ReportQualityTool", NO_EXTRACTION),
-            Map.entry("ReportSalesTool", NO_EXTRACTION),
             Map.entry("ReportSchedulingListTool", NO_EXTRACTION),
             Map.entry("ReportWorkshopDailyTool", NO_EXTRACTION),
             Map.entry("FinanceDupontTool", NO_EXTRACTION),
@@ -185,8 +182,12 @@ class FinanceReportConditionGuardContractTest {
                 if (!asks) state.put(name, NO_EXTRACTION);
             }
         }
-        assertThat(NOT_ASKED).hasSize(31);
+        assertThat(NOT_ASKED).hasSize(28);
         assertThat(state).containsExactlyInAnyOrderEntriesOf(NOT_ASKED);
+        for (var report : reports()) {
+            assertThat(guarded(report.tool())).as(report.code()).isTrue();
+            assertThat(report.tool().getParametersSchema().get(ToolDispatchService.EXTRACT_OPTIONAL_FLAG)).isEqualTo(true);
+        }
     }
 
     private record Statement(ToolExecutor tool, String name, String subject, String input) {
@@ -205,8 +206,18 @@ class FinanceReportConditionGuardContractTest {
                         "现金流量表", "现金流量表", "2026年11月线上渠道某客户现金流量表"));
     }
 
+    static List<Statement> reports() {
+        return List.of(
+                new Statement(new com.cretas.aims.ai.tool.impl.report.ReportSalesTool(),
+                        "销售报表", "销售额", "线上渠道某客户11月销售额"),
+                new Statement(new com.cretas.aims.ai.tool.impl.report.ReportFinanceTool(),
+                        "财务报表", "财务报表", "线上渠道某客户11月财务报表"),
+                new Statement(new com.cretas.aims.ai.tool.impl.report.ReportInventoryTool(),
+                        "库存报表", "库存报表", "线上渠道某客户今日库存报表"));
+    }
+
     @ParameterizedTest
-    @MethodSource("statements")
+    @MethodSource({"statements", "reports"})
     void statementFiltersAreNamedAndRefused(Statement statement) throws Exception {
         var f = new Fixture();
         try {
@@ -227,6 +238,41 @@ class FinanceReportConditionGuardContractTest {
                             && props.get("unsupportedConditions") instanceof Map<?, ?> conditions
                             && conditions.get("description") instanceof String description
                             && description.contains("限定范围的条件即使也出现在 querySubject 中，仍要列在这里")));
+        } finally {
+            f.close();
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("reports")
+    void plainReportPeriodsReachBothEntries(Statement report) throws Exception {
+        var f = new Fixture();
+        try {
+            var tool = spy(report.tool());
+            doReturn("{\"success\":true}").when(tool).execute(any(), any());
+            var period = switch (report.code()) {
+                case "REPORT_SALES" -> Map.entry("本周销售报表", "weekly");
+                case "REPORT_FINANCE" -> Map.entry("2026年11月财务报表", "month");
+                case "REPORT_INVENTORY" -> Map.entry("今日库存报表", "today");
+                default -> throw new AssertionError(report.code());
+            };
+            String input = period.getKey();
+            f.modelAnswers(input, Map.of("querySubject", report.subject(), "unsupportedConditions", List.of(),
+                    "period", period.getValue()), tool, report.code(), report.name());
+            for (var result : List.of(f.execute(input), f.stream(input))) {
+                assertThat(result.path("status").asText()).as(result.toString()).isEqualTo("SUCCESS");
+            }
+            var calls = ArgumentCaptor.forClass(ToolCall.class);
+            verify(tool, times(2)).execute(calls.capture(), any());
+            for (var call : calls.getAllValues()) {
+                var args = mapper.readTree(call.getFunction().getArguments());
+                assertThat(args.path("period").asText()).as(args.toString()).isEqualTo(period.getValue());
+                if ("REPORT_FINANCE".equals(report.code())) {
+                    assertThat(args.path("startDate").asText()).as(args.toString()).isEqualTo("2026-11-01");
+                    assertThat(args.path("endDate").asText()).isEqualTo("2026-11-30");
+                }
+            }
+            verify(f.h.llm, times(2)).chatWithTools(anyString(), anyString(), anyList());
         } finally {
             f.close();
         }
