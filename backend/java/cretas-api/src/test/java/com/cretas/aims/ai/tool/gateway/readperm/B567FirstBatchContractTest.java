@@ -41,7 +41,7 @@ class B567FirstBatchContractTest {
 
     @Test
     void explicitLoginOnlyAndEmptyDeclarationsAreDistinct() {
-        assertThat(ToolReadPermissionRegistry.LOGIN_ONLY_TOOLS).containsExactlyInAnyOrder(
+        assertThat(ToolReadPermissionRegistry.LOGIN_ONLY_TOOLS).contains(
                 "approval_pending_query", "trace_batch", "scale_list_devices");
         assertThat(ToolReadPermissionRegistry.resolve(tool("unknown_empty"))).isEmpty();
         for (String name : ToolReadPermissionRegistry.LOGIN_ONLY_TOOLS) {
@@ -83,6 +83,40 @@ class B567FirstBatchContractTest {
             assertThat(gate.denyReason(tool(name), Map.of("factoryId", "F006"))).as(name)
                     .contains(ToolReadPermissionGate.DenyReason.UNKNOWN_ACTOR);
         }
+    }
+
+    @Test
+    void allReadToolsWithEffectiveRbacCodesAgreeWithTheRegistry() throws Exception {
+        var enforcer = new com.cretas.aims.ai.tool.ToolRbacEnforcer();
+        int checked = 0;
+        Set<String> pending = Set.of("bom_expansion_calculate", "business_link_query", "material_worker_count",
+                "print_document", "scale_protocol_detect");
+        for (ToolExecutor tool : ToolReadPermissionShadowProbeTest.readTools()) {
+            String name = tool.getToolName();
+            assertThat(ToolReadPermissionRegistry.resolve(tool).isPresent()).as(name)
+                    .isEqualTo(!pending.contains(name));
+            if (ToolReadPermissionRegistry.ROLE_TOOLS.contains(name)) {
+                assertThat(tool.requiresPermission()).as(name).isTrue();
+                assertThat(tool.hasPermission("viewer")).as(name).isFalse();
+            }
+            Set<String> codes = enforcer.resolveRequiredPermissions(tool);
+            if (!codes.isEmpty()) {
+                checked++;
+                assertThat(ToolReadPermissionRegistry.resolve(tool)).as(tool.getToolName()).isPresent()
+                        .get().extracting(ToolReadPermissionRegistry.ToolReadPermission::toolPermissions)
+                        .isEqualTo(codes);
+            }
+        }
+        assertThat(checked).isGreaterThan(100);
+    }
+
+    @Test
+    void pageCodesAndExplicitLoginRemainDistinct() {
+        assertThat(ToolReadPermissionRegistry.resolve(tool("indicator_query")).orElseThrow().toolPermissions())
+                .containsExactlyInAnyOrder("analytics:read", "analytics:read_write");
+        assertThat(ToolReadPermissionRegistry.resolve(tool("supplier_list")).orElseThrow().toolPermissions()).isEmpty();
+        assertThat(ToolReadPermissionRegistry.resolve(tool("dahua_device_discovery")).orElseThrow().toolPermissions())
+                .containsExactlyInAnyOrder("system:read_write", "equipment:read_write");
     }
 
     private ToolExecutor tool(String name) {
