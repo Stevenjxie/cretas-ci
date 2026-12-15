@@ -109,6 +109,18 @@ describe('销售毛利率页', () => {
     expect(wrapper.find('.el-alert[data-type="warning"]').text()).toContain('0.0% 的销售收入有成本数据');
   });
 
+  it.each([null, 0.7])('coverage wording reflects margin %s', async marginRate => {
+    pythonFetchMock.mockResolvedValue({ success: true, data: { rank: [], summary: {
+      productCount: 2, costedProductCount: 1, revenue: 119, costedRevenue: 20,
+      cost: null, grossProfit: null, marginRate, costCoverage: 20 / 119,
+    } } });
+    const wrapper = mount(GrossMargin, { global: { stubs } });
+    await flushPromises();
+    const warning = wrapper.get('.el-alert[data-type="warning"]').text();
+    expect(warning.includes('毛利率只按这部分计算')).toBe(marginRate !== null);
+    expect(warning.includes('毛利率暂无法计算')).toBe(marginRate === null);
+  });
+
   it('查询参数带上排序方向', async () => {
     pythonFetchMock.mockResolvedValue({ success: true, message: 'ok', data: null });
     mount(GrossMargin, { global: { stubs } });

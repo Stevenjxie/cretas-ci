@@ -186,7 +186,7 @@ export function getShipmentSkuMargin(factoryId: string, periodStart: string, per
  */
 export type ShippedRevenueBasis = 'GROSS' | 'NET';
 export type ShippedGrossProfitStatus =
-  'OK' | 'NO_SHIPMENT' | 'PRICE_MISSING' | 'ADJUSTMENT_INCOMPLETE' | 'COST_INCOMPLETE';
+  'OK' | 'NO_SHIPMENT' | 'PRICE_MISSING' | 'ADJUSTMENT_INCOMPLETE' | 'COST_INCOMPLETE' | 'COST_PENDING';
 
 export interface ShippedGrossProfit {
   periodStart: string;

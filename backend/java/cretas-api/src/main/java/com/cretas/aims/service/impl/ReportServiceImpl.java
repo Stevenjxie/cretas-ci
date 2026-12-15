@@ -12,6 +12,9 @@ import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.inventory.SalesOrderItemRepository;
 import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import com.cretas.aims.service.ReportService;
+import com.cretas.aims.service.finance.FinanceReportText;
+import com.cretas.aims.service.production.PendingProductionCost;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.cretas.aims.service.report.DashboardStatisticsService;
 import com.cretas.aims.service.report.ProductionReportService;
 import com.cretas.aims.service.report.ReportExportService;
@@ -50,6 +53,9 @@ public class ReportServiceImpl implements ReportService {
     private final ProductionReportService productionReportService;
     private final SalesOrderRepository salesOrderRepository;
     private final SalesOrderItemRepository salesOrderItemRepository;
+
+    @Autowired
+    private PendingProductionCost pendingProductionCost;
 
     private static final int DEFAULT_PROFIT_LOOKBACK_DAYS = 90;
     private static final BigDecimal HUNDRED = new BigDecimal("100");
@@ -324,9 +330,15 @@ public class ReportServiceImpl implements ReportService {
                     });
         }
 
+        Map<Long, Integer> pending = new HashMap<>();
+        for (var line : pendingProductionCost.findPendingShipmentLinesByOrderDate(factoryId, endDate, endDate)) {
+            if (line.salesOrderItemId() != null) {
+                pending.merge(line.salesOrderItemId(), 1, Integer::sum);
+            }
+        }
         List<SalesProductProfitRowDTO> result = new ArrayList<>(items.size());
         for (SalesOrderItem item : items) {
-            result.add(buildProfitRow(item, avgByProduct.get(item.getProductTypeId())));
+            result.add(buildProfitRow(item, avgByProduct.get(item.getProductTypeId()), pending.getOrDefault(item.getId(), 0)));
         }
         return result;
     }
@@ -340,10 +352,10 @@ public class ReportServiceImpl implements ReportService {
      * which is gated by {@code @RequirePermission}, so non-price callers should never reach
      * here — but the null-safe computation defends against future code paths that might.
      */
-    private SalesProductProfitRowDTO buildProfitRow(SalesOrderItem item, BigDecimal historicalAvg) {
+    private SalesProductProfitRowDTO buildProfitRow(SalesOrderItem item, BigDecimal historicalAvg, int pendingCount) {
         BigDecimal quantity = item.getQuantity();
         BigDecimal unitPrice = item.getUnitPrice();
-        BigDecimal costUnitPrice = item.getCostUnitPrice();
+        BigDecimal costUnitPrice = pendingCount > 0 ? null : item.getCostUnitPrice();
         BigDecimal discountRate = item.getDiscountRate();
         BigDecimal taxRate = item.getTaxRate();
 
@@ -353,6 +365,9 @@ public class ReportServiceImpl implements ReportService {
                 .unit(item.getUnit())
                 .quantity(quantity)
                 .unitPrice(unitPrice)
+                .pendingProductionCostCount(pendingCount)
+                .pendingProductionCostMessage(pendingCount > 0
+                        ? FinanceReportText.say("shipped.unavailable.costPending", pendingCount) : null)
                 .costUnitPrice(costUnitPrice)
                 .historicalAvgPrice(historicalAvg);
 

@@ -49,6 +49,9 @@ class ReportServiceImplProfitDetailTest {
     @Mock
     private SalesOrderItemRepository salesOrderItemRepository;
 
+    @Mock
+    private com.cretas.aims.service.production.PendingProductionCost pending;
+
     @InjectMocks
     private ReportServiceImpl reportService;
 
@@ -57,7 +60,7 @@ class ReportServiceImplProfitDetailTest {
 
     @BeforeEach
     void resetMocks() {
-        // Mockito @InjectMocks handles wiring.
+        org.springframework.test.util.ReflectionTestUtils.setField(reportService, "pendingProductionCost", pending);
     }
 
     @Test

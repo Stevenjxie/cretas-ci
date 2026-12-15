@@ -132,6 +132,7 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
     @Import({com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class, ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class,
+            com.cretas.aims.service.impl.ReportServiceImpl.class,
             PendingProductionCost.class, ShipmentSkuMarginService.class, OperatingReportGrossMarginQuery.class,
             OrderCostBreakdownService.class, FinishedGoodsReservationLock.class, InterimSettleReversalServiceImpl.class,
             SecondaryPlanFeedService.class, SettlementSemiStockingService.class,
@@ -192,6 +193,10 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
     @Autowired SemiFinishedInventoryRepository semiFinished;
     @Autowired SemiFinishedInventoryTransactionRepository semiLedger;
     @Autowired OrderCostBreakdownService orderCostBreakdown;
+    @MockBean com.cretas.aims.service.report.DashboardStatisticsService dashboard;
+    @MockBean com.cretas.aims.service.report.ReportExportService exports;
+    @MockBean com.cretas.aims.service.report.ProductionReportService productionReports;
+    @Autowired com.cretas.aims.service.ReportService profitReports;
     @Autowired ShipmentSkuMarginService shipmentMargin;
     @Autowired OperatingReportGrossMarginQuery operatingMargin;
     @Autowired PendingProductionCost pendingProductionCost;
@@ -432,18 +437,94 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
         });
         var shipped = shipmentMargin.generate(F, day, day);
         assertThat(shipped.getPendingProductionCostCount()).isEqualTo(stoppedPending + 1);
-        assertThat(shipped.getTotalCost()).isEqualByComparingTo("6");
-        assertThat(shipped.getGrossProfit()).isEqualByComparingTo("14");
+        assertThat(shipped.getPendingShipmentLineCount()).isEqualTo(1);
+        assertThat(shipped.getTotalRevenue()).isEqualByComparingTo("119");
+        assertThat(shipped.getTotalCost()).isNull();
+        assertThat(shipped.getGrossProfit()).isNull();
+        assertThat(shipped.getMarginRate()).isNull();
+        var sku = shipped.getRows().get(0);
+        assertThat(sku.getRevenue()).isEqualByComparingTo("119");
+        assertThat(sku.getPendingProductionCostCount()).isEqualTo(1);
+        assertThat(sku.getGrossProfit()).isNull();
+        assertThat(sku.getMarginRate()).isNull();
+        assertThat(sku.getSources().get(0).getCost()).isEqualByComparingTo("6");
+        var summary = shipmentMargin.summarize(F, day, day);
+        assertThat(summary.getStatus()).isEqualTo("COST_PENDING");
+        assertThat(summary.getPendingProductionCostCount()).isEqualTo(1);
+        assertThat(summary.getUnavailableReason()).contains("1");
+        assertThat(summary.getRevenue()).isEqualByComparingTo("119");
+        assertThat(summary.getGrossProfit()).isNull();
+        assertThat(summary.getMarginRate()).isNull();
+        String orderId = jdbc.queryForObject("SELECT id FROM sales_orders WHERE factory_id=? AND order_number=?",
+                String.class, F, pendingBatchNumber);
+        var detail = profitReports.getSalesOrderProductProfitDetail(F, orderId, 90).get(0);
+        assertThat(detail.getPendingProductionCostCount()).isEqualTo(1);
+        assertThat(detail.getCostUnitPrice()).isNull();
+        assertThat(detail.getGrossProfit()).isNull();
+        assertThat(detail.getGrossMarginPct()).isNull();
+        assertThat(detail.getNetProfit()).isNull();
         var operating = operatingMargin.fetch(F, day, day);
         assertThat(operating.get("pendingProductionCostCount")).isEqualTo(stoppedPending + 1);
         var totals = (Map<?, ?>) operating.get("summary");
         assertThat((BigDecimal) totals.get("revenue")).isEqualByComparingTo("119");
         assertThat((BigDecimal) totals.get("costedRevenue")).isEqualByComparingTo("20");
-        assertThat((BigDecimal) totals.get("cost")).isEqualByComparingTo("6");
-        assertThat((BigDecimal) totals.get("grossProfit")).isEqualByComparingTo("14");
+        assertPendingMargin(totals);
+        assertPendingMargin((Map<?, ?>) ((List<?>) operating.get("rank")).getFirst());
+        var chat = new com.cretas.aims.service.finance.ShippedGrossProfitChatQuery(shipmentMargin, null, null, null);
+        Map.of("zh-CN", "1 条发货明细成本待补", "en-US", "Production cost pending on 1",
+                "it-IT", "Costo di produzione in attesa per 1").forEach((locale, expected) -> {
+            try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind(locale)) {
+                assertThat(chat.answer(summary)).contains(expected);
+            }
+        });
+        tx.executeWithoutResult(status -> {
+            var sales = mock(com.cretas.aims.service.inventory.impl.SalesServiceImpl.class, CALLS_REAL_METHODS);
+            org.springframework.test.util.ReflectionTestUtils.setField(sales, "pendingProductionCost", pendingProductionCost);
+            SalesOrder order = entityManager.find(SalesOrder.class, orderId);
+            order.setEstimatedCost(new BigDecimal("3"));
+            order.setEstimatedProfit(new BigDecimal("96"));
+            doReturn(order).when(sales).getSalesOrderById(F, orderId);
+            var breakdown = sales.getOrderCostBreakdown(F, orderId);
+            assertThat(breakdown.getPendingProductionCostCount()).isEqualTo(1);
+            assertThat(breakdown.getTotalAmount()).isEqualByComparingTo("99");
+            assertThat(breakdown.getCurrentEstimatedCost()).isNull();
+            assertThat(breakdown.getCurrentEstimatedProfit()).isNull();
+            assertThat(breakdown.getProfitMarginEstimated()).isNull();
+            assertThat(breakdown.getActualCost()).isNull();
+            assertThat(breakdown.getActualProfit()).isNull();
+            assertThat(breakdown.getProfitMarginActual()).isNull();
+            assertThat(breakdown.getLines().getFirst().getActualCostPerUnit()).isNull();
+            assertThat(breakdown.getDataSourceHint()).contains("成本待补");
+
+            jdbc.execute("ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS cf_smartbi_sales_channel text");
+            jdbc.execute("CREATE TEMP TABLE canvas_dynamic_field AS SELECT 'PCMR-PG' AS factory_id, "
+                    + "'sales_order' AS module_code, 'smartbi_sales_channel' AS field_code, 'ACTIVE' AS status, "
+                    + "'TEXT' AS field_type, 'cf_smartbi_sales_channel' AS column_name, "
+                    + "jsonb_build_object('smartbiSemantic','sales_channel.v1') AS config");
+            jdbc.update("UPDATE sales_orders SET cf_smartbi_sales_channel='both' WHERE factory_id=?", F);
+            var both = operatingMargin.fetchForChannel(F, day, day, "both");
+            assertThat(both.get("pendingProductionCostCount")).isEqualTo(1);
+            assertPendingMargin((Map<?, ?>) both.get("summary"));
+            jdbc.update("UPDATE sales_orders SET cf_smartbi_sales_channel='pending' WHERE id=?", orderId);
+            var known = operatingMargin.fetchForChannel(F, day, day, "both");
+            assertThat(known.get("pendingProductionCostCount")).isEqualTo(0);
+            var knownTotals = (Map<?, ?>) known.get("summary");
+            assertThat((BigDecimal) knownTotals.get("revenue")).isEqualByComparingTo("20");
+            assertThat((BigDecimal) knownTotals.get("grossProfit")).isEqualByComparingTo("14");
+            assertThat((BigDecimal) knownTotals.get("marginRate")).isEqualByComparingTo("0.7");
+            status.setRollbackOnly();
+        });
         System.out.printf("B345 mixed known+pending shipment cost=%s profit=%s; operating revenue=%s covered=%s cost=%s profit=%s%n",
                 shipped.getTotalCost(), shipped.getGrossProfit(), totals.get("revenue"), totals.get("costedRevenue"),
                 totals.get("cost"), totals.get("grossProfit"));
+    }
+
+    private static void assertPendingMargin(Map<?, ?> values) {
+        assertThat(values.get("pendingProductionCostCount")).isEqualTo(1);
+        assertThat((BigDecimal) values.get("revenue")).isEqualByComparingTo("119");
+        assertThat(values.get("cost")).isNull();
+        assertThat(values.get("grossProfit")).isNull();
+        assertThat(values.get("marginRate")).isNull();
     }
 
     private void saveMarginShipment(LocalDate day, String number, String planId, String price, BigDecimal unitCost) {

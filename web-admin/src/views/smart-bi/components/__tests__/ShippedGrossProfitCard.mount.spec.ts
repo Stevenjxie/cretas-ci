@@ -112,8 +112,8 @@ describe('ShippedGrossProfitCard', () => {
     expect(text(w, 'shipped-gp-profit-note')).toContain('出库批次成本不完整');
   });
 
-  it('金额被权限脱敏: 「—」+「无权查看金额」, 不读成 0', async () => {
-    mockGet.mockResolvedValue({ success: true, data: payload({ status: 'OK', shipmentLineCount: 3 }) });
+  it.each(['OK', 'COST_PENDING'] as const)('%s 金额被权限脱敏: 「—」+「无权查看金额」, 不读成 0', async status => {
+    mockGet.mockResolvedValue({ success: true, data: payload({ status, shipmentLineCount: 3, unavailableReason: 'pending' }) });
     const w = await render();
     expect(text(w, 'shipped-gp-revenue')).toBe('—');
     expect(text(w, 'shipped-gp-profit')).toBe('—');
