@@ -47,6 +47,7 @@ public class LineCapacityConfigController {
         private BigDecimal capacityPerHour;
         @NotBlank(message = "产能单位不能为空")
         private String capacityUnit;
+        private LocalDateTime effectiveFrom;
     }
 
     @Data
@@ -57,11 +58,11 @@ public class LineCapacityConfigController {
 
     public record CapacityView(Long id, String productionLineId, String productTypeId, BigDecimal capacityPerHour,
                                String capacityUnit, String packageUnit, String source, String actorType,
-                               Long configuredBy, LocalDateTime effectiveFrom) {
-        static CapacityView of(ProductionLineCapacityConfig c) {
+                               Long configuredBy, LocalDateTime effectiveFrom, boolean upcoming) {
+        static CapacityView of(ProductionLineCapacityConfig c, LocalDateTime at) {
             return new CapacityView(c.getId(), c.getProductionLineId(), c.getProductTypeId(), c.getCapacityPerHour(),
                     c.getCapacityUnit().name(), c.getPackageUnit(), c.getSource().name(), c.getActorType().name(),
-                    c.getConfiguredBy(), c.getEffectiveFrom());
+                    c.getConfiguredBy(), c.getEffectiveFrom(), c.getEffectiveFrom().isAfter(at));
         }
     }
 
@@ -77,20 +78,22 @@ public class LineCapacityConfigController {
     @GetMapping("/capacity")
     @Operation(summary = "本厂在用的产线产能配置")
     public ApiResponse<List<CapacityView>> listCapacity(@PathVariable String factoryId) {
-        return ApiResponse.success("获取成功", service.listCapacity(factoryId).stream().map(CapacityView::of).toList());
+        LocalDateTime at = LocalDateTime.now();
+        return ApiResponse.success("获取成功", service.listCapacity(factoryId, at).stream()
+                .map(c -> CapacityView.of(c, at)).toList());
     }
 
     @RequirePermission({"scheduling:read_write", "production:read_write"})
     @RequireModule("scheduling")
     @PutMapping("/capacity")
-    @Operation(summary = "设定产线产能", description = "同线同产品已有配置时替换 (旧行留作审计), 新值立即生效")
+    @Operation(summary = "设定产线产能", description = "可预约生效时间，不填立即生效")
     public ApiResponse<CapacityView> setCapacity(@PathVariable String factoryId,
                                                  @Valid @RequestBody CapacityRequest request,
                                                  HttpServletRequest http) {
         ProductionLineCapacityConfig saved = service.setCapacity(factoryId, request.getProductionLineId(),
                 request.getProductTypeId(), request.getCapacityPerHour(), request.getCapacityUnit(),
-                Source.FACTORY_CONFIG, writer(http, factoryId));
-        return ApiResponse.success("保存成功", CapacityView.of(saved));
+                Source.FACTORY_CONFIG, writer(http, factoryId), request.getEffectiveFrom());
+        return ApiResponse.success("保存成功", CapacityView.of(saved, LocalDateTime.now()));
     }
 
     @RequirePermission({"scheduling:read_write", "production:read_write"})
