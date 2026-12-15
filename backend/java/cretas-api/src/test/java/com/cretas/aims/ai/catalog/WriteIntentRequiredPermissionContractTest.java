@@ -177,18 +177,23 @@ class WriteIntentRequiredPermissionContractTest {
     void theMigrationsPreserveCustomPermissionsAndDeletedRows() {
         int marked = 0;
         int standardLeaveReplacements = 0;
+        int standardPaymentReplacements = 0;
         for (Resource r : WriteIntentPermissionSources.markedMigrations()) {
             marked++;
             String sql = WriteIntentPermissionSources.read(r);
             if (sql.contains(WriteIntentPermissionSources.REPLACE_STANDARD_HR_LEAVE)) {
                 standardLeaveReplacements++;
                 assertThat(isScopedLeaveReplacement(sql)).as(r.getFilename()).isTrue();
+            } else if (sql.contains(WriteIntentPermissionSources.MARKER + " replace-standard-finance-payment")) {
+                standardPaymentReplacements++;
+                assertThat(isScopedReplacement(sql, SCOPED_PAYMENT_UPDATE)).as(r.getFilename()).isTrue();
             } else {
                 assertThat(overwriteReason(sql)).as(r.getFilename()).isNull();
             }
         }
         assertThat(marked).as("阳性对照: 至少扫到本 PR 的补空迁移").isPositive();
         assertThat(standardLeaveReplacements).isOne();
+        assertThat(standardPaymentReplacements).isOne();
     }
 
     @Test
@@ -257,8 +262,26 @@ class WriteIntentRequiredPermissionContractTest {
             AND COALESCE(btrim(c.required_permission), '') IN ('', 'hr:read,hr:read_write')
             """;
 
+    private static final String SCOPED_PAYMENT_UPDATE = """
+            UPDATE ai_intent_configs c
+            SET required_permission = p.new_required_permission, updated_at = NOW()
+            FROM ai_payment_permission_bak_20261215 b
+            CROSS JOIN (VALUES ('FINANCE_PAYMENT_RECORD', 'finance:read_write'))
+            AS p(intent_code, new_required_permission)
+            WHERE c.id = b.id
+            AND c.intent_code = p.intent_code
+            AND c.tool_name = 'finance_payment_record'
+            AND c.deleted_at IS NULL
+            AND c.required_permission IS NOT DISTINCT FROM b.old_required_permission
+            AND COALESCE(btrim(c.required_permission), '') IN ('', 'finance:read_write,sales:read_write')
+            """;
+
     private static boolean isScopedLeaveReplacement(String sql) {
-        String scopedUpdate = SCOPED_LEAVE_UPDATE.replaceAll("\\s+", " ").trim();
+        return isScopedReplacement(sql, SCOPED_LEAVE_UPDATE);
+    }
+
+    private static boolean isScopedReplacement(String sql, String expectedUpdate) {
+        String scopedUpdate = expectedUpdate.replaceAll("\\s+", " ").trim();
         List<String> statements = java.util.Arrays.stream(sql.replaceAll("--[^\n]*", " ").split(";"))
                 .map(s -> s.replaceAll("\\s+", " ").trim())
                 .toList();
