@@ -15,32 +15,23 @@ import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.dto.smartbi.DateRange;
 import com.cretas.aims.dto.smartbi.IntentResult;
 import com.cretas.aims.dto.smartbi.MetricResult;
-import com.cretas.aims.entity.Customer;
-import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.FactorySettings;
-import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.entity.enums.ReturnOrderStatus;
 import com.cretas.aims.entity.enums.ReturnType;
 import com.cretas.aims.entity.enums.SalesDeliveryStatus;
-import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.entity.enums.VoucherStatus;
 import com.cretas.aims.entity.enums.VoucherType;
 import com.cretas.aims.entity.smartbi.enums.SmartBIIntent;
-import com.cretas.aims.entity.factory.FactoryWarehouse;
 import com.cretas.aims.entity.finance.Voucher;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.entity.inventory.ReturnOrder;
 import com.cretas.aims.entity.inventory.ReturnOrderItem;
-import com.cretas.aims.entity.inventory.SalesDeliveryItem;
 import com.cretas.aims.entity.inventory.SalesDeliveryRecord;
 import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.entity.inventory.SalesOrderItem;
-import com.cretas.aims.entity.lineage.BatchLineageEdge;
 import com.cretas.aims.exception.GlobalExceptionHandler;
-import com.cretas.aims.integration.DisposablePostgresTargetGuard;
-import com.cretas.aims.repository.FactorySettingsRepository;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.smartbi.SmartBiBillingConfigRepository;
@@ -55,34 +46,18 @@ import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.cretas.aims.security.PriceSensitiveContext;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.impl.FactorySettingsServiceImpl;
-import com.cretas.aims.service.inventory.ReturnedGoodsCostResolver;
 import com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope;
 import com.cretas.aims.service.smartbi.FinanceAnalysisService;
 import com.cretas.aims.service.smartbi.SmartBIIntentService;
 import com.cretas.aims.service.smartbi.impl.SmartBIIntentServiceImpl;
 import com.cretas.aims.service.smartbi.impl.SmartBIServiceImpl;
-import com.cretas.aims.service.unit.impl.UnitContractServiceImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.autoconfigure.domain.EntityScan;
-import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
-import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.context.annotation.Import;
-import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -116,21 +91,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
-@DataJpaTest(showSql = false)
-@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@ActiveProfiles("test")
-@EntityScan("com.cretas.aims.entity")
-@EnableJpaRepositories("com.cretas.aims.repository")
-@Import({ShipmentSkuMarginService.class, ShipmentNetRevenueService.class, SalesReturnCostService.class,
-        com.cretas.aims.service.production.PendingProductionCost.class,
-        ReturnedGoodsCostResolver.class, UnitContractServiceImpl.class})
-@EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
-class ShippedGrossProfitPostgresContractTest {
-    private static final String F = "F-GP-BASIS";
-    private static final String OTHER = "F-GP-BASIS-OTHER";
-    private static final LocalDate START = LocalDate.of(2026, 11, 1);
-    private static final LocalDate END = START.plusDays(14);
-
+@org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+class ShippedGrossProfitPostgresContractTest extends ShipmentPostgresFixture {
     @Test
     void shippedOperatorNameUsesOnlyTheDeliveryFactory() {
         Tenant own = tenant(F);
@@ -148,33 +110,6 @@ class ShippedGrossProfitPostgresContractTest {
         assertThat(em.find(SalesDeliveryRecord.class, id).getShippedByName()).isNull();
     }
     private static final String SETTINGS_URL = "/api/mobile/" + F + "/canvas-factory-config/settings";
-
-    @DynamicPropertySource
-    static void database(DynamicPropertyRegistry registry) {
-        String url = DisposablePostgresTargetGuard.requireSafeUrl(System.getenv("CRETAS_WORKFLOW_PG_URL"));
-        registry.add("spring.datasource.url", () -> url);
-        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
-        registry.add("spring.datasource.username", () -> System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_USER", "cretas_ci"));
-        registry.add("spring.datasource.password", () -> System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", ""));
-        registry.add("spring.datasource.hikari.data-source-properties.stringtype", () -> "unspecified");
-        registry.add("spring.jpa.database-platform", () -> "org.hibernate.dialect.PostgreSQLDialect");
-        registry.add("spring.jpa.properties.hibernate.dialect", () -> "org.hibernate.dialect.PostgreSQLDialect");
-        registry.add("spring.jpa.hibernate.ddl-auto", () -> "create");
-        registry.add("spring.flyway.enabled", () -> "false");
-        registry.add("spring.sql.init.mode", () -> "never");
-    }
-
-    @Autowired EntityManager em;
-    @Autowired JdbcTemplate jdbc;
-    @Autowired FactorySettingsRepository settings;
-    @Autowired UserRepository users;
-    @Autowired ShipmentSkuMarginService service;
-    @MockBean IncomeStatementService incomeStatements;
-
-    @BeforeEach
-    void requirePostgres() {
-        assertThat(jdbc.queryForObject("SELECT version()", String.class)).startsWith("PostgreSQL");
-    }
 
     @AfterEach
     void clearPriceContext() {
@@ -673,117 +608,6 @@ class ShippedGrossProfitPostgresContractTest {
         return tenant;
     }
 
-    private Tenant tenant(String id) {
-        Factory factory = new Factory();
-        factory.setId(id);
-        factory.setName(id);
-        em.persist(factory);
-        User user = new User();
-        user.setFactoryId(id);
-        user.setUsername(id);
-        user.setPasswordHash("unused");
-        user.setRoleCode("finance_manager");
-        em.persist(user);
-        Customer customer = new Customer();
-        customer.setFactoryId(id);
-        customer.setId(id + "-customer");
-        customer.setCode("C1");
-        customer.setCustomerCode("C1");
-        customer.setName("测试客户");
-        customer.setCreatedBy(user.getId());
-        em.persist(customer);
-        ProductType product = new ProductType();
-        product.setFactoryId(id);
-        product.setId(id + "-sku");
-        product.setCode("SKU1");
-        product.setName("测试成品");
-        product.setUnit("盒");
-        product.setCreatedBy(user.getId());
-        em.persist(product);
-        FactoryWarehouse warehouse = new FactoryWarehouse();
-        warehouse.setId(id + "-warehouse");
-        warehouse.setFactoryId(id);
-        warehouse.setCode("WH-FG");
-        warehouse.setName("测试成品仓");
-        warehouse.setType(FactoryWarehouse.WarehouseType.FINISHED);
-        em.persist(warehouse);
-        var tenant = new Tenant(id, user, customer.getId(), product.getId(), id + "-batch-B1");
-        batch(tenant, "B1", "6");
-        return tenant;
-    }
-
-    private SalesOrder order(Tenant tenant, String suffix, String value, String discount) {
-        var order = new SalesOrder();
-        order.setId(tenant.id() + "-" + suffix);
-        order.setFactoryId(tenant.id());
-        order.setOrderNumber(suffix);
-        order.setCustomerId(tenant.customer());
-        order.setCreatedBy(tenant.user().getId());
-        order.setOrderDate(START.minusDays(7));
-        order.setTotalAmount(new BigDecimal(value));
-        order.setDiscountAmount(new BigDecimal(discount));
-        order.setStatus(SalesOrderStatus.PARTIAL_DELIVERED);
-        em.persist(order);
-        return order;
-    }
-
-    private SalesOrderItem orderItem(Tenant tenant, SalesOrder order, String qty, String price) {
-        var item = new SalesOrderItem();
-        item.setSalesOrderId(order.getId());
-        item.setProductTypeId(tenant.product());
-        item.setQuantity(new BigDecimal(qty));
-        item.setUnitPrice(new BigDecimal(price));
-        item.setUnit("盒");
-        em.persist(item);
-        return item;
-    }
-
-    private SalesDeliveryRecord shipment(Tenant tenant, SalesOrder order, String suffix, LocalDate date,
-                                         SalesOrderItem sourceLine, String qty, String price) {
-        return shipment(tenant, order, suffix, date, sourceLine, qty, price, tenant.batch());
-    }
-
-    private SalesDeliveryRecord shipment(Tenant tenant, SalesOrder order, String suffix, LocalDate date,
-                                         SalesOrderItem sourceLine, String qty, String price, String sourceBatchId) {
-        var record = new SalesDeliveryRecord();
-        record.setId(tenant.id() + "-delivery-" + suffix);
-        record.setFactoryId(tenant.id());
-        record.setSalesOrderId(order.getId());
-        record.setCustomerId(tenant.customer());
-        record.setDeliveryNumber(suffix);
-        record.setDeliveryDate(date);
-        record.setShippedBy(tenant.user().getId());
-        record.setStatus(SalesDeliveryStatus.SHIPPED);
-        em.persist(record);
-        shipmentLine(tenant, record, sourceLine, qty, price, sourceBatchId);
-        return record;
-    }
-
-    private void shipmentLine(Tenant tenant, SalesDeliveryRecord record, SalesOrderItem sourceLine, String qty,
-                              String price, String sourceBatchId) {
-        var line = new SalesDeliveryItem();
-        line.setDeliveryRecordId(record.getId());
-        line.setSalesOrderItemId(sourceLine.getId());
-        line.setProductTypeId(tenant.product());
-        line.setUnit("盒");
-        line.setDeliveredQuantity(new BigDecimal(qty));
-        line.setUnitPrice(new BigDecimal(price));
-        em.persist(line);
-        var edge = new BatchLineageEdge();
-        edge.setFactoryId(tenant.id());
-        edge.setSourceType("FINISHED_BATCH");
-        edge.setSourceId(sourceBatchId);
-        edge.setTargetType("SHIPMENT_RECORD");
-        edge.setTargetId(record.getId());
-        edge.setEdgeType("FINISHED_TO_SHIPMENT");
-        edge.setUnit("盒");
-        edge.setEventTime(record.getDeliveryDate().atStartOfDay());
-        edge.setQuantityUsed(line.getDeliveredQuantity());
-        edge.setMeta(Map.of("shipmentCarrier", "SALES_DELIVERY_RECORD", "deliveryItemId", line.getId(),
-                "origin", "SALES_DELIVERY_SHIPMENT"));
-        em.persist(edge);
-    }
-
     private ReturnOrder addReturn(Tenant tenant, String suffix, LocalDate date, ReturnType type, ReturnOrderStatus status,
                                   String amount, boolean deleted) {
         var order = new ReturnOrder();
@@ -801,21 +625,6 @@ class ShippedGrossProfitPostgresContractTest {
         if (deleted) order.setDeletedAt(LocalDateTime.now());
         em.persist(order);
         return order;
-    }
-
-    private FinishedGoodsBatch batch(Tenant tenant, String suffix, String unitCost) {
-        var batch = new FinishedGoodsBatch();
-        batch.setId(tenant.id() + "-batch-" + suffix);
-        batch.setFactoryId(tenant.id());
-        batch.setProductTypeId(tenant.product());
-        batch.setBatchNumber(suffix);
-        batch.setWarehouseId(tenant.id() + "-warehouse");
-        batch.setUnit("盒");
-        batch.setProducedQuantity(new BigDecimal("100"));
-        batch.setUnitCost(new BigDecimal(unitCost));
-        batch.setStatus("AVAILABLE");
-        em.persist(batch);
-        return batch;
     }
 
     private void restock(Tenant tenant, ReturnOrder order, FinishedGoodsBatch source) {
@@ -855,11 +664,6 @@ class ShippedGrossProfitPostgresContractTest {
         row.setFactoryId(factoryId);
         ShippedRevenueBasisSettings.write(row, basis);
         em.persist(row);
-    }
-
-    private void flush() {
-        em.flush();
-        em.clear();
     }
 
     private void assertIncomplete(String reason) {
@@ -926,5 +730,5 @@ class ShippedGrossProfitPostgresContractTest {
                 : result.andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true));
     }
 
-    private record Tenant(String id, User user, String customer, String product, String batch) {}
+
 }
