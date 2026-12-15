@@ -9,6 +9,8 @@ import com.cretas.aims.ai.tool.gateway.ToolExecutionResult;
 import com.cretas.aims.ai.tool.gateway.ToolExecutionSource;
 import com.cretas.aims.ai.tool.gateway.ToolExecutionStatus;
 import com.cretas.aims.ai.tool.impl.smartbi.FactoryChartAnalysisFailureRelay;
+import com.cretas.aims.audit.RequestAuditSupport;
+import org.slf4j.MDC;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.smartbi.FactoryChartAnalysisRequest;
@@ -31,6 +33,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 /** Fixed authenticated HTTP entry for factory SmartBI analysis. */
+@lombok.extern.slf4j.Slf4j
 @RestController
 @RequestMapping("/api/mobile/{factoryId}/smart-bi")
 @RequiredArgsConstructor
@@ -78,9 +81,15 @@ public class FactoryChartAnalysisController {
             throw new BusinessException(403, "Authenticated identity is invalid");
         }
         String requestId = "factory-analysis-" + UUID.randomUUID();
-        String correlationId = attribute(httpRequest, "X-Correlation-ID");
-        if (correlationId == null) correlationId = requestId;
+        String correlationId = RequestAuditSupport.sanitizeCorrelationId(attribute(httpRequest, "X-Correlation-ID"));
+        if (correlationId == null) {
+            correlationId = RequestAuditSupport.sanitizeCorrelationId(httpRequest.getHeader("X-Correlation-ID"));
+        }
+        if (correlationId == null) correlationId = requestId + "-trace";
+        // FactoryChartAnalysisTool reads the synchronous caller's MDC for Python transport.
+        String previous = MDC.get("correlationId");
         try {
+            MDC.put("correlationId", correlationId);
             ToolExecutionResult result = gateway.execute(new ToolExecutionCommand(
                     requestId, correlationId, requestId + "-trace", TOOL_NAME, DESCRIPTOR_VERSION,
                     objectMapper.valueToTree(request), principal, ToolExecutionSource.HTTP_CONTROLLER,
@@ -105,9 +114,22 @@ public class FactoryChartAnalysisController {
                     || !(pythonEnvelope.get("data") instanceof Map<?, ?>)) {
                 throw new BusinessException(502, "Factory analysis returned an invalid response");
             }
-            data = ((Map<?, ?>) data).get("data");
-            return ApiResponse.success(data);
+            Map<?, ?> analysis = (Map<?, ?>) pythonEnvelope.get("data");
+            if ("clarification".equals(analysis.get("status"))
+                    && analysis.get("reasonCode") instanceof String code && code.matches("FA_[A-Z_]{1,48}")) {
+                String user = MDC.get("userId");
+                try {
+                    MDC.remove("userId");
+                    log.info("smartbi_factory_analysis finish factoryId={} traceId={} reasonCode={}",
+                            factoryId, correlationId, code);
+                } finally {
+                    if (user != null) MDC.put("userId", user);
+                }
+            }
+            return ApiResponse.success(analysis);
         } finally {
+            if (previous == null) MDC.remove("correlationId");
+            else MDC.put("correlationId", previous);
             failureRelay.clear(requestId);
         }
     }

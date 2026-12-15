@@ -330,6 +330,8 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
                                           authorized_subjects, authorized_recommendations, background, limit, audit,
                                           period_context,
                                           isinstance(data_version, Mapping) and data_version.get("source") == "business")
+        if period_context and period_context.get("task") == "businessScope":
+            mode["scopeModel"] = audit.get("scopeModel")
         audit.update({"promptVersion": PLANNER_PROMPT_VERSION, "modelVersion": PLANNER_MODEL_VERSION,
                       "questionHash": question_hash})
         if audit["shortlistSize"] is not None:
@@ -799,6 +801,9 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                         timeout=remaining,
                     )
 
+            if native_scope:
+                from common.llm_router import begin_served_capture
+                served = begin_served_capture()
             try:
                 response = await _call(payload)
             except Exception as first_error:
@@ -818,6 +823,9 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                     unavailable_reason = "图表规划纠正请求超过安全上限，当前授权目录没有与问题匹配的图表"
                     raise ValueError("planner correction payload exceeds 50000 bytes") from first_error
                 response = await _call(retry_payload)
+            finally:
+                if native_scope:
+                    audit["scopeModel"] = served.get("served_by")
         choices = response.get("choices") if isinstance(response, Mapping) else None
         content = choices[0].get("message", {}).get("content") if choices else None
         selected, duplicate_count, decision, periods = validated_selection(content)
@@ -829,9 +837,10 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
         if period_context is not None:
             mode["periods"] = periods
     except Exception as exc:
-        logger.warning("Factory conversation AI planner failed (%s): %s", type(exc).__name__, exc)
         if native_scope:
-            return [], {"mode": "unavailable"}
+            logger.warning("Factory scope planner failed (%s)", type(exc).__name__)
+            return [], {"mode": "unavailable", "scopeFailure": "FA_MODEL_ERROR"}
+        logger.warning("Factory conversation AI planner failed (%s): %s", type(exc).__name__, exc)
         if require_purchase_basis:
             # The legacy selector cannot distinguish order facts from receipts.
             return [], {"mode": "unavailable", "fallback": "refusal", "unsupported": "purchase_order"}
@@ -1318,18 +1327,27 @@ async def business_scope(question, factory_id, scope, subjects, recommendations,
 
 def planned_subject(mode, question, subjects, explicit):
     kind, text = mode.get("subjectKind"), mode.get("subjectText")
-    error = "问题中的产品不在当前工厂授权数据目录中"
-    if kind in ("group", "none") and text == "":
+    if kind in ("group", "none"):
+        if text != "":
+            return None, "FA_GROUP_TEXT" if kind == "group" else "FA_NONE_TEXT", None
         if explicit and not any(str(item.get("id")) == explicit for item in subjects if item.get("id")):
-            return None, "所选产品不在当前工厂授权数据目录中"
-        return explicit, None
-    if kind != "named" or not isinstance(text, str) or not text.strip() or text not in question:
-        return None, error
-    matches = {str(item["id"]) for item in subjects if item.get("id") and text in (
+            return None, "FA_SELECTION_MISSING", None
+        return explicit, None, None
+    if kind != "named":
+        return None, "FA_SUBJECT_UNKNOWN" if kind == "unknown" else "FA_SUBJECT_KIND", None
+    if not isinstance(text, str) or not text.strip():
+        return None, "FA_NAME_EMPTY", None
+    if text not in question:
+        return None, "FA_NAME_UNGROUNDED", None
+    matches = {str(item["id"]): item for item in subjects if item.get("id") and text in (
         item.get("label"), item.get("sku"), str(item.get("label") or "").split(" · ", 1)[0])}
-    if len(matches) != 1 or (explicit and explicit not in matches):
-        return None, error
-    return matches.pop(), None
+    if not matches:
+        return None, "FA_CATALOG_MISS", matches
+    if len(matches) > 1:
+        return None, "FA_MULTIPLE", matches
+    if explicit and explicit not in matches:
+        return None, "FA_SELECTION_CONFLICT", matches
+    return next(iter(matches)), None, matches
 
 
 def metric_items(mode, question):

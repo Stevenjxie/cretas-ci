@@ -1,8 +1,15 @@
 """Generic business entry, real catalogue and rows, only the provider is scripted."""
 import json
+import logging
 
 import pytest
-
+from httpx import ASGITransport, AsyncClient
+from common.middleware.correlation import CorrelationIdMiddleware
+from common.ai_output_language import PROFILES
+from smartbi.api import financial_dashboard as api
+from .test_detail_api import app_for
+from tests.analysis_cache_fixtures import analysis_cache  # noqa: F401
+from common.smartbi_analysis_cache import AnalysisScope
 from common import llm_router
 from . import conversation
 from .test_native_relative_period import ask, clean_details, harness  # noqa: F401
@@ -28,6 +35,9 @@ def decision(harness, monkeypatch):
             response = {"rankings": [{"id": i["id"], "reason_code": i["allowed_reason_codes"][0]} for i in body]}
         elif "periodContext" in body:
             calls.append(body)
+            if state.get("fail"):
+                raise RuntimeError("private")
+            llm_router._note_served("stub", "chart")
             response = dict(state, selected_ids=[body["catalog"][0]["id"]])
         else:
             item = next((i for i in body["catalog"] if i["familyId"] == "production.products"),
@@ -152,3 +162,107 @@ async def test_filter_envelope(decision):
     result = await ask(question)
     assert calls and result["status"] == "unavailable"
     assert "1.5-2.5kg" in result["answer"] and not result["facts"]
+
+
+@pytest.mark.parametrize("code,change", [
+    ("SUBJECT_UNKNOWN", dict(subjectKind="unknown")),
+    ("SUBJECT_KIND", dict(subjectKind=["private"])),
+    ("GROUP_TEXT", dict(subjectKind="group", subjectText="private")),
+    ("NONE_TEXT", dict(subjectText=None)),
+    ("NAME_EMPTY", dict(subjectKind="named")),
+    ("NAME_UNGROUNDED", dict(subjectKind="named", subjectText="private")),
+    ("CATALOG_MISS", dict(subjectKind="named", subjectText="Quanti")),
+    ("MULTIPLE", dict(subjectKind="named", subjectText="prodotti")),
+    ("SELECTION_CONFLICT", dict(subjectKind="named", subjectText="prodotti")),
+    ("SELECTION_MISSING", {}),
+    ("PERIOD_TEXT", dict(periodText="private")),
+    ("FILTER_TEXT", dict(requiredFilter="private")),
+    ("PERIOD_KIND", dict(periodText="")),
+    ("PERIOD_INVALID", dict(periods=[dict(OCT, end=None)])),
+    ("SCOPE_PERIOD", dict(periods=[])),
+    ("EXPLICIT_CONFLICT", {}),
+    ("CALENDAR_CONFLICT", dict(periodText="10月", periods=[dict(OCT,start="2026-09-01",end="2026-09-30")])),
+    ("NATURAL_PERIOD", dict(periodText="上周和本周")),
+    ("METRIC", dict(metrics=[])),
+    ("MODEL_ERROR", dict(fail=True)),
+    ("NON_AI", dict(mode="rule")),
+])
+async def test_scope_failure(decision, monkeypatch, caplog, code, change):
+    state, calls = decision
+    state.update(change)
+    params = {}
+    question = QUESTION
+    if code.startswith("SELECTION"):
+        params["analysisSubject"] = "P2" if code == "SELECTION_CONFLICT" else "outside"
+    if code == "EXPLICIT_CONFLICT":
+        params.update(year=2026, periodType="month_range", startMonth=9, endMonth=9)
+    if code in ("NATURAL_PERIOD", "CALENDAR_CONFLICT"):
+        question = state["periodText"] + "产量"
+    if code == "NON_AI":
+        async def offline(*args, **kwargs):
+            return state
+        monkeypatch.setattr(conversation, "business_scope", offline)
+    original = api.factory_recommendations
+    reads = []
+
+    async def catalogue(*args, **kwargs):
+        reads.append(1)
+        result = api._recommendation_body(await original(*args, **kwargs))
+        result["data"]["subjects"] = [
+            {"id":"P1", "label":"prodotti · A"},
+            {"id":"P2", "label":"prodotti · B" if code == "MULTIPLE" else "other"},
+            {"id":"P3", "label":"unrelated"},
+        ]
+        return result
+
+    monkeypatch.setattr(api, "factory_recommendations", catalogue)
+    app = app_for()
+    app.add_middleware(CorrelationIdMiddleware)
+    caplog.set_level(logging.INFO)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/factory-analysis", json={"question":question, **params},
+                                     headers={"X-Correlation-ID":"fa-test-1"})
+    data = response.json()["data"]
+    assert data["status"] == "clarification" and not data["facts"] and not data["selectedIds"]
+    assert data["reasonCode"] == "FA_" + code
+    expected = PROFILES["zh-CN"]["analysisSuggestions"]["FA_" + code]
+    assert data["limitations"] == [expected] and data["answer"].startswith(expected)
+    if code == "MULTIPLE":
+        assert "prodotti · A" in data["answer"] and "prodotti · B" in data["answer"]
+        assert "unrelated" not in data["answer"]
+    if code in ("SUBJECT_UNKNOWN","GROUP_TEXT","MULTIPLE","CATALOG_MISS"):
+        assert data["period"]["startDate"] == OCT["start"] and len(reads) == 1
+    logs = [r.getMessage() for r in caplog.records if r.getMessage().startswith("factory_scope ")]
+    assert len(logs) == 1
+    assert not any(value in logs[0] for value in ("private","Quanti","prodotti","ottobre","1309"))
+    audit = json.loads(logs[0].split(" ", 1)[1])
+    assert audit["traceId"] == "fa-test-1" and audit["factoryId"] == "F006"
+    assert audit["reasonCode"] == data["reasonCode"]
+    if code == "MULTIPLE":
+        assert audit["matchCount"] == 2 and audit["subjectTextLength"] == 8
+        assert audit["subjectTextState"] == "nonempty"
+        assert audit["periods"] == [{"start":True,"end":True}]
+        assert audit["metricCount"] == audit["periodCount"] == 1
+        assert audit["model"] == "stub/chart" and audit["scopeCacheHit"] is False
+    if code == "NONE_TEXT":
+        assert audit["subjectTextState"] == "null"
+
+
+@pytest.mark.parametrize("locale", ["en-US","it-IT","zh-CN"])
+async def test_failure_followup(decision, locale):
+    first = await ask(QUESTION, locale=locale)
+    decision[0].update(subjectKind="unknown")
+    follow = await ask(QUESTION, contextId=first["contextId"], locale=locale)
+    assert follow["reasonCode"] == "FA_SUBJECT_UNKNOWN" and not follow["facts"]
+    assert follow["answer"].startswith(PROFILES[locale]["analysisSuggestions"]["FA_SUBJECT_UNKNOWN"])
+    assert follow["period"]["startMonth"] == 10
+
+
+async def test_success_scope_cache_log(decision, monkeypatch, analysis_cache, caplog):
+    monkeypatch.setattr("common.smartbi_analysis_cache.request_scope", lambda _: AnalysisScope("F006", "admin"))
+    caplog.set_level(logging.INFO)
+    for _ in range(2):
+        assert (await ask(QUESTION))["status"] == "answered"
+    events = [json.loads(line.split(" ", 1)[1]) for line in caplog.messages if line.startswith("factory_scope ")]
+    assert [event["scopeCacheHit"] for event in events] == [False, True]
+    assert all(event["reasonCode"] == "FA_OK" and event["model"] == "stub/chart" for event in events)
