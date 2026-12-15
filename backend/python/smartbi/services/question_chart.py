@@ -851,21 +851,6 @@ async def build_question_chart_for_upload(conn, upload_id: int, factory_id: str,
         year = int(year_row["y"])
         params += [date_col, f"{year}-{mm}"]
         where += " AND substr(d.row_data ->> $5, 1, 7) = $6"
-    # A GROUP BY loses total labels in other columns and the original order.
-    # Use the same tenant and period as the sum, never the planning sample.
-    from smartbi.services.row_level_qa import load_upload_frame
-    from smartbi.services.upload_summary_rows import affected_total_columns
-
-    affected = False
-    try:
-        scope = await load_upload_frame(conn, upload_id, factory_id)
-        if year is not None:
-            scope = scope[scope[date_col].astype(str).str.startswith(f"{year}-{mm}")]
-        affected = bool(affected_total_columns(scope.dropna(subset=[dim]), [measure]))
-    except Exception as exc:
-        # Preserve the SQL chart if the bounded source reader is unavailable.
-        logging.getLogger(__name__).warning("Upload total check unavailable (%s)", type(exc).__name__)
-
     rows = await conn.fetch(
         f"""
         SELECT d.row_data ->> $3 AS label,
@@ -882,8 +867,29 @@ async def build_question_chart_for_upload(conn, upload_id: int, factory_id: str,
     groups = [(r["label"], r["total"] if plan.get("product_share") else float(r["total"]))
               for r in rows if r["total"] is not None]
     chart = chart_from_groups(plan, groups, year, sum(int(r["n"]) for r in rows), locale=locale)
-    if chart and affected:
-        chart["option"]["possibleTotalRow"] = True
+    # GROUP BY cannot reveal a total label in another column. Only candidates
+    # warrant a bounded source read, scoped to the same tenant and period.
+    from smartbi.services.row_level_qa import load_upload_frame
+    from smartbi.services.upload_summary_rows import (
+        affected_total_columns, blank_total_labels, has_total_group, summary_rows,
+    )
+
+    if not chart or not has_total_group(groups):
+        return chart
+    try:
+        scope = await load_upload_frame(conn, upload_id, factory_id)
+        if year is not None:
+            scope = scope[scope[date_col].astype(str).str.startswith(f"{year}-{mm}")]
+        source = scope.dropna(subset=[dim])
+        retained = summary_rows(source).retained_index(source)
+        labels = blank_total_labels(source, dim, measure)
+        if affected_total_columns(source, [measure], retained=retained):
+            labels.extend(source.loc[retained, dim].astype(str))
+        if labels:
+            chart["option"]["possibleTotalRow"] = True
+            chart["option"]["possibleTotalLabels"] = labels
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Upload total check unavailable (%s)", type(exc).__name__)
     return chart
 
 

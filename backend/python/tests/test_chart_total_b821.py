@@ -102,27 +102,68 @@ async def test_daily_chart_uses_only_included_footer(monkeypatch, day):
         assert chart["option"]["possibleTotalLabels"] == [day]
 
 
-async def test_sql_chart_checks_beyond_sample():
+async def _sql_chart(rows, reads):
+    from unittest.mock import patch
+
     import pandas as pd
+    from smartbi.services import row_level_qa
     from smartbi.services.question_chart import build_question_chart_for_upload
 
-    rows = [{"客户名称": "张三", "销售金额": 10}, {"客户名称": "李四", "销售金额": 14},
-            {"客户名称": "合计", "销售金额": 31}]
+    events = []
 
     class Connection:
         async def fetchval(self, sql, *params):
             assert params == (42, "TEST")
+            events.append("count")
             return len(rows)
 
         async def fetch(self, sql, *params):
             assert params[:2] == (42, "TEST")
             if "GROUP BY" in sql:
-                return [{"label": r["客户名称"], "total": r["销售金额"], "n": 1} for r in rows]
+                events.append("groups")
+                grouped = pd.DataFrame(rows).groupby("客户名称")["销售金额"]
+                return [{"label": k, "total": v.sum(), "n": len(v)} for k, v in grouped]
+            events.append("source")
             return [{"row_data": r} for r in rows]
 
-    chart = await build_question_chart_for_upload(Connection(), 42, "TEST", "哪个客户销售额最高", pd.DataFrame(rows[:1]))
-    assert chart["option"]["possibleTotalRow"]
-    assert chart["question_chart"]["total"] == 55
+    with patch.object(row_level_qa, "load_upload_frame", wraps=row_level_qa.load_upload_frame) as load:
+        chart = await build_question_chart_for_upload(
+            Connection(), 42, "TEST", "哪个客户销售额最高", pd.DataFrame(rows[:1]))
+    assert load.await_count == reads
+    assert events == ["groups"] + ["count", "source"] * reads
+    assert chart["question_chart"]["total"] == sum(row["销售金额"] for row in rows)
+    return chart["option"]
+
+
+@pytest.mark.parametrize("label,value,reads,flag", [
+    ("王五", 24, 0, False),
+    ("合计", 31, 1, True),
+    ("总计", 31, 1, True),
+    ("", 24, 1, True),
+    ("总装车间", 24, 0, False),
+    ("", 31, 0, False),
+    ("合计", 24, 1, False),  # source verification still applies
+])
+async def test_sql_chart_checks_beyond_sample(label, value, reads, flag):
+    rows = [{"客户名称": "张三", "销售金额": 10}, {"客户名称": "李四", "销售金额": 14},
+            {"客户名称": label, "销售金额": value}]
+    option = await _sql_chart(rows, reads)
+    assert option.get("possibleTotalRow", False) is flag
+
+
+async def test_sql_chart_rechecks_blank_group_against_individual_source_rows():
+    rows = [{"客户名称": "张三", "销售金额": 10}, {"客户名称": "李四", "销售金额": 14},
+            {"客户名称": "", "销售金额": 11}, {"客户名称": "", "销售金额": 13}]
+    option = await _sql_chart(rows, 1)
+    assert "possibleTotalRow" not in option
+
+
+async def test_sql_chart_known_limitation_total_outside_group_dimension_keeps_values_without_note():
+    rows = [{"客户名称": "张三", "销售金额": 10}, {"客户名称": "李四", "销售金额": 14},
+            {"客户名称": "王五", "销售金额": 31, "部门": "总计"}]
+    option = await _sql_chart(rows, 0)
+    assert "possibleTotalRow" not in option
+    assert option["series"][0]["data"] == [31, 14, 10]
 
 
 def test_ambiguous():

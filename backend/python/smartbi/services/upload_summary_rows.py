@@ -242,6 +242,30 @@ def summary_rows(frame: pd.DataFrame, field_meta=()) -> SummaryRows:
                        tuple(positions[~removed_mask[positions]].tolist()))
 
 
+def blank_total_labels(frame, dimension, measure):
+    """SQL charts only. Verify a single blank against all details, independent of GROUP BY order."""
+    blank = frame[dimension].astype("string").str.strip().eq("").fillna(False)
+    if blank.sum() != 1:
+        return []
+    # A group made up of several blank details is not a single source footer.
+    readings, invalid = _readings(frame[measure], pd.api.types.is_numeric_dtype(frame[measure]))
+    mask = blank.to_numpy(dtype=bool)
+    others = readings[~mask]
+    if invalid.any() or not np.isfinite(others).any():
+        return []
+    if _matches(readings[mask], np.array([np.nansum(others)]))[0]:
+        return frame.loc[blank, dimension].tolist()
+    return []
+
+
+def has_total_group(groups):
+    """A grouped result is only a read hint. Verify retained rows on the original upload."""
+    frame = pd.DataFrame(groups, columns=["category", "amount"])
+    result = summary_rows(frame)
+    return bool(result.positions or result.uncertain or result.ambiguous
+                or blank_total_labels(frame, "category", "amount"))
+
+
 def affected_total_columns(frame, columns, *, retained=None):
     """Identify measures which actually include a number from a retained row."""
     if retained is None:
