@@ -2,7 +2,7 @@
  "version": 1,
  "batch": "INTENT-DISTILL-20261111",
  "generated_by": "scripts/finetune/build_clarify_rubric.py",
- "source_head": "68aafc350c749f189ca84397fbf2a5f89c31133c",
+ "source_head": "1ae27e49b4e57d1dddb988e3205b3fe2b5e95ea5",
  "purpose": "Luna 与 Terra 各自独立依据本标准判断 NEED_CLARIFY；只读意图的参数来自 Java Tool 源码。老师一致仍只是银标。",
  "rules": [
   {
@@ -6433,22 +6433,22 @@
     {
      "param": "materialTypeId",
      "description": "可选 — 指定物料类型, 仅返回该物料对应的供应商. 不填则按供应商维度返回.",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/SupplierDeliveryEtaTool.java:88",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/SupplierDeliveryEtaTool.java:89",
      "default": "见描述"
     },
     {
      "param": "supplierId",
      "description": "可选 — 指定供应商, 仅返回该供应商. 不填则返回工厂全部供应商 (前 20 家).",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/SupplierDeliveryEtaTool.java:94",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/SupplierDeliveryEtaTool.java:95",
      "default": "见描述"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/SupplierDeliveryEtaTool.java:78"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/SupplierDeliveryEtaTool.java:79"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/SupplierDeliveryEtaTool.java:102"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/SupplierDeliveryEtaTool.java:103"
    ]
   },
   "SUPPLIER_LIST": {

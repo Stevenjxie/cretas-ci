@@ -3314,6 +3314,7 @@ public class PurchaseServiceImpl implements PurchaseService {
         List<Map<String, Object>> sequence = new ArrayList<>();
         int seq = 1;
         for (PurchaseReceiveRecord record : records) {
+            if (record.getStatus() == PurchaseReceiveStatus.CANCELLED) continue;
             BigDecimal totalQuantity = BigDecimal.ZERO;
             List<Map<String, Object>> items = new ArrayList<>();
             for (PurchaseReceiveItem item : record.getItems() != null ? record.getItems() : List.<PurchaseReceiveItem>of()) {
