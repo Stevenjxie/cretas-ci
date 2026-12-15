@@ -4,5 +4,13 @@
   "nav.menu.process_steps": "648cd106a0b73ab9392f91b0aad78e66ddec35231f976eec0fb2a846aa7c0260",
   "nav.menu.sku_margin_analysis": "d1a3575581ac3a798554ea3901dd3496194e0e4983e84d4635358703e52be1fb",
   "nav.menu.standard_yields": "ec72c7dc86e0660201485c282bdf1ed0070c0c9410e895b24498f684ed557a75",
-  "nav.menu.weighing_reports": "630983665580ca43dc292a48048aca7e598786624927b3639ad98e6a0132dbfd"
+  "nav.menu.weighing_reports": "630983665580ca43dc292a48048aca7e598786624927b3639ad98e6a0132dbfd",
+  "nav.reference.region": "0f5283aeae19fa17f11cb41555a6bb66e5685a8d574513b2bc7cf9f7858b117d",
+  "nav.reference.heading": "4a6c47b0bdc61a27eacbe5fa265d7430134ce16b2b6a0201e7591f36bf365299",
+  "nav.reference.hint": "06eb501f486ea579c5af090dca6fb690f7c6dad3c896938c8a4e1902b271154b",
+  "nav.reference.sync": "f8a5d798e6a1befee8c376041755f766c5e77f2c8376259a4e76821affcc63c4",
+  "nav.reference.independent": "c958b400b35cdfdcfb2f7b50897b3d8e7edd14d83b95da0d9a430eea7a88a520",
+  "nav.reference.close": "b78d0d123bfcbb59ea2e11a344088c3cce704a9a9599095ded7ff024d0f9ee49",
+  "nav.reference.frame": "6f07b1d277aedb5459bf3d41a6281c3045ed864ba0add69a3d7eaf89a7bfcbea",
+  "nav.reference.scroll": "a5876c12d679d692607c6e12c72a920254b03b65a58541368bdfead6775c7307"
 }

@@ -37,7 +37,7 @@ describe('real mounted production plan page customer wiring', () => {
   });
   function mountPage() {
     return shallowMount(Plans, { global: { renderStubDefaultSlot: true,
-      stubs: { ...nuxtPilotStubs, ElTable: { template: '<div />' }, ElTableColumn: { template: '<div />' }, CompatTable: { template: '<div />' } },
+      stubs: { ...nuxtPilotStubs, ProductionTable: { template: '<div />' }, CompatTable: { template: '<div />' } },
       directives: { loading: () => {} }, config: { warnHandler: () => {} } } });
   }
   it.each([

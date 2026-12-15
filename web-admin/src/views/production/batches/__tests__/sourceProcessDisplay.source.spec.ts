@@ -38,19 +38,19 @@ describe('生产批次「来源工序」列', () => {
     });
 
     it('🔴 不许再显示 sourceProcessCode —— 那是内部 archetype 码, 且多数时候不是它字面的意思', () => {
-        const column = source.match(/label="来源工序"[\s\S]*?<\/el-table-column>/)?.[0] ?? '';
+        const column = source.match(/label="来源工序"[\s\S]*?<\/CompatTableColumn>/)?.[0] ?? '';
         expect(column, '没抓到该列, 断言无效').not.toBe('');
         expect(column, 'archetype 码示人 = 用户看到一个工厂里根本不存在的工序名')
             .not.toContain('row.sourceProcessCode');
     });
 
     it('显示后端解析出的真实工序名', () => {
-        const column = source.match(/label="来源工序"[\s\S]*?<\/el-table-column>/)?.[0] ?? '';
+        const column = source.match(/label="来源工序"[\s\S]*?<\/CompatTableColumn>/)?.[0] ?? '';
         expect(column).toContain('row.sourceProcessName');
     });
 
     it('⛔ 解析不出时只显示「第N道」, 不编造名字也不回落到码', () => {
-        const column = source.match(/label="来源工序"[\s\S]*?<\/el-table-column>/)?.[0] ?? '';
+        const column = source.match(/label="来源工序"[\s\S]*?<\/CompatTableColumn>/)?.[0] ?? '';
         const sourceOrder = column.match(/t\('([^']+)', \{ value1: String\(row\.sourceProcessOrder\) \}\)/)?.[1];
         expect(sourceOrder).toBeDefined();
         expect(useT().zh(sourceOrder!, { value1: 2 })).toBe('第2道');

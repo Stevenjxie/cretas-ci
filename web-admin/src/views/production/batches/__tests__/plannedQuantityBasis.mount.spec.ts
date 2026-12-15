@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { reactive } from 'vue';
 import ElementPlus from 'element-plus';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 
 /**
  * PROTO-YDWM-B4B8 · B4/B5 —— 味美导入批次: 「计划数量」其实是理论产能; 完成比例说明与数值口径不一致。
@@ -49,6 +50,9 @@ beforeEach(() => {
   detailBatch = importedBatch;
   state.get.mockImplementation((url: string) => {
     if (url.endsWith('/processing/batches/15')) return Promise.resolve({ success: true, data: detailBatch });
+    if (url.endsWith('/yield')) return Promise.resolve({ success: true, data: {
+      steps: [{ processOrder: 1, processName: 'QA-process', wasteQuantity: 37, outputUnit: 'kg' }],
+    } });
     if (url.endsWith('/timeline')) return Promise.resolve({ success: true, data: [] });
     if (url.endsWith('/processing/batches-with-clerk-wip')) {
       return Promise.resolve({ success: true, data: { content: listRows, totalElements: listRows.length } });
@@ -60,6 +64,7 @@ let listRows: Record<string, unknown>[] = [];
 
 async function openDetail() {
   const wrapper = mount(Detail, { global: { plugins: [ElementPlus], stubs: {
+    ...nuxtPilotStubs,
     AttachmentList: true, AttachmentUploadButton: true, SupplementalCostsDialog: true,
   } } });
   await flushPromises();
@@ -67,11 +72,23 @@ async function openDetail() {
 }
 async function openList() {
   const wrapper = mount(List, { global: { plugins: [ElementPlus], stubs: {
+    ...nuxtPilotStubs,
     teleport: true, transition: false, ConceptDisambiguationAlert: true, AiEntryDrawer: true, RowActionMenu: true,
   } } });
   await flushPromises();
   return wrapper;
 }
+
+it('expands and collapses batch evidence without losing a real waste quantity', async () => {
+  const wrapper = await openDetail();
+  const row = wrapper.findAll('tr').find(item => item.text().includes('QA-process'))!;
+  expect(wrapper.find('.trad-detail').exists()).toBe(false);
+  const toggle = row.get('button[aria-expanded]');
+  await toggle.trigger('click');
+  expect(wrapper.get('.trad-detail').text()).toContain('37');
+  await toggle.trigger('click');
+  expect(wrapper.find('.trad-detail').exists()).toBe(false);
+});
 
 describe('B4 批次详情: 计划数量列按数据真实含义标注', () => {
   it('导入批次 (planned=theoryKg): KPI 标「理论产能」, 不叫计划数量', async () => {

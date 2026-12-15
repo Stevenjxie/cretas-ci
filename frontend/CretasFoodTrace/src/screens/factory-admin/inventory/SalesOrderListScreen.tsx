@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { View, StyleSheet, FlatList, Alert, RefreshControl } from 'react-native';
 import { Text, Appbar, Card, Chip, Button, ActivityIndicator, SegmentedButtons } from 'react-native-paper';
@@ -26,9 +27,9 @@ type ApiActionError = {
   };
 };
 
-const getActionErrorMessage = (error: unknown) => {
+const getActionErrorMessage = (error: unknown, fallback: string) => {
   const apiError = error as ApiActionError;
-  const message = apiError.response?.data?.message || apiError.message || '操作失败';
+  const message = apiError.response?.data?.message || apiError.message || fallback;
   const actionHint = apiError.response?.data?.actionHint;
   return actionHint ? `${message}\n${actionHint}` : message;
 };
@@ -44,30 +45,30 @@ const getActionErrorMessage = (error: unknown) => {
  * (「无权查看待财审销售单」)。当前 4 个 tab 走不到它, 但将来加「待财务审核」tab 时,
  * 用户必须看到**那句话**而不是被一句通用的「加载销售单失败」误导成系统故障。
  */
-const getLoadErrorMessage = (error: unknown) => {
+const getLoadErrorMessage = (error: unknown, fallback: string) => {
   const apiError = error as ApiActionError;
   const backendMessage = apiError?.response?.data?.message;
-  if (typeof backendMessage !== 'string' || backendMessage.trim() === '') return '加载销售单失败';
+  if (typeof backendMessage !== 'string' || backendMessage.trim() === '') return fallback;
   const actionHint = apiError.response?.data?.actionHint;
   return actionHint ? `${backendMessage}\n${actionHint}` : backendMessage;
 };
 
-const STATUS_MAP: Record<string, { label: string; color: string }> = {
-  DRAFT: { label: '草稿', color: '#909399' },
-  CONFIRMED: { label: '已确认', color: '#409eff' },
-  PENDING_FINANCE_REVIEW: { label: '待财务审核', color: '#e6a23c' },
-  FINANCE_APPROVED: { label: '财务已批准', color: '#67c23a' },
-  FINANCE_REJECTED: { label: '财务已驳回', color: '#f56c6c' },
-  PROCESSING: { label: '处理中', color: '#e6a23c' },
-  PARTIAL_DELIVERED: { label: '部分发货', color: '#f56c6c' },
-  COMPLETED: { label: '已完成', color: '#67c23a' },
-  CANCELLED: { label: '已取消', color: '#909399' },
-  // T-SHORT-SHIP (2026-09-04): 缺此条会落到下面 `|| { label: item.status, ... }` 兜底,
-  // 把英文码原样显示给用户 —— 与后端 SalesOrderStatus.SHORT_CLOSED.getDisplayName() 同文案。
-  SHORT_CLOSED: { label: '短交结案', color: '#909399' },
-};
-
 export default function SalesOrderListScreen() {
+  const { t } = useTranslation('management');
+  const STATUS_MAP: Record<string, { label: string; color: string }> = {
+    DRAFT: { label: t('salesOrderListUi.draft'), color: '#909399' },
+    CONFIRMED: { label: t('salesOrderListUi.confirmed'), color: '#409eff' },
+    PENDING_FINANCE_REVIEW: { label: t('salesOrderListUi.pending'), color: '#e6a23c' },
+    FINANCE_APPROVED: { label: t('salesOrderListUi.approved'), color: '#67c23a' },
+    FINANCE_REJECTED: { label: t('salesOrderListUi.rejected'), color: '#f56c6c' },
+    PROCESSING: { label: t('salesOrderListUi.processing'), color: '#e6a23c' },
+    PARTIAL_DELIVERED: { label: t('salesOrderListUi.partial'), color: '#f56c6c' },
+    COMPLETED: { label: t('salesOrderListUi.completed'), color: '#67c23a' },
+    CANCELLED: { label: t('salesOrderListUi.cancelled'), color: '#909399' },
+    // T-SHORT-SHIP (2026-09-04): 缺此条会落到下面 `|| { label: item.status, ... }` 兜底,
+    // 把英文码原样显示给用户 —— 与后端 SalesOrderStatus.SHORT_CLOSED.getDisplayName() 同文案。
+    SHORT_CLOSED: { label: t('salesOrderListUi.shortClosed'), color: '#909399' },
+  };
   const navigation = useNavigation<Nav>();
   const user = useAuthStore((state) => state.user);
   const isOperationsReadOnly = isMobileBusinessObserver(user);
@@ -97,9 +98,9 @@ export default function SalesOrderListScreen() {
       if (res.success && res.data) {
         setOrders(res.data.content || []);
       }
-    } catch (error) { Alert.alert('错误', getLoadErrorMessage(error)); }
+    } catch (error) { Alert.alert(t('salesOrderListUi.error'), getLoadErrorMessage(error, t('salesOrderListUi.loadFailed'))); }
     finally { setLoading(false); setRefreshing(false); }
-  }, [statusFilter]);
+  }, [statusFilter, t]);
 
   useEffect(() => { loadOrders(); }, [loadOrders]);
   useFocusEffect(useCallback(() => { loadOrders(); }, [loadOrders]));
@@ -123,15 +124,15 @@ export default function SalesOrderListScreen() {
       if (res?.success) {
         const status = res.data?.status;
         const message = action === 'confirm' && status === 'FINANCE_APPROVED'
-          ? '订单未触发审批阈值，已免审通过'
+          ? t('salesOrderListUi.exempt')
           : action === 'confirm' && status === 'PENDING_FINANCE_REVIEW'
-            ? '订单已进入财务审核'
-            : '操作成功';
-        Alert.alert('成功', message);
+            ? t('salesOrderListUi.submitted')
+            : t('salesOrderListUi.done');
+        Alert.alert(t('salesOrderListUi.success'), message);
         loadOrders();
       }
     } catch (error) {
-      Alert.alert('错误', getActionErrorMessage(error));
+      Alert.alert(t('salesOrderListUi.error'), getActionErrorMessage(error, t('salesOrderListUi.failed')));
       loadOrders();
     }
   };
@@ -142,8 +143,8 @@ export default function SalesOrderListScreen() {
     submit: (e: RowContext) => handleAction(e.id, 'confirm'),
     cancel: (e: RowContext) => handleAction(e.id, 'cancel'),
     'print-pdf': (e: RowContext) => { void safePrint('sales-order', e.id); },
-    copy: (e: RowContext) => Alert.alert('复制', `复制单据 ${e.id} (待接 API)`),
-  }), [navigation, isOperationsReadOnly]);
+    copy: (e: RowContext) => Alert.alert(t('salesOrderListUi.copy'), t('salesOrderListUi.copyNotice', { id: e.id })),
+  }), [navigation, isOperationsReadOnly, t]);
 
   const sheetCtx: RowContext = selectedOrder
     ? { status: selectedOrder.status, id: selectedOrder.id, canEdit: !isOperationsReadOnly }
@@ -155,10 +156,10 @@ export default function SalesOrderListScreen() {
   const renderOrder = ({ item }: { item: SalesOrder }) => {
     const status = STATUS_MAP[item.status] || { label: item.status, color: '#909399' };
     // Sprint3-G S-LOCK-1: 行内 锁/备/缺. 缺 > 0 红, 销售员一眼判断催生产 / 紧急采购.
-    const lockedQty = Number(item.lockedQty || 0);
-    const reservedQty = Number(item.reservedQty || 0);
-    const shortageQty = Number(item.shortageQty || 0);
-    const hasShortage = shortageQty > 0;
+    const lockedQty = item.lockedQty == null ? null : Number(item.lockedQty);
+    const reservedQty = item.reservedQty == null ? null : Number(item.reservedQty);
+    const shortageQty = item.shortageQty == null ? null : Number(item.shortageQty);
+    const hasShortage = shortageQty != null && shortageQty > 0;
     return (
       <Card style={styles.card}
         testID={`sales-order-card-${item.id}`}
@@ -170,32 +171,32 @@ export default function SalesOrderListScreen() {
             <Chip style={[styles.chip, { backgroundColor: status.color + '20' }]} textStyle={{ color: status.color, fontSize: 12 }}>{status.label}</Chip>
           </View>
           <View style={styles.cardRow}>
-            <Text style={styles.label}>客户</Text>
+            <Text style={styles.label}>{t('salesOrderListUi.customer')}</Text>
             <Text style={styles.value}>{item.customerName || item.customerId}</Text>
           </View>
           <View style={styles.cardRow}>
-            <Text style={styles.label}>金额</Text>
-            <Text style={[styles.value, styles.amount]}>{formatVisibleOrderAmount(item.totalAmount)}</Text>
+            <Text style={styles.label}>{t('salesOrderListUi.amount')}</Text>
+            <Text style={[styles.value, styles.amount]}>{formatVisibleOrderAmount(item.totalAmount, t('salesOrderListUi.unavailable'))}</Text>
           </View>
           <View style={styles.cardRow}>
-            <Text style={styles.label}>下单日期</Text>
+            <Text style={styles.label}>{t('salesOrderListUi.date')}</Text>
             <Text style={styles.value}>{item.orderDate}</Text>
           </View>
           <View style={styles.lockReserveShortageRow}>
             <View style={[styles.lrsChip, styles.lrsLock]}>
-              <Text style={styles.lrsText}>锁:{lockedQty}</Text>
+              <Text style={styles.lrsText}>{t('salesOrderListUi.locked', { qty: lockedQty ?? t('salesOrderListUi.unknown') })}</Text>
             </View>
             <View style={[styles.lrsChip, styles.lrsReserve]}>
-              <Text style={styles.lrsText}>备:{reservedQty}</Text>
+              <Text style={styles.lrsText}>{t('salesOrderListUi.reserved', { qty: reservedQty ?? t('salesOrderListUi.unknown') })}</Text>
             </View>
             <View style={[styles.lrsChip, hasShortage ? styles.lrsShortage : styles.lrsZero]}>
-              <Text style={[styles.lrsText, hasShortage && styles.lrsTextShortage]}>缺:{shortageQty}</Text>
+              <Text style={[styles.lrsText, hasShortage && styles.lrsTextShortage]}>{t('salesOrderListUi.short', { qty: shortageQty ?? t('salesOrderListUi.unknown') })}</Text>
             </View>
           </View>
           {!isOperationsReadOnly && item.status === 'DRAFT' && (
             <View style={styles.actions}>
-              <Button mode="contained" compact testID={`sales-order-confirm-${item.id}`} onPress={() => handleAction(item.id, 'confirm')} style={styles.actionBtn}>确认</Button>
-              <Button mode="outlined" compact testID={`sales-order-cancel-${item.id}`} onPress={() => handleAction(item.id, 'cancel')} style={styles.actionBtn}>取消</Button>
+              <Button mode="contained" compact testID={`sales-order-confirm-${item.id}`} onPress={() => handleAction(item.id, 'confirm')} style={styles.actionBtn}>{t('salesOrderListUi.confirm')}</Button>
+              <Button mode="outlined" compact testID={`sales-order-cancel-${item.id}`} onPress={() => handleAction(item.id, 'cancel')} style={styles.actionBtn}>{t('salesOrderListUi.cancel')}</Button>
             </View>
           )}
         </Card.Content>
@@ -207,7 +208,7 @@ export default function SalesOrderListScreen() {
     <View style={styles.container} testID="sales-order-list-screen">
       <Appbar.Header>
         <Appbar.BackAction onPress={() => navigation.goBack()} />
-        <Appbar.Content title="销售订单" />
+        <Appbar.Content title={t('salesOrderListUi.title')} />
         {!isOperationsReadOnly && (
           <Appbar.Action icon="plus" testID="sales-order-create-action" onPress={() => navigation.navigate('SalesOrderCreate')} />
         )}
@@ -223,10 +224,10 @@ export default function SalesOrderListScreen() {
           value={statusFilter}
           onValueChange={setStatusFilter}
           buttons={[
-            { value: 'all', label: '全部', testID: 'sales-order-list-status-all' },
-            { value: 'DRAFT', label: '草稿', testID: 'sales-order-list-status-DRAFT' },
-            { value: 'CONFIRMED', label: '已确认', testID: 'sales-order-list-status-CONFIRMED' },
-            { value: 'COMPLETED', label: '已完成', testID: 'sales-order-list-status-COMPLETED' },
+            { value: 'all', label: t('salesOrderListUi.all'), testID: 'sales-order-list-status-all' },
+            { value: 'DRAFT', label: t('salesOrderListUi.draft'), testID: 'sales-order-list-status-DRAFT' },
+            { value: 'CONFIRMED', label: t('salesOrderListUi.confirmed'), testID: 'sales-order-list-status-CONFIRMED' },
+            { value: 'COMPLETED', label: t('salesOrderListUi.completed'), testID: 'sales-order-list-status-COMPLETED' },
           ]}
         />
       </View>
@@ -242,7 +243,7 @@ export default function SalesOrderListScreen() {
             renderItem={renderOrder}
             contentContainerStyle={styles.list}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-            ListEmptyComponent={<Text style={styles.empty}>暂无销售单</Text>}
+            ListEmptyComponent={<Text style={styles.empty}>{t('salesOrderListUi.empty')}</Text>}
           />
         )}
       </View>
@@ -269,7 +270,7 @@ export default function SalesOrderListScreen() {
         visible={actionSheetVisible}
         onClose={() => setActionSheetVisible(false)}
         actions={rowActions}
-        title={selectedOrder ? `销售单 ${selectedOrder.orderNumber}` : ''}
+        title={selectedOrder ? t('salesOrderListUi.sheet', { number: selectedOrder.orderNumber }) : ''}
         aiTriggerEnabled
         onAITrigger={() => {
           if (!selectedOrder) return;

@@ -2825,5 +2825,7 @@
   "common.operatingReport.failure.MODEL_OUTPUT_INVALID": "AI 解读未通过结构和指标引用校验，请重新生成。",
   "common.operatingReport.failure.INVALID_SNAPSHOT": "报告内容无法解析，请重新生成。",
   "common.operatingReport.failure.GENERATION_FAILED": "经营报告生成失败，请稍后重试。",
-  "common.units.次": "次"
+  "common.units.次": "次",
+  "common.compatTable.selectAll": "全选",
+  "common.compatTable.selectRow": "选择第 {index} 行"
 }

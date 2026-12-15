@@ -88,8 +88,8 @@ describe('仓库确认入库的入口', () => {
         const c = code(source);
         const tableStart = c.indexOf('class="wide-table business-list-table"');
         const opLabel = c.indexOf('label="操作"', tableStart);
-        const opStart = c.lastIndexOf('<el-table-column', opLabel);
-        const operations = c.slice(opStart, c.indexOf('</el-table>', opStart));
+        const opStart = c.lastIndexOf('<CompatTableColumn', opLabel);
+        const operations = c.slice(opStart, c.indexOf('</ProductionTable>', opStart));
         expect(operations, '没切到操作列, 断言无效').not.toBe('');
 
         // 操作列里不许再出现旧写法(标签恰为「确认入库」)

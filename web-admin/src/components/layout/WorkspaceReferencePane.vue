@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue';
+import { navigationLabel, translateNavigation as t } from '@/i18n/navigation';
 import { Close } from '@element-plus/icons-vue';
 import type { WorkspaceTab } from '@/store/modules/workspace';
 
@@ -66,18 +67,18 @@ const referenceUrl = computed(() => {
 </script>
 
 <template>
-  <aside class="reference-pane" aria-label="同屏只读参考">
+  <aside class="reference-pane" :aria-label="t('nav.reference.region')">
     <header>
       <div>
-        <strong>同屏参考 · {{ tab.title }}</strong>
-        <span>只读展示，当前任务不会被替换</span>
+        <strong>{{ t('nav.reference.heading', { title: navigationLabel(tab.title) }) }}</strong>
+        <span>{{ t('nav.reference.hint') }}</span>
       </div>
-      <el-button text :aria-pressed="synchronized" @click="toggleSync">{{ synchronized ? '同步滚动' : '独立滚动' }}</el-button>
-      <el-button :icon="Close" text aria-label="关闭同屏参考" @click="$emit('close')" />
+      <el-button text :aria-pressed="synchronized" @click="toggleSync">{{ synchronized ? t('nav.reference.sync') : t('nav.reference.independent') }}</el-button>
+      <el-button :icon="Close" text :aria-label="t('nav.reference.close')" @click="$emit('close')" />
     </header>
     <div class="reference-frame-wrap">
-      <iframe ref="frame" :src="referenceUrl" :title="`只读参考：${tab.title}`" tabindex="-1" @load="syncScroll()" />
-      <div class="readonly-shield" role="region" tabindex="0" aria-label="滚动只读参考，可使用方向键和翻页键" @wheel="scrollReference" @keydown="scrollWithKeyboard" />
+      <iframe ref="frame" :src="referenceUrl" :title="t('nav.reference.frame', { title: navigationLabel(tab.title) })" tabindex="-1" @load="syncScroll()" />
+      <div class="readonly-shield" role="region" tabindex="0" :aria-label="t('nav.reference.scroll')" @wheel="scrollReference" @keydown="scrollWithKeyboard" />
     </div>
   </aside>
 </template>

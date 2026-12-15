@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { CompatButton, CompatInput, CompatOption, CompatPagination, CompatSelect, CompatTag } from '@/components/compat';
+import ProductionTable from '../ProductionTable';
+import { CompatButton, CompatTableColumn, CompatInput, CompatOption, CompatPagination, CompatSelect, CompatTag } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage } = useCompatMessages();
 import { useT } from '@/i18n-pilot/useT';
@@ -124,16 +125,16 @@ function sumQuantity(rows: BatchTableRow[], key: string) {
   return hasValue ? Number(total.toFixed(3)) : null;
 }
 
+const matchingBatches = computed(() => {
+  const keyword = appliedBatchKeyword.value;
+  return keyword ? tableData.value.filter(row => rowMatchesBatchKeyword(row, keyword)) : tableData.value;
+});
+
 const displayTableData = computed<BatchTableRow[]>(() => {
   const result: BatchTableRow[] = [];
   const groups = new Map<string, BatchTableRow>();
 
-  const keyword = appliedBatchKeyword.value;
-  const sourceRows = keyword
-    ? tableData.value.filter((row) => rowMatchesBatchKeyword(row, keyword))
-    : tableData.value;
-
-  for (const row of sourceRows) {
+  for (const row of matchingBatches.value) {
     const sourcePlanKey = row.batchType === 'CLERK_WIP'
       ? String(row.sourcePlanId || row.sourcePlanNumber || '')
       : '';
@@ -263,7 +264,7 @@ function sourceProcessOf(row: BatchTableRow, translate = zh) {
   return '-';
 }
 
-const productFilters = computed(() => Array.from(new Set(tableData.value.map(productNameOf)))
+const productFilters = computed(() => Array.from(new Set(matchingBatches.value.map(productNameOf)))
   .filter((value) => value !== '-')
   .sort((a, b) => a.localeCompare(b, 'zh-CN'))
   .map((value) => ({ text: value, value })));
@@ -275,7 +276,7 @@ const sourceProcessFilters = computed(() => {
     .sort((a, b) => a.text.localeCompare(b.text, 'zh-CN'));
 });
 
-const supervisorFilters = computed(() => Array.from(new Set(tableData.value
+const supervisorFilters = computed(() => Array.from(new Set(matchingBatches.value
   .map((row) => String(row.supervisorName || '-'))))
   .sort((a, b) => a.localeCompare(b, 'zh-CN'))
   .map((value) => ({ text: value, value })));
@@ -433,22 +434,19 @@ function getStatusText(status: string) {
       </div>
 
       <!-- 数据表格 -->
-      <el-table
+      <ProductionTable
         :data="displayTableData"
-        v-loading="loading"
-        row-key="id"
-        :tree-props="{ children: 'children' }"
-        default-expand-all
+        :loading="loading"
+        grouped
         :empty-text="tableEmptyText"
         stripe
         border
-        table-layout="fixed"
         class="batch-data-table resizable-column-table"
         :row-class-name="batchRowClassName"
         style="width: 100%"
         @header-dragend="handleHeaderDragend"
       >
-        <el-table-column
+        <CompatTableColumn
           prop="batchNumber"
           :label="t('production.batches_list.label_97035a3a38e5')"
           min-width="280"
@@ -464,8 +462,8 @@ function getStatusText(status: string) {
             </div>
             <span v-else>{{ row.batchNumber || '-' }}</span>
           </template>
-        </el-table-column>
-        <el-table-column
+        </CompatTableColumn>
+        <CompatTableColumn
           prop="productTypeName"
           :label="t('production.batches_list.label_0b3894ed2a38')"
           min-width="260"
@@ -478,8 +476,8 @@ function getStatusText(status: string) {
             <span v-if="row.isSyntheticPlanGroup">{{ row.children?.length || 0 }} {{ t('production.batches_list.text_f214aa5e42cc') }}</span>
             <span v-else>{{ row.productTypeName || row.productName || row.productTypeId || '-' }}</span>
           </template>
-        </el-table-column>
-        <el-table-column
+        </CompatTableColumn>
+        <CompatTableColumn
           prop="plannedQuantity"
           :label="plannedColumnText"
           :width="columnWidth('plannedQuantity')"
@@ -498,8 +496,8 @@ function getStatusText(status: string) {
               >{{ t('production.batches_list.text_92f7d4dac8fc') }}</span>
             </template>
           </template>
-        </el-table-column>
-        <el-table-column
+        </CompatTableColumn>
+        <CompatTableColumn
           prop="actualQuantity"
           :label="t('production.batches_list.label_dbf1981b4fdb')"
           :width="columnWidth('actualQuantity')"
@@ -508,7 +506,7 @@ function getStatusText(status: string) {
           :render-header="sortableHeader"
           :sort-method="(a: TableSortRow, b: TableSortRow) => compareNullableNumber(a, b, 'actualQuantity')"
         />
-        <el-table-column
+        <CompatTableColumn
           :label="t('production.batches_list.label_60ad8bace335')"
           column-key="sourceProcess"
           :width="columnWidth('sourceProcess')"
@@ -531,8 +529,8 @@ function getStatusText(status: string) {
             </span>
             <span v-else>-</span>
           </template>
-        </el-table-column>
-        <el-table-column
+        </CompatTableColumn>
+        <CompatTableColumn
           prop="status"
           :label="t('production.batches_list.label_6320b4a8722a')"
           :width="columnWidth('status')"
@@ -548,8 +546,8 @@ function getStatusText(status: string) {
               {{ getStatusText(row.status) }}
             </CompatTag>
           </template>
-        </el-table-column>
-        <el-table-column
+        </CompatTableColumn>
+        <CompatTableColumn
           prop="supervisorName"
           :label="t('production.batches_list.label_a525346277ed')"
           :width="columnWidth('supervisorName')"
@@ -557,8 +555,8 @@ function getStatusText(status: string) {
           :filter-method="(value: string, row: BatchTableRow) => String(row.supervisorName || '-') === value"
         >
           <template #default="{ row }">{{ row.isSyntheticPlanGroup ? '-' : (row.supervisorName || '-') }}</template>
-        </el-table-column>
-        <el-table-column
+        </CompatTableColumn>
+        <CompatTableColumn
           prop="createdAt"
           :label="t('production.batches_list.label_07ec86e0f1d4')"
           :width="columnWidth('createdAt')"
@@ -567,7 +565,7 @@ function getStatusText(status: string) {
           :sort-method="(a: TableSortRow, b: TableSortRow) => compareNullableDate(a, b, 'createdAt')"
           :formatter="formatDateTimeCell"
         />
-        <el-table-column :label="t('production.batches_list.label_ed31fbb483ee')" width="220" fixed="right" align="center">
+        <CompatTableColumn :label="t('production.batches_list.label_ed31fbb483ee')" width="220" fixed="right" align="center">
           <template #default="{ row }">
             <template v-if="row.isSyntheticPlanGroup">
               <UButton color="primary" variant="link" size="sm" @click="openSourcePlan(row)">{{ t('production.batches_list.action_aed5b2af529b') }}</UButton>
@@ -593,8 +591,8 @@ function getStatusText(status: string) {
             />
             </template>
           </template>
-        </el-table-column>
-      </el-table>
+        </CompatTableColumn>
+      </ProductionTable>
 
       <!-- 分页 -->
       <div class="pagination-wrapper">
@@ -668,7 +666,7 @@ function getStatusText(status: string) {
   flex-wrap: wrap;
 }
 
-.el-table {
+.batch-data-table {
   flex: 1;
 }
 
@@ -679,28 +677,8 @@ function getStatusText(status: string) {
   排序入口保留为无外壳的 .batch-sort-trigger。
 */
 .batch-data-table {
-  --el-table-border-color: #dce3ec;
-  --el-table-row-hover-bg-color: #f6faff;
-
-  :deep(.el-table__header th.el-table__cell) {
-    height: 46px;
-    padding: 0;
-  }
-
-  :deep(.el-table__body td.el-table__cell) {
-    height: 54px;
-    padding: 0;
-  }
-
-  :deep(.el-table__cell .cell) {
-    padding: 0 12px;
-    line-height: 20px;
-  }
-
-  :deep(.el-table__column-filter-trigger) {
-    margin-left: 6px;
-    color: #697586;
-  }
+  :deep(th) { height: 46px; }
+  :deep(td) { height: 54px; line-height: 20px; }
 
   /* 按钮只提供点击热区与无障碍名字, 视觉上完全等同于普通表头文字 */
   :deep(.batch-sort-trigger) {
@@ -743,7 +721,7 @@ function getStatusText(status: string) {
   white-space: nowrap;
 }
 
-:deep(.el-table__body tr.plan-group-row > td.el-table__cell .cell) {
+:deep(tbody tr.plan-group-row > td) {
   font-weight: 600;
 }
 

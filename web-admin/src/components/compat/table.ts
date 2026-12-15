@@ -1,4 +1,4 @@
-import { defineComponent, h, ref, watch, type PropType, type Slots } from 'vue';
+import { defineComponent, h, ref, toRaw, watch, type PropType, type Slots } from 'vue';
 import CompatTableSurface from './CompatTableSurface.vue';
 import CompatSelectionCheckbox from './CompatSelectionCheckbox.vue';
 import type { TableColumn, TableRow } from '@nuxt/ui/components/Table.vue';
@@ -62,7 +62,8 @@ export const TableAdapter = defineComponent({
     };
     const clearSelection = () => setSelection(new Set());
     const toggleRowSelection = (row: Row, checked?: boolean) => {
-      const index = props.data.indexOf(row);
+      // Nuxt UI may pass a reactive proxy for a plain row after sorting.
+      const index = props.data.findIndex(item => toRaw(item) === toRaw(row));
       if (index < 0) return;
       const key = keyFor(row, index);
       const keys = new Set(selected.value);
@@ -117,7 +118,7 @@ export const TableAdapter = defineComponent({
             const keys = eligibleKeys();
             const count = keys.filter(key => selected.value.has(key)).length;
             return h(CompatSelectionCheckbox, {
-              'aria-label': '全选',
+              'aria-label': t('common.compatTable.selectAll'),
               modelValue: keys.length > 0 && count === keys.length ? true : count > 0 ? 'indeterminate' : false,
               disabled: !keys.length,
               'onUpdate:modelValue': checked => {
@@ -138,7 +139,7 @@ export const TableAdapter = defineComponent({
             }, row.getIsExpanded() ? '⌄' : '›');
             if (column.type === 'index') return typeof column.index === 'function' ? column.index(row.index) : row.index + (column.index ?? 1);
             if (column.type === 'selection') return h(CompatSelectionCheckbox, {
-              'aria-label': `选择第 ${row.index + 1} 行`,
+              'aria-label': t('common.compatTable.selectRow', { index: row.index + 1 }),
               modelValue: selected.value.has(row.id),
               disabled: !(column.selectable?.(row.original as never, row.index as never) ?? true),
               onClick: (event: Event) => event.stopPropagation(),
