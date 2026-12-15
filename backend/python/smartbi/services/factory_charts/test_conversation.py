@@ -18,6 +18,8 @@ from common.llm_router import LLMChainExhausted
 
 @pytest.fixture(autouse=True)
 def isolated_conversation_store(monkeypatch):
+    from .test_native_relative_period import scope_fixture
+    monkeypatch.setattr(conversation, "business_scope", scope_fixture)
     async def native_factory(_factory_id):
         return False
 
@@ -992,11 +994,26 @@ async def test_initial_generic_catalog_is_guided_current_year_and_explicit_join_
 
 
 @pytest.mark.asyncio
+async def test_business_purchase_timeout_keeps_basis_refusal(monkeypatch):
+    async def timed_out(*args, **kwargs):
+        raise TimeoutError()
+
+    monkeypatch.setattr('common.llm_router.call_chain', timed_out)
+    selected, mode = await conversation.plan('各类原料的采购量', [
+        {'id': 'order', 'familyId': 'order.material-quantity', 'chartType': 'bar',
+         'domain': '采购', 'metric': '采购量', 'unit': 'kg'},
+    ], data_version={'source': 'business'})
+    assert not selected and mode['unsupported'] == 'purchase_order'
+    assert mode['fallback'] == 'refusal'
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(('question', 'status', 'mode'), [
     ('看产量', 'answered', 'rule'),
     ('企鹅生活在哪里？', 'unavailable', 'unavailable'),
 ])
-async def test_factory_analysis_timeout_reports_the_actual_rule_result(monkeypatch, question, status, mode):
+@pytest.mark.parametrize('source', ['upload', 'business'])
+async def test_factory_analysis_timeout_reports_the_actual_rule_result(monkeypatch, question, status, mode, source):
     candidate = _candidate('production.output:line', 'production.output')
 
     async def recommendations(_request, _http_request):
@@ -1019,15 +1036,24 @@ async def test_factory_analysis_timeout_reports_the_actual_rule_result(monkeypat
 
     app.include_router(api.router)
     async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as client:
-        response = await client.post('/factory-analysis', json={'question': question})
+        response = await client.post('/factory-analysis', json={'question': question, 'source': source})
     assert response.status_code == 200
     data = response.json()['data']
+    if source == 'business':
+        assert data['status'] == 'unavailable'
+        assert data['plannerMode']['mode'] == 'rule' and data['plannerMode']['fallback'] == 'refusal'
+        assert data['plannerMode']['unsupported'] == 'unverified'
+        assert not data['selectedIds'] and not data['facts'] and not data['recommendations']
+        assert '筛选条件' in data['answer']
+        return
     assert (data['status'], data['plannerMode']['mode']) == (status, mode)
     if status == 'unavailable':
         assert data['selectedIds'] == []
         assert data['plannerMode']['reason'] == 'AI 规划超时，关键词规则未命中'
     else:
         assert data['selectedIds'] == [candidate['id']]
+        note = conversation.rule_fallback_note('zh-CN')
+        assert data['facts'] and note in data['answer'] and note in data['limitations']
 
 
 @pytest.mark.asyncio
@@ -1124,7 +1150,7 @@ def test_context_source_and_upload_are_immutable_metadata():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('failure', [None, 'provider_omits', 'fresh_source_missing', 'permission_denied'])
+@pytest.mark.parametrize('failure', [None, 'provider_omits', 'timeout', 'fresh_source_missing', 'permission_denied'])
 async def test_commerce_joint_asgi_uses_every_real_relationship_without_production_subject(monkeypatch, failure):
     from . import test_commerce_joint as fixture
     from .trusted_business_sources import COMMERCE_JOINT_SOURCE
@@ -1175,6 +1201,8 @@ async def test_commerce_joint_asgi_uses_every_real_relationship_without_producti
         catalog = json.loads(payload['messages'][1]['content'])['catalog']
         provider_calls.append(catalog)
         assert {item['familyId'] for item in catalog} == expected
+        if failure == 'timeout':
+            raise TimeoutError()
         ids = [item['id'] for item in catalog]
         content = json.dumps({'selected_ids': ids[:1] if failure == 'provider_omits' else ids})
         assert (kwargs['content_validator'](content) is not None) == (failure == 'provider_omits')
@@ -1191,18 +1219,25 @@ async def test_commerce_joint_asgi_uses_every_real_relationship_without_producti
 
     app.include_router(api.router)
     async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as client:
-        result = await client.post('/factory-analysis', json={'question': '联合看客户渠道销售、发货和库存'})
+        question = '联合看客户渠道销售、发货和库存'
+        if failure == 'timeout':
+            question += '，仅限规格1.5-2.5kg'
+        result = await client.post('/factory-analysis', json={'question': question})
     assert len(provider_calls) == 1
     if failure == 'permission_denied':
         assert result.status_code == 403
         return
     assert result.status_code == 200
     data = result.json()['data']
-    if failure == 'fresh_source_missing':
+    if failure in {'timeout', 'provider_omits'}:
+        assert data['status'] == 'unavailable'
+        assert data['plannerMode']['fallback'] == 'refusal'
+        assert not data['selectedIds'] and not data['facts'] and not data['recommendations']
+    elif failure == 'fresh_source_missing':
         assert data['status'] == 'unavailable' and not data['facts'] and not data['recommendations']
     else:
         assert data['status'] == 'answered'
-        assert data['plannerMode']['mode'] == ('rule' if failure == 'provider_omits' else 'ai')
+        assert data['plannerMode']['mode'] == 'ai'
         assert {item['analysis']['familyId'] for item in data['recommendations']} == expected
         assert any(fact['value'] == 7 for fact in data['facts'])
         assert any('分别核验' in text for text in data['limitations'])
