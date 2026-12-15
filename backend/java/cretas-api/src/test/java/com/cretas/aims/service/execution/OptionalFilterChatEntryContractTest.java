@@ -157,15 +157,7 @@ class OptionalFilterChatEntryContractTest {
         when(llm.hasToolCalls(response)).thenReturn(true);
         when(llm.getFirstToolCall(response)).thenReturn(com.cretas.aims.ai.dto.ToolCall.of(
                 "test", "extract_parameters", mapper.writeValueAsString(arguments)));
-        var tool = withMapper(new ShipmentQueryTool() {
-            @Override
-            protected Map<String, Object> doExecute(String factory, Map<String, Object> params,
-                                                    Map<String, Object> context) throws Exception {
-                var ignored = new java.util.HashMap<>(params);
-                ignored.remove("shipmentNumber");
-                return super.doExecute(factory, ignored, context);
-            }
-        });
+        var tool = withMapper(new ShipmentQueryTool());
         ReflectionTestUtils.setField(tool, "shipmentRecordService",
                 new ShipmentRecordService(records, mock(com.cretas.aims.repository.CustomerRepository.class)));
         when(records.searchFiltered(eq(F), any(), any(), any(), any(), any()))
