@@ -684,6 +684,27 @@ class ReportReversalMaterializationPostgresContractTest {
     }
 
     @Test
+    void ordinaryReportCannotReverseReservedOutput() {
+        String plan = plan();
+        Long batch = sheet.submitRow(FACTORY, plan, finished("QA-461"), OPERATOR).getBatchId();
+        FinishedGoodsBatch stock = new FinishedGoodsBatch();
+        stock.setFactoryId(FACTORY);
+        stock.setProductionPlanId(plan);
+        stock.setBatchNumber(batches.findByIdAndFactoryId(batch, FACTORY).orElseThrow().getBatchNumber());
+        stock.setProductTypeId(PRODUCT);
+        stock.setProducedQuantity(BigDecimal.TEN);
+        stock.setReservedQuantity(BigDecimal.ONE);
+        stock.setUnit("kg");
+        stock.setWarehouseId("B330-FG");
+        stock.setStatus(FinishedGoodsBatch.Status.AVAILABLE);
+        finishedGoods.saveAndFlush(stock);
+        assertThatThrownBy(() -> withdraw(batch)).isInstanceOfSatisfying(BusinessException.class,
+                error -> assertThat(error.getErrorCode()).isEqualTo("FG_DOWNSTREAM_CONSUMED"));
+        assertThat(finishedGoods.findById(stock.getId()).orElseThrow().getStatus())
+                .isEqualTo(FinishedGoodsBatch.Status.AVAILABLE);
+    }
+
+    @Test
     void onlySubmitterCanCancelPendingAndCancelledHistoryCanBeQueried() {
         Long batch = sheet.submitRow(FACTORY, plan(), finished("cancel"), OPERATOR).getBatchId();
         var first = reversals.submitReversal(FACTORY, batch, OPERATOR, "first");

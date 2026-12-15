@@ -2120,8 +2120,7 @@ class SalesOrderFinanceLinkagePostgresContractTest {
 
         assertThat(batchReserved(stock)).isEqualByComparingTo(reserved);
         assertThat(reservedFor(id)).isEqualByComparingTo(reserved);
-        // Replaying a short line still adds a plan (existing rule); a covered line never does.
-        assertThat(plans(id)).hasSize(plansBefore * 2);
+        assertThat(plans(id)).hasSize(plansBefore);
     }
 
     @Test
@@ -2698,6 +2697,87 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         assertThat(reservedFor(id)).isEqualByComparingTo("10");
         assertThat(plans(id)).hasSize(new BigDecimal(planned).signum());
         assertThat(planned(id)).isEqualByComparingTo(planned);
+    }
+
+    @Test
+    void directShipmentConsumesOwnReservationBeforeFreeStock() throws Exception {
+        String stock = batchIn("WH-FG", "10");
+        String owner = orderOf("6", stockedProduct);
+        approveAndLink(owner);
+        shipBy("DIRECT", unallocated(owner, "3"), owner, stock, "3");
+        assertThat(batchQuantity(stock, "shipped_quantity")).isEqualByComparingTo("3");
+        assertThat(reservedFor(owner)).isEqualByComparingTo("3");
+        assertThat(batchReserved(stock)).isEqualByComparingTo("3");
+    }
+
+    @Test
+    void fifoExcludesOtherDraftButCanRecomputeTheCurrentLine() {
+        String stock = batchIn("WH-FG", "10");
+        String early = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        String current = itemOf(unallocated(early, "6"));
+        allocate(current, stock, "6");
+        String late = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        String other = itemOf(unallocated(late, "6"));
+        assertThat(allocations.recommendFifo(factory, current, stockedProduct, BigDecimal.TEN, "kg", null))
+                .singleElement().satisfies(pick -> assertThat((BigDecimal) pick.get("availableQuantity"))
+                        .isEqualByComparingTo("10"));
+        assertThat(allocations.recommendFifo(factory, other, stockedProduct, BigDecimal.TEN, "kg", null))
+                .singleElement().satisfies(pick -> assertThat((BigDecimal) pick.get("recommendedQuantity"))
+                        .isEqualByComparingTo("4"));
+    }
+
+    @Test
+    void repairCannotStrandAnActiveReservationInAnotherWarehouse() throws Exception {
+        String stock = batchIn("WH-FG", "6");
+        String owner = orderOf("6", stockedProduct);
+        approveAndLink(owner);
+        Long line = jdbc.queryForObject("SELECT id FROM sales_order_items WHERE sales_order_id = ?", Long.class, owner);
+        assertThatThrownBy(() -> sales.repairMissingSourceWarehouse(factory, owner, line, "WH-LOG"))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(409));
+        assertThat(batchReserved(stock)).isEqualByComparingTo("6");
+        sales.repairMissingSourceWarehouse(factory, owner, line, "WH-FG");
+    }
+
+    @Test
+    void sharedCountLossDoesNotSpendAnotherOrdersReservation() throws Exception {
+        String stock = batchIn("WH-FG", "10");
+        String first = orderOf("6", stockedProduct);
+        String second = orderOf("4", stockedProduct);
+        approveAndLink(first);
+        approveAndLink(second);
+        jdbc.update("UPDATE finished_goods_batches SET produced_quantity = 8 WHERE id = ?", stock);
+        String shipment = unallocated(first, "6");
+        assertThat(allocations.recommendFifo(factory, itemOf(shipment), stockedProduct, new BigDecimal("6"), "kg", null))
+                .singleElement().satisfies(p -> assertThat((BigDecimal) p.get("recommendedQuantity")).isEqualByComparingTo("4"));
+        assertThatThrownBy(() -> shipBy("DIRECT", shipment, first, stock, "6"))
+                .isInstanceOf(BusinessException.class);
+        assertThat(batchQuantity(stock, "shipped_quantity")).isZero();
+        assertThat(reservedFor(second)).isEqualByComparingTo("4");
+    }
+
+    @Test
+    void transferAcrossFactoriesPreservesOpenSourceOrder() throws Exception {
+        String owner = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        String parent = batchIn("WH-FG", "6");
+        String child = batchIn("WH-FG", "6");
+        transferred(parent, child);
+        String source = "QA-461-" + UUID.randomUUID().toString().substring(0, 6);
+        jdbc.update("UPDATE sales_orders SET factory_id = ? WHERE id = ?", source, owner);
+        jdbc.update("UPDATE finished_goods_batches SET factory_id = ?, source_sales_order_id = ? WHERE id = ?",
+                source, owner, parent);
+        jdbc.update("UPDATE internal_transfers SET source_factory_id = ? WHERE id IN "
+                + "(SELECT transfer_id FROM internal_transfer_items WHERE target_batch_id = ?)", source, child);
+        String later = orderOf("6", stockedProduct);
+        approveAndLink(later);
+        assertThat(batchReserved(child)).isZero();
+        assertThat(planned(later)).isEqualByComparingTo("6");
+    }
+
+    @Test
+    void transferLookupHasLeadingTargetBatchIndex() {
+        assertThat(jdbc.queryForList("SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() "
+                + "AND tablename = 'internal_transfer_items'", String.class))
+                .anyMatch(def -> def.contains("(target_batch_id)"));
     }
 
     private void shortClose(String id) {
