@@ -3,6 +3,7 @@
  "batch": "INTENT-DISTILL-20261111",
  "generated_by": "scripts/finetune/build_clarify_rubric.py",
  "source_head": "1ae27e49b4e57d1dddb988e3205b3fe2b5e95ea5",
+ "fingerprint": "575330741b54404cefc1e93fd451f8831f3262d4c444e83c9e262b1b48ee1b79",
  "purpose": "Luna 与 Terra 各自独立依据本标准判断 NEED_CLARIFY；只读意图的参数来自 Java Tool 源码。老师一致仍只是银标。",
  "rules": [
   {
