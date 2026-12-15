@@ -222,6 +222,28 @@ describe('AIQuery AI read/write tabs (P2)', () => {
     wrapper.unmount();
   });
 
+  it.each([
+    ['writeNotAllowed', { writeNotAllowed: true }],
+    ['aiMode WRITE', { aiMode: 'WRITE' }],
+    ['requiredPermission', { requiredPermission: 'smartbi:read' }],
+    ['kbOutcome', { kbOutcome: 'cannot_confirm' }],
+  ])('keeps a multi-report clarification on the page when it carries %s', async (_label, signal) => {
+    getUploadHistoryMock.mockResolvedValue({ success: true, data: [
+      { id: 77, fileName: '周表.xlsx', status: 'COMPLETED', rowCount: 5 },
+    ] });
+    executeIntentMock.mockResolvedValue({
+      status: 'NEED_CLARIFICATION', intentRecognized: false, intentCode: null, aiMode: 'READ',
+      suggestedActions: ['效率分析报表', 'KPI指标报表'].map(actionName =>
+        ({ actionCode: 'SELECT_INTENT', actionName })),
+      ...signal,
+    });
+    const wrapper = await mountWithRole('factory_super_admin');
+    await send(wrapper, '这周计划达成率多少');
+    expect(executeIntentMock).toHaveBeenCalledOnce();
+    expect(chatAnalysisStreamMock).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
   it('auto-selects an upload after Java genuinely falls through on 全部数据', async () => {
     getUploadHistoryMock.mockResolvedValue({ success: true, data: [
       { id: 77, fileName: '工时.xlsx', status: 'COMPLETED', rowCount: 100 },
