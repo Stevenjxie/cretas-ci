@@ -214,6 +214,8 @@ async def test_native_ask_and_synthesis_share_completed_batch_rows(pg, monkeypat
         return result
 
     async def select_output(_question, catalog, *args, **kwargs):
+        if kwargs.get("period_context"):
+            return _october_scope(_question, catalog, "none")
         return [item["id"] for item in catalog
                 if item["familyId"] == "production.output" and item["chartType"] == "line"], {"mode": "ai"}
 
@@ -508,7 +510,24 @@ async def test_distinct_native_empty_states_and_source_errors(pg, monkeypatch):
     assert (await client.post(PATH + "-stream", headers=headers(), json=body)).status_code == 403
 
 
+def _october_scope(question, catalog, kind, name=""):
+    assert catalog[0]["id"] == "business.scope"
+    return ["business.scope"], {
+        "mode": "ai", "periodKind": "range",
+        "periods": [{"start": OCTOBER[0].isoformat(), "end": OCTOBER[1].isoformat(), "label": "October"}],
+        "subjectKind": kind, "subjectText": name,
+        "metrics": [{"text": question, "unit": "", "familyId": "production.output"}],
+    }
+
+
 async def _select_native_output(_question, catalog, *args, **kwargs):
+    if kwargs.get("period_context"):
+        subject = {
+            "综合分析2026年10月牛肉丸": ("unknown", ""),
+            "综合分析2026年10月虾滑产量是多少": ("named", "虾滑"),
+            "综合分析2026年10月牛肉和牛肉丸产量": ("unknown", ""),
+        }.get(_question, ("group", ""))
+        return _october_scope(_question, catalog, *subject)
     return [item["id"] for item in catalog
             if item["familyId"] == "production.output" and item["chartType"] == "line"], {"mode": "ai"}
 
