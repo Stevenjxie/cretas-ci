@@ -177,6 +177,68 @@ def test_predicate_failure_falls_back_to_v1_for_this_turn(monkeypatch, _isolate)
     assert res.requiresConfirmation is False and res.bestMatch.intentCode == "MATERIAL_BATCH_QUERY"
 
 
+# ── 12-15 判断题没回来 (超时 / 连接池等不到), 选择题有结果: 只读且领先够多才按默认值办 ─────────────────────────
+# 分布取自线上日志 corr 1762fb82 (12-15 14:58:52, 首选 0.49 / 第二 0.15 / 以上都不是 0.03 / 先问 0.02), 意图码换成本文件的。
+LOGGED_READ_ASK_MISSING = {"MATERIAL_BATCH_QUERY": 0.49, "TRACE_BATCH": 0.15, "MATERIAL_UPDATE": 0.04,
+                           "NONE": 0.03, "CLARIFY": 0.02}
+ASK_TIMEOUT = llm_router.LLMChainExhausted("decision_predicate", ["openai/gpt-6-luna: timeout"])
+ASK_POOL_TIMEOUT = llm_router.LLMChainExhausted("decision_predicate", ["openai/gpt-6-luna: pool_timeout"])
+
+
+@pytest.mark.parametrize("ask_raises", [ASK_TIMEOUT, ASK_POOL_TIMEOUT], ids=["timeout", "pool_timeout"])
+def test_missing_ask_judgement_executes_a_clearly_leading_read(monkeypatch, _isolate, ask_raises):
+    _luna(monkeypatch, _isolate, LOGGED_READ_ASK_MISSING, ask_raises=ask_raises)
+    res = _run()
+    assert len(_isolate["predicate"]) == 1  # 判断题确实问过且失败
+    assert res.requiresConfirmation is False and res.bestMatch.intentCode == "MATERIAL_BATCH_QUERY"
+    assert res.timingMs["lunaAskMissingRead"] == 1 and res.timingMs["purposeReadOnly"] == 1
+    assert "decisionClarify" not in res.timingMs and "lunaPolicyV3" not in res.timingMs
+
+
+@pytest.mark.parametrize("ask_raises", [ASK_TIMEOUT, ASK_POOL_TIMEOUT], ids=["timeout", "pool_timeout"])
+def test_missing_ask_judgement_never_executes_a_write(monkeypatch, _isolate, ask_raises):
+    """阴性对照: 同一组数字, 首选换成写目标 ⇒ 仍然先问, 不交 Java。"""
+    write = {"MATERIAL_UPDATE": 0.49, "TRACE_BATCH": 0.15, "MATERIAL_BATCH_QUERY": 0.04, "NONE": 0.03, "CLARIFY": 0.02}
+    _luna(monkeypatch, _isolate, write, ask_raises=ask_raises)
+    res = _run("把可可粉改一下")
+    assert res.requiresConfirmation is True and "lunaAskMissingRead" not in res.timingMs
+    assert "purposeReadOnly" not in res.timingMs
+
+
+@pytest.mark.parametrize("dist,why", [
+    (dict(LOGGED_READ_ASK_MISSING, TRACE_BATCH=0.30), "领先不到 0.3"),
+    (dict(LOGGED_READ_ASK_MISSING, CLARIFY=0.31), "选择题自己的先问概率过了本厂门槛"),
+    (dict(LOGGED_READ_ASK_MISSING, NONE=0.5), "以上都不是更大"),
+    (dict(LOGGED_READ_ASK_MISSING, NONE=0.495), "以上都不是略高于首选 (没到模型弃权的一半)"),
+], ids=["narrow_lead", "clarify_high", "none_wins", "none_just_ahead"])
+def test_missing_ask_judgement_still_asks_when_the_read_is_not_clear(monkeypatch, _isolate, dist, why):
+    _luna(monkeypatch, _isolate, dist, ask_raises=ASK_POOL_TIMEOUT)
+    res = _run()
+    assert "lunaAskMissingRead" not in res.timingMs, why
+    assert res.bestMatch is None or res.requiresConfirmation is True, why
+
+
+def test_choice_and_ask_calls_each_log_one_duration_line_without_the_sentence(monkeypatch, _isolate, caplog):
+    import re
+    from ai.matcher import decision as decision_mod
+
+    def lines():
+        return sorted(r.getMessage() for r in caplog.records if r.getMessage().startswith("luna_call "))
+    _luna(monkeypatch, _isolate, READ_STRONG, ask=0.1)
+    with caplog.at_level("INFO", logger=decision_mod.__name__):
+        _run()
+    got = lines()
+    assert [re.sub(r"ms=\d+", "ms=N", line) for line in got] == ["luna_call name=ask ms=N outcome=ok",
+                                                                 "luna_call name=choice ms=N outcome=ok"]
+    assert not any("可可粉" in line for line in got)
+    caplog.clear()
+    _luna(monkeypatch, _isolate, READ_STRONG, ask_raises=ASK_POOL_TIMEOUT)
+    with caplog.at_level("INFO", logger=decision_mod.__name__):
+        _run()
+    assert [re.sub(r"ms=\d+", "ms=N", line) for line in lines()] == ["luna_call name=ask ms=N outcome=pool_timeout",
+                                                                     "luna_call name=choice ms=N outcome=ok"]
+
+
 def test_policy_v1_does_not_send_the_predicate(monkeypatch, _isolate):
     _luna(monkeypatch, _isolate, READ_WEAK, ask=0.0)
     res = _run(cfg=_cfg(decision_luna_policy="v1"))
