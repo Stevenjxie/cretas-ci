@@ -12,6 +12,8 @@ import com.cretas.aims.entity.enums.NotificationType;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.NotificationRepository;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.NotificationAmountMask;
+import com.cretas.aims.security.PriceVisibility;
 import com.cretas.aims.service.NotificationService;
 import com.cretas.aims.service.canvas.ThresholdKeys;
 import com.cretas.aims.service.canvas.ThresholdResolverService;
@@ -52,6 +54,13 @@ public class NotificationServiceImpl implements NotificationService {
     private final RecipientLocale recipientLocale;
     private final NotificationTitles notificationTitles;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private PriceVisibility priceVisibility;
+
+    private List<Notification> forViewer(String factoryId, List<Notification> rows) {
+        return NotificationAmountMask.forViewer(factoryId, rows, userRepository, priceVisibility);
+    }
+
     // ==================== 发送通知 ====================
 
     @Override
@@ -71,7 +80,7 @@ public class NotificationServiceImpl implements NotificationService {
                 .isRead(false)
                 .build();
 
-        return notificationRepository.save(notification);
+        return forViewer(factoryId, List.of(notificationRepository.save(notification))).get(0);
     }
 
     @Override
@@ -92,7 +101,7 @@ public class NotificationServiceImpl implements NotificationService {
                 .isRead(false)
                 .build();
 
-        return notificationRepository.save(notification);
+        return forViewer(factoryId, List.of(notificationRepository.save(notification))).get(0);
     }
 
     @Override
@@ -150,7 +159,7 @@ public class NotificationServiceImpl implements NotificationService {
                         .build())
                 .collect(Collectors.toList());
 
-        return notificationRepository.saveAll(notifications);
+        return forViewer(factoryId, notificationRepository.saveAll(notifications));
     }
 
     /**
@@ -206,7 +215,7 @@ public class NotificationServiceImpl implements NotificationService {
                     return notificationTitles.fitForInsert(notification);
                 })
                 .collect(Collectors.toList());
-        return notificationRepository.saveAll(notifications);
+        return forViewer(factoryId, notificationRepository.saveAll(notifications));
     }
 
     @Override
@@ -275,7 +284,7 @@ public class NotificationServiceImpl implements NotificationService {
                         .build())
                 .collect(Collectors.toList());
 
-        return notificationRepository.saveAll(notifications);
+        return forViewer(factoryId, notificationRepository.saveAll(notifications));
     }
 
     // ==================== 调度专用通知 ====================
@@ -367,7 +376,7 @@ public class NotificationServiceImpl implements NotificationService {
         }
 
         return PageResponse.of(
-                page.getContent(),
+                forViewer(factoryId, page.getContent()),
                 pageRequest.getPage(),
                 pageRequest.getSize(),
                 page.getTotalElements()
@@ -384,7 +393,7 @@ public class NotificationServiceImpl implements NotificationService {
 
     @Override
     public List<Notification> getRecentNotifications(String factoryId, int limit) {
-        return notificationRepository.findTop10ByFactoryIdOrderByCreatedAtDesc(factoryId);
+        return forViewer(factoryId, notificationRepository.findTop10ByFactoryIdOrderByCreatedAtDesc(factoryId));
     }
 
     // ==================== 更新通知 ====================

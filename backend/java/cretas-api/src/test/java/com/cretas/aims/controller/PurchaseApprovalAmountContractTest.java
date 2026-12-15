@@ -37,6 +37,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class PurchaseApprovalAmountContractTest {
@@ -95,7 +96,8 @@ class PurchaseApprovalAmountContractTest {
     }
 
     private JsonNode read(String path) throws Exception {
-        var response = mvc.perform(get("/api/mobile/" + F + path).header("Authorization", "Bearer viewer")
+        var response = mvc.perform((path.endsWith("/read") ? put("/api/mobile/" + F + path)
+                        : get("/api/mobile/" + F + path)).header("Authorization", "Bearer viewer")
                         .requestAttr("userId", 7L).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor))
                 .andExpect(status().isOk()).andReturn().getResponse();
         return json.readTree(response.getContentAsByteArray()).required("data");
@@ -120,11 +122,13 @@ class PurchaseApprovalAmountContractTest {
         var row = Notification.builder().id(1L).factoryId(F).source("SYSTEM").targetRole(role).content(OLD).build();
         when(rows.findForUserUnreadFirst(eq(F), eq(7L), eq(role), any())).thenReturn(new PageImpl<>(List.of(row)));
         when(rows.findByFactoryIdAndId(F, 1L)).thenReturn(Optional.of(row));
+        when(rows.save(row)).thenReturn(row);
         for (String lang : SupportedLocale.languages()) {
             for (String key : List.of("purchase.pendingApproval", "purchase.financeReview")) {
                 row.setTitle(NotificationText.of(key).title(lang));
                 for (var result : List.of(read("/notifications").required("content").required(0),
-                        read("/notifications/recent").required(0), read("/notifications/1"))) {
+                        read("/notifications/recent").required(0), read("/notifications/1"),
+                        read("/notifications/1/read"))) {
                     String body = result.required("content").asText();
                     if (visible) assertThat(body).isEqualTo(OLD);
                     else assertThat(body).contains("PO-17", "按权限不显示").doesNotContain("40", "000", ".00");
@@ -137,7 +141,34 @@ class PurchaseApprovalAmountContractTest {
                 .isEqualTo(visible ? row.getTitle() : "按权限不显示");
         row.setTitle("库存提醒");
         assertThat(read("/notifications/1").required("content").asText()).isEqualTo(OLD);
-        verify(rows, never()).save(any());
+        verify(rows, times(1)).save(row);
+    }
+
+    @Test
+    void variantsAndRawFallbackArgumentsAreHiddenButOtherBroadcastsSurvive() throws Exception {
+        setup("warehouse_manager", null);
+        var row = Notification.builder().id(1L).factoryId(F).source("SYSTEM").content(OLD).build();
+        when(rows.findByFactoryIdAndId(F, 1L)).thenReturn(Optional.of(row));
+        for (String title : List.of("采购单待审", "采购单待财审",
+                "Purchase order awaiting approval", "Purchase order awaiting finance review",
+                "Ordine di acquisto in attesa di approvazione", "Ordine di acquisto in attesa di revisione finanziaria",
+                "通知文案暂不可用 [notification/purchase.pendingApproval.title]",
+                "通知文案暂不可用 [notification/purchase.financeReview.title]")) {
+            row.setTitle(title + " / 40000");
+            assertThat(read("/notifications/1").toString()).doesNotContain("40000", "40,000").contains("按权限不显示");
+        }
+        row.setTitle("采购单待审");
+        for (String prefix : List.of("通知文案暂不可用", "Notification text temporarily unavailable",
+                "Testo della notifica temporaneamente non disponibile")) {
+            row.setContent(prefix + " PO-17 / 40000.00");
+            assertThat(read("/notifications/1").required("content").asText()).isEqualTo("按权限不显示");
+        }
+        row.setTitle("unknown");
+        row.setContent("通知文案暂不可用 [notification/purchase.pendingApproval.body] PO-17 / 40000.00");
+        assertThat(read("/notifications/1").required("content").asText()).isEqualTo("按权限不显示");
+        row.setTitle("库存提醒");
+        row.setContent("剩余 40000 件");
+        assertThat(read("/notifications/1").required("content").asText()).isEqualTo(row.getContent());
     }
 
     @Test

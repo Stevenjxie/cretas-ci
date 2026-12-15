@@ -10,9 +10,7 @@ import com.cretas.aims.exception.AuthorizationException;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.NotificationRepository;
 import com.cretas.aims.repository.UserRepository;
-import com.cretas.aims.security.ActorIdentityGuard;
-import com.cretas.aims.security.AmountTextMask;
-import com.cretas.aims.security.PriceSensitive;
+import com.cretas.aims.security.NotificationAmountMask;
 import com.cretas.aims.security.PriceVisibility;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
@@ -55,40 +53,8 @@ public class NotificationController {
     @org.springframework.beans.factory.annotation.Autowired
     private PriceVisibility priceVisibility;
 
-    // Historical role broadcasts persisted no template key. Keep the original titles
-    // even if translations change. Forwarding to the factory head only appended to the body.
-    private static final java.util.Set<String> PURCHASE_APPROVAL_TITLES = java.util.Set.of(
-            "采购单待审", "采购单待财审",
-            "Purchase order awaiting approval", "Purchase order awaiting finance review",
-            "Ordine di acquisto in attesa di approvazione", "Ordine di acquisto in attesa di revisione finanziaria");
-
-    private static boolean purchaseApproval(Notification row) {
-        return row.getType() == NotificationType.INFO && "SYSTEM".equals(row.getSource())
-                && row.getTitle() != null && (PURCHASE_APPROVAL_TITLES.contains(row.getTitle())
-                || row.getTitle().startsWith("通知文案暂不可用 [notification/purchase.pendingApproval.title]")
-                || row.getTitle().startsWith("通知文案暂不可用 [notification/purchase.financeReview.title]"));
-    }
-
     private List<Notification> forViewer(String factoryId, List<Notification> rows) {
-        if (rows.stream().noneMatch(NotificationController::purchaseApproval)) return rows;
-        var viewer = ActorIdentityGuard.resolveActingUser(userRepository, requireActor().id(), factoryId);
-        if (priceVisibility != null && priceVisibility.canView(viewer.orElse(null), PriceSensitive.PURCHASE)) {
-            return rows;
-        }
-        return rows.stream().map(row -> {
-            if (!purchaseApproval(row)) return row;
-            // Never mutate managed entities or copy lazy associations into the response.
-            var copy = new Notification();
-            org.springframework.beans.BeanUtils.copyProperties(row, copy, "user", "factory");
-            // OutputMessages fallback dumps the raw argument list, including unlabeled totals.
-            if (!PURCHASE_APPROVAL_TITLES.contains(row.getTitle())) {
-                copy.setTitle("按权限不显示");
-                copy.setContent("按权限不显示");
-            } else {
-                copy.setContent(AmountTextMask.maskPurchaseAmounts(row.getContent()));
-            }
-            return copy;
-        }).toList();
+        return NotificationAmountMask.forViewer(factoryId, rows, userRepository, priceVisibility);
     }
 
     public NotificationController(NotificationRepository notificationRepository,
@@ -307,7 +273,7 @@ public class NotificationController {
             notification = notificationRepository.save(notification);
         }
 
-        return ApiResponse.success(notification);
+        return ApiResponse.success(forViewer(factoryId, List.of(notification)).get(0));
     }
 
     /**
@@ -386,7 +352,7 @@ public class NotificationController {
 
         Notification saved = notificationRepository.save(notification);
 
-        return ApiResponse.success(saved);
+        return ApiResponse.success(forViewer(factoryId, List.of(saved)).get(0));
     }
 
     // ===================================================================
