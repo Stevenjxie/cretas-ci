@@ -101,8 +101,7 @@ public class IntentExecutorServiceImpl implements IntentExecutorService {
                     ? response.getIntentCode() : (request == null ? null : request.getIntentCode());
             String sessionId = response != null && response.getSessionId() != null
                     ? response.getSessionId() : (request == null ? null : request.getSessionId());
-            turnAuditRowWriter.record(factoryId, userId, intentCode, sessionId,
-                    com.cretas.aims.ai.audit.AiTurnAuditRowWriter.succeeded(response),
+            turnAuditRowWriter.recordOutcome(factoryId, userId, intentCode, sessionId, response, null,
                     (System.nanoTime() - startedNanos) / 1_000_000L);
         } catch (RuntimeException e) {
             log.warn("[ai-turn-audit] /execute 每轮审计行失败 (不影响回答): factory={}, reason={}",

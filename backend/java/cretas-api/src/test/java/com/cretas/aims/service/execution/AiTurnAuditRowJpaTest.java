@@ -38,6 +38,8 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -49,7 +51,6 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -71,7 +72,9 @@ import static org.mockito.Mockito.when;
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class AiTurnAuditRowJpaTest {
 
-    private static final String FACTORY = "F-TURN-AUDIT";
+    // No request_id column and no session on a thrown worker. Carry a unique per-test
+    // correlation key in the fixture factory id, which survives both paths.
+    private final String factoryId = "F-TURN-" + UUID.randomUUID();
     private static final Long USER_ID = 31L;
     private static final String ROLE = "factory_super_admin";
 
@@ -87,17 +90,16 @@ class AiTurnAuditRowJpaTest {
 
     @BeforeEach
     void setUp() {
-        repository.deleteAll();
         AiTurnToolTrace.clear();
         AiTurnLlmUsage.clear();
     }
 
     @AfterEach
-    void tearDown() {
+    void tearDown() throws InterruptedException {
         if (sse != null) {
-            sse.destroy();
+            awaitWorker();
         }
-        repository.deleteAll();
+        repository.deleteAll(requestRows());
         AiTurnToolTrace.clear();
         AiTurnLlmUsage.clear();
     }
@@ -106,8 +108,13 @@ class AiTurnAuditRowJpaTest {
         filter.doFilter(new MockHttpServletRequest("POST", path), new MockHttpServletResponse(), chain);
     }
 
+    private List<AIAuditLog> requestRows() {
+        return entityManager.createQuery("select a from AIAuditLog a where a.factoryId = :factory", AIAuditLog.class)
+                .setParameter("factory", factoryId).getResultList();
+    }
+
     private List<AIAuditLog> turnRows() {
-        return repository.findAll().stream()
+        return requestRows().stream()
                 .filter(r -> AIAuditLog.QUESTION_TYPE_AI_TURN.equals(r.getQuestionType()))
                 .toList();
     }
@@ -129,7 +136,7 @@ class AiTurnAuditRowJpaTest {
     @Test
     void executeTurnWritesExactlyOneRowWithIntentCodeAndTools() throws Exception {
         IntentExecutionOrchestrator orchestrator = mock(IntentExecutionOrchestrator.class);
-        when(orchestrator.execute(eq(FACTORY), any(), eq(USER_ID), eq(ROLE))).thenAnswer(inv -> {
+        when(orchestrator.execute(eq(factoryId), any(), eq(USER_ID), eq(ROLE))).thenAnswer(inv -> {
             AiTurnToolTrace.record("material_batch_query", 7L, AiTurnToolTrace.STATUS_OK);
             AiTurnLlmUsage.recordCall("dashscope", "qwen-plus", 100, 20, 300L);
             return IntentExecuteResponse.builder().intentRecognized(true).intentCode("MATERIAL_BATCH_QUERY")
@@ -137,14 +144,14 @@ class AiTurnAuditRowJpaTest {
         });
         IntentExecutorServiceImpl service = facade(orchestrator);
 
-        httpRequest("/api/mobile/" + FACTORY + "/ai-intents/execute",
-                (req, res) -> service.execute(FACTORY, request("查一下物料批次 秘密参数X"), USER_ID, ROLE));
+        httpRequest("/api/mobile/" + factoryId + "/ai-intents/execute",
+                (req, res) -> service.execute(factoryId, request("查一下物料批次 秘密参数X"), USER_ID, ROLE));
 
         List<AIAuditLog> rows = turnRows();
         assertThat(rows).hasSize(1);
         AIAuditLog row = rows.get(0);
         assertThat(row.getIntentCode()).isEqualTo("MATERIAL_BATCH_QUERY");
-        assertThat(row.getFactoryId()).isEqualTo(FACTORY);
+        assertThat(row.getFactoryId()).isEqualTo(factoryId);
         assertThat(row.getUserId()).isEqualTo(USER_ID);
         assertThat(row.getIsSuccess()).isTrue();
         assertThat(row.getConsumedQuota()).isFalse();
@@ -158,48 +165,48 @@ class AiTurnAuditRowJpaTest {
                 .setParameter("id", row.getId()).getSingleResult();
         assertThat(nativeRow[0]).isNull();
         assertThat(nativeRow[1]).isEqualTo("MATERIAL_BATCH_QUERY");
-        assertThat(repository.count()).isEqualTo(1);
+        assertThat(requestRows().size()).isEqualTo(1);
     }
 
     @Test
     void executeOnThreadWithoutTurnWritesNothing() {
         IntentExecutionOrchestrator orchestrator = mock(IntentExecutionOrchestrator.class);
-        when(orchestrator.execute(eq(FACTORY), any(), eq(USER_ID), eq(ROLE))).thenReturn(
+        when(orchestrator.execute(eq(factoryId), any(), eq(USER_ID), eq(ROLE))).thenReturn(
                 IntentExecuteResponse.builder().intentCode("MATERIAL_BATCH_QUERY").status("COMPLETED").build());
         IntentExecutorServiceImpl service = facade(orchestrator);
         assertThat(AiTurnToolTrace.active() || AiTurnLlmUsage.active()).as("scheduled-job thread: no turn").isFalse();
 
-        IntentExecuteResponse answer = service.execute(FACTORY, request("定时任务"), USER_ID, ROLE);
+        IntentExecuteResponse answer = service.execute(factoryId, request("定时任务"), USER_ID, ROLE);
 
         // Y: the turn really ran to the end
-        verify(orchestrator, times(1)).execute(eq(FACTORY), any(), eq(USER_ID), eq(ROLE));
+        verify(orchestrator, times(1)).execute(eq(factoryId), any(), eq(USER_ID), eq(ROLE));
         assertThat(answer.getIntentCode()).isEqualTo("MATERIAL_BATCH_QUERY");
         // X: no row
-        assertThat(repository.count()).isZero();
+        assertThat(requestRows().size()).isZero();
     }
 
     @Test
     void executeTurnThatThrowsStillWritesOneFailedRowAndRethrows() {
         IntentExecutionOrchestrator orchestrator = mock(IntentExecutionOrchestrator.class);
         RuntimeException boom = new IllegalStateException("orchestrator failed");
-        when(orchestrator.execute(eq(FACTORY), any(), eq(USER_ID), eq(ROLE))).thenAnswer(inv -> {
+        when(orchestrator.execute(eq(factoryId), any(), eq(USER_ID), eq(ROLE))).thenAnswer(inv -> {
             AiTurnToolTrace.record("material_batch_query", 7L, AiTurnToolTrace.STATUS_FAILED);
             throw boom;
         });
         IntentExecutorServiceImpl service = facade(orchestrator);
 
-        assertThatThrownBy(() -> httpRequest("/api/mobile/" + FACTORY + "/ai-intents/execute",
-                (req, res) -> service.execute(FACTORY, request("查一下物料批次"), USER_ID, ROLE)))
+        assertThatThrownBy(() -> httpRequest("/api/mobile/" + factoryId + "/ai-intents/execute",
+                (req, res) -> service.execute(factoryId, request("查一下物料批次"), USER_ID, ROLE)))
                 .isSameAs(boom);
 
         // Y: the turn really reached the orchestrator
-        verify(orchestrator, times(1)).execute(eq(FACTORY), any(), eq(USER_ID), eq(ROLE));
+        verify(orchestrator, times(1)).execute(eq(factoryId), any(), eq(USER_ID), eq(ROLE));
         List<AIAuditLog> rows = turnRows();
         assertThat(rows).hasSize(1);
         assertThat(rows.get(0).getIsSuccess()).isFalse();
-        assertThat(rows.get(0).getFactoryId()).isEqualTo(FACTORY);
+        assertThat(rows.get(0).getFactoryId()).isEqualTo(factoryId);
         assertThat(rows.get(0).getToolCalls()).contains("\"tool\":\"material_batch_query\"");
-        assertThat(repository.count()).isEqualTo(1);
+        assertThat(requestRows().size()).isEqualTo(1);
     }
 
     /** factory_id is varchar(50): this value fails at flush, inside the writer's own transaction. */
@@ -208,17 +215,17 @@ class AiTurnAuditRowJpaTest {
     @Test
     void writerSaveFailureNeverThrowsAndLeavesNoRow() throws Exception {
         boolean[] results = new boolean[2];
-        httpRequest("/api/mobile/" + FACTORY + "/ai-intents/execute", (req, res) -> {
+        httpRequest("/api/mobile/" + factoryId + "/ai-intents/execute", (req, res) -> {
             // before AI-TURN-AUDIT-ROW-1202 r2 this threw UnexpectedRollbackException from the commit
             results[0] = writer.record(FACTORY_TOO_LONG, USER_ID, "MATERIAL_BATCH_QUERY", null, true, 10L);
             // Y: the same writer in the same turn still commits a valid row (the failed save really ran and
             // rolled back on its own, it did not poison anything)
-            results[1] = writer.record(FACTORY, USER_ID, "MATERIAL_BATCH_QUERY", null, true, 10L);
+            results[1] = writer.record(factoryId, USER_ID, "MATERIAL_BATCH_QUERY", null, true, 10L);
         });
 
         assertThat(results[0]).isFalse();
         assertThat(results[1]).isTrue();
-        assertThat(turnRows()).extracting(AIAuditLog::getFactoryId).containsExactly(FACTORY);
+        assertThat(turnRows()).extracting(AIAuditLog::getFactoryId).containsExactly(factoryId);
     }
 
     @Test
@@ -236,7 +243,7 @@ class AiTurnAuditRowJpaTest {
         verify(orchestrator, times(1)).execute(eq(FACTORY_TOO_LONG), any(), eq(USER_ID), eq(ROLE));
         assertThat(answer[0]).isSameAs(expected);
         assertThat(answer[0].getMessage()).isEqualTo("共 3 批");
-        assertThat(repository.count()).isZero();
+        assertThat(requestRows().size()).isZero();
     }
 
     @Test
@@ -246,16 +253,16 @@ class AiTurnAuditRowJpaTest {
         AiTurnAuditRowWriter brokenWriter = new AiTurnAuditRowWriter(repository, brokenPool);
 
         // no turn (scheduled job): returns at once, never asks for a transaction / connection
-        assertThat(brokenWriter.record(FACTORY, USER_ID, "X", null, true, 1L)).isFalse();
+        assertThat(brokenWriter.record(factoryId, USER_ID, "X", null, true, 1L)).isFalse();
         verifyNoInteractions(brokenPool);
 
         boolean[] result = {true};
-        httpRequest("/api/mobile/" + FACTORY + "/ai-intents/execute",
-                (req, res) -> result[0] = brokenWriter.record(FACTORY, USER_ID, "X", null, true, 1L));
+        httpRequest("/api/mobile/" + factoryId + "/ai-intents/execute",
+                (req, res) -> result[0] = brokenWriter.record(factoryId, USER_ID, "X", null, true, 1L));
         // Y: inside a turn it really tried to open its transaction
         verify(brokenPool, times(1)).getTransaction(any());
         assertThat(result[0]).isFalse();
-        assertThat(repository.count()).isZero();
+        assertThat(requestRows().size()).isZero();
     }
 
     // ---------------------------------------------------------------- /execute/stream
@@ -269,6 +276,7 @@ class AiTurnAuditRowJpaTest {
         SseStreamingService self = sse;
         doAnswer(inv -> {
             SseEmitter emitter = inv.getArgument(0);
+            AiTurnLlmUsage.recordCall("deepseek", "deepseek-v4.1-flash", 588, 42, 300L);
             AiTurnToolTrace.record("inventory_stock_query", 5L, AiTurnToolTrace.STATUS_OK);
             self.noteStreamedIntent(emitter, intentCode);
             @SuppressWarnings("unchecked")
@@ -285,29 +293,31 @@ class AiTurnAuditRowJpaTest {
     void streamTurnWritesExactlyOneRowOnTheWorkerWithIntentCodeAndTools() throws Exception {
         FactoryAgentTraceRecorder traceRecorder = streamService("INVENTORY_STOCK_QUERY");
 
-        httpRequest("/api/mobile/" + FACTORY + "/ai-intents/execute/stream",
-                (req, res) -> sse.executeStream(FACTORY, request("库存还有多少"), USER_ID, ROLE));
+        httpRequest("/api/mobile/" + factoryId + "/ai-intents/execute/stream",
+                (req, res) -> sse.executeStream(factoryId, request("库存还有多少"), USER_ID, ROLE));
 
-        // the worker's finally: audit row first, then the trace; the trace call proves the finally finished
-        verify(traceRecorder, timeout(10_000)).record(eq(FACTORY), eq(USER_ID), eq(ROLE), any(), anyLong(), any());
+        awaitWorker();
+        verify(traceRecorder).record(eq(factoryId), eq(USER_ID), eq(ROLE), any(), anyLong(), any());
         List<AIAuditLog> rows = turnRows();
         assertThat(rows).hasSize(1);
         AIAuditLog row = rows.get(0);
         assertThat(row.getIntentCode()).isEqualTo("INVENTORY_STOCK_QUERY");
         assertThat(row.getIsSuccess()).isTrue();
+        assertStreamAudit(row, "OK", 588, 42);
         assertThat(row.getQuestion()).isNull();
         assertThat(row.getToolCalls()).contains("\"tool\":\"inventory_stock_query\"");
-        assertThat(repository.count()).isEqualTo(1);
+        assertThat(requestRows().size()).isEqualTo(1);
     }
 
     @Test
-    void streamSubmittedWithoutTurnWritesNothing() {
+    void streamSubmittedWithoutTurnWritesNothing() throws InterruptedException {
         FactoryAgentTraceRecorder traceRecorder = streamService("INVENTORY_STOCK_QUERY");
 
-        sse.executeStream(FACTORY, request("定时任务"), USER_ID, ROLE);
+        sse.executeStream(factoryId, request("定时任务"), USER_ID, ROLE);
 
-        verify(traceRecorder, timeout(10_000)).record(eq(FACTORY), eq(USER_ID), eq(ROLE), any(), anyLong(), any());
-        assertThat(repository.count()).isZero();
+        awaitWorker();
+        verify(traceRecorder).record(eq(factoryId), eq(USER_ID), eq(ROLE), any(), anyLong(), any());
+        assertThat(requestRows().size()).isZero();
     }
 
     @Test
@@ -317,32 +327,46 @@ class AiTurnAuditRowJpaTest {
         ReflectionTestUtils.setField(sse, "factoryTraceRecorder", traceRecorder);
         ReflectionTestUtils.setField(sse, "turnAuditRowWriter", writer);
         doAnswer(inv -> {
+            AiTurnLlmUsage.recordCall("deepseek", "deepseek-v4.1-flash", null, null, 300L);
             AiTurnToolTrace.record("inventory_stock_query", 5L, AiTurnToolTrace.STATUS_FAILED);
             throw new IllegalStateException("worker failed");
         }).when(sse).executeStreamAsync(any(), anyString(), any(), any(), any(), any());
 
-        httpRequest("/api/mobile/" + FACTORY + "/ai-intents/execute/stream",
-                (req, res) -> sse.executeStream(FACTORY, request("库存还有多少"), USER_ID, ROLE));
+        httpRequest("/api/mobile/" + factoryId + "/ai-intents/execute/stream",
+                (req, res) -> sse.executeStream(factoryId, request("库存还有多少"), USER_ID, ROLE));
 
+        awaitWorker();
         // Y: the worker really ran the (throwing) body
-        verify(sse, timeout(10_000)).executeStreamAsync(any(), eq(FACTORY), any(), eq(USER_ID), eq(ROLE), any());
-        List<AIAuditLog> rows = waitForTurnRows(1, 10_000L);
+        verify(sse).executeStreamAsync(any(), eq(factoryId), any(), eq(USER_ID), eq(ROLE), any());
+        List<AIAuditLog> rows = turnRows();
         assertThat(rows).hasSize(1);
         assertThat(rows.get(0).getIsSuccess()).isFalse();
         assertThat(rows.get(0).getToolCalls()).contains("\"tool\":\"inventory_stock_query\"");
+        assertStreamAudit(rows.get(0), "FAILED", null, null);
         // no streamed answer: no factory trace, still exactly one audit row
         verify(traceRecorder, never()).record(any(), any(), any(), any(), anyLong(), any());
-        assertThat(repository.count()).isEqualTo(1);
+        assertThat(requestRows().size()).isEqualTo(1);
     }
 
-    private List<AIAuditLog> waitForTurnRows(int expected, long timeoutMs) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + timeoutMs;
-        List<AIAuditLog> rows = turnRows();
-        while (rows.size() < expected && System.currentTimeMillis() < deadline) {
-            Thread.sleep(50L);
-            rows = turnRows();
+    private void awaitWorker() throws InterruptedException {
+        // The worker writes in finally, synchronously committing REQUIRES_NEW before exit.
+        // Waiting for termination also catches a second insert after the first becomes visible.
+        var pool = sse.getSseExecutor();
+        if (!pool.isShutdown()) {
+            sse.destroy();
         }
-        return rows;
+        assertThat(pool.awaitTermination(30, TimeUnit.SECONDS)).as("SSE worker finished").isTrue();
+    }
+
+    private void assertStreamAudit(AIAuditLog row, String status, Integer input, Integer output) throws Exception {
+        assertThat(row.getModelProvider()).isEqualTo("deepseek");
+        assertThat(row.getModelName()).isEqualTo("deepseek-v4.1-flash");
+        assertThat(row.getInputTokens()).isEqualTo(input);
+        assertThat(row.getOutputTokens()).isEqualTo(output);
+        var tools = new ObjectMapper().readTree(row.getToolCalls());
+        assertThat(tools.size()).isEqualTo(1);
+        assertThat(tools.get(0).path("tool").asText()).isEqualTo("inventory_stock_query");
+        assertThat(tools.get(0).path("status").asText()).isEqualTo(status);
     }
 
     // ---------------------------------------------------------------- readers
@@ -352,28 +376,39 @@ class AiTurnAuditRowJpaTest {
 
     private Stats stats(LocalDateTime since) {
         Map<String, Long> byType = new HashMap<>();
-        for (Object[] r : repository.countRequestsByType(FACTORY, since)) {
+        for (Object[] r : repository.countRequestsByType(factoryId, since)) {
             byType.put((String) r[0], ((Number) r[1]).longValue());
         }
-        List<Long> users = repository.findMostActiveUsers(FACTORY, since, PageRequest.of(0, 10)).stream()
+        List<Long> users = repository.findMostActiveUsers(factoryId, since, PageRequest.of(0, 10)).stream()
                 .map(r -> ((Number) r[0]).longValue()).toList();
-        return new Stats(repository.countTotalRequests(FACTORY, since),
-                repository.calculateAverageResponseTime(FACTORY, since),
-                repository.calculateSuccessRate(FACTORY, since), byType, users,
-                repository.countQuotaConsumedRequests(FACTORY, since),
-                repository.sumTotalQuotaCost(FACTORY, since));
+        return new Stats(repository.countTotalRequests(factoryId, since),
+                repository.calculateAverageResponseTime(factoryId, since),
+                repository.calculateSuccessRate(factoryId, since), byType, users,
+                repository.countQuotaConsumedRequests(factoryId, since),
+                repository.sumTotalQuotaCost(factoryId, since));
     }
 
     @Test
     void usageStatisticsReadTheSameNumbersAfterAnAiTurnRow() throws Exception {
+        // Simulate a late commit from a different turn in the same database.
+        AIAuditLog other = repository.saveAndFlush(AIAuditLog.builder().factoryId("F-" + UUID.randomUUID())
+                .userId(USER_ID).questionType(AIAuditLog.QUESTION_TYPE_AI_TURN).isSuccess(false).build());
+        try {
+            checkUsageStatistics();
+        } finally {
+            repository.delete(other);
+        }
+    }
+
+    private void checkUsageStatistics() throws Exception {
         LocalDateTime since = LocalDateTime.now().minusDays(1);
-        repository.saveAndFlush(AIAuditLog.builder().factoryId(FACTORY).userId(9L).questionType("followup")
+        repository.saveAndFlush(AIAuditLog.builder().factoryId(factoryId).userId(9L).questionType("followup")
                 .consumedQuota(true).quotaCost(2).isSuccess(true).responseTimeMs(1000L).build());
         Stats before = stats(since);
         assertThat(before.total()).isEqualTo(1);
 
-        httpRequest("/api/mobile/" + FACTORY + "/ai-intents/execute",
-                (req, res) -> writer.record(FACTORY, USER_ID, "MATERIAL_BATCH_QUERY", null, false, 50L));
+        httpRequest("/api/mobile/" + factoryId + "/ai-intents/execute",
+                (req, res) -> writer.record(factoryId, USER_ID, "MATERIAL_BATCH_QUERY", null, false, 50L));
         // Y: the AI_TURN row is really there (otherwise "unchanged" proves nothing)
         assertThat(turnRows()).hasSize(1);
 
