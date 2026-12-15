@@ -874,7 +874,10 @@ def _scope_clarification(request, http_request, factory_id, context, data, subje
     if window:
         start, end = window
         period = configured_blacklake_ask._period_metadata(scope, f'{start} – {end}', start, end)
-    response = _analysis_response({'period': period, 'sourceErrors': data.get('sourceErrors')},
+    response = _analysis_response({
+        'period': period, 'sourceErrors': data.get('sourceErrors'), 'sourceLabel': data.get('sourceLabel'),
+        **{key: data[key] for key in ('amountsHidden', 'arApAmountNotice') if key in data},
+    },
         factory_id=factory_id, source=context.source, question=request.question, status='clarification',
         answer=answer, selected_ids=[], recommendations=[], catalog=[], facts=[], limitations=[message],
         context_id=context.context_id, subjects=subjects if subject_error else [], follow_up_questions=prompts)
