@@ -9,7 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import com.cretas.aims.ai.tool.TimeRangeFilter;
-import com.cretas.aims.repository.FactorySettingsRepository;
+import com.cretas.aims.repository.FactoryTimezoneRepository;
 import com.cretas.aims.util.DateRangeUtils;
 import java.time.Clock;
 import java.time.ZoneId;
@@ -34,7 +34,7 @@ public class ShipmentStatsQueryTool extends AbstractBusinessTool {
     @Autowired
     private ShipmentRecordService shipmentRecordService;
     @Autowired
-    private FactorySettingsRepository factorySettingsRepository;
+    private FactoryTimezoneRepository factoryTimezoneRepository;
     private Clock clock = Clock.systemDefaultZone();
 
     @Override
@@ -112,8 +112,7 @@ public class ShipmentStatsQueryTool extends AbstractBusinessTool {
                 || ("all".equalsIgnoreCase(period) && TimeRangeFilter.mentionsOrderTime(input))) {
             return clarifyPeriod();
         } else if (!"all".equalsIgnoreCase(period)) {
-            Clock local = factorySettingsRepository.findByFactoryId(factoryId)
-                    .map(com.cretas.aims.entity.FactorySettings::getTimezone)
+            Clock local = factoryTimezoneRepository.findTimezoneByFactoryId(factoryId)
                     .filter(zone -> !zone.isBlank()).map(zone -> clock.withZone(ZoneId.of(zone.trim()))).orElse(clock);
             endDate = LocalDate.now(local);
             startDate = switch (period.toLowerCase(Locale.ROOT)) {

@@ -8,9 +8,8 @@ import com.cretas.aims.ai.tool.impl.shipment.ShipmentStatsQueryTool;
 import com.cretas.aims.ai.tool.impl.workdesk.IncomeStatementQueryTool;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.dto.finance.report.IncomeStatementDTO;
-import com.cretas.aims.entity.FactorySettings;
 import com.cretas.aims.entity.ShipmentRecord;
-import com.cretas.aims.repository.FactorySettingsRepository;
+import com.cretas.aims.repository.FactoryTimezoneRepository;
 import com.cretas.aims.service.MaterialBatchService;
 import com.cretas.aims.service.ReportService;
 import com.cretas.aims.service.ShipmentRecordService;
@@ -75,13 +74,11 @@ class Intent2AnswersContractTest {
 
     @Test
     void todayUsesFactoryDay() throws Exception {
-        var settings = mock(FactorySettingsRepository.class);
-        var factory = new FactorySettings();
-        factory.setTimezone("America/Vancouver");
-        when(settings.findByFactoryId("F")).thenReturn(Optional.of(factory));
+        var settings = mock(FactoryTimezoneRepository.class);
+        when(settings.findTimezoneByFactoryId("F")).thenReturn(Optional.of("America/Vancouver"));
         setField(shipment, "shipmentRecordService", shipments);
         assertThat(TimeRangeFilter.supported(shipment.getParametersSchema())).isTrue();
-        setField(shipment, "factorySettingsRepository", settings);
+        setField(shipment, "factoryTimezoneRepository", settings);
         setField(shipment, "clock", Clock.fixed(Instant.parse("2026-12-11T01:00:00Z"), ZoneOffset.UTC));
         LocalDate day = LocalDate.of(2026, 12, 10);
         when(shipments.searchFiltered("F", null, null, day, day, 0, 500)).thenReturn(new PageImpl<>(List.of()));
