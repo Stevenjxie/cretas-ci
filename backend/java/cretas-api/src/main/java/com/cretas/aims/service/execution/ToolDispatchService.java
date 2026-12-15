@@ -102,7 +102,7 @@ public class ToolDispatchService {
     private static final Map<String, Object> UNSUPPORTED_CONDITIONS_PROPERTY = Map.of(
             "type", "array", "items", Map.of("type", "string"),
             "description", "用户明确提出、把结果限定到其中一部分、而本工具其他字段无法表达的筛选条件，例如某条产线、某个仓库、某个客户或某个产品；照抄用户原话。"
-                    + "说明查什么数据的查询对象、指标或报表名称不是筛选条件，填到 querySubject，不要填在这里。没有这类条件或全部可表达时返回空数组。");
+                    + "仅说明查什么的对象、指标或报表名称填到 querySubject。限定范围的条件即使也出现在 querySubject 中，仍要列在这里。没有这类条件或全部可表达时返回空数组。");
     /**
      * 抽参合同里和 unsupportedConditions 成对的字段: 用户这次「查什么」(查询对象 / 指标 / 报表名称)。
      * 它只用来把查询主题和限定结果范围的条件分开 (RW-STATS-EXTRACT-1211), 不是工具参数: 不进执行参数, 也不进规则学习。
@@ -115,7 +115,8 @@ public class ToolDispatchService {
     static final String UNSUPPORTED_CHECK_UNAVAILABLE =
             "暂时没能确认这句话里的筛选条件本查询是否都支持，没有执行查询。请稍后再试。";
     private static final java.util.Set<String> GUARDED_OPTIONAL_TOOLS = java.util.Set.of(
-            "quality_stats_query", "report_production", "material_low_stock_alert", "production_progress_dashboard");
+            "quality_stats_query", "report_production", "material_low_stock_alert", "production_progress_dashboard",
+            "income_statement_query", "balance_sheet_query", "cashflow_statement_query");
     static final String REPORT_TOOL_PACKAGE = "com.cretas.aims.ai.tool.impl.report";
     static final String FINANCE_TOOL_PACKAGE = "com.cretas.aims.ai.tool.impl.finance";
     /** 工具自己把「不能按渠道 / 客户 / 其他条件筛」声明成参数并自己拒绝 (UnsupportedScopeFilters) 时的标志参数。 */
@@ -3557,8 +3558,10 @@ public class ToolDispatchService {
                                   Object conditions, Object subject) {
         String toolName = tool == null ? null : tool.getToolName();
         java.util.Set<String> overlap = subjectOverlap(conditions, subject, userInput);
-        logSubjectConditionShape(toolName, factoryId, conditions, subject, userInput, overlap.size());
-        if (overlap.isEmpty()) return conditions;
+        if (overlap.isEmpty()) {
+            logSubjectConditionShape(toolName, factoryId, conditions, subject, userInput, 0, 0);
+            return conditions;
+        }
         java.util.Set<String> topics = conditionRoles(factoryId, userInput, tool, overlap);
         boolean subjectIsWholeInput = LlmParameterGrounding.normalizeText((String) subject)
                 .equals(LlmParameterGrounding.normalizeText(userInput));
@@ -3573,6 +3576,8 @@ public class ToolDispatchService {
             }
             narrowing.add(item);
         }
+        logSubjectConditionShape(toolName, factoryId, conditions, subject, userInput, overlap.size(),
+                ((Collection<?>) conditions).size() - narrowing.size());
         return narrowing;
     }
 
@@ -3583,7 +3588,7 @@ public class ToolDispatchService {
      * 数「主题整句等于用户原话且条件为空」「主题有、条件空」「有重叠」各占多少。只记录, 不改判。
      */
     private void logSubjectConditionShape(String toolName, String factoryId, Object conditions, Object subject,
-                                          String userInput, int overlaps) {
+                                          String userInput, int overlaps, int dropped) {
         try {
             String topic = subject instanceof String said ? LlmParameterGrounding.normalizeText(said) : "";
             boolean subjectSet = !topic.isEmpty();
@@ -3591,8 +3596,10 @@ public class ToolDispatchService {
             boolean wholeInput = subjectSet && userInput != null
                     && topic.equals(LlmParameterGrounding.normalizeText(userInput));
             log.info(SUBJECT_SHAPE_LOG + " tool={} factoryId={} subjectSet={} subjectIsWholeInput={} conditions={} "
-                            + "conditionsEmpty={} overlaps={}",
-                    toolName, factoryId, subjectSet, wholeInput, conditionCount, conditionCount == 0, overlaps);
+                            + "conditionsEmpty={} overlaps={} kept={} dropRatio={}",
+                    toolName, factoryId, subjectSet, wholeInput, conditionCount, conditionCount == 0, overlaps,
+                    conditionCount < 0 ? "NA" : conditionCount - dropped,
+                    conditionCount > 0 ? (double) dropped / conditionCount : "NA");
         } catch (RuntimeException ignored) {
             // 观测日志不能影响判定
         }

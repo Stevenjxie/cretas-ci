@@ -1,6 +1,7 @@
 package com.cretas.aims.service.execution;
 
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
+import com.cretas.aims.ai.dto.Tool;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.impl.report.SkuGrossMarginTool;
@@ -12,6 +13,9 @@ import com.cretas.aims.utils.JwtUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider;
 import org.springframework.core.type.filter.AssignableTypeFilter;
@@ -83,9 +87,14 @@ class FinanceReportConditionGuardContractTest {
 
         /** 决策模型选中只读的 SKU_GROSS_MARGIN; 抽参模型按 {@code extraction} 回。 */
         void modelAnswers(String input, Map<String, Object> extraction) throws Exception {
-            var intent = h.intent("SKU_GROSS_MARGIN", "SKU 毛利率", margin.getToolName(), ToolExecutor.AccessMode.READ);
+            modelAnswers(input, extraction, margin, "SKU_GROSS_MARGIN", "SKU 毛利率");
+        }
+
+        void modelAnswers(String input, Map<String, Object> extraction, ToolExecutor tool,
+                          String code, String name) throws Exception {
+            var intent = h.intent(code, name, tool.getToolName(), ToolExecutor.AccessMode.READ);
             // h.intent 会给同名工具登记一个替身, 真工具要在它之后登记
-            when(h.toolRegistry.getExecutor(margin.getToolName())).thenReturn(Optional.of(margin));
+            when(h.toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
             h.recognizerAnswers(IntentMatchResult.builder().userInput(input).questionType(QuestionType.OPERATIONAL_COMMAND)
                     .confidence(0.85).matchMethod(IntentMatchResult.MatchMethod.LLM).bestMatch(intent).build());
             var completion = mock(ChatCompletionResponse.class);
@@ -100,7 +109,7 @@ class FinanceReportConditionGuardContractTest {
                     SubjectOverlapContradictionEntryContractTest.Second.TOPIC_FOR_TOPIC_WORD, listed, "毛利");
             when(h.llm.chatWithTools(anyString(), anyString(), anyList(), any())).thenAnswer(second);
             when(h.llm.chatWithTools(anyString(), anyString(), anyList(), any(), anyString())).thenAnswer(second);
-            clearInvocations(margin, h.llm);
+            clearInvocations(tool, h.llm);
         }
 
         JsonNode execute(String input) throws Exception {
@@ -268,20 +277,86 @@ class FinanceReportConditionGuardContractTest {
         assertThat(NOT_ASKED.values()).allMatch(reason -> !reason.isBlank());
     }
 
-    /**
-     * 三张财务报表工具在 workdesk 包里, 而且现在完全不走模型抽参 (期间来自预处理), 这次没有纳入:
-     * 12-15 21:18 「线上渠道某客户毛利」落到利润表时渠道和客户同样被丢, 这个口子还开着 (已报 42, 待定)。
-     * 哪天它们声明了可选抽参, 这条会红, 提醒把它们接进这道闸。
-     */
+    private record Statement(ToolExecutor tool, String name, String subject, String input) {
+        String code() {
+            return tool.getToolName().toUpperCase(java.util.Locale.ROOT);
+        }
+    }
+
+    static List<Statement> statements() {
+        return List.of(
+                new Statement(new com.cretas.aims.ai.tool.impl.workdesk.IncomeStatementQueryTool(),
+                        "利润表", "毛利", "2026年11月1日至30日线上渠道某客户毛利"),
+                new Statement(new com.cretas.aims.ai.tool.impl.workdesk.BalanceSheetQueryTool(),
+                        "资产负债表", "资产负债表", "2026年11月线上渠道某客户资产负债表"),
+                new Statement(new com.cretas.aims.ai.tool.impl.workdesk.CashflowStatementQueryTool(),
+                        "现金流量表", "现金流量表", "2026年11月线上渠道某客户现金流量表"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("statements")
+    void statementFiltersAreNamedAndRefused(Statement statement) throws Exception {
+        var f = new Fixture();
+        try {
+            var tool = spy(statement.tool());
+            doReturn("{\"success\":true}").when(tool).execute(any(), any());
+            f.modelAnswers(statement.input(), Map.of("querySubject", statement.subject(),
+                            "unsupportedConditions", List.of("渠道", "客户")),
+                    tool, statement.code(), statement.name());
+            for (var result : List.of(f.execute(statement.input()), f.stream(statement.input()))) {
+                assertThat(result.path("status").asText()).as(statement.code()).isEqualTo("NEED_MORE_INFO");
+                assertThat(result.path("message").asText()).contains("暂不支持按「渠道、客户」筛选");
+            }
+            verify(tool, never()).execute(any(), any());
+            verify(f.h.llm, times(2)).chatWithTools(anyString(), anyString(),
+                    Mockito.argThat((List<Tool> tools) -> tools.size() == 1
+                            && tools.get(0).getFunction().getParameters().get("properties") instanceof Map<?, ?> props
+                            && props.containsKey("querySubject")
+                            && props.get("unsupportedConditions") instanceof Map<?, ?> conditions
+                            && conditions.get("description") instanceof String description
+                            && description.contains("限定范围的条件即使也出现在 querySubject 中，仍要列在这里")));
+        } finally {
+            f.close();
+        }
+    }
+
     @Test
-    void financialStatementToolsAreNotYetGuardedAndOtherDomainsAreUntouched() {
-        for (ToolExecutor tool : List.<ToolExecutor>of(
-                new com.cretas.aims.ai.tool.impl.workdesk.IncomeStatementQueryTool(),
-                new com.cretas.aims.ai.tool.impl.workdesk.BalanceSheetQueryTool(),
-                new com.cretas.aims.ai.tool.impl.workdesk.CashflowStatementQueryTool())) {
+    void plainIncomePeriodSurvivesExtractionWithoutRoleCheck() throws Exception {
+        var f = new Fixture();
+        try {
+            var tool = spy(new com.cretas.aims.ai.tool.impl.workdesk.IncomeStatementQueryTool());
+            doReturn("{\"success\":true,\"data\":{\"message\":\"INCOME_RESULT\"}}").when(tool).execute(any(), any());
+            String input = "2026年11月利润表";
+            f.modelAnswers(input, Map.of("querySubject", "利润表", "unsupportedConditions", List.of()),
+                    tool, "INCOME_STATEMENT_QUERY", "利润表");
+            for (var result : List.of(f.execute(input), f.stream(input))) {
+                assertThat(result.path("status").asText()).as(result.toString()).isEqualTo("SUCCESS");
+                assertThat(result.toString()).doesNotContain("暂不支持按");
+            }
+            var calls = ArgumentCaptor.forClass(ToolCall.class);
+            verify(tool, times(2)).execute(calls.capture(), any());
+            for (var call : calls.getAllValues()) {
+                var args = mapper.readTree(call.getFunction().getArguments());
+                assertThat(args.path("startYear").asInt()).as(args.toString()).isEqualTo(2026);
+                assertThat(args.path("startMonth").asInt()).isEqualTo(11);
+                assertThat(args.path("endYear").asInt()).isEqualTo(2026);
+                assertThat(args.path("endMonth").asInt()).isEqualTo(11);
+            }
+            verify(f.h.llm, times(2)).chatWithTools(anyString(), anyString(), anyList());
+            verify(f.h.llm, never()).chatWithTools(anyString(), anyString(), anyList(), any());
+            verify(f.h.llm, never()).chatWithTools(anyString(), anyString(), anyList(), any(), anyString());
+        } finally {
+            f.close();
+        }
+    }
+
+    @Test
+    void financialStatementToolsExtractAndAreGuardedAndOtherDomainsAreUntouched() {
+        for (var statement : statements()) {
+            var tool = statement.tool();
             assertThat(tool.getParametersSchema().get(ToolDispatchService.EXTRACT_OPTIONAL_FLAG))
-                    .as(tool.getToolName() + " 开始走模型抽参了: 把它接进 guardsUnsupportedConditions").isNull();
-            assertThat(ToolDispatchService.guardsUnsupportedConditions(tool)).as(tool.getToolName()).isFalse();
+                    .as(tool.getToolName()).isEqualTo(true);
+            assertThat(ToolDispatchService.guardsUnsupportedConditions(tool)).as(tool.getToolName()).isTrue();
         }
         // 阴性对照: 域外的只读工具、域内的写工具都不受这条规则管
         var outside = Mockito.mock(ToolExecutor.class);
