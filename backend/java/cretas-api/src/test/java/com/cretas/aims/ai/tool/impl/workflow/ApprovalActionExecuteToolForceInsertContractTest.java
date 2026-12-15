@@ -32,6 +32,8 @@ class ApprovalActionExecuteToolForceInsertContractTest {
         ApprovalActionExecuteTool tool = new ApprovalActionExecuteTool();
         ApprovalWorkflowInstanceRepository repo = mock(ApprovalWorkflowInstanceRepository.class);
         when(repo.findById(instance.getId())).thenReturn(Optional.of(instance));
+        when(repo.findByFactoryIdAndIdIn("F006", java.util.List.of(instance.getId())))
+                .thenReturn(java.util.List.of(instance));
         ReflectionTestUtils.setField(tool, "instanceRepository", repo);
         ReflectionTestUtils.setField(tool, "workflowEngine", engine);
         return tool;

@@ -78,6 +78,8 @@ class ApprovalActionExecuteToolNodeExactContractTest {
                 .currentNodeIds(new ArrayList<>(List.of("a1", "a2"))).contextJson(new HashMap<>())
                 .initiatedBy(1L).initiatedAt(LocalDateTime.now()).build();
         when(instances.findById("inst-p")).thenAnswer(call -> Optional.of(instance));
+        when(instances.findByFactoryIdAndIdIn(FACTORY, List.of("inst-p")))
+                .thenAnswer(call -> FACTORY.equals(instance.getFactoryId()) ? List.of(instance) : List.of());
         engine = new WorkflowEngineServiceImpl(instances, mock(ApprovalHistoryRepository.class), workflows, null, null);
 
         user(FINANCE, "finance_manager");

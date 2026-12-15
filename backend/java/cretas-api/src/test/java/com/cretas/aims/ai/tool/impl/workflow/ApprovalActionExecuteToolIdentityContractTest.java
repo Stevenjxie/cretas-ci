@@ -98,6 +98,8 @@ class ApprovalActionExecuteToolIdentityContractTest {
 
         instance = running("PURCHASE_ORDER");
         when(instances.findById("inst-1")).thenAnswer(call -> Optional.of(instance));
+        when(instances.findByFactoryIdAndIdIn(FACTORY, List.of("inst-1")))
+                .thenAnswer(call -> FACTORY.equals(instance.getFactoryId()) ? List.of(instance) : List.of());
         when(instances.save(any())).thenAnswer(call -> call.getArgument(0));
         when(history.save(any())).thenAnswer(call -> call.getArgument(0));
 
@@ -157,6 +159,10 @@ class ApprovalActionExecuteToolIdentityContractTest {
     }
 
     private JsonNode run(Object userId, String contextRole, String args) throws Exception {
+        return invoke(false, userId, contextRole, args);
+    }
+
+    private JsonNode invoke(boolean preview, Object userId, String contextRole, String args) throws Exception {
         Map<String, Object> context = new HashMap<>();
         context.put("factoryId", FACTORY);
         context.put("userId", userId);
@@ -165,8 +171,8 @@ class ApprovalActionExecuteToolIdentityContractTest {
         if (userId instanceof Long id) {
             context.put(com.cretas.aims.ai.tool.ToolRbacGuard.SUBJECT_KEY, new com.cretas.aims.security.AuthenticatedActor(com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, id, FACTORY, null));
         }
-        return new ObjectMapper().readTree(
-                tool.execute(ToolCall.of("t1", "approval_action_execute", args), context));
+        ToolCall call = ToolCall.of("t1", "approval_action_execute", args);
+        return new ObjectMapper().readTree(preview ? tool.preview(call, context) : tool.execute(call, context));
     }
 
     private static String approve(String extra) {
@@ -272,14 +278,32 @@ class ApprovalActionExecuteToolIdentityContractTest {
         assertThat(order.getStatus()).isEqualTo(PurchaseOrderStatus.FINANCE_REJECTED);
     }
 
-    @Test
-    @DisplayName("B273: 别厂的审批实例 → 403, 本厂处理人也批不了, 什么都没写")
-    void foreignFactoryInstanceIsForbidden() throws Exception {
-        instance = running("PURCHASE_ORDER");
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("B787: 预览和执行均按本厂查询，外厂实例与不存在的实例返回完全相同的 404")
+    void foreignAndMissingInstancesAreIndistinguishable(boolean preview) throws Exception {
         instance.setFactoryId("F001");
-        assertRefused(run(BUYER_MANAGER, "procurement_manager", approve(",\"notes\":\"同意\"")),
-                "工作流实例不属于当前工厂");
+        String missingId = java.util.UUID.randomUUID().toString();
+        JsonNode foreign = invoke(preview, BUYER_MANAGER, "procurement_manager", approve(""));
+        JsonNode missing = invoke(preview, BUYER_MANAGER, "procurement_manager",
+                approve("").replace("inst-1", missingId));
+
+        assertThat(foreign).isEqualTo(missing);
+        assertThat(foreign.path("errorCode").asInt()).isEqualTo(404);
+        assertRefused(foreign, "工作流实例不存在");
+        verify(instances).findByFactoryIdAndIdIn(FACTORY, List.of("inst-1"));
+        verify(instances).findByFactoryIdAndIdIn(FACTORY, List.of(missingId));
+        verify(instances, never()).findById(any());
         verify(orders, never()).findByIdAndFactoryIdForUpdate(any(), any());
+    }
+
+    @Test
+    void unexpectedForeignRowIsAlsoHidden() throws Exception {
+        instance.setFactoryId("F001");
+        when(instances.findByFactoryIdAndIdIn(FACTORY, List.of("inst-1"))).thenReturn(List.of(instance));
+        JsonNode result = invoke(true, BUYER_MANAGER, "procurement_manager", approve(""));
+        assertThat(result.path("errorCode").asInt()).isEqualTo(404);
+        assertRefused(result, "工作流实例不存在");
     }
 
     @Test
