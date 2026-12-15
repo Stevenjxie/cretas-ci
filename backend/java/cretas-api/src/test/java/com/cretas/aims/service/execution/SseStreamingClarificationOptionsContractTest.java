@@ -92,6 +92,154 @@ class SseStreamingClarificationOptionsContractTest {
         assertThat(((IntentExecuteResponse) response).getMessage()).doesNotContain("PRIVATE");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"demo", "skill"})
+    void readOnlyChoicesUseCanonicalVisibleOptions(String path) {
+        boolean demo = path.equals("demo");
+        String factory = demo ? "F_DEMO" : FACTORY;
+        String role = demo ? "viewer" : "manager";
+        var configs = mock(IntentConfigManagementService.class);
+        var gate = mock(IntentPermissionGate.class);
+        var modes = mock(IntentAccessModeFilter.class);
+        var candidates = new ClarificationCandidateService(configs, gate, modes, new WriteGuardService());
+        when(configs.resolveBusinessDomain(factory)).thenReturn("FACTORY");
+        var options = new ArrayList<IntentMatchResult.CandidateIntent>();
+        for (String code : List.of("MATERIAL_BATCH_QUERY", "DENIED_QUERY", "FOREIGN_QUERY",
+                "INACTIVE_QUERY", "MATERIAL_BATCH_UPDATE", "PROCESSING_BATCH_LIST")) {
+            var config = config(code, "canonical " + code, code.equals("DENIED_QUERY") ? "inventory:read" : null);
+            when(configs.hasPermission(factory, code, role)).thenReturn(true);
+            config.setFactoryId(code.equals("FOREIGN_QUERY") ? "F999" : factory);
+            config.setIsActive(!code.equals("INACTIVE_QUERY"));
+            when(configs.getIntentByCode(factory, code)).thenReturn(Optional.of(config));
+            when(modes.isWriteIntent(same(config))).thenReturn(code.equals("MATERIAL_BATCH_UPDATE"));
+            when(gate.check(same(config), org.mockito.ArgumentMatchers.anyLong(), eq(role)))
+                    .thenReturn(code.equals("DENIED_QUERY") ? IntentPermissionGate.PermissionCheck.denied("inventory:read")
+                            : IntentPermissionGate.PermissionCheck.allowed());
+            options.add(IntentMatchResult.CandidateIntent.builder().intentCode(code)
+                    .intentName("PRIVATE " + code).confidence(0.95 - options.size() * 0.05).build());
+        }
+        var decision = heldDecision().toBuilder().topCandidates(options).build();
+        var intents = mock(AIIntentService.class);
+        IntentExecuteResponse response;
+        if (demo) {
+            try (var ignored = DemoConversationScope.openTrusted(-7L, "bound")) {
+                for (var unbound : List.of(
+                        RecognitionClarification.readOnly(candidates, decision, factory, -7L, role, "other"),
+                        RecognitionClarification.readOnly(candidates, decision, factory, -8L, role, "bound"),
+                        RecognitionClarification.readOnly(candidates, decision, factory, -7L, "manager", "bound"),
+                        RecognitionClarification.readOnly(candidates, decision, "F999", -7L, role, "bound"))) {
+                    assertThat(unbound.getSuggestedActions()).extracting(IntentExecuteResponse.SuggestedAction::getActionCode)
+                            .containsExactly("REPHRASE");
+                }
+                verifyNoInteractions(configs, gate);
+            }
+            var executor = mock(com.cretas.aims.service.IntentExecutorService.class);
+            var controller = new com.cretas.aims.controller.AIPublicDemoController(intents, executor,
+                    mock(com.cretas.aims.service.ResultFormatterService.class), mock(com.cretas.aims.service.LinUCBService.class));
+            ReflectionTestUtils.setField(controller, "candidates", candidates);
+            var http = mock(jakarta.servlet.http.HttpServletRequest.class);
+            when(http.getRemoteAddr()).thenReturn("127.0.0.2");
+            var request = new com.cretas.aims.controller.AIPublicDemoController.DemoExecuteRequest();
+            request.setUserInput("inventory");
+            when(intents.recognizeIntentWithConfidence(eq("inventory"), eq(factory), eq(1), any(), eq(role), anyString()))
+                    .thenReturn(decision);
+            response = controller.executeDemo(request, http).getBody().getData();
+            verifyNoInteractions(executor);
+        } else {
+            var router = mock(com.cretas.aims.service.ToolRouterService.class);
+            var skill = new com.cretas.aims.service.skill.impl.SkillRouterServiceImpl(
+                    mock(com.cretas.aims.service.skill.SkillRegistry.class),
+                    mock(com.cretas.aims.service.skill.SkillExecutor.class), intents, router);
+            ReflectionTestUtils.setField(skill, "clarificationCandidates", candidates);
+            when(intents.recognizeIntentWithConfidence("inventory", 3)).thenReturn(decision);
+            try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                    new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 7L, factory, role))) {
+                response = (IntentExecuteResponse) skill.processQuery("inventory", factory, "7");
+            }
+            verifyNoInteractions(router);
+        }
+        assertThat(response.getStatus()).isEqualTo("NEED_CLARIFICATION");
+        assertThat(response.getSuggestedActions()).filteredOn(a -> "SELECT_INTENT".equals(a.getActionCode()))
+                .extracting(a -> a.getParameters().get("intentCode"))
+                .containsExactly("MATERIAL_BATCH_QUERY", "PROCESSING_BATCH_LIST");
+        assertThat(response.getMessage()).contains("canonical MATERIAL_BATCH_QUERY", "canonical PROCESSING_BATCH_LIST")
+                .doesNotContain("PRIVATE", "DENIED_QUERY", "FOREIGN_QUERY", "INACTIVE_QUERY", "MATERIAL_BATCH_UPDATE");
+    }
+
+    @Test
+    void questionStopsEvenAllowlistedPackRead() throws Exception {
+        SseStreamingServiceFactoryPackRouteTest.assertQuestionStopsAllowlistedPackRead();
+    }
+
+    @Test
+    void toolRouterDoesNotSelectOrExecuteWhenQuestionIsPresent() {
+        var router = new com.cretas.aims.service.impl.ToolRouterServiceImpl();
+        var client = mock(com.cretas.aims.ai.client.RoutedLlmClient.class);
+        var registry = mock(ToolRegistry.class);
+        ReflectionTestUtils.setField(router, "enabled", true);
+        ReflectionTestUtils.setField(router, "dynamicSelectionEnabled", true);
+        ReflectionTestUtils.setField(router, "dashScopeClient", client);
+        ReflectionTestUtils.setField(router, "toolRegistry", registry);
+        var decision = heldDecision();
+        var option = com.cretas.aims.service.ToolRouterService.ToolCandidate.builder().toolName("inventory").build();
+        assertThat(router.requiresDynamicSelection(decision)).isFalse();
+        var selection = router.selectTools("inventory", decision, List.of(option));
+        assertThat(selection.getTools()).isEmpty();
+        router.executeToolChain(selection, Map.of());
+        verifyNoInteractions(client, registry);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"confirmed", "tap", "flagOnly", "stale", "upload", "multi"})
+    void streamOnlyExecutesResolvedConfirmation(String scenario) throws Exception {
+        var h = new StreamTurnCollectorEntryParityContractTest.Harness(StreamTurnCollectorEntryParityContractTest.Entry.STREAM);
+        var request = IntentExecuteRequest.builder().userInput("inventory").mode("READ").build();
+        var decision = heldDecision().toBuilder().bestMatch(h.readIntent)
+                .matchMethod(IntentMatchResult.MatchMethod.LLM)
+                .questionType(IntentKnowledgeBase.QuestionType.OPERATIONAL_COMMAND).build();
+        var upload = mock(UploadAnalysisEntryService.class);
+        var multi = mock(MultiReadAnswerService.class);
+        switch (scenario) {
+            case "confirmed", "tap" -> request.setIntentCode(h.readIntent.getIntentCode());
+            case "stale" -> request.setIntentCode("REMOVED_QUERY");
+            case "upload" -> {
+                request.setUploadId(42L);
+                when(upload.applies(eq(FACTORY), any())).thenReturn(true);
+                when(upload.verify(FACTORY, 42L)).thenReturn(new UploadAnalysisEntryService.Verification(42L, null));
+                decision.setBestMatch(config(UploadAnalysisEntryService.CODE, "upload", null));
+                assertThat(UploadAnalysisEntryService.choseUpload(decision)).isTrue();
+            }
+            case "multi" -> {
+                decision.setTimingMs(Map.of(MultiReadAnswerService.MARKER, 1L));
+                decision.setIsMultiIntent(true);
+                decision.setAdditionalIntents(List.of(IntentMatchResult.IntentMatch.builder()
+                        .intentCode("REPORT_INVENTORY").confidence(0.8).build()));
+                assertThat(MultiReadAnswerService.requested(decision)).isTrue();
+            }
+        }
+        request.setForceExecute(List.of("confirmed", "flagOnly", "stale").contains(scenario));
+        h.recognizerAnswers(decision);
+        h.build();
+        ReflectionTestUtils.setField(h.sse, "uploadAnalysisEntry", upload);
+        ReflectionTestUtils.setField(h.sse, "multiReadAnswerService", multi);
+        var result = h.send(request);
+        boolean selected = List.of("confirmed", "tap").contains(scenario);
+        if (selected) {
+            assertThat(h.executedIntents).containsExactly(h.readIntent.getIntentCode());
+        } else {
+            assertThat(h.executedIntents).isEmpty();
+            assertThat(result.getStatus()).isEqualTo("NEED_CLARIFICATION");
+            verifyNoInteractions(h.llm, h.dynamicTools);
+        }
+        if ("stale".equals(scenario) || selected) {
+            verify(h.recognizer, never()).recognizeIntentWithConfidence(anyString(), anyString(),
+                    org.mockito.ArgumentMatchers.anyInt(), any(), any(), any(), any(), any(), any());
+        }
+        if ("upload".equals(scenario)) verify(upload).verify(FACTORY, 42L);
+        verify(upload, never()).stream(any(), any(), any(), any(), any(), any());
+        verifyNoInteractions(multi);
+    }
+
     private static final String FACTORY = "F006";
 
     @ParameterizedTest

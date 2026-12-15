@@ -468,10 +468,23 @@ class WechatWriteParameterEntryContractTest {
         return 1;
     }
 
+    @Test
+    void explicitNoteWithModelQuestionStillRequiresWriteConfirmation() throws Exception {
+        recognize(true, "Which record?");
+        var response = execute(INPUT);
+        assertThat(response.getStatus()).isEqualTo("WRITE_CONFIRM_REQUIRED");
+        assertThat(metadata(response, "previewParams")).isEqualTo(mapper.valueToTree(PARAMETERS));
+        verifyNoInteractions(model, recordRepository);
+    }
+
     private void recognize(boolean needsClarification) {
+        recognize(needsClarification, null);
+    }
+
+    private void recognize(boolean needsClarification, String question) {
         var match = IntentMatchResult.builder().bestMatch(intent)
                 .confidence(needsClarification ? 0.72 : 0.96)
-                .requiresConfirmation(needsClarification)
+                .requiresConfirmation(needsClarification).clarificationQuestion(question)
                 .questionType(IntentKnowledgeBase.QuestionType.OPERATIONAL_COMMAND).build();
         when(intents.recognizeIntentWithConfidence(anyString(), eq(FACTORY), eq(3), eq(USER), eq(ROLE),
                 isNull(), any(), any(), anyList())).thenReturn(match);

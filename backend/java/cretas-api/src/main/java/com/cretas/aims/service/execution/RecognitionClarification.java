@@ -10,7 +10,7 @@ public final class RecognitionClarification {
     public static IntentExecuteResponse readOnly(ClarificationCandidateService candidates, IntentMatchResult result,
                                                   String factoryId, Long userId, String role, String sessionId) {
         var choice = candidates == null ? ClarificationCandidateService.rephraseOnlyClarification()
-                : candidates.clarify(result, factoryId, userId, role, "READ");
+                : candidates.clarify(result, factoryId, userId, role, "READ", true, sessionId);
         return IntentExecuteResponse.builder().intentRecognized(false).sessionId(sessionId)
                 .status(choice.status()).message(choice.message()).formattedText(choice.message())
                 .suggestedActions(choice.actions()).executedAt(java.time.LocalDateTime.now()).build();

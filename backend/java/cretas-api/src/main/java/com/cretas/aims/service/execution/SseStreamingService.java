@@ -641,8 +641,9 @@ public class SseStreamingService {
                             s.isClarificationChoice() && !s.isExpired()).isPresent();
                 }
             }
-            if (authorizedClarificationChoice
-                    && ClarificationCandidateService.applyChoicePick(conversationService, request, factoryId, userId)) {
+            boolean pickedChoice = authorizedClarificationChoice
+                    && ClarificationCandidateService.applyChoicePick(conversationService, request, factoryId, userId);
+            if (pickedChoice) {
                 log.info("[SSE] 澄清选项文字回复已按选中处理: session={}, intent={}",
                         request.getSessionId(), request.getIntentCode());
             }
@@ -663,6 +664,17 @@ public class SseStreamingService {
                     streamNoPermission(emitter, explicitIntent.get(), admissionDenied, startTime);
                     return;
                 }
+            }
+            // A confirmed selection is bound to its resolved code. A stale selection must
+            // never be reinterpreted as a new query. forceExecute alone confirms nothing.
+            if (!factoryPackConstrained && explicitIntent.isEmpty()
+                    && request.getIntentCode() != null && !request.getIntentCode().isBlank()
+                    && (pickedChoice || Boolean.TRUE.equals(request.getForceExecute())
+                        || (request.getContext() != null
+                            && Boolean.TRUE.equals(request.getContext().get("clarificationSelection"))))) {
+                streamTerminalResponse(emitter, buildClarificationResponseForStream(
+                        IntentMatchResult.empty(userInput), factoryId, userId, userRole, request.getMode()), startTime);
+                return;
             }
             if (!factoryPackConstrained && explicitIntent.isPresent()) {
                 AIIntentConfig intent = explicitIntent.get();
@@ -875,12 +887,11 @@ public class SseStreamingService {
                 return;
             }
 
-            // A ranked option isn't permission to execute. Stop before the paths
-            // that bypass the ordinary confirmation/validated task-resume step.
+            // Only short-circuit paths that skip the ordinary clarification check.
+            // Matched turns below still need validated resume and explicit-note handling.
             if (matchResult.getBestMatch() != null && matchResult.asksForClarification()
                     && (factoryPackConstrained || verifiedUpload != null || MultiReadAnswerService.requested(matchResult)
-                        || (matchResult.getClarificationQuestion() != null
-                            && !matchResult.getClarificationQuestion().isBlank()))) {
+                        || !matchResult.hasMatch())) {
                 if (factoryPackConstrained) {
                     streamTerminalResponse(emitter, buildFactoryPackNoMatch(factoryPackRoute, "intent-not-allowed"), startTime);
                 } else {
