@@ -79,6 +79,7 @@ class ToolPrincipalTypeSourceGuardTest {
         Map<String, Integer> legacy = new TreeMap<>();
         List<String> violations = new ArrayList<>();
         List<String> table = new ArrayList<>();
+        List<String> canvasAssignments = new ArrayList<>();
         var compiler = ToolProvider.getSystemJavaCompiler();
         var diagnostics = new DiagnosticCollector<JavaFileObject>();
         try (var manager = compiler.getStandardFileManager(diagnostics, null, StandardCharsets.UTF_8);
@@ -125,9 +126,9 @@ class ToolPrincipalTypeSourceGuardTest {
                     }
 
                     @Override public Void visitAssignment(AssignmentTree node, Void unused) {
-                        if (name.equals("CanvasAIController.java") && simple(node.getVariable()).equals("principalType")
-                                && !isInteractive(node.getExpression())) {
-                            violations.add(name + ": " + node);
+                        if (name.equals("CanvasAIController.java") && simple(node.getVariable()).equals("principalType")) {
+                            canvasAssignments.add(node.toString());
+                            if (!isInteractive(node.getExpression())) violations.add(name + ": " + node);
                         }
                         return super.visitAssignment(node, unused);
                     }
@@ -154,6 +155,7 @@ class ToolPrincipalTypeSourceGuardTest {
             }
         }
         assertThat(diagnostics.getDiagnostics()).isEmpty();
+        assertThat(canvasAssignments).as("Canvas principal type assignment").hasSize(1);
         System.out.println("B397 typed principal sites (" + table.size() + "):\n  " + String.join("\n  ", table));
 
         assertThat(violations).as("untyped or assumed gateway principals").isEmpty();

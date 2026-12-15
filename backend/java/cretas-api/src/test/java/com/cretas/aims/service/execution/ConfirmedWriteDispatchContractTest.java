@@ -26,13 +26,6 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class ConfirmedWriteDispatchContractTest {
-    private AuthenticatedActor.ActorScope caller;
-
-    @org.junit.jupiter.api.AfterEach
-    void closeCaller() {
-        if (caller != null) caller.close();
-    }
-
     /** 同一 JVM 里别的测试可能留下「隐藏价格」的线程状态（线上由 PriceSensitiveContextFilter 清）。 */
     @org.junit.jupiter.api.BeforeEach
     @org.junit.jupiter.api.AfterEach
@@ -52,8 +45,6 @@ class ConfirmedWriteDispatchContractTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        caller = AuthenticatedActor.trustedAsyncScope(
-                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, "F006", "factory_super_admin"));
         dispatch = new ToolDispatchService(registry, mapper, null, redundancy,
                 mock(SelfCorrectionService.class), mock(CorrectionAgentService.class),
                 mock(ExternalVerifierService.class), mock(ToolResultValidatorService.class), extraction);
@@ -159,7 +150,10 @@ class ConfirmedWriteDispatchContractTest {
                     "audit-denied", c.traceId(), ToolExecutionStatus.DENIED, mapper.createObjectNode(),
                     "缺少受治理写操作的绑定确认凭证，未执行", false);
         });
-        assertThat(execute().getStatus()).isEqualTo("DENIED");
+        try (var caller = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, "F006", "factory_super_admin"))) {
+            assertThat(execute().getStatus()).isEqualTo("DENIED");
+        }
         verify(gateway).execute(any());
         verify(tool, never()).execute(any(), anyMap());
         verifyNoInteractions(redundancy);

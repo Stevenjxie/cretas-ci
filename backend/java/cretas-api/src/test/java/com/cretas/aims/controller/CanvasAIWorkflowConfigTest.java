@@ -74,8 +74,6 @@ class CanvasAIWorkflowConfigTest {
 
     @BeforeEach
     void setUp() {
-        caller = AuthenticatedActor.trustedAsyncScope(
-                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 7L, "F006", "factory_super_admin"));
         controller = new CanvasAIController(
                 toolRegistry, objectMapper, dashScopeClient, mobileService, toolExecutionGateway);
     }
@@ -224,6 +222,8 @@ class CanvasAIWorkflowConfigTest {
     @Test
     void applyDiffsHardRejectsWorkflowPreviewToolWithoutExecute() throws Exception {
         UserDTO actor = new UserDTO();
+        caller = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 7L, "F006", "factory_super_admin"));
         actor.setId(7L);
         actor.setFactoryId("F006");
         actor.setFactoryType("FACTORY");
@@ -449,6 +449,8 @@ class CanvasAIWorkflowConfigTest {
     }
 
     private void stubAuthenticated(FactoryUserRole role) {
+        caller = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, "F006", role.name()));
         when(mobileService.getUserFromToken("test-token")).thenReturn(UserDTO.builder()
                 .id(42L)
                 .factoryId("F006")
