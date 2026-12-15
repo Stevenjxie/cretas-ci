@@ -78,7 +78,8 @@ class PurchaseReceivingRemainderPostgresContractTest {
             return FactoryShortageConfigPostgresContractTest.Runtime.createOnly(Set.of(
                     "factories", "users", "factory_settings", "suppliers", "raw_material_types",
                     "purchase_orders", "purchase_order_items", "purchase_receive_records",
-                    "purchase_receive_items", "material_batches"));
+                    "purchase_receive_items", "material_batches", "material_batch_adjustments",
+                    "material_consumptions", "production_plan_batch_usages"));
         }
     }
 
