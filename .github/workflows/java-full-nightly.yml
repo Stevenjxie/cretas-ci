@@ -427,3 +427,75 @@ jobs:
         run: |
           echo "::error title=Java 全量出现新增红::有基线里没有的失败。见上方清单。⛔ 不要把它们加进基线 —— 基线只许变少。"
           exit 1
+
+      # 诊断不参与上面的判定。先写摘要，即使制品配额耗尽也能读到名单。
+      - name: Summarize Java full suite
+        if: always()
+        continue-on-error: true
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          RATCHET_RC: ${{ steps.ratchet.outputs.rc }}
+          SUITE_OUTCOME: ${{ steps.full-suite.outcome }}
+          GATE_STATUS: ${{ job.status }}
+        run: |
+          python3 - >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import os
+          from collections import Counter, defaultdict
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+
+          reports = sorted(Path('backend/java/cretas-api/target/surefire-reports').glob('TEST-*.xml'))
+          baseline = Path('scripts/ci/pr-unselected-tests-baseline.txt')
+          expected = {line.split('/test/java/')[1].removesuffix('.java').replace('/', '.')
+                      for line in baseline.read_text(encoding='utf-8').splitlines() if line.endswith('.java')}
+          seen, invalid = set(), []
+          counts, failures = Counter(), defaultdict(list)
+          for path in reports:
+              try:
+                  suite = ET.parse(path).getroot()
+              except (ET.ParseError, OSError):
+                  invalid.append(path.name)
+                  continue
+              seen.add(path.stem.removeprefix('TEST-').split('$')[0])
+              for case in suite.iter('testcase'):
+                  cls = case.get('classname') or suite.get('name') or path.stem[5:]
+                  seen.add(cls.split('$')[0])
+                  state = next((label for tag, label in [('error', 'errored'), ('failure', 'failed'),
+                                ('skipped', 'skipped')] if case.find(tag) is not None), 'passed')
+                  counts[state] += 1
+                  if state in ('failed', 'errored'):
+                      failures[cls].append(f"{case.get('name', '?')} ({state})")
+
+          rc = os.environ['RATCHET_RC']
+          verdict = {'0': 'OK', '1': 'NEW FAILURES'}.get(rc, 'NOT MEASURED')
+          if not counts or invalid:
+              verdict = 'NOT MEASURED'
+          print('## Java full suite')
+          print(f"Head `{os.environ['HEAD_SHA']}` · suite **{os.environ['SUITE_OUTCOME']}** · gates **{os.environ['GATE_STATUS']}**\n")
+          print(f"Ratchet rc={rc or 'missing'} · **{verdict}**\n")
+          print(f"Reports {len(reports)} · total {sum(counts.values())} · passed {counts['passed']} · "
+                f"failed {counts['failed']} · errored {counts['errored']} · skipped {counts['skipped']}")
+
+          def section(title, rows):
+              print(f'\n### {title} ({len(rows)})\n')
+              for row in rows:
+                  print('    ' + ' '.join(row.splitlines()))
+
+          section('Failing classes and methods', [cls + ' — ' + ', '.join(failures[cls]) for cls in sorted(failures)])
+          section('PR baseline classes without a readable report', sorted(expected - seen))
+          if invalid:
+              section('Unreadable reports', invalid)
+          if not counts or invalid:
+              raise SystemExit(2)
+          PY
+
+      - name: Upload Surefire XML
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: java-full-surefire-xml
+          path: backend/java/cretas-api/target/surefire-reports/*.xml
+          compression-level: 9
+          retention-days: 7
+          if-no-files-found: warn
