@@ -182,7 +182,7 @@ class SalesOrderFinanceLinkagePostgresContractTest {
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
     @EnableAsync
-    @Import({SalesServiceImpl.class, ApprovedSalesOrderCancellation.class, SupplyChainOrchestrator.class,
+    @Import({SalesServiceImpl.class, com.cretas.aims.service.production.PendingProductionCost.class, ApprovedSalesOrderCancellation.class, SupplyChainOrchestrator.class,
             InventoryMatchingService.class, FgReservationLedgerService.class, SellableLineDomainResolver.class,
             WarehouseResolver.class, SalesOrderShortageReportListener.class, ShortageCaseListener.class,
             ShortageCaseService.class, ShortageAnalysisServiceImpl.class, CancelledPlanScheduleCascade.class,

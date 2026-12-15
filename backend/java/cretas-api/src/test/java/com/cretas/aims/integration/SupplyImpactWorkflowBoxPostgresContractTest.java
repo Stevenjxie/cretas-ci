@@ -171,7 +171,7 @@ class SupplyImpactWorkflowBoxPostgresContractTest {
     @EnableJpaRepositories("com.cretas.aims.repository")
     @Import({ProductionPlanServiceImpl.class, ProcessSheetServiceImpl.class, ClerkProcessEntryServiceImpl.class,
             WipInventoryServiceImpl.class, FinishedGoodsFeedServiceImpl.class, FinishedGoodsRecallGuard.class, WarehouseResolver.class,
-            UnitContractServiceImpl.class, ProductPackagingSpecServiceImpl.class, SalesServiceImpl.class,
+            UnitContractServiceImpl.class, ProductPackagingSpecServiceImpl.class, SalesServiceImpl.class, com.cretas.aims.service.production.PendingProductionCost.class,
             FgReservationLedgerService.class, SalesDeliveryBatchAllocationServiceImpl.class,
             ProductionStockAllocationServiceImpl.class,
             CustomerSuppliedSettlementCoverageGuard.class, SecondaryPlanFeedService.class,
