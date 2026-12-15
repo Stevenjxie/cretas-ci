@@ -846,7 +846,14 @@ def _business_period(request, http_request, base, data, mode, subject, error):
     return result, None
 
 
-def _scope_clarification(request, http_request, factory_id, context, data, subjects, scope, subject_error, code):
+async def _scope_clarification(request, http_request, factory_id, context, data, subjects, scope, subject_error, code):
+    # Preserve the existing history/transit availability notice for stock period conflicts.
+    if code == 'FA_NATURAL_PERIOD' and getattr(http_request.state, 'native_stock_question', None):
+        response = await _render_factory_analysis_turn(
+            request, http_request, factory_id, context, data, subjects, None,
+            period_error=http_request.state.period_detail, scope=scope)
+        response['data']['reasonCode'] = code
+        return response
     locale = request_ai_locale(http_request)
     message, = factory_analysis_prompts(locale, code)
     answer = message
@@ -1033,7 +1040,7 @@ async def factory_analysis(request: FactoryAnalysisRequest, http_request: Reques
             raise
         try:
             if business_plan:
-                response = _scope_clarification(request, http_request, factory_id, context, recommendation_data,
+                response = await _scope_clarification(request, http_request, factory_id, context, recommendation_data,
                                                 subjects, scope, subject_error, subject_error or natural_error)
             else:
                 response = await _render_factory_analysis_turn(request, http_request, factory_id, context,
@@ -1152,7 +1159,7 @@ async def _factory_analysis_turn(request: FactoryAnalysisRequest, http_request: 
             if subject_error or period_error:
                 if not allow_stock:
                     scope.pop(native_period.STOCK_KEY, None)
-                return _scope_clarification(request, http_request, factory_id, context, recommendation_data,
+                return await _scope_clarification(request, http_request, factory_id, context, recommendation_data,
                     subjects, scope, subject_error, subject_error or period_error)
     else:
         subject, subject_error = conversation.resolve_subject(
