@@ -224,13 +224,34 @@ class ToolReadPermissionGateTest {
     }
 
     @Test
-    void matchingUsesKeyWordsAndPreservesUnrelatedFragments() {
-        for (String key : List.of("yearAmount", "total_amount", "gross-profit", "毛利率")) {
-            assertThat(SensitiveField.classify(key)).as(key).contains(SensitiveField.AMOUNT);
-        }
-        for (String key : List.of("costume", "unprofitable", "unitPriceless", "preceivable", "收入库时间")) {
+    void factorySubjectMustMatchContextId() throws Exception {
+        var context = ctx();
+        context.put(com.cretas.aims.ai.tool.ToolRbacGuard.SUBJECT_KEY, new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 8L, FACTORY, "viewer"));
+        assertThat(gate.denyReason(readTool("supplier_list", Set.of(), "{}"), context))
+                .contains(ToolReadPermissionGate.DenyReason.UNKNOWN_ACTOR);
+    }
+
+    @Test
+    void onlyReviewedLiteralNamesBypassClassification() {
+        assertThat(SensitiveField.ALLOWLIST).containsExactly("costume", "收入库时间");
+        for (String key : SensitiveField.ALLOWLIST) {
             assertThat(SensitiveField.classify(key)).as(key).isEmpty();
         }
+        for (String key : List.of("Costume", "cost_ume", "costumeTotal")) {
+            assertThat(SensitiveField.classify(key)).as(key).contains(SensitiveField.COST);
+        }
+        assertThat(SensitiveField.classify("收入库时间段")).contains(SensitiveField.AMOUNT);
+    }
+
+    @Test
+    void monetaryFragmentsKeepConservativePriorityEvenOnAmbiguousKeys() {
+        for (String key : List.of("total_amount", "gross-profit", "毛利率", "unprofitable")) {
+            assertThat(SensitiveField.classify(key)).as(key).contains(SensitiveField.AMOUNT);
+        }
+        assertThat(SensitiveField.classify("yearAmount")).contains(SensitiveField.RECEIVABLE);
+        assertThat(SensitiveField.classify("preceivable")).contains(SensitiveField.RECEIVABLE);
+        assertThat(SensitiveField.classify("unitPriceless")).contains(SensitiveField.UNIT_PRICE);
         assertThat(SensitiveField.classify("ARAmount")).contains(SensitiveField.RECEIVABLE);
         assertThat(SensitiveField.classify("average_unit_price")).contains(SensitiveField.UNIT_PRICE);
     }

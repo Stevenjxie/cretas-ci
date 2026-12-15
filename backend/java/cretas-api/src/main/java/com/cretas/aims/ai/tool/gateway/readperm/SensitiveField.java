@@ -34,25 +34,20 @@ public enum SensitiveField {
         return global;
     }
 
+    // Only literal, non-financial keys. Check before normalization so variants remain protected.
+    static final List<String> ALLOWLIST = List.of(
+            "costume",     // garment
+            "收入库时间"    // warehouse receipt timestamp
+    );
+
     public static Optional<SensitiveField> classify(String key) {
-        if (key == null || key.isBlank()) return Optional.empty();
+        if (key == null || key.isBlank() || ALLOWLIST.contains(key)) return Optional.empty();
         String normalized = key.toLowerCase(Locale.ROOT).replace("_", "").replace("-", "").replace(" ", "");
-        // Exact exceptions only. Never exempt a compound key containing one of these names.
-        switch (normalized) {
-            case "yearamount": return Optional.of(AMOUNT); // annual amount, not an AR balance
-            case "costume":       // garment, not a cost
-            case "unprofitable":  // boolean status, not profit
-            case "unitpriceless": // adjective, not a unit price
-            case "preceivable":   // unrelated prefix collision with receivable
-            case "收入库时间":      // receipt timestamp, not income
-                return Optional.empty();
-            default:
-                for (SensitiveField field : values()) {
-                    if (field.keyFragments.stream().anyMatch(normalized::contains)) {
-                        return Optional.of(field);
-                    }
-                }
-                return Optional.empty();
+        for (SensitiveField field : values()) {
+            if (field.keyFragments.stream().anyMatch(normalized::contains)) {
+                return Optional.of(field);
+            }
         }
+        return Optional.empty();
     }
 }
