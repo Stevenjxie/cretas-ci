@@ -2,6 +2,7 @@ package com.cretas.aims.ai.tool.impl.workdesk;
 
 import com.cretas.aims.entity.Supplier;
 import com.cretas.aims.entity.inventory.PurchaseOrder;
+import com.cretas.aims.entity.enums.PurchaseReceiveStatus;
 import com.cretas.aims.entity.inventory.PurchaseReceiveRecord;
 import com.cretas.aims.repository.SupplierRepository;
 import com.cretas.aims.repository.inventory.PurchaseOrderItemRepository;
@@ -111,8 +112,13 @@ class SupplierDeliveryEtaToolTest {
         r.setPurchaseOrderId("PO-1");
         // ReceiveDate 比 orderDate 晚 8 天 (historical AVG = 8)
         r.setReceiveDate(LocalDate.now().minusDays(12));
+        r.setStatus(PurchaseReceiveStatus.CONFIRMED);
+        var cancelled = new PurchaseReceiveRecord();
+        cancelled.setPurchaseOrderId("PO-1");
+        cancelled.setStatus(PurchaseReceiveStatus.CANCELLED);
+        cancelled.setReceiveDate(po.getOrderDate());
         when(purchaseReceiveRecordRepository.findByPurchaseOrderId("PO-1"))
-                .thenReturn(List.of(r));
+                .thenReturn(List.of(cancelled, r));
 
         Map<String, Object> result = invoke("doExecute", FACTORY_ID, Map.of(), ctx());
         Map<String, Object> data = (Map<String, Object>) result.get("data");
