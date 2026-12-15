@@ -36,7 +36,7 @@ import static org.mockito.Mockito.when;
  */
 @DisplayName("ReportServiceImpl.getSalesOrderProductProfitDetail")
 @ExtendWith(MockitoExtension.class)
-class ReportServiceImplProfitDetailTest {
+class ReportServiceImplProfitDetailContractTest {
 
     @Mock
     private DashboardStatisticsService dashboardStatisticsService;

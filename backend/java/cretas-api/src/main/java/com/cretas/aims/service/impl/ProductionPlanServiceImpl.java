@@ -8681,7 +8681,10 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                     BigDecimal drawn = wipInventoryService.consumeClerkSemiStrict(factoryId,
                             com.cretas.aims.service.processentry.IntermediateOwnershipGuard.ofPlan(plan), srcBatchNo, feed);
                     ref.setSemiFeedDeduction(new ProcessSheetRowRequest.SemiFeedDeduction(
-                            drawn, wipInventoryService.getSemiUnitCost(factoryId, srcBatchNo)));
+                            drawn, wipInventoryService.getSemiUnitCost(factoryId, srcBatchNo),
+                                semiFinishedInventoryRepository == null ? null : semiFinishedInventoryRepository
+                                        .findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(factoryId, srcBatchNo)
+                                        .map(stock -> stock.getUnit()).orElse(null)));
                     savedDeduction = true;
                     sfiOut = sfiOut.add(zeroIfNull(drawn));
                     sfiCount++;

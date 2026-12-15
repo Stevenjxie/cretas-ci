@@ -82,6 +82,10 @@ import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import com.cretas.aims.service.finance.PendingSemiCostService;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.entity.workflow.ApprovalWorkflowInstance;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -134,6 +138,7 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
     @Import({com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class, ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class,
             com.cretas.aims.service.impl.ReportServiceImpl.class,
             PendingProductionCost.class, ShipmentSkuMarginService.class, OperatingReportGrossMarginQuery.class,
+            PendingSemiCostService.class, com.cretas.aims.service.yield.impl.InterimSettleServiceImpl.class,
             OrderCostBreakdownService.class, FinishedGoodsReservationLock.class, InterimSettleReversalServiceImpl.class,
             SecondaryPlanFeedService.class, SettlementSemiStockingService.class,
             com.cretas.aims.service.scheduling.impl.SchedulingPlanCrudServiceImpl.class,
@@ -200,6 +205,13 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
     @Autowired ShipmentSkuMarginService shipmentMargin;
     @Autowired OperatingReportGrossMarginQuery operatingMargin;
     @Autowired PendingProductionCost pendingProductionCost;
+    @Autowired PendingSemiCostService costEntry;
+    @MockBean com.cretas.aims.service.factory.WarehouseResolver warehouseResolver;
+    @MockBean com.cretas.aims.service.processentry.ClerkProcessEntryService clerk;
+    @MockBean com.cretas.aims.service.reversal.ReversalConsumptionCleanupService cleanup;
+    @MockBean com.cretas.aims.service.PermissionService permissions;
+    @MockBean com.cretas.aims.service.workflow.WorkflowEngineService workflows;
+    @SpyBean com.cretas.aims.repository.UserRepository users;
     @Autowired InterimSettleReversalService reverseInterim;
     @SpyBean FinishedGoodsBatchRepository finishedGoods;
 
@@ -429,8 +441,14 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
             var row = processRows.findByFactoryIdAndPlanId(F, downstream.planId()).getFirst();
             row.setRowPayload("""
                     {"productTypeId":"FG-1","finished":true,"outputQuantity":1,
-                     "upstreamSources":[{"semiFinished":true,"sourceBatchNumber":"%s"}]}
+                     "upstreamSources":[{"semiFinished":true,"sourceBatchNumber":"%s",
+                        "feedQuantityKg":2,"semiFeedDeduction":{"quantity":0.5,"unitCost":null}}]}
                     """.formatted(anchor));
+            var pb = batches.findByFactoryIdAndBatchNumber(F,"PB-" + downstream.planId()).orElseThrow();
+            pb.setMaterialCost(new BigDecimal("2"));
+            pb.setTotalCost(new BigDecimal("2"));
+            batches.save(pb);
+            row.setBatchId(pb.getId());
             processRows.save(row);
             saveMarginShipment(day, "B345-KNOWN-" + UUID.randomUUID(), downstream.planId(), "20", new BigDecimal("6"));
             saveMarginShipment(day, pendingBatchNumber, downstream.planId(), "99", null);
@@ -517,6 +535,190 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
         System.out.printf("B345 mixed known+pending shipment cost=%s profit=%s; operating revenue=%s covered=%s cost=%s profit=%s%n",
                 shipped.getTotalCost(), shipped.getGrossProfit(), totals.get("revenue"), totals.get("costedRevenue"),
                 totals.get("cost"), totals.get("grossProfit"));
+        verifyCostEntry(anchor,day,orderId);
+    }
+
+    private void verifyCostEntry(String anchor, LocalDate day, String orderId) {
+        new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
+                new org.springframework.core.io.ClassPathResource("db/flyway/V20261215_6791__pending_semi_cost_entry.sql"))
+                .execute(jdbc.getDataSource());
+        var account = new com.cretas.aims.entity.User();
+        account.setId(7L);
+        account.setFactoryId(F);
+        account.setIsActive(true);
+        doReturn(java.util.Optional.of(account)).when(users).findByIdAndFactoryId(7L,F);
+        var controller = new com.cretas.aims.controller.finance.PendingSemiCostController(costEntry);
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,7L,F,"finance_manager");
+        try (var scope = AuthenticatedActor.trustedAsyncScope(actor)) {
+            var entry = new PendingSemiCostService.Entry(BigDecimal.TEN,"DOC-345",null,0L,"key-345","公斤");
+            var contract = new com.cretas.aims.service.unit.impl.UnitContractServiceImpl(
+                    mock(com.cretas.aims.repository.config.UnitOfMeasurementRepository.class),null,null,null);
+            when(unitContractService.areEquivalent(anyString(),anyString(),anyString()))
+                    .thenAnswer(c -> contract.areEquivalent(c.getArgument(0),c.getArgument(1),c.getArgument(2)));
+            assertRejected(() -> controller.list(F),403);
+            assertRejected(() -> controller.enter(F,1,entry),403);
+            when(permissions.hasPermission(account,"finance:read_write")).thenReturn(true);
+            var pool = controller.list(F).getData().stream().filter(p -> anchor.equals(p.batch())).findFirst().orElseThrow();
+            assertThat(pool.unit()).isEqualTo("kg");
+            assertThat(pool.outputs()).isOne();
+            assertThat(pool.shipments()).isOne();
+            long stock = pool.stockId();
+            assertRejected(() -> controller.list("OTHER"),403);
+            assertRejected(() -> controller.enter("OTHER",stock,entry),403);
+            var other = new com.cretas.aims.entity.User();
+            other.setId(8L);
+            other.setFactoryId("OTHER");
+            other.setIsActive(true);
+            doReturn(java.util.Optional.of(other)).when(users).findByIdAndFactoryId(8L,"OTHER");
+            when(permissions.hasPermission(other,"finance:read_write")).thenReturn(true);
+            try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                    new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,8L,"OTHER","finance_manager"))) {
+                assertThat(controller.list("OTHER").getData()).isEmpty();
+                assertRejected(() -> controller.enter("OTHER",stock,entry),409);
+            }
+            assertCostConflict(() -> controller.enter(F,stock,new PendingSemiCostService.Entry(
+                    BigDecimal.ONE,"stale",null,pool.version()+1,"other","kg")), "SEMI_COST_STALE");
+            assertRejected(() -> controller.enter(F,stock,new PendingSemiCostService.Entry(
+                    BigDecimal.ZERO,"zero",null,pool.version(),"zero","kg")),400);
+            var boxes = new PendingSemiCostService.Entry(BigDecimal.TEN,"box",null,pool.version(),"boxes","box");
+            assertCostConflict(() -> controller.enter(F,stock,boxes), "SEMI_COST_UNIT");
+            assertCostConflict(() -> tx.executeWithoutResult(status -> {
+                jdbc.update("UPDATE semi_finished_inventory SET unit='盒' WHERE factory_id=? AND id=?",F,stock);
+                setFeedUnit(anchor, "g");
+                controller.enter(F,stock,boxes);
+            }), "SEMI_COST_UNIT");
+            tx.executeWithoutResult(status -> {
+                jdbc.update("UPDATE semi_finished_inventory SET unit='盒' WHERE factory_id=? AND id=?",F,stock);
+                setFeedUnit(anchor, "盒");
+                assertThat(controller.enter(F,stock,boxes).getData().updatedBatches()).isOne();
+                assertThat(shipmentMargin.generate(F,day,day).getGrossProfit()).isEqualByComparingTo("106");
+                status.setRollbackOnly();
+            });
+            assertThat(pythonMargin(day).get("pending_count").toString()).isEqualTo("1");
+            when(workflows.startWorkflowIfConfigured(anyString(),anyString(),anyString(),any(),any()))
+                    .thenAnswer(call -> {
+                        var instance = ApprovalWorkflowInstance.builder().id(UUID.randomUUID().toString())
+                                .factoryId(call.getArgument(0)).workflowId("cost-approval").moduleCode(call.getArgument(1))
+                                .businessEntityId(call.getArgument(2)).contextJson(call.getArgument(3))
+                                .initiatedBy(call.getArgument(4)).initiatedAt(LocalDateTime.now()).build();
+                        entityManager.persist(instance);
+                        entityManager.flush();
+                        return java.util.Optional.of(instance);
+                    });
+            tx.executeWithoutResult(status -> {
+                jdbc.update("""
+                        INSERT INTO accounting_periods(id,factory_id,year,month,status,created_at,updated_at)
+                        VALUES ('closed-345',?,?,?,'CLOSED',now(),now())
+                        """, F,day.getYear(),day.getMonthValue());
+                var closed = controller.enter(F,stock,entry).getData();
+                assertThat(closed.updatedBatches()).isZero();
+                assertThat(jdbc.queryForObject("SELECT unit_cost FROM semi_finished_inventory WHERE factory_id=? AND id=?",
+                        BigDecimal.class,F,stock)).isNull();
+                assertThat(jdbc.queryForObject("""
+                        SELECT count(*) FROM approval_workflow_instances WHERE factory_id=? AND id=?
+                            AND business_entity_id=? AND module_code='INVENTORY_ADJUSTMENT' AND status='RUNNING'
+                        """,Integer.class,F,closed.workflowId(),closed.entryId())).isOne();
+                assertThat(shipmentMargin.generate(F,day,day).getGrossProfit()).isNull();
+                assertThat(pythonMargin(day).get("pending_count").toString()).isEqualTo("1");
+                assertThat(jdbc.queryForObject("SELECT cost_unit_price FROM sales_order_items WHERE sales_order_id=?",
+                        BigDecimal.class,orderId)).isEqualByComparingTo("3");
+                status.setRollbackOnly();
+            });
+            tx.executeWithoutResult(status -> {
+                jdbc.update("""
+                        UPDATE production_plans SET end_time='2020-03-01'
+                        WHERE factory_id=? AND id IN (SELECT production_plan_id FROM pending_semi_outputs
+                            WHERE factory_id=? AND anchor=?)
+                        """,F,F,anchor);
+                jdbc.update("""
+                        INSERT INTO accounting_periods(id,factory_id,year,month,status,created_at,updated_at)
+                        VALUES ('target-345',?,2020,3,'CLOSED',now(),now())
+                        """, F);
+                var frozen = controller.enter(F,stock,entry).getData();
+                assertThat(frozen.updatedBatches()).isZero();
+                assertThat(frozen.workflowId()).isNotBlank();
+                assertThat(jdbc.queryForObject("SELECT unit_cost FROM semi_finished_inventory WHERE factory_id=? AND id=?",
+                        BigDecimal.class,F,stock)).isEqualByComparingTo("10");
+                status.setRollbackOnly();
+            });
+            tx.executeWithoutResult(status -> {
+                // Close only the source. Both the shipment and its settlement remain open.
+                jdbc.update("UPDATE production_plans SET end_time='2020-02-01' WHERE factory_id=? AND id=?",F,pool.planId());
+                jdbc.update("""
+                        INSERT INTO accounting_periods(id,factory_id,year,month,status,created_at,updated_at)
+                        VALUES ('source-345',?,2020,2,'CLOSED',now(),now())
+                        """, F);
+                var pending = controller.enter(F,stock,entry).getData();
+                assertThat(pending.workflowId()).isNotBlank();
+                assertThat(pending.updatedBatches()).isZero();
+                assertThat(jdbc.queryForObject("""
+                        SELECT count(*) FROM pending_semi_outputs o JOIN finished_goods_batches f
+                        ON f.factory_id=o.factory_id AND f.id=o.batch_id
+                        WHERE o.factory_id=? AND o.anchor=? AND f.unit_cost IS NULL
+                        """,Integer.class,F,anchor)).isOne();
+                assertThat(shipmentMargin.generate(F,day,day).getGrossProfit()).isNull();
+                assertThat(pythonMargin(day).get("pending_count").toString()).isEqualTo("1");
+                status.setRollbackOnly();
+            });
+            var posted = controller.enter(F,stock,entry).getData();
+            assertThat(posted.workflowId()).isNull();
+            assertThat(posted.updatedBatches()).isOne();
+            assertCostConflict(() -> controller.enter(F,stock,entry), "SEMI_COST_DUPLICATE");
+            assertThat(jdbc.queryForObject("""
+                    SELECT count(*) FROM pending_semi_cost_entries WHERE factory_id=? AND stock_id=?
+                    AND old_unit_cost IS NULL AND unit_cost=10 AND document_ref='DOC-345'
+                    AND entered_by=7 AND effective_version=1 AND entered_at IS NOT NULL
+                    """,Integer.class,F,stock)).isOne();
+            assertThat(controller.list(F).getData()).noneMatch(p -> p.stockId()==stock);
+            var margin = shipmentMargin.generate(F,day,day);
+            assertThat(margin.getTotalCost()).isEqualByComparingTo("13");
+            assertThat(margin.getGrossProfit()).isEqualByComparingTo("106");
+            assertThat(profitReports.getSalesOrderProductProfitDetail(F,orderId,90).getFirst().getGrossProfit())
+                    .isEqualByComparingTo("92");
+            var smart = pythonMargin(day);
+            assertThat(smart.get("pending_count").toString()).isEqualTo("0");
+            assertThat((BigDecimal) smart.get("cost")).isEqualByComparingTo(margin.getTotalCost());
+            assertThat((BigDecimal) smart.get("revenue")).isEqualByComparingTo(margin.getTotalRevenue());
+        }
+    }
+
+    private void setFeedUnit(String anchor, String unit) {
+        assertThat(jdbc.update("""
+                UPDATE process_sheet_rows SET row_payload=jsonb_set(row_payload,
+                    '{upstreamSources,0,semiFeedDeduction,unit}',to_jsonb(CAST(? AS text)))
+                WHERE factory_id=? AND row_payload#>>'{upstreamSources,0,sourceBatchNumber}'=?
+                """,unit,F,anchor)).isOne();
+    }
+
+    private static void assertCostConflict(Runnable call, String code) {
+        assertThatThrownBy(call::run).isInstanceOfSatisfying(BusinessException.class, ex -> {
+            assertThat(ex.getCode()).isEqualTo(409);
+            assertThat(ex.getErrorCode()).isEqualTo(code);
+            assertThat(ex.getActionHint()).isNotBlank().doesNotStartWith("semiCost.");
+        });
+    }
+
+    private static void assertRejected(Runnable call,int code) {
+        assertThatThrownBy(call::run).isInstanceOfSatisfying(BusinessException.class,
+                ex -> assertThat(ex.getCode()).isEqualTo(code));
+    }
+
+    // Execute the actual SmartBI query on this transaction, including its legacy order-line fallback.
+    private Map<String,Object> pythonMargin(LocalDate day) {
+        try {
+            String source = java.nio.file.Files.readString(java.nio.file.Path.of("../../python/smartbi/api/sales_preset.py"));
+            String quotes = String.valueOf('"').repeat(3);
+            int start = source.indexOf("WITH pending_anchors AS");
+            String pending = source.substring(start,source.indexOf(quotes,start));
+            start = source.indexOf("WITH pending AS ({_PENDING_SHIPMENT_LINES})");
+            String sql = source.substring(start,source.indexOf(quotes,start))
+                    .replace("{_PENDING_SHIPMENT_LINES}",pending)
+                    .replace("$1",":factory").replace("$2",":start").replace("$3",":end");
+            return new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc)
+                    .queryForMap(sql,Map.of("factory",F,"start",day,"end",day));
+        } catch (java.io.IOException ex) {
+            throw new AssertionError(ex);
+        }
     }
 
     private static void assertPendingMargin(Map<?, ?> values) {

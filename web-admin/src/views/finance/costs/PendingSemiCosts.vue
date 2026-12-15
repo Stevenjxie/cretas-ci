@@ -1,0 +1,133 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue';
+import { get, post } from '@/api/request';
+import { useT } from '@/i18n-pilot/useT';
+
+interface Pool {
+  stockId: number;
+  planId: string;
+  batch: string;
+  product: string;
+  unit: string;
+  quantity: number;
+  version: number;
+  outputs: number;
+  shipments: number;
+}
+
+const props = defineProps<{ factoryId: string }>();
+const { t } = useT();
+const endpoint = `/${props.factoryId}/finance/pending-semi-costs`;
+const pools = ref<Pool[]>([]);
+const selected = ref<Pool>();
+const cost = ref('');
+const documentRef = ref('');
+const attachmentRef = ref('');
+const busy = ref(false);
+const failed = ref(false);
+const notice = ref('');
+let key = '';
+
+async function load() {
+  busy.value = true;
+  failed.value = false;
+  selected.value = undefined;
+  pools.value = [];
+  try {
+    const response = await get<Pool[]>(endpoint);
+    if (!response.success || !response.data) throw new Error(response.message);
+    pools.value = response.data;
+  } catch {
+    failed.value = true;
+  } finally {
+    busy.value = false;
+  }
+}
+
+function edit(row: Pool) {
+  selected.value = row;
+  cost.value = documentRef.value = attachmentRef.value = notice.value = '';
+  key = crypto.randomUUID();
+}
+
+async function save() {
+  const row = selected.value;
+  if (!row || busy.value || !documentRef.value.trim() || !(Number(cost.value) > 0)) return;
+  busy.value = true;
+  notice.value = '';
+  try {
+    const result = await post<{ workflowId?: string; updatedBatches: number }>(`${endpoint}/${row.stockId}`, {
+      unit: row.unit, version: row.version, idempotencyKey: key, unitCost: cost.value,
+      documentRef: documentRef.value.trim(), attachmentRef: attachmentRef.value.trim() || null,
+    });
+    if (!result.success || !result.data) throw new Error(result.message);
+    notice.value = t('common.semiCost.saved', { count: result.data.updatedBatches });
+    if (result.data.workflowId) notice.value += ' ' + t('common.semiCost.approval');
+    await load();
+  } catch (error) {
+    notice.value = error instanceof Error ? error.message : t('common.semiCost.failure');
+  } finally {
+    busy.value = false;
+  }
+}
+onMounted(load);
+</script>
+
+<template>
+  <section class="cs-card pending-cost" data-testid="pending-semi-costs">
+    <header>
+      <strong>{{ t('common.semiCost.title') }} ({{ pools.length }})</strong>
+      <UButton color="neutral" variant="outline" :loading="busy" @click="load">{{ t('common.semiCost.refresh') }}</UButton>
+    </header>
+    <p v-if="notice" role="status">{{ notice }}</p>
+    <p v-if="failed" role="alert">{{ t('common.semiCost.failure') }}</p>
+    <p v-else-if="!busy && !pools.length">{{ t('common.semiCost.empty') }}</p>
+    <div v-if="pools.length" class="scroll">
+      <table>
+        <thead><tr>
+          <th>{{ t('common.semiCost.product') }}</th><th>{{ t('common.semiCost.plan') }}</th>
+          <th>{{ t('common.semiCost.quantity') }}</th><th>{{ t('common.semiCost.impact') }}</th>
+          <th>{{ t('common.semiCost.action') }}</th>
+        </tr></thead>
+        <tbody>
+          <tr v-for="row in pools" :key="row.stockId">
+            <td>{{ row.product }}<br>{{ row.batch }}</td><td>{{ row.planId }}</td>
+            <td>{{ row.quantity }} {{ row.unit }}</td><td>{{ row.outputs }} / {{ row.shipments }}</td>
+            <td><UButton :disabled="busy || !!selected" @click="edit(row)">{{ t('common.semiCost.enter') }}</UButton></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <form v-if="selected" @submit.prevent="save">
+      <strong>{{ selected.batch }}</strong>
+      <p>{{ t('common.semiCost.note') }}</p>
+      <div class="fields">
+        <label>{{ t('common.semiCost.cost') }} / {{ selected.unit }}
+          <input v-model.trim="cost" required inputmode="decimal" pattern="[0-9]{1,10}([.][0-9]{1,4})?" :disabled="busy">
+        </label>
+        <label>{{ t('common.semiCost.document') }}
+          <input v-model.trim="documentRef" required maxlength="200" :disabled="busy">
+        </label>
+        <label>{{ t('common.semiCost.attachment') }}
+          <input v-model.trim="attachmentRef" maxlength="500" :disabled="busy">
+        </label>
+        <UButton color="neutral" variant="outline" type="button" :disabled="busy" @click="selected = undefined">{{ t('common.semiCost.cancel') }}</UButton>
+        <UButton type="submit" :loading="busy" :disabled="!documentRef || !(Number(cost) > 0)">{{ t('common.semiCost.submit') }}</UButton>
+      </div>
+    </form>
+  </section>
+</template>
+
+<style scoped>
+.pending-cost { padding: 18px; margin-bottom: 16px; }
+header, .fields { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+header { justify-content: space-between; }
+.fields { align-items: flex-end; }
+.scroll { overflow: auto; }
+table { width: 100%; text-align: left; white-space: nowrap; }
+td, th { padding: 10px; border-bottom: 1px solid var(--el-border-color-light); }
+form, p { margin-top: 12px; }
+p { color: var(--el-text-color-secondary); }
+label { display: grid; gap: 5px; margin-top: 10px; }
+input { padding: 6px 10px; border: 1px solid var(--el-border-color); border-radius: 5px; }
+</style>
