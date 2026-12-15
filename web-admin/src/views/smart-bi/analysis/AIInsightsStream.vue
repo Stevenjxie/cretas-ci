@@ -18,6 +18,10 @@
       </el-card>
     </template>
 
+    <div v-if="waiting && enriching && !rawAnalysis" role="status">
+      {{ t('smartbi.analysis.generating') }}
+    </div>
+
     <!-- 缓存状态提示 -->
     <div v-if="cacheHint" class="cache-hint">
       {{ cacheHint }}
@@ -26,11 +30,15 @@
 </template>
 
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 import AIInsightPanel from '@/components/smartbi/AIInsightPanel.vue';
 import ChartSkeleton from '@/components/smartbi/ChartSkeleton.vue';
 import type { AIInsight } from '@/components/smartbi/AIInsightPanel.vue';
 
+const { t } = useT();
+
 defineProps<{
+  waiting?: boolean;
   visible: boolean;
   enriching: boolean;
   structuredInsight: AIInsight | null;

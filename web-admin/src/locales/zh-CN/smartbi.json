@@ -1,4 +1,5 @@
 {
+  "smartbi.analysis.generating": "AI 正在生成分析，内容较多，请稍候。",
   "smartbi.upload.columnNumber": "列 {number}",
   "smartbi.upload.regionMeta": "(第 {start}–{end} 行, {count} 列, 约 {rows} 行数据)",
   "smartbi.upload.totalColumns": "… 共 {count} 列",
