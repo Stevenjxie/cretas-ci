@@ -2,7 +2,6 @@ package com.cretas.aims.ai.tool.impl.material;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.ExpiryDateWindow;
-import com.cretas.aims.ai.tool.LowStockAlertText;
 import com.cretas.aims.ai.tool.TimeRangeFilter;
 import com.cretas.aims.config.TimeNormalizationRules;
 import com.cretas.aims.dto.material.MaterialBatchDTO;
@@ -42,9 +41,6 @@ public class MaterialExpiringAlertTool extends AbstractBusinessTool {
     private static final Pattern FUTURE_WINDOW = Pattern.compile(
             COUNT + "\\h*(天|周)\\h*(?:之?内|后)|未来\\h*" + COUNT + "\\h*天");
 
-    /** 复合问法「快过期的有哪些？库存够不够？」第二问的触发词; 同时带出低库存预警 (同 material_low_stock_alert 的服务)。 */
-    private static final java.util.regex.Pattern LOW_STOCK_WORDS =
-            java.util.regex.Pattern.compile("库存.{0,4}(不够|不足|偏低|太低|快没|不多)|(不够|不足|缺).{0,2}库存|低库存|安全库存");
 
     @Autowired
     private MaterialBatchService materialBatchService;
@@ -129,13 +125,6 @@ public class MaterialExpiringAlertTool extends AbstractBusinessTool {
             result.put("batches", batchList);
         }
 
-        if (LOW_STOCK_WORDS.matcher(text).find()) {
-            var assessment = materialBatchService.assessLowStock(factoryId, null);
-            String lowStockMessage = LowStockAlertText.message(assessment, result);
-            result.put("lowStockWarnings", assessment.warnings());
-            result.put("lowStockMessage", lowStockMessage);
-            result.put("message", lowStockMessage + "\n" + result.get("message"));
-        }
         return result;
     }
 
