@@ -149,7 +149,14 @@ public class ClarificationCandidateService {
 
     Clarification clarify(IntentMatchResult matchResult, String factoryId, Long userId, String userRole,
                           String mode, boolean reportPermissionDenial) {
+        return clarify(matchResult, factoryId, userId, userRole, mode, reportPermissionDenial, null);
+    }
+
+    Clarification clarify(IntentMatchResult matchResult, String factoryId, Long userId, String userRole,
+                          String mode, boolean reportPermissionDenial, String sessionId) {
         ChoiceContext choices = new ChoiceContext();
+        choices.demoViewer = MODE_READ.equals(mode) && "viewer".equals(userRole)
+                && DemoConversationScope.allows(factoryId, userId, sessionId);
         List<IntentExecuteResponse.SuggestedAction> actions =
                 collectCandidateActions(matchResult, factoryId, userId, userRole, mode, choices);
         boolean noBusinessChoice = actions.stream().noneMatch(a -> a != null && "SELECT_INTENT".equals(a.getActionCode()));
@@ -198,6 +205,7 @@ public class ClarificationCandidateService {
     }
 
     private static final class ChoiceContext {
+        boolean demoViewer;
         String topPermissionDenial;
         IntentExecuteResponse.SuggestedAction verifiedUpload;
     }
@@ -215,7 +223,7 @@ public class ClarificationCandidateService {
         boolean topRankedSeen = false;
         boolean readMode = MODE_READ.equalsIgnoreCase(mode);
 
-        if (matchResult != null && hasIdentity(factoryId, userId, userRole)) {
+        if (matchResult != null && (choices.demoViewer || hasIdentity(factoryId, userId, userRole))) {
             DomainResolution domainResolution = resolveFactoryDomain(factoryId);
             if (domainResolution.failed()) {
                 return rephraseOnly();

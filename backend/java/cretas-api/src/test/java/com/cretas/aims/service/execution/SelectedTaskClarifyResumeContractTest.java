@@ -101,7 +101,7 @@ class SelectedTaskClarifyResumeContractTest {
      * value = 带了新值; denied = 没有写权限。后五种都不恢复。
      */
     @ParameterizedTest
-    @CsvSource({"EXECUTE,next", "STREAM,next", "EXECUTE,other", "STREAM,other", "EXECUTE,alone", "STREAM,alone",
+    @CsvSource({"EXECUTE,next", "STREAM,next", "STREAM,question", "STREAM,direct", "EXECUTE,other", "STREAM,other", "EXECUTE,alone", "STREAM,alone",
         "EXECUTE,none", "STREAM,none", "EXECUTE,value", "STREAM,value", "EXECUTE,denied", "STREAM,denied"})
     void continuationSelectedWithSuspendedTask(StreamTurnCollectorEntryParityContractTest.Entry entry, String scenario)
             throws Exception {
@@ -132,7 +132,11 @@ class SelectedTaskClarifyResumeContractTest {
         var go = IntentMatchResult.CandidateIntent.builder().intentCode("CONTEXT_CONTINUE").confidence(0.74).build();
         var task = IntentMatchResult.CandidateIntent.builder().intentCode("WORK_PROCESS_TASK_COMPLETE").confidence(0.26).build();
         var report = IntentMatchResult.CandidateIntent.builder().intentCode("REPORT_INVENTORY").confidence(0.3).build();
-        var match = IntentMatchResult.builder().bestMatch(keepGoing).confidence(0.74)
+        boolean direct = "direct".equals(scenario);
+        boolean question = direct || "question".equals(scenario);
+        var match = IntentMatchResult.builder().bestMatch(direct
+                ? h.configService.getIntentByCode("F006", task.getIntentCode()).orElseThrow() : keepGoing)
+                .confidence(0.74).clarificationQuestion(question ? "Continue?" : null)
                 .matchMethod(IntentMatchResult.MatchMethod.LLM).requiresConfirmation(false)
                 .questionType(QuestionType.OPERATIONAL_COMMAND)
                 .topCandidates("other".equals(scenario) ? List.of(go, report, task)
@@ -144,7 +148,7 @@ class SelectedTaskClarifyResumeContractTest {
         String input = "value".equals(scenario) ? "继续报工 产量200" : "继续报工";
         var response = h.send(IntentExecuteRequest.builder().userInput(input).mode("OPERATE")
                 .context("value".equals(scenario) ? Map.of("actualQuantity", 200) : Map.of()).build());
-        if ("next".equals(scenario)) {
+        if (question || "next".equals(scenario)) {
             assertThat(response.getIntentCode()).isEqualTo("WORK_PROCESS_TASK_COMPLETE");
             assertThat(response.getStatus()).isEqualTo("NEED_MORE_INFO");
             assertThat(response.getMessage()).contains("回到刚才").doesNotContain("上次您查询的是", "actualQuantity", "taskId");
