@@ -153,7 +153,7 @@ class OptionalFilterChatEntryContractTest {
     private IntentExecuteResponse shipmentQuery(ShipmentRecordRepository records, String question,
                                                 Map<String, String> arguments) throws Exception {
         var response = mock(com.cretas.aims.ai.dto.ChatCompletionResponse.class);
-        when(llm.chatWithTools(anyString(), anyString(), anyList(), any())).thenReturn(response);
+        when(llm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(response);
         when(llm.hasToolCalls(response)).thenReturn(true);
         when(llm.getFirstToolCall(response)).thenReturn(com.cretas.aims.ai.dto.ToolCall.of(
                 "test", "extract_parameters", mapper.writeValueAsString(arguments)));
@@ -174,6 +174,7 @@ class OptionalFilterChatEntryContractTest {
         var record = new ShipmentRecord();
         record.setFactoryId(F);
         record.setShipmentNumber(NUMBER);
+        record.setStatus("delivered");
         when(records.findByShipmentNumberAndFactoryId(NUMBER, F)).thenReturn(Optional.of(record));
         var reply = shipmentQuery(records, "查询出货，出货单号 " + NUMBER + "，列出单价和金额",
                 Map.of("shipmentNumber", NUMBER));
