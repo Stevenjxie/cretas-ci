@@ -14,6 +14,14 @@ import com.cretas.aims.ai.tool.impl.sales.SalesRecordPaymentTool;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.controller.finance.ArApController;
 import com.cretas.aims.controller.finance.PaymentRecordController;
+import com.cretas.aims.controller.finance.PaymentWritePermission;
+import com.cretas.aims.config.ModuleEnabledInterceptor;
+import com.cretas.aims.security.FactoryModuleAccess;
+import com.cretas.aims.service.UserModuleAccessService;
+import com.cretas.aims.service.config.FactoryConfigService;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.method.HandlerMethod;
 import com.cretas.aims.service.finance.impl.ArApServiceImpl;
 import com.cretas.aims.service.finance.FinancePaymentReferenceLock;
 import com.cretas.aims.service.finance.FinanceRowScopeQuery;
@@ -146,6 +154,9 @@ class FinancePreviewDispatchPostgresContractTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private final DashScopeClient model = mock(DashScopeClient.class);
     private ToolDispatchService dispatch;
+    private final FactoryConfigService config = mock(FactoryConfigService.class);
+    private final UserModuleAccessService access = mock(UserModuleAccessService.class);
+    private final UserRepository users = mock(UserRepository.class);
     private PreviewTokenService previewTokenService;
 
     @BeforeEach
@@ -167,7 +178,10 @@ class FinancePreviewDispatchPostgresContractTest {
         ReflectionTestUtils.setField(dispatch, "writeGuardService", guard);
         when(previewTokenService.createBoundToken(any())).thenReturn(IntentPreviewToken.builder()
                 .token("tok-1").commandDigest("digest-1").expiresAt(LocalDateTime.now().plusMinutes(5)).build());
-        var users = mock(UserRepository.class);
+        when(config.isModuleEnabled(FACTORY, "finance_ar")).thenReturn(true);
+        when(access.canAccessModule(user, "finance_ar")).thenReturn(true);
+        ReflectionTestUtils.setField(dispatch, "paymentWritePermission",
+                new PaymentWritePermission(new FactoryModuleAccess(config, access, users), users));
         user.setId(USER);
         user.setFactoryId(FACTORY);
         when(users.findById(USER)).thenReturn(Optional.of(user));
@@ -334,6 +348,47 @@ class FinancePreviewDispatchPostgresContractTest {
         assertThat(paymentCount()).isZero();
         assertThat(jdbc.queryForObject("select count(*) from ar_ap_transactions where sales_order_id=?",
                 Integer.class, orderId)).isZero();
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void paymentModuleMatchesPageEvenWhenDisabledAfterPreview(boolean register) throws Exception {
+        ToolExecutor tool = register ? payment : quick;
+        var controller = register ? PaymentRecordController.class : ArApController.class;
+        String method = register ? "recordPayment" : "recordArPayment";
+        var endpoint = Arrays.stream(controller.getDeclaredMethods()).filter(m -> m.getName().equals(method))
+                .findFirst().orElseThrow();
+        var page = new ModuleEnabledInterceptor(config, access, users, mapper);
+        var handler = new HandlerMethod(mock(controller), endpoint);
+        var request = new MockHttpServletRequest("POST", "/api/mobile/" + FACTORY + "/receivable/payment");
+        request.setAttribute("userId", USER);
+        var params = Map.<String, Object>of("salesOrderId", orderId, "counterpartyId", "C1", "amount", 20);
+        assertThat(page.preHandle(request, new MockHttpServletResponse(), handler)).isTrue();
+        assertThat(call(tool, true, "finance_manager", params).getStatus()).isEqualTo("PREVIEW");
+        var bound = boundParameters();
+
+        when(config.isModuleEnabled(FACTORY, "finance_ar")).thenReturn(false);
+        var response = new MockHttpServletResponse();
+        assertThat(page.preHandle(request, response, handler)).isFalse();
+        assertThat(response.getStatus()).isEqualTo(400);
+        var body = mapper.readTree(response.getContentAsString());
+        for (boolean preview : List.of(true, false)) {
+            var denied = call(tool, preview, "finance_manager", preview ? params : bound);
+            assertThat(denied.getStatus()).isEqualTo("NO_PERMISSION");
+            assertThat(denied.getMessage()).isEqualTo(body.get("message").asText());
+            var data = mapper.valueToTree(denied.getResultData());
+            assertThat(data.get("code")).isEqualTo(body.get("code"));
+            assertThat(data.get("actionHint")).isEqualTo(body.get("actionHint"));
+        }
+        when(config.isModuleEnabled(FACTORY, "finance_ar")).thenReturn(true);
+        when(access.canAccessModule(user, "finance_ar")).thenReturn(false);
+        var noAccess = call(tool, true, "finance_manager", params);
+        assertThat(noAccess.getStatus()).isEqualTo("NO_PERMISSION");
+        assertThat(mapper.valueToTree(noAccess.getResultData()).path("code").asInt()).isEqualTo(403);
+        verify(previewTokenService).createBoundToken(any());
+        assertThat(paymentCount()).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from ar_ap_transactions where factory_id=? and sales_order_id=?",
+                Integer.class, FACTORY, orderId)).isZero();
     }
 
     @ParameterizedTest
