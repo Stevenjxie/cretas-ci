@@ -500,7 +500,18 @@ public class SmartBIServiceImpl implements SmartBIService {
         if (intentResult.isNeedsLLMFallback()) {
             log.info("触发 LLM Fallback: confidence={}, threshold={}",
                     intentResult.getConfidence(), llmFallbackThreshold);
-            intentResult = tryLLMFallback(factoryId, userId, resolvedQuery, intentResult);
+            Classification classification = tryLLMFallback(factoryId, userId, resolvedQuery, intentResult);
+            intentResult = classification.intent();
+            if (classification.failureCode() != null) {
+                String key = switch (classification.failureCode()) {
+                    case "LOCAL_MODEL_BUSY" -> "ai.failure.busy";
+                    case "MODEL_TIMEOUT" -> "ai.failure.MINI_TIMEOUT";
+                    default -> "ai.failure.unavailable";
+                };
+                return NLQueryResponse.builder()
+                        .parameters(Map.of("failureCode", classification.failureCode()))
+                        .responseText(com.cretas.aims.i18n.ErrorMessages.text(key)).build();
+            }
         }
 
         // 5. 根据意图执行查询
@@ -657,6 +668,8 @@ public class SmartBIServiceImpl implements SmartBIService {
         }
     }
 
+    private record Classification(IntentResult intent, String failureCode) {}
+
     /**
      * 尝试 LLM Fallback 意图识别（复用 LlmIntentFallbackClient）
      *
@@ -669,10 +682,10 @@ public class SmartBIServiceImpl implements SmartBIService {
      * @param ruleResult 规则引擎识别结果
      * @return 最终意图识别结果
      */
-    private IntentResult tryLLMFallback(String factoryId, Long userId, String query, IntentResult ruleResult) {
+    private Classification tryLLMFallback(String factoryId, Long userId, String query, IntentResult ruleResult) {
         if (!llmEnabled || llmFallbackClient == null) {
             log.debug("LLM Fallback 未启用或客户端未配置");
-            return ruleResult;
+            return new Classification(ruleResult, null);
         }
 
         try {
@@ -683,6 +696,11 @@ public class SmartBIServiceImpl implements SmartBIService {
             IntentMatchResult llmResult = llmFallbackClient.classifyIntent(
                     query, intentConfigs, factoryId, userId, null);
 
+            if (!ruleResult.isValid() && llmResult != null && !llmResult.hasMatch()
+                    && llmResult.getDecisionTrace() != null
+                    && llmResult.getDecisionTrace().get("failureCode") instanceof String code) {
+                return new Classification(ruleResult, code);
+            }
             if (llmResult != null && llmResult.hasMatch()) {
                 log.info("LLM Fallback 成功: intent={}, confidence={}",
                         llmResult.getBestMatch().getIntentCode(), llmResult.getConfidence());
@@ -695,15 +713,18 @@ public class SmartBIServiceImpl implements SmartBIService {
                         resolved.setTimeRange(ruleResult.getTimeRange());
                         resolved.setDimension(ruleResult.getDimension());
                         resolved.setEntities(ruleResult.getEntities());
-                        return resolved;
+                        return new Classification(resolved, null);
                     }
                 }
             }
         } catch (Exception e) {
             log.error("LLM Fallback 异常: {}", e.getMessage(), e);
+            if (!ruleResult.isValid()) {
+                return new Classification(ruleResult, "LOCAL_MODEL_UNAVAILABLE");
+            }
         }
 
-        return ruleResult;
+        return new Classification(ruleResult, null);
     }
 
     /**

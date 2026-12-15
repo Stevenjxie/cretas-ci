@@ -635,10 +635,15 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
             // 降级到 Python 服务
             if (isPythonServiceHealthy()) {
                 log.info("Falling back to Python service due to DashScope error");
-                return classifyIntentViaPython(userInput, availableIntents, factoryId, userId, userRole);
+                IntentMatchResult retry = classifyIntentViaPython(userInput, availableIntents, factoryId, userId, userRole);
+                // Preserve a valid abstention or a specific retry failure over a generic outage.
+                if (retry.getDecisionTrace() == null
+                        || !"LOCAL_MODEL_UNAVAILABLE".equals(retry.getDecisionTrace().get("failureCode"))) {
+                    return retry;
+                }
             }
 
-            return IntentMatchResult.empty(userInput);
+            return classificationFailure(userInput, e);
         }
     }
 
@@ -661,9 +666,27 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
 
         } catch (Exception e) {
             log.error("LLM intent classification failed: {}", e.getMessage(), e);
-            // 返回空结果，不阻断流程
-            return IntentMatchResult.empty(userInput);
+            return classificationFailure(userInput, e);
         }
+    }
+
+    private static IntentMatchResult classificationFailure(String input, Exception failure) {
+        String code = "LOCAL_MODEL_UNAVAILABLE";
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.net.SocketTimeoutException
+                    || cause instanceof java.util.concurrent.TimeoutException) {
+                code = "MODEL_TIMEOUT";
+                break;
+            }
+            if (cause instanceof com.cretas.aims.exception.BusinessException error
+                    && "LOCAL_MODEL_BUSY".equals(error.getErrorCode())) {
+                code = "LOCAL_MODEL_BUSY";
+                break;
+            }
+        }
+        IntentMatchResult result = IntentMatchResult.empty(input);
+        result.setDecisionTrace(Map.of("failureCode", code));
+        return result;
     }
 
     // v12.1 Phase 2: 动态 Few-Shot 服务
@@ -2168,7 +2191,12 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
                 log.debug("Response: {}", truncate(result, 500));
                 return result;
             } else {
-                throw new IOException("HTTP error " + responseCode + ": " + result);
+                if (responseCode == 503 && "local_busy".equals(
+                        objectMapper.readTree(result).path("data").path("reason").asText())) {
+                    throw new com.cretas.aims.exception.BusinessException(503, "Classification busy")
+                            .withCode("LOCAL_MODEL_BUSY");
+                }
+                throw new IOException("Classification HTTP error " + responseCode);
             }
         }
     }
@@ -2235,15 +2263,14 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
             response = objectMapper.readValue(responseJson, LlmIntentClassifyResponse.class);
         } catch (JsonProcessingException e) {
             log.error("LLM response JSON parse failed: {}", e.getMessage());
-            // 软验证：解析失败不抛异常，返回空结果
-            return IntentMatchResult.empty(userInput);
+            return classificationFailure(userInput, e);
         }
 
         // Step 2: 检查响应状态
         if (response.getSuccess() == null || !response.getSuccess()) {
             String message = response.getMessage() != null ? response.getMessage() : "Unknown error";
             log.warn("LLM classification returned failure: {}", message);
-            return IntentMatchResult.empty(userInput);
+            return classificationFailure(userInput, new IOException("Classification failed"));
         }
 
         // Step 3: 处理 data 包装（兼容两种格式）
