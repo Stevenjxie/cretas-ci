@@ -399,7 +399,9 @@ class Orchestrator:
             if isinstance(sem, BaseException):
                 logger.warning("decision: candidate retrieval failed: %s", sem)
                 sem = []
-            if isinstance(short, BaseException):
+            if short is None or isinstance(short, BaseException):
+                exit_metrics.note_trace("shortlistFailure", exit_metrics.classify_exception(short)
+                                        if isinstance(short, Exception) else "no_valid_shortlist")
                 short = None
             timing["shortlistOk"] = 0 if short is None else 1
             if short is None and not self.config.recall_covers(locale):
@@ -408,6 +410,7 @@ class Orchestrator:
                 # 已知: 看的是请求语言 (locale), 不是这句话本身的语言 —— 意大利语界面的用户打中文、又碰上粗选失败,
                 # 也会得到这句话而不是向量候选。不按句子猜语言 (不加句子规则)。
                 timing["shortlistFailedNoRecall"] = 1
+                exit_metrics.note_trace("readCoverage", {"selected": [], "reason": "shortlist_unavailable"})
                 if purpose_task is not None:
                     purpose_task.cancel()
                 exit_metrics.set_decision_none_reason("shortlist_unavailable")
@@ -532,38 +535,55 @@ class Orchestrator:
         (Java 再按自己的工具登记核一遍是不是只读, 逐项过权限与遮价), 否则原样返回原来的澄清。
         ⛔ 不看原话: 候选、组合、选不选都由模型给的概率定; 写意图不进组合; 「必须先问」的信号在时不问这道题。
         """
+        audit = {"selected": [], "reason": "not_applicable"}
+        exit_metrics.note_trace("readCoverage", audit)
+        trace = exit_metrics.get_decision_trace()
+        if trace and trace.get("decisionAttempts"):
+            trace["decisionAttempts"][-1]["readCoverage"] = audit
+
+        def decline(reason):
+            audit["reason"] = reason
+            return None
+
         threshold = getattr(self.config, "multi_read_threshold", 0.0)
         if (threshold <= 0 or resolved is None or resolved.bestMatch is not None
                 or not resolved.requiresConfirmation or state.get("purposeRestricted")):
-            return None
+            return decline("not_eligible")
         marks = resolved.timingMs or {}
         if any(marks.get(k) for k in ("requestPurposeUnresolved", "requestPurposeUnavailable",
                                       "requestPurposeInformation", "mergedCancel")):
-            return None
+            return decline("purpose_guard")
         if purpose_enabled and purpose != RequestPurpose.CURRENT:
-            return None
+            return decline("purpose_not_current")
         if fallback is not None and fallback.outcome == "CLARIFY" and fallback.reason == "clarify_signal":
-            return None  # 判断题说这一轮必须先问 (指代不明 / 查还是改两可 …): 真含糊的照旧问
+            return decline("clarify_signal")  # 判断题说这一轮必须先问 (指代不明 / 查还是改两可 …): 真含糊的照旧问
         if (ask_tier is not None and ASK_KEY in probabilities
                 and probabilities[ASK_KEY] >= ask_tier.ask_threshold):
-            return None
+            return decline("ask_threshold")
         model_probs = {k: v for k, v in probabilities.items() if k not in NON_INTENT_KEYS}
         reads = [c for c in sorted((c for c in (codes or []) if c in by_code and model_probs.get(c, 0.0) > 0),
                                    key=lambda c: -model_probs.get(c, 0.0))
                  if not _is_write_row(by_code[c])][:multi_read_limit(self.config)]
+        audit["candidates"] = reads
         if len(reads) < 2:
-            return None
+            return decline("insufficient_reads")
         started = time.time()
         dist = await self.decision_matcher.read_set(query, role, [by_code[c] for c in reads], history)
         timing["multiReadMs"] = int((time.time() - started) * 1000)
         if not dist:
             timing["multiReadUnavailable"] = 1
-            return None
+            return decline("unavailable")
+        # Check the model's complete-set choice against exactly the offered reads.
+        # Invalid probabilities (including NaN) must not win by bypassing comparisons.
+        if any(not 0 <= score <= 1 or any(code not in reads for code in group)
+               or len(group) != len(set(group)) for group, score in dist.items()):
+            timing["multiReadDeclined"] = 1
+            return decline("invalid_set")
         winner = max(dist, key=dist.get)
         p = dist[winner]
-        trace = exit_metrics.get_decision_trace()
         log = trace.get("_decision_log") if trace is not None else None
         readable = {"+".join(k) or "NONE": round(v, 4) for k, v in dist.items()}
+        audit["probabilities"] = readable
         # 只记意图码与概率, 不记原话
         logger.info("intent_multi_read reads=%s winner=%s p=%.4f dist=%s", ",".join(reads),
                     "+".join(winner) or "NONE", p, readable)
@@ -571,13 +591,13 @@ class Orchestrator:
             log["multi_read"] = readable
         if len(winner) < 2 or p < threshold or any(v >= p for k, v in dist.items() if k != winner):
             timing["multiReadDeclined"] = 1
-            return None
+            return decline("incomplete_or_uncertain")
         # r2 (F4): 与 bestMatch 同一份规范化 (_build_result 也这样做); 退役 / 规范化后重复 / 不在可见意图里 ⇒ 不合并
         canonical = [canonical_code(c) for c in winner]
         if (any(is_retired(c) for c in winner) or len(set(canonical)) != len(canonical)
                 or any(c not in by_code for c in canonical)):
             timing["multiReadDeclined"] = 1
-            return None
+            return decline("invalid_set")
         winner = tuple(canonical)
         cands = [CandidateIntentDto(
             intentCode=c, intentName=by_code[c].get("intent_name") or c, intentCategory=by_code[c].get("intent_category"),
@@ -594,7 +614,8 @@ class Orchestrator:
                                     visible_intents=visible_intents, min_confidence=0.0, timing=multi_timing)
         if result.bestMatch is None or result.bestMatch.intentCode != winner[0]:
             timing["multiReadDeclined"] = 1
-            return None
+            return decline("invalid_primary")
+        audit.update(reason="complete_set", selected=list(winner))
         # r2 (F2): Java 不合并时回到改动前的澄清按钮 —— 按钮用的就是这份候选 (改动前那次澄清的 topCandidates)
         result.topCandidates = list(resolved.topCandidates or [])
         result.questionType = QuestionType.OPERATIONAL_COMMAND
@@ -653,6 +674,8 @@ class Orchestrator:
                             else "UNAVAILABLE" if purpose_enabled else "DISABLED"),
                 "purposeMs": purpose_ms,
             }
+            if fallback is not None:
+                attempt["fallbackReason"] = fallback.reason
             if merged is not None:
                 attempt["understanding"] = {
                     "target": merged.target, "confidence": merged.confidence, "act": merged.act,
