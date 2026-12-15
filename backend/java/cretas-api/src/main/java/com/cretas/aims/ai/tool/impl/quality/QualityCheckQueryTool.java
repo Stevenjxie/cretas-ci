@@ -205,7 +205,7 @@ public class QualityCheckQueryTool extends AbstractBusinessTool {
                         .append(", 合格率: ").append(item.get("passRate") == null
                                 ? "未记录合格率" : item.get("passRate") + "%");
             }
-            long omitted = inspectionList.size() - preview;
+            long omitted = totalElements - preview;
             if (omitted > 0) {
                 msg.append("\n另有 ").append(omitted).append(" 条未列出，请加条件缩小或到质检管理页查看");
             }
