@@ -3,6 +3,7 @@
  "batch": "INTENT-DISTILL-20261111",
  "generated_by": "scripts/finetune/build_clarify_rubric.py",
  "source_head": "1ae27e49b4e57d1dddb988e3205b3fe2b5e95ea5",
+ "fingerprint": "6d801fbf9ad7a533791052c27ce73fbf1e8a06b7f48a6b6ed05ade58a95de41e",
  "purpose": "v3（Steve 口径）：只有缺了必填且无合理默认、或对象确实指不定时才 NEED_CLARIFY，其余按默认执行；老师一致仍只是银标。",
  "rules": [
   {
