@@ -116,6 +116,34 @@ public class ToolDispatchService {
             "暂时没能确认这句话里的筛选条件本查询是否都支持，没有执行查询。请稍后再试。";
     private static final java.util.Set<String> GUARDED_OPTIONAL_TOOLS = java.util.Set.of(
             "quality_stats_query", "report_production", "material_low_stock_alert", "production_progress_dashboard");
+    static final String REPORT_TOOL_PACKAGE = "com.cretas.aims.ai.tool.impl.report";
+    static final String FINANCE_TOOL_PACKAGE = "com.cretas.aims.ai.tool.impl.finance";
+    /** 工具自己把「不能按渠道 / 客户 / 其他条件筛」声明成参数并自己拒绝 (UnsupportedScopeFilters) 时的标志参数。 */
+    static final String OWN_REFUSAL_PARAMETER = "otherFilter";
+
+    /**
+     * 这个工具执行前要不要问模型「这句话里有没有本工具参数表达不了的限定条件」, 有就明说不支持、不执行。
+     *
+     * <p>12-15 线上「线上渠道毛利」: SKU 毛利工具没有渠道参数, 这道闸当时只认 4 个工具名, 渠道条件被悄悄丢掉、
+     * 回了全厂数字。现在按工具自己的声明判, 不再只靠名单: 报表 / 财务域 (report、finance 包) 的
+     * 只读工具, 只要它本来就走模型抽参 (声明了 {@value #EXTRACT_OPTIONAL_FLAG}, 或有必填参数) 就受这道闸管。
+     * 新加的报表 / 财务读工具自动带上。不走模型抽参的不在内 (加上就是每次查询多一次模型调用),
+     * 逐个登记在 FinanceReportConditionGuardContractTest。
+     */
+    static boolean guardsUnsupportedConditions(ToolExecutor tool) {
+        if (tool == null) return false;
+        if (GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName())) return true;
+        if (tool.getAccessMode() != ToolExecutor.AccessMode.READ) return false;
+        String pkg = org.springframework.util.ClassUtils.getUserClass(tool).getPackageName();
+        if (!REPORT_TOOL_PACKAGE.equals(pkg) && !FINANCE_TOOL_PACKAGE.equals(pkg)) return false;
+        Map<String, Object> schema = tool.getParametersSchema();
+        if (schema == null || schema.isEmpty()) return false;
+        if (schema.get("properties") instanceof Map<?, ?> properties && properties.containsKey(OWN_REFUSAL_PARAMETER)) {
+            return false; // 工具自己声明并拒绝, 不重复问
+        }
+        boolean required = schema.get("required") instanceof java.util.Collection<?> names && !names.isEmpty();
+        return required || Boolean.TRUE.equals(schema.get(EXTRACT_OPTIONAL_FLAG));
+    }
 
     static final String PARAM_EGRESS_SITE = "tool-param-extraction";
     private static final java.util.Set<String> ROW_SCOPED_READ_TOOLS = java.util.Set.of(
@@ -1033,7 +1061,7 @@ public class ToolDispatchService {
             if ("production_progress_dashboard".equals(tool.getToolName()) && params.containsKey(TimeRangeFilter.SAID)
                     && params.containsKey("date")) llmExtractedParams.remove("date");
             boolean guardUnsupported = unsupportedConditionsEnabled && readTurn
-                    && GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName());
+                    && guardsUnsupportedConditions(tool);
             Object extractedUnsupported = guardUnsupported ? llmExtractedParams.remove(UNSUPPORTED_CONDITIONS) : null;
             if (!llmExtractedParams.isEmpty() && (isFollowUpConfirmation(request)
                     || "material_batch_query".equals(tool.getToolName())
@@ -1808,7 +1836,7 @@ public class ToolDispatchService {
                 }
                 Object unsupportedValue = llmExtractedParams.remove(UNSUPPORTED_CONDITIONS);
                 if (unsupportedConditionsEnabled && tool.getAccessMode() == ToolExecutor.AccessMode.READ
-                        && GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName())) {
+                        && guardsUnsupportedConditions(tool)) {
                     Map<String, Object> candidate = new HashMap<>(params);
                     candidate.putAll(llmExtractedParams);
                     List<String> unsupported = remainingUnsupportedConditions(unsupportedValue, tool.getParametersSchema(), candidate, factoryNowOrServer(factoryId));
@@ -3170,7 +3198,7 @@ public class ToolDispatchService {
             // ⛔ 只对显式声明 x-llm-extract-optional=true 的工具抽可选参数 (organizer 审 #967):
             // 这里每次工具执行都会进来, 不加开关等于给所有只有可选参数的读工具每次多一次大模型调用 (延迟 + 费用)。
             boolean optionalOnly = requiredParams == null || requiredParams.isEmpty();
-            boolean guardedOptional = GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName());
+            boolean guardedOptional = guardsUnsupportedConditions(tool);
             List<String> onlyNames = optionalOnlyNames(parametersSchema, properties, optionalOnly);
             if (!onlyNames.isEmpty()) {
                 properties = new java.util.LinkedHashMap<>(properties);
