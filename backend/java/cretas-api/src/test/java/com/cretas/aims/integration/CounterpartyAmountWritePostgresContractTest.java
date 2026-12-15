@@ -378,7 +378,19 @@ class CounterpartyAmountWritePostgresContractTest {
 
     private String history(AuthenticatedActor actor, String customerId) throws Exception {
         var tool = new CustomerPurchaseHistoryTool();
-        ReflectionTestUtils.setField(tool, "customerService", customerService);
+        CustomerService service = customerService;
+        if (actor == null) {
+            // The directory requires an actor. Supply PG rows before leaving the trusted scope,
+            // then exercise the tool with no actor and no resolvable price identity.
+            service = mock(CustomerService.class);
+            try (var ignored = AuthenticatedActor.trustedAsyncScope(sales)) {
+                var catalog = customerService.searchCustomersInActorScope(FACTORY, null);
+                var rows = customerService.getCustomerPurchaseHistory(FACTORY, customerId);
+                when(service.searchCustomersInActorScope(FACTORY, null)).thenReturn(catalog);
+                when(service.getCustomerPurchaseHistory(FACTORY, customerId)).thenReturn(rows);
+            }
+        }
+        ReflectionTestUtils.setField(tool, "customerService", service);
         ReflectionTestUtils.setField(tool, "entityResolver", new FactoryEntityResolver(directory, null));
         return execute(tool, actor, Map.of("customerId", customerId));
     }
@@ -390,7 +402,7 @@ class CounterpartyAmountWritePostgresContractTest {
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
         var call = ToolCall.builder().id(tool.getToolName()).function(ToolCall.FunctionCall.builder()
                 .name(tool.getToolName()).arguments(mapper.writeValueAsString(params)).build()).build();
-        if (actor == null) return tool.execute(call, Map.of("factoryId", FACTORY));
+        if (actor == null) return tool.execute(call, Map.of("factoryId", FACTORY, "userId", Long.MAX_VALUE));
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
             return tool.execute(call, Map.of("factoryId", FACTORY, "userId", actor.id(), "userRole", actor.role()));
         }
