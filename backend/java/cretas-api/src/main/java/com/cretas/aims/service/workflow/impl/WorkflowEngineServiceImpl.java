@@ -519,6 +519,7 @@ public class WorkflowEngineServiceImpl implements WorkflowEngineService {
     public ApprovalWorkflowInstance transitionNodeForFactory(String factoryId, String instanceId, Long actorId,
                                                               String actorRole, HistoryAction action, String notes,
                                                               String fromNodeId) {
+        Objects.requireNonNull(instanceId, "instanceId must not be null");
         Objects.requireNonNull(action, "action must not be null");
         ApprovalWorkflowInstance instance = getInstance(factoryId, instanceId)
                 .orElseThrow(() -> new BusinessException(404, "工作流实例不存在"));

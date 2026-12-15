@@ -6,6 +6,11 @@ import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.impl.workflow.ApprovalActionExecuteTool;
 import com.cretas.aims.controller.AIIntentConfigController;
+import com.cretas.aims.controller.workflow.WorkflowInstanceController;
+import com.cretas.aims.dto.user.UserDTO;
+import com.cretas.aims.exception.GlobalExceptionHandler;
+import com.cretas.aims.service.MobileService;
+import com.cretas.aims.service.workflow.OaActionIdempotencyService;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.config.AIIntentConfig;
@@ -158,6 +163,7 @@ class ApprovalIntentNodeHandlerAuthorizationPostgresContractTest {
     private ApprovalWorkflow canvas;
     private WorkflowEngineService engine;
     private MockMvc http;
+    private PurchaseServiceImpl purchase;
 
     @DynamicPropertySource
     static void postgres(DynamicPropertyRegistry registry) {
@@ -292,7 +298,7 @@ class ApprovalIntentNodeHandlerAuthorizationPostgresContractTest {
         ReflectionTestUtils.setField(realEngine, "userRepository", users);
         engine = realEngine;
 
-        PurchaseServiceImpl purchase = construct(PurchaseServiceImpl.class, Map.of(
+        purchase = construct(PurchaseServiceImpl.class, Map.of(
                 PurchaseOrderRepository.class, purchaseOrders,
                 PurchaseOrderItemRepository.class, purchaseOrderItems,
                 ApplicationEventPublisher.class, mock(ApplicationEventPublisher.class)));
@@ -405,6 +411,80 @@ class ApprovalIntentNodeHandlerAuthorizationPostgresContractTest {
     }
 
     /** 已提交的: 采购单 (审批中) + 经真引擎启动的审批实例 (停在 a1 财务审批)。 */
+    private MockMvc approvalEntry(WorkflowEngineService workflow) {
+        MobileService mobile = mock(MobileService.class);
+        when(mobile.getUserFromToken("u-" + finance)).thenReturn(UserDTO.builder().id(finance).build());
+        ReflectionTestUtils.setField(purchase, "workflowEngine", workflow);
+        WorkflowInstanceController controller = construct(WorkflowInstanceController.class, Map.of(
+                WorkflowEngineService.class, workflow, UserRepository.class, users, MobileService.class, mobile,
+                PurchaseService.class, transactional(PurchaseService.class, purchase)));
+        OaActionIdempotencyService idempotency = new OaActionIdempotencyService(ledgers, em, mapper) {
+            @Override
+            public Map<String, Object> execute(ActionContext context, Supplier<Map<String, Object>> action) {
+                return tx(() -> super.execute(context, action));
+            }
+        };
+        ReflectionTestUtils.setField(controller, "oaActionIdempotencyService", idempotency);
+        return standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build();
+    }
+
+    private String refusedApproval(MockMvc entry, String id, boolean pinned) throws Exception {
+        Map<String, String> body = new HashMap<>(Map.of("action", "APPROVE", "idempotencyKey", UUID.randomUUID().toString()));
+        if (pinned) body.put("expectedNodeId", "a1");
+        AuthenticatedActor actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, finance, factory, HANDLER_ROLE);
+        String response = entry.perform(post("/api/mobile/{factory}/workflow/instances/{id}/actions", factory, id)
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor).header("Authorization", "Bearer u-" + finance)
+                        .contentType("application/json").content(mapper.writeValueAsBytes(body)))
+                .andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(response).doesNotContain(id);
+        return mapper.readTree(response).path("message").asText();
+    }
+
+    @Test
+    void foreignPurchaseAndMissingIdAreIndistinguishableAtEntryAndPinnedReload() throws Exception {
+        String[] local = runningApproval();
+        Long otherInitiator = persistUser(otherFactory, "factory_super_admin", true);
+        String foreign = tx(() -> instances.saveAndFlush(ApprovalWorkflowInstance.builder()
+                .id(UUID.randomUUID().toString()).factoryId(otherFactory).workflowId(UUID.randomUUID().toString()).initiatedBy(otherInitiator)
+                .moduleCode("PURCHASE_ORDER").businessEntityId("PO-" + UUID.randomUUID())
+                .status(InstanceStatus.RUNNING).currentNodeIds(List.of("a1")).build()).getId());
+        String missing = UUID.randomUUID().toString();
+        assertThat(historyRows(foreign)).isZero();
+        MockMvc entry = approvalEntry(engine);
+        // Mutation A still returns 404 after filtering in memory. Detect the foreign entity load itself.
+        var stats = em.getEntityManagerFactory().unwrap(org.hibernate.SessionFactory.class).getStatistics();
+        boolean previous = stats.isStatisticsEnabled();
+        stats.setStatisticsEnabled(true);
+        try {
+            var loads = stats.getEntityStatistics(ApprovalWorkflowInstance.class.getName());
+            long before = loads.getLoadCount();
+            for (boolean pinned : List.of(false, true)) {
+                assertThat(refusedApproval(entry, foreign, pinned))
+                        .isEqualTo(refusedApproval(entry, missing, pinned)).isEqualTo("OA 审批实例不存在");
+            }
+            assertThat(loads.getLoadCount()).as("foreign instances must never be hydrated").isEqualTo(before);
+        } finally {
+            stats.setStatisticsEnabled(previous);
+        }
+
+        // Normally the controller already refused both ids. Simulate stale prechecks only, so the
+        // real purchase branch and engine must independently repeat the scoped lookup on PostgreSQL.
+        WorkflowEngineService stale = mock(WorkflowEngineService.class, org.mockito.AdditionalAnswers.delegatesTo(engine));
+        ApprovalWorkflowInstance snapshot = engine.getInstance(factory, local[1]).orElseThrow();
+        MockMvc pinnedEntry = approvalEntry(stale);
+        for (String id : List.of(foreign, missing)) {
+            Mockito.doReturn(Optional.of(snapshot)).when(stale).getInstance(factory, id);
+            assertThat(refusedApproval(pinnedEntry, id, true)).isEqualTo("工作流实例不存在");
+            Mockito.verify(stale).transitionNodeForFactory(factory, id, finance, HANDLER_ROLE,
+                    ApprovalHistory.HistoryAction.APPROVE, null, "a1");
+        }
+        ApprovalWorkflowInstance after = instances.findById(foreign).orElseThrow();
+        assertThat(after.getFactoryId()).isEqualTo(otherFactory);
+        assertThat(after.getStatus()).isEqualTo(InstanceStatus.RUNNING);
+        assertThat(after.getCurrentNodeIds()).containsExactly("a1");
+        assertThat(historyRows(foreign)).isZero();
+    }
+
     private String[] runningApproval() {
         String orderId = "PO-" + UUID.randomUUID().toString().substring(0, 8);
         String instanceId = tx(() -> {

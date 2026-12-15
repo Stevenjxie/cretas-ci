@@ -18,6 +18,15 @@ class WorkflowEngineInstanceScopeContractTest {
     private final WorkflowEngineServiceImpl engine = new WorkflowEngineServiceImpl(instances, null, null, null, null);
 
     @Test
+    void pinnedTransitionRejectsNullInstanceIdBeforeLookup() {
+        org.assertj.core.api.Assertions.assertThatNullPointerException()
+                .isThrownBy(() -> engine.transitionNodeForFactory("A", null, 1L, "finance_manager",
+                        com.cretas.aims.entity.workflow.ApprovalHistory.HistoryAction.APPROVE, null, "a1"))
+                .withMessage("instanceId must not be null");
+        org.mockito.Mockito.verifyNoInteractions(instances);
+    }
+
+    @Test
     void foreignAndMissingIdsAreEmptyWithinTheCallersFactory() {
         ApprovalWorkflowInstance foreign = ApprovalWorkflowInstance.builder().factoryId("B").id("other").build();
         when(instances.findByFactoryIdAndIdIn("B", List.of("other"))).thenReturn(List.of(foreign));
