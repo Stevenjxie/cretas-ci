@@ -505,6 +505,28 @@ class MaterialPreviewDispatchContractTest {
     }
 
     @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"foreign,43", "missing,44"})
+    void masksPricesWhenActorIsAbsentFromFactory(String scenario, long actor) {
+        when(users.findByIdAndFactoryId(actor, FACTORY)).thenReturn(Optional.empty());
+        if ("foreign".equals(scenario)) {
+            var foreign = new User();
+            foreign.setId(actor);
+            foreign.setFactoryId("OTHER");
+            when(users.findById(actor)).thenReturn(Optional.of(foreign));
+        } else {
+            when(users.findById(actor)).thenReturn(Optional.empty());
+        }
+        when(prices.canViewPurchasePrices(any(User.class))).thenReturn(true);
+
+        var view = new com.cretas.aims.service.material.MaterialPreviewPrices(users, prices)
+                .forActor(FACTORY, actor);
+        assertThat(view.display(new BigDecimal("17.435"))).isEqualTo("PRICE_MASKED");
+        assertThat(view.permitted()).isFalse();
+        verify(users).findByIdAndFactoryId(actor, FACTORY);
+        org.mockito.Mockito.verifyNoInteractions(prices);
+    }
+
+    @ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({"consume,true", "consume,false", "increase,true",
             "increase,false", "reverse,true", "reverse,false"})
     void costRowsMatchConfirmationOrStayMasked(String mode, boolean permitted) throws Exception {
