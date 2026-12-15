@@ -136,9 +136,9 @@ public class BatchConsumptionServiceImpl implements BatchConsumptionService {
         row.put("statusBefore", stock.getStatus());
         row.put("statusAfter", delta.signum() > 0 && stock.getCurrentQuantity().compareTo(delta) == 0
                 ? com.cretas.aims.entity.enums.MaterialBatchStatus.whenExhausted(stock.getStatus(),
-                        com.cretas.aims.entity.enums.MaterialBatchStatus.DEPLETED) : stock.getStatus());
+                        com.cretas.aims.entity.enums.MaterialBatchStatus.USED_UP) : stock.getStatus());
         row.put("unitPrice", prices.display(price));
-        row.put("totalCost", prices.display(cost.add(BigDecimal.ONE)));
+        row.put("totalCost", prices.display(cost));
         rows.add(row);
         return cost;
     }
