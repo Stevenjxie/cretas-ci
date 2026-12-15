@@ -229,7 +229,7 @@ jobs:
                 -u SPRING_DATASOURCE_PASSWORD \
                 "$MVN" -B test \
                   -Dmaven.test.failure.ignore=true \
-                  -Dtest=!FactoryConfigServiceImplReorderIT \
+                  -Dtest=!FactoryConfigServiceImplReorderIT,!AccountSecurityPostgresContractTest \
                   -Dspring.profiles.active=test \
                   -DargLine="-XX:+EnableDynamicAgentLoading -Xshare:off -Xmx$NIGHTLY_XMX -XX:+HeapDumpOnOutOfMemoryError -Dspring.test.context.cache.maxSize=2"
             R10_REPORT=target/surefire-reports/TEST-com.cretas.aims.service.config.impl.FactoryConfigServiceImplReorderIT.xml
@@ -284,6 +284,21 @@ jobs:
           if tests <= 0 or tests - skipped <= 0:
               print(f"R10 instrument failure: XML has no executed tests (tests={tests}, skipped={skipped})")
               raise SystemExit(86)
+          PY
+            # B079 needs the disposable PG environment stripped from the general suite.
+            ACCOUNT_REPORT=target/surefire-reports/TEST-com.cretas.aims.security.AccountSecurityPostgresContractTest.xml
+            rm -f "$ACCOUNT_REPORT"
+            "$MVN" -B test \
+              -Dtest=AccountSecurityPostgresContractTest \
+              -Dspring.profiles.active=test \
+              -DargLine="-XX:+EnableDynamicAgentLoading -Xshare:off -Xmx$NIGHTLY_XMX"
+            python3 - "$ACCOUNT_REPORT" <<PY
+          import sys
+          from xml.etree import ElementTree
+
+          report = ElementTree.parse(sys.argv[1]).getroot()
+          if int(report.attrib["tests"]) <= 0 or int(report.attrib["skipped"]) != 0:
+              sys.exit("B079 requires executed PostgreSQL tests with zero skips")
           PY
           '
 
