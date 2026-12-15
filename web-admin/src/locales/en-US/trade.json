@@ -18,7 +18,7 @@
   "trade.amount": "Total fee",
   "trade.batches": "Batch numbers (comma-separated, up to 200)",
   "trade.register": "Register fee",
-  "trade.note": "Uses confirmed net receipt weights. The heaviest batch takes the rounding difference. Stock valuation stays unchanged.",
+  "trade.note": "Fees are split by confirmed net receipt weight. Remaining cents go to the largest fractional shares. Stock valuation stays unchanged.",
   "trade.batch": "Batch number",
   "trade.weight": "Net weight (kg)",
   "trade.share": "Allocated fee",

@@ -58,7 +58,7 @@ class TradeDocumentPostgresContractTest {
                 """);
         db.execute("CREATE TABLE purchase_receive_records(id text PRIMARY KEY, factory_id text, status text, deleted_at timestamp)");
         db.execute("CREATE TABLE purchase_receive_items(receive_record_id text, material_batch_id text, received_quantity numeric, unit text, deleted_at timestamp)");
-        new ResourceDatabasePopulator(new ClassPathResource("db/flyway/V20261215_6760__collaboration_and_batch_fees.sql")).execute(source);
+        new ResourceDatabasePopulator(new ClassPathResource("db/flyway/V20261215_6763__collaboration_and_batch_fees.sql")).execute(source);
         jpa = new LocalContainerEntityManagerFactoryBean();
         jpa.setDataSource(source);
         jpa.setManagedTypes(PersistenceManagedTypes.of(CollaborationDocument.class.getName()));
@@ -158,6 +158,15 @@ class TradeDocumentPostgresContractTest {
             assertThatThrownBy(() -> api.detail("B", "weights", "visible")).hasMessage("FACTORY_ONLY");
         }
         assertThat(db.queryForList("SELECT * FROM material_batches ORDER BY id")).isEqualTo(before);
+    }
+
+    @Test
+    void smallFeesBreakEqualRemaindersByActualMass() {
+        tx.executeWithoutResult(s -> fees.register("A", new BatchFeeService.Registration("tiny",
+                new BigDecimal("0.03"), List.of("small", "medium", "heavy"))));
+        // Exact shares in cents are 1.5, 1 and 0.5. The tied cent goes to heavy.
+        assertThat(fees.detail("A", "tiny", false).lines()).extracting(BatchFeeService.Line::allocated)
+                .containsExactly("0.02", "0.01", "0.00");
     }
 
     @Test

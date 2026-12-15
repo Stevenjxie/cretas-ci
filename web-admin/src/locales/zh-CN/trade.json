@@ -18,7 +18,7 @@
   "trade.amount": "费用总额",
   "trade.batches": "系统批次号（逗号分隔，最多 200 个）",
   "trade.register": "登记费用",
-  "trade.note": "按已确认收货的实际净重分摊，尾差归最重批次。不改变库存计价。",
+  "trade.note": "按已确认收货的实际净重分摊。先取整到分，剩余金额按余数从大到小逐分分配。库存计价不变。",
   "trade.batch": "批次号",
   "trade.weight": "净重 (kg)",
   "trade.share": "分摊金额",

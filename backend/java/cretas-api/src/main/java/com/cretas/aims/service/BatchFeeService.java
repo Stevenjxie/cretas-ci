@@ -8,7 +8,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.util.*;
 
 @Service
@@ -91,15 +90,22 @@ public class BatchFeeService {
     private List<BigDecimal> allocate(BigDecimal fee, List<Weight> weights) {
         BigDecimal total = weights.stream().map(Weight::kg).reduce(BigDecimal.ZERO, BigDecimal::add);
         var result = new ArrayList<BigDecimal>();
-        BigDecimal remaining = fee;
-        // Largest first (batch ID breaks ties). Cap rounding for tiny fees across many lines.
-        result.add(fee);
-        for (var weight : weights.subList(1, weights.size())) {
-            BigDecimal share = fee.multiply(weight.kg()).divide(total, 2, RoundingMode.HALF_UP).min(remaining);
-            result.add(share);
-            remaining = remaining.subtract(share);
+        // Exact integer cents, then one cent per largest remainder. Stable sort
+        // breaks ties by descending net mass and then batch ID (query order).
+        record Remainder(int index, BigDecimal value) {}
+        var remainders = new ArrayList<Remainder>();
+        BigDecimal remaining = fee.movePointRight(2);
+        for (var weight : weights) {
+            var parts = fee.multiply(weight.kg()).movePointRight(2).divideAndRemainder(total);
+            remainders.add(new Remainder(result.size(), parts[1]));
+            result.add(parts[0].movePointLeft(2).setScale(2));
+            remaining = remaining.subtract(parts[0]);
         }
-        result.set(0, remaining);
+        remainders.sort(Comparator.comparing(Remainder::value).reversed());
+        for (var remainder : remainders.subList(0, remaining.intValueExact())) {
+            int index = remainder.index();
+            result.set(index, result.get(index).add(new BigDecimal("0.01")));
+        }
         return result;
     }
 }
