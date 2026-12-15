@@ -47,6 +47,8 @@ public enum SensitiveField {
 
     static Optional<SensitiveField> classify(String key, Predicate<SensitiveField> applies) {
         if (key == null || key.isBlank() || ALLOWLIST.contains(key)) return Optional.empty();
+        // LeaveBalanceQueryTool reports earnedHours minus usedHours.
+        if ("balanceHours".equals(key)) return Optional.empty();
         String normalized = key.toLowerCase(Locale.ROOT).replace("_", "").replace("-", "").replace(" ", "");
         for (SensitiveField field : values()) {
             if (field.keyFragments.stream().anyMatch(normalized::contains) && applies.test(field)) {

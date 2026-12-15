@@ -159,7 +159,7 @@ class ReadToolPathContractTest {
     // ------------------------------------------------------------------ 首批清单
 
     @Test
-    @DisplayName("首批清单: 每个工具都是只读、有读权限声明、没有金额/成本/单价/应收字段声明, 绑定的意图码在平台意图目录里指向同一个工具")
+    @DisplayName("首批清单: 每个工具都是只读、有读权限声明、按输出键声明字段类别, 绑定的意图码在平台意图目录里指向同一个工具")
     void firstBatchIsDeclaredReadOnlyAndBoundToItsCatalogIntent() throws Exception {
         assertThat(ReadToolPathCatalog.FIRST_BATCH.keySet()).containsExactly("production_batch_count",
                 "material_batch_query", "material_low_stock_alert", "quality_stats_query", "customer_search");
@@ -177,7 +177,9 @@ class ReadToolPathContractTest {
             assertThat(writeGuard.isWriteTool(tool)).as(entry.getKey()).isFalse();
             assertThat(ToolReadPermissionRegistry.resolve(tool)).as(entry.getKey() + " 有 B567 声明").isPresent()
                     .get().satisfies(d -> assertThat(d.toolPermissions()).as(entry.getKey()).isNotEmpty());
-            assertThat(ToolReadPermissionGate.declaredFieldClasses(tool)).as(entry.getKey() + " 无敏感字段声明").isEmpty();
+            Set<String> expected = Set.of("quality_stats_query", "material_low_stock_alert").contains(entry.getKey())
+                    ? Set.of("AMOUNT") : Set.of();
+            assertThat(ToolReadPermissionGate.declaredFieldClasses(tool)).as(entry.getKey()).isEqualTo(expected);
             String boundTool = null;
             boolean active = false;
             for (JsonNode row : catalog) {

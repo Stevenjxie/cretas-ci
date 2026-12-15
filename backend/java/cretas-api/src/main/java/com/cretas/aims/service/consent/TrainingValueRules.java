@@ -56,7 +56,7 @@ public final class TrainingValueRules {
     static final List<String> GLUED_UNIT_PREFIXES = strings("glued_unit_prefixes", true);
 
     /** 中文数字, 含大写 (财务写法 壹贰叁 …, 复审第二轮 B1)。 */
-    static final String CN = "零〇一二三四五六七八九十百千万两半壹贰叁肆伍陆柒捌玖拾佰仟萬貳參陸";
+    static final String CN = com.cretas.aims.util.ChineseNumerals.CHARACTERS;
     static final String CN_NUM = "[" + CN + "]+(?:点[" + CN + "]+)?";
     static final Pattern CN_RATIO = Pattern.compile(CN_NUM + "比" + CN_NUM);
     /** 分数: 万分之五、百分之三 (自带单位: 条件词后面不必再跟单位)。 */

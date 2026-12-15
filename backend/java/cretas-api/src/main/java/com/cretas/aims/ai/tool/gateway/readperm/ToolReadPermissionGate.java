@@ -112,7 +112,7 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
             return Optional.empty();
         }
         ReadPermShadowLedger.record(new ReadPermShadowLedger.Event(site, tool.getToolName(), actor.factoryId(),
-                actor.role(), mode, Decision.WOULD_DENY, deny.get().name(), List.of()));
+                actor.role(), mode, Decision.WOULD_DENY, deny.get().name(), 0, List.of()));
         log.warn("AI_READ_PERM_SHADOW mode={} site={} tool={} factory={} role={} decision=WOULD_DENY reason={}",
                 mode, site, tool.getToolName(), actor.factoryId(), actor.role(), deny.get());
         return mode == ReadPermModeResolver.Mode.ENFORCE
@@ -130,8 +130,8 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
             return result;
         }
         String name = tool.getToolName();
-        Set<SensitiveField> declared = ToolReadPermissionRegistry.resolve(tool)
-                .map(ToolReadPermission::fields).orElse(Set.of());
+        var declaration = ToolReadPermissionRegistry.resolve(tool);
+        Set<SensitiveField> declared = declaration.map(ToolReadPermission::fields).orElse(Set.of());
         boolean purchase = Set.of("purchase_order_list", "purchase_order_detail").contains(name);
         boolean statement = Set.of("income_statement_query", "balance_sheet_query", "cashflow_statement_query")
                 .contains(name);
@@ -151,10 +151,11 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
             root = null;
         }
         // Work on a private tree even in shadow. A restricted leaf may follow its summary or export link.
-        List<String> stripped = new ArrayList<>();
+        Stripped stripped = new Stripped();
         collect(root, "$", declared, purchase, hidden, stripped);
         if (!stripped.isEmpty() || declared.stream().anyMatch(hidden)
-                || hidden.test(SensitiveField.RECEIVABLE) || hidden.test(SensitiveField.UNIT_PRICE)) {
+                || (declaration.isEmpty() || !ToolReadPermissionRegistry.registeredNonMoney(name))
+                && (hidden.test(SensitiveField.RECEIVABLE) || hidden.test(SensitiveField.UNIT_PRICE))) {
             if (root == null || !root.isContainerNode()) {
                 String text = root == null ? result : root.asText();
                 if (!stripText(text)) return result;
@@ -168,9 +169,9 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
             return result;
         }
         ReadPermShadowLedger.record(new ReadPermShadowLedger.Event(site, tool.getToolName(), actor.factoryId(),
-                actor.role(), mode, Decision.WOULD_STRIP, null, stripped));
-        log.warn("AI_READ_PERM_SHADOW mode={} site={} tool={} factory={} role={} decision=WOULD_STRIP fields={}",
-                mode, site, tool.getToolName(), actor.factoryId(), actor.role(), stripped);
+                actor.role(), mode, Decision.WOULD_STRIP, null, stripped.count, stripped.paths));
+        log.warn("AI_READ_PERM_SHADOW mode={} site={} tool={} factory={} role={} decision=WOULD_STRIP count={} fields={}",
+                mode, site, tool.getToolName(), actor.factoryId(), actor.role(), stripped.count, stripped.paths);
         if (mode != ReadPermModeResolver.Mode.ENFORCE) {
             return result;
         }
@@ -228,8 +229,29 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
     private static final Set<String> PURCHASE_KEYS = Set.of("pricesource", "purchasepricesourcemode",
             "referenceprice", "referencepricelistid", "referencepricelistname", "pricedeviationpct", "taxrate");
 
+    static final List<String> COUNT_KEYS = List.of(
+            "totalCount", "totalPages", "totalElements", "totalRecords", "totalItems",
+            "totalRows", "totalLines", "totalTasks", "totalBatches", "totalEmployees",
+            "totalWorkers", "totalDevices", "totalEquipment", "totalProducts", "totalSuppliers",
+            "totalShipments", "totalInspections", "totalAlerts", "totalIssues", "totalChecked",
+            "totalSteps", "totalProcedures", "totalReports", "totalRules", "totalConfigs");
+
+    private static final class Stripped {
+        private int count;
+        private final List<String> paths = new ArrayList<>(10);
+
+        void add(String path) {
+            count++;
+            if (paths.size() < 10) paths.add(path);
+        }
+
+        boolean isEmpty() {
+            return count == 0;
+        }
+    }
+
     private void collect(JsonNode node, String path, Set<SensitiveField> declared, boolean purchase,
-                         Predicate<SensitiveField> hidden, List<String> stripped) {
+                         Predicate<SensitiveField> hidden, Stripped stripped) {
         if (node instanceof ObjectNode object) {
             var fields = object.fields();
             while (fields.hasNext()) {
@@ -237,7 +259,7 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                 String key = entry.getKey();
                 String child = path + "." + key;
                 JsonNode value = entry.getValue();
-                if (value.isNull()) continue;
+                if (value.isNull() || value.isIntegralNumber() && COUNT_KEYS.contains(key)) continue;
                 // Overlapping fragments (e.g. totalPrice) must not hide a second restriction.
                 SensitiveField field = SensitiveField.classify(key, f ->
                         purchase && f == SensitiveField.AMOUNT ? hidden.test(SensitiveField.UNIT_PRICE)
@@ -273,7 +295,16 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
     private static final List<Pattern> NOTICES = NOTICE_TEMPLATES.stream()
             .map(template -> Pattern.compile(Pattern.quote(template).replace("{n}", "\\E[0-9]+\\Q")))
             .toList();
-    private static final Pattern NUMBER = Pattern.compile("[\\p{N}零〇一二三四五六七八九十百千万亿两]");
+    private static final Pattern NUMBER = Pattern.compile("[\\p{N}" + com.cretas.aims.util.ChineseNumerals.CHARACTERS + "]");
+
+    private static final Pattern ID = Pattern.compile("[A-Za-z][A-Za-z0-9_-]*");
+    private static final Pattern DATE = Pattern.compile(
+            "[0-9]{4}-[0-9]{2}-[0-9]{2}(?: [0-9]{2}:[0-9]{2}(?::[0-9]{2})?"
+                    + "|T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\\.[0-9]{1,9})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})?)?");
+
+    private static boolean token(String value) {
+        return ID.matcher(value).matches() || DATE.matcher(value).matches();
+    }
 
     private static boolean stripText(String text) {
         return NUMBER.matcher(text).find() && NOTICES.stream().noneMatch(p -> p.matcher(text).matches());
@@ -283,7 +314,7 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
         return key.replace("_", "").replace("-", "").toLowerCase(java.util.Locale.ROOT);
     }
 
-    private void stripOpaque(JsonNode node, String path, List<String> stripped) {
+    private void stripOpaque(JsonNode node, String path, Stripped stripped) {
         if (node instanceof ObjectNode object) {
             var fields = object.fields();
             while (fields.hasNext()) {
@@ -294,7 +325,8 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                 if (key.startsWith("export") || key.startsWith("download") || key.endsWith("exporturl")
                         || key.endsWith("downloadurl") || EXPORT_KEYS.contains(key)
                         || TEXT_KEYS.contains(key) && !value.isTextual() && !value.isArray()
-                        || value.isTextual() && stripText(value.textValue())) {
+                        || value.isTextual() && stripText(value.textValue())
+                        && (TEXT_KEYS.contains(key) || !token(value.textValue()))) {
                     fields.remove();
                     stripped.add(child + "[OPAQUE]");
                 } else {

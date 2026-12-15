@@ -213,7 +213,7 @@ class ToolReadPermissionGateTest {
             "近90天无异常", "第 2 批", "2 个 SKU",
             "2 lot", "十二块五", "单价(元)12.5",
             "共 2 项，价格无权限查看 12", "１２", "零",
-            "〇", "两"})
+            "〇", "两", "金额：壹仟贰佰元整", "兩萬", "廿元", "Ⅻ", "①", "¹²", "١٢"})
     void restrictedAnalysisNeverReleasesNumbers(String sample) throws Exception {
         viewer.setRoleCode("dispatcher");
         when(prices.canViewPurchasePrices(viewer)).thenReturn(true);
@@ -252,8 +252,75 @@ class ToolReadPermissionGateTest {
     void globalRestrictionAloneScansText(String hidden) throws Exception {
         when(prices.canViewPurchasePrices(viewer)).thenReturn(!hidden.equals("UNIT_PRICE"));
         when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(!hidden.equals("RECEIVABLE"));
-        assertThat(ToolReadPermissionGate.declaredFieldClasses(readTool("customer_list", Set.of(), "{}"))).isEmpty();
-        assertRestricted("customer_list", "{\"message\":\"单价是12.5\"}", "{}");
+        String data = "{\"message\":\"共 12 条\"}";
+        env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");
+        assertThat(run(readTool("processing_batch_list", Set.of(), data))).isEqualTo(data);
+        assertThat(ReadPermShadowLedger.recent()).isEmpty();
+        assertRestricted("order_list", data, "{}");
+    }
+
+    @Test
+    void missingRegistryFailsClosedEvenWithExecutorPermissions() throws Exception {
+        env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");
+        for (Set<String> perms : List.of(Set.<String>of(), Set.of("sales:read"))) {
+            assertThat(gate.afterRead(ToolInvocationEntry.Site.TOOL_DISPATCH_B,
+                    readTool("unknown_read", perms, "{}"), ctx(), "金额12")).isEqualTo("{}");
+        }
+    }
+
+    @Test
+    void sharedNumeralsDriveTheGate() throws Exception {
+        String chars = com.cretas.aims.util.ChineseNumerals.CHARACTERS;
+        assertThat(chars).contains("壹贰叁肆伍陆柒捌玖拾佰仟", "萬億兩貳參陸", "廿卅卌半俩仨");
+        env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");
+        for (char c : chars.toCharArray()) {
+            assertThat(run(readTool("supplier_price_alert", Set.of(), "金额" + c))).as("字符 %s", c).isEqualTo("{}");
+        }
+    }
+
+    @Test
+    void onlyCompleteNonTextTokensSurvive() throws Exception {
+        assertRestricted("supplier_price_alert", """
+                {"id":"PO-2024-0012","day":"2026-12-16","at":"2026-12-16T10:30:00.123Z","time":"2026-12-16 10:30",
+                 "a":"12.5","b":"¥12","c":"PO 12.5","d":"1,200","e":"PO12.5","f":"2026-12-16T¥12",
+                 "message":"PO-2024-0012","analysis":"2026-12-16","notes":["PO-12"]}""",
+                """
+                {"id":"PO-2024-0012","day":"2026-12-16","at":"2026-12-16T10:30:00.123Z","time":"2026-12-16 10:30","notes":[]}""");
+    }
+
+    @Test
+    void onlyExactIntegerCountsSurvive() throws Exception {
+        assertThat(ToolReadPermissionGate.COUNT_KEYS).containsExactly(
+            "totalCount", "totalPages", "totalElements", "totalRecords", "totalItems",
+            "totalRows", "totalLines", "totalTasks", "totalBatches", "totalEmployees",
+            "totalWorkers", "totalDevices", "totalEquipment", "totalProducts", "totalSuppliers",
+            "totalShipments", "totalInspections", "totalAlerts", "totalIssues", "totalChecked",
+            "totalSteps", "totalProcedures", "totalReports", "totalRules", "totalConfigs");
+        when(statements.canView(FACTORY, 7L)).thenReturn(false);
+        assertRestricted("report_finance", """
+                {"totalCount":3,"a":{"totalCount":3.5},"b":{"totalCount":"3"},"totalAmount":3,"totalValue":3,
+                 "TotalCount":3,"total_count":3,"totalCost":3,"totalExpense":3,"totalAssets":3,"totalLiabilities":3,
+                 "totalEquity":3,"totalCredit":3,"totalDebit":3,"totalDiscount":3,"totalEstimatedLoss":3}""",
+                """
+                {"totalCount":3,"a":{},"b":{}}""");
+    }
+
+    @Test
+    void leaveBalanceIsEarnedMinusUsedHours() throws Exception {
+        assertRestricted("leave_balance_query", """
+                {"earnedHours":16,"usedHours":3.5,"balanceHours":12.5,"balance":12,"balanceHoursAmountBalance":4}""",
+                """
+                {"earnedHours":16,"usedHours":3.5,"balanceHours":12.5}""");
+    }
+
+    @Test
+    void shadowCountsAllPathsButOnlySamplesTen() throws Exception {
+        String data = new ObjectMapper().writeValueAsString(java.util.Collections.nCopies(40, "12.5"));
+        assertThat(run(readTool("supplier_price_alert", Set.of(), data))).isEqualTo(data);
+        assertThat(ReadPermShadowLedger.recent()).singleElement().satisfies(event -> {
+            assertThat(event.count()).isEqualTo(40);
+            assertThat(event.fields()).hasSize(10).startsWith("$[39][OPAQUE]").endsWith("$[30][OPAQUE]");
+        });
     }
 
     @Test
