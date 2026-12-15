@@ -100,7 +100,7 @@ class PurchasePriceDefaultsContractTest {
         item.setUnitPrice(price);
         var policy = new ToolPrincipalPolicy(users, factories, permissions);
         var principal = new ExecutionPrincipal(FACTORY, "FACTORY", "42", PrincipalType.FACTORY_USER,
-                Set.of(), Set.of(), Set.of());
+                Set.of(role), Set.of(), Set.of());
         assertAll(role,
                 () -> {
                     try {
