@@ -23,6 +23,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class MoneyDeclarationContractTest {
     @Test
+    void reviewedNamesAreExact() {
+        assertThat(ToolReadPermissionRegistry.NON_MONEY_REVIEWED).containsExactly(
+            "camera_events", "cold_chain_alert_active", "food_sample_trace",
+            "haccp_status_query", "ingredient_nutrition_fact_query", "nutrition_label_lookup",
+            "ssop_execution_today", "ssop_production_gate_check", "supplier_delivery_eta",
+            "supplier_qualification_lookup", "supplier_qualification_query_expiring", "system_go_back");
+        assertThat(ToolReadPermissionRegistry.VERIFIED_MONEY).containsExactlyInAnyOrder(
+                "order_list", "report_shipped_gross_profit", "supplier_price_alert");
+        assertThat(ToolReadPermissionRegistry.FIELD_DECLARATIONS.get("customer_purchase_history"))
+                .containsExactlyInAnyOrder(SensitiveField.AMOUNT, SensitiveField.UNIT_PRICE);
+    }
+
+    @Test
     void readOutputsDeclareEveryMatchingType() throws Exception {
         Map<Path, String> tools = new HashMap<>();
         for (var tool : ToolReadPermissionShadowProbeTest.readTools()) {
@@ -34,6 +47,8 @@ class MoneyDeclarationContractTest {
             tools.put(file.toAbsolutePath(), tool.getToolName());
         }
         assertThat(tools).hasSizeGreaterThanOrEqualTo(294);
+        assertThat(tools.values()).containsAll(ToolReadPermissionRegistry.NON_MONEY_REVIEWED)
+                .containsAll(ToolReadPermissionRegistry.VERIFIED_MONEY);
         List<String> missing = new ArrayList<>();
         var compiler = ToolProvider.getSystemJavaCompiler();
         try (var files = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
@@ -42,11 +57,23 @@ class MoneyDeclarationContractTest {
             for (var unit : task.parse()) {
                 String name = tools.remove(Path.of(unit.getSourceFile().toUri()));
                 var declared = ToolReadPermissionRegistry.FIELD_DECLARATIONS.getOrDefault(name, Set.of());
+                boolean purchase = ToolReadPermissionRegistry.PURCHASE_DOMAIN.contains(name);
+                if (unit.getPackageName().toString().endsWith(".impl.purchase")) {
+                    assertThat(purchase).as("purchase registry: %s", name).isTrue();
+                }
+                if (purchase) assertThat(declared).as("purchase price: %s", name).contains(SensitiveField.UNIT_PRICE);
                 var keys = new OutputKeys();
                 keys.scan(unit, null);
+                boolean reviewed = ToolReadPermissionRegistry.NON_MONEY_REVIEWED.contains(name);
+                assertThat(ToolReadPermissionRegistry.registeredNonMoney(name)).as(name).isEqualTo(reviewed);
+                if (reviewed) {
+                    assertThat(keys.unverifiable).as("unverifiable output of %s", name).isEmpty();
+                    assertThat(declared).as(name).isEmpty();
+                }
                 for (String key : keys.found) {
+                    if (ToolReadPermissionGate.COUNT_KEYS.contains(key)) continue;
                     for (SensitiveField type : SensitiveField.values()) {
-                        if (SensitiveField.classify(key, type::equals).isPresent() && !declared.contains(type)) {
+                        if (SensitiveField.classify(key, purchase, type::equals).isPresent() && !declared.contains(type)) {
                             missing.add(name + " " + type + " " + key);
                         }
                     }
@@ -61,6 +88,29 @@ class MoneyDeclarationContractTest {
     private static final class OutputKeys extends TreeScanner<Void, Void> {
         private static final Set<String> WRITES = Set.of("put", "putIfAbsent", "set", "addProperty",
                 "entry", "putObject", "putArray", "addField", "field");
+        final Set<String> unverifiable = new HashSet<>();
+        private static final Set<String> INDIRECT = Set.of("valueToTree", "convertValue", "buildPageResult",
+                "putAll", "setAll", "writeValueAsString", "writeValueAsBytes", "readTree", "readValue",
+                "getClass", "getDeclaredFields", "getFields", "invoke", "copyProperties", "toMap", "toJson");
+
+        private void checkName(String name) {
+            String lower = name.toLowerCase(java.util.Locale.ROOT);
+            if (lower.contains("service") || lower.endsWith("dto") || lower.endsWith("response")
+                    || lower.contains("reflect") || INDIRECT.contains(name)) unverifiable.add(name);
+        }
+
+        @Override
+        public Void visitIdentifier(com.sun.source.tree.IdentifierTree id, Void unused) {
+            checkName(id.getName().toString());
+            return super.visitIdentifier(id, unused);
+        }
+
+        @Override
+        public Void visitMemberSelect(MemberSelectTree member, Void unused) {
+            checkName(member.getIdentifier().toString());
+            return super.visitMemberSelect(member, unused);
+        }
+
         final Set<String> found = new HashSet<>();
 
         @Override
@@ -86,6 +136,7 @@ class MoneyDeclarationContractTest {
 
         private void collect(ExpressionTree key) {
             if (key instanceof LiteralTree literal && literal.getValue() instanceof String text) found.add(text);
+            else unverifiable.add("dynamic key " + key);
         }
     }
 }

@@ -244,13 +244,13 @@ class ShippedGrossProfitPostgresContractTest extends ShipmentPostgresFixture {
                     var call = com.cretas.aims.ai.dto.ToolCall.of("1", tool.getToolName(),
                             "{\"startDate\":\"" + START + "\",\"endDate\":\"" + END + "\"}");
                     String raw = tool.execute(call, context);
-                    // A visible finance amount in free text still needs both global grants.
+                    // The checked finance projection has no purchase-price dependency.
                     when(permissions.hasFreshFinanceRead(any(User.class))).thenReturn(true);
                     when(permissions.hasPermission(any(User.class), eq(PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION)))
                             .thenReturn(true);
                     when(permissions.hasPermission(any(User.class), eq("procurement:purchase_price:view")))
                             .thenReturn(false);
-                    assertThat(gate.afterRead(site, tool, context, raw)).doesNotContain("38.00");
+                    assertThat(gate.afterRead(site, tool, context, raw).contains("38.00")).isEqualTo(configuredFinance);
                     when(permissions.hasPermission(any(User.class), eq("procurement:purchase_price:view")))
                             .thenReturn(true);
                     String answer = gate.afterRead(site, tool, context, raw);

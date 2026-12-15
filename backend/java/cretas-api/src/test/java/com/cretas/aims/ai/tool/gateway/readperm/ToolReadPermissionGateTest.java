@@ -119,7 +119,8 @@ class ToolReadPermissionGateTest {
         for (String name : List.of("purchase_order_list", "purchase_order_detail")) {
             when(prices.canViewPurchasePrices(viewer)).thenReturn(true);
             when(statements.canView(FACTORY, 7L)).thenReturn(false);
-            assertThat(run(readTool(name, Set.of(), data))).isEqualTo(data);
+            assertThat(run(readTool(name, Set.of(), data))).isEqualTo(
+                    data.replace(",\"quantity\":2", "").replaceAll("\\s+", ""));
             when(prices.canViewPurchasePrices(viewer)).thenReturn(false);
             when(statements.canView(FACTORY, 7L)).thenReturn(true);
             assertThat(run(readTool(name, Set.of(), data))).isEqualTo("{\"items\":[{\"quantity\":2}]}");
@@ -253,14 +254,15 @@ class ToolReadPermissionGateTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"RECEIVABLE", "UNIT_PRICE"})
-    void globalRestrictionAloneScansText(String hidden) throws Exception {
+    void onlyDeclaredRestrictionsScanVerifiedText(String hidden) throws Exception {
         when(prices.canViewPurchasePrices(viewer)).thenReturn(!hidden.equals("UNIT_PRICE"));
         when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(!hidden.equals("RECEIVABLE"));
         String data = "{\"message\":\"共 12 条\"}";
         env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");
-        assertThat(run(readTool("processing_batch_list", Set.of(), data))).isEqualTo(data);
+        assertThat(run(readTool("system_go_back", Set.of(), data))).isEqualTo(data);
         assertThat(ReadPermShadowLedger.recent()).isEmpty();
-        assertRestricted("order_list", data, "{}");
+        assertThat(run(readTool("order_list", Set.of(), data))).isEqualTo(data);
+        assertRestricted("processing_batch_list", data, "{}");
     }
 
     @Test
@@ -270,6 +272,56 @@ class ToolReadPermissionGateTest {
             assertThat(gate.afterRead(ToolInvocationEntry.Site.TOOL_DISPATCH_B,
                     readTool("unknown_read", perms, "{}"), ctx(), "金额12")).isEqualTo("{}");
         }
+    }
+
+    @Test
+    void delegatedOutputScansEvenWhenOnlyCostIsHidden() throws Exception {
+        when(prices.canViewPurchasePrices(viewer)).thenReturn(true);
+        when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(true);
+        assertRestricted("customer_list", "{\"cost\":2,\"message\":\"12\"}", "{}");
+    }
+
+    @Test
+    void purchaseHistoryCannotRebuildPrice() throws Exception {
+        when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(true);
+        when(prices.canView(eq(viewer), any())).thenReturn(true);
+        assertRestricted("customer_purchase_history",
+                "{\"rows\":[{\"amount\":24,\"unitPrice\":12,\"quantity\":2}],\"tax\":3,\"total\":24}",
+                "{\"rows\":[{\"quantity\":2}]}");
+    }
+
+    @Test
+    void currencyPrefixesAreNeverIds() throws Exception {
+        assertThat(CurrencyPrefixes.CODES).hasSize(312);
+        for (String code : CurrencyPrefixes.CODES) {
+            assertThat(CurrencyPrefixes.matches(code + "_12")).as(code).isTrue();
+        }
+        assertRestricted("supplier_price_alert", """
+                {"remark":"RMB1200","a":"CNY1200","b":"USD12","c":"RMB-1200","d":"Y12","e":"usd12",
+                 "f":"rmb_1200","g":"元12","h":"yen12","i":"yuan12","j":"HKD500","k":"USD__12",
+                 "id":"PO-2024-0012","factory":"F006","batch":"B12A"}""",
+                """
+                {"id":"PO-2024-0012","factory":"F006","batch":"B12A"}""");
+    }
+
+    @Test
+    void quantitiesDependOnTheWholeRemainingTree() throws Exception {
+        assertThat(ToolReadPermissionGate.QUANTITY_KEYS).containsExactly(
+            "quantity", "outputQuantity", "totalOutput", "totalQuantity", "totalWeight", "totalVolume",
+            "totalNetWeight", "totalGrossWeight", "totalActualQuantity", "totalPlannedQuantity",
+            "totalGoodQuantity", "totalDefectQuantity");
+        assertRestricted("report_finance", """
+                {"amount":15,"rows":[{"quantity":2.5},{"totalWeight":3}],"child":{"outputQuantity":7}}""",
+                "{\"amount\":15,\"rows\":[{},{}],\"child\":{}}");
+        ReadPermShadowLedger.reset();
+        assertRestricted("report_finance", """
+                {"totalVolume":4,"rows":[{"totalOutput":2.5},{"child":{"amount":15}}]}""",
+                "{\"rows\":[{},{\"child\":{\"amount\":15}}]}");
+        ReadPermShadowLedger.reset();
+        when(statements.canView(FACTORY, 7L)).thenReturn(false);
+        assertRestricted("report_finance", """
+                {"amount":15,"rows":[{"totalOutput":2.5}],"quantity":"2","totalCount":3}""",
+                "{\"rows\":[{\"totalOutput\":2.5}],\"totalCount\":3}");
     }
 
     @Test

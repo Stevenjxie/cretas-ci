@@ -46,10 +46,18 @@ public enum SensitiveField {
     }
 
     static Optional<SensitiveField> classify(String key, Predicate<SensitiveField> applies) {
+        return classify(key, false, applies);
+    }
+
+    static Optional<SensitiveField> classify(String key, boolean purchase, Predicate<SensitiveField> applies) {
         if (key == null || key.isBlank() || ALLOWLIST.contains(key)) return Optional.empty();
         // LeaveBalanceQueryTool reports earnedHours minus usedHours.
         if ("balanceHours".equals(key)) return Optional.empty();
         String normalized = key.toLowerCase(Locale.ROOT).replace("_", "").replace("-", "").replace(" ", "");
+        if (purchase && (AMOUNT.keyFragments.stream().anyMatch(normalized::contains)
+                || normalized.contains("tax") || normalized.contains("税")) && applies.test(UNIT_PRICE)) {
+            return Optional.of(UNIT_PRICE);
+        }
         for (SensitiveField field : values()) {
             if (field.keyFragments.stream().anyMatch(normalized::contains) && applies.test(field)) {
                 return Optional.of(field);
