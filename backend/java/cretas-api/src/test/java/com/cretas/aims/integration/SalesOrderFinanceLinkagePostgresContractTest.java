@@ -2953,7 +2953,7 @@ class SalesOrderFinanceLinkagePostgresContractTest {
     @Test
     void transferLookupHasLeadingTargetBatchIndex() throws Exception {
         var migration = new org.springframework.core.io.ClassPathResource(
-                "db/flyway/V20261215_461__internal_transfer_target_batch_index.sql");
+                "db/flyway/V20261215_6761__internal_transfer_target_batch_index.sql");
         String sql = migration.getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         tx().executeWithoutResult(status -> {
             jdbc.execute("DROP INDEX IF EXISTS idx_iti_target_batch");
