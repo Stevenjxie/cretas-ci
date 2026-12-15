@@ -1851,6 +1851,7 @@ async function _doEnrichSheetAnalysis(
         analysisContext: contextParts.join('\n'),
         maxInsights: 5,
         signal: abortController.signal,
+        onWaiting: aiWaiting => onProgress?.({ phase: 'ai-streaming', partial: { aiWaiting } }),
         onPreview: (text: string) => {
           onProgress?.({ phase: 'ai-streaming', partial: { aiAnalysis: text } });
         }

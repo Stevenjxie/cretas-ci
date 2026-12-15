@@ -1,4 +1,5 @@
 {
+  "smartbi.analysis.generating": "AI is generating a detailed analysis. This may take a moment.",
   "smartbi.upload.columnNumber": "Column {number}",
   "smartbi.upload.regionMeta": "(Rows {start}–{end}, {count} columns, about {rows} data rows)",
   "smartbi.upload.totalColumns": "… {count} columns in total",
