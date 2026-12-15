@@ -52,7 +52,7 @@ async def snapshots(finance_http, monkeypatch):
                 created_at timestamp default now(), success boolean default true, deleted_at timestamp);
             INSERT INTO accounting_periods VALUES ('jan','F006',2026,1),('feb','F006',2026,2);
             INSERT INTO inventory_ledger_snapshots VALUES
-                (1,'F006','jan','A','kg',20,NULL,98765),(2,'F006','feb','A','kg',12,5,73591.25);
+                (1,'F006','jan','A','kg',20,NULL,98765.4321),(2,'F006','feb','A','kg',12,5,73591.25);
             INSERT INTO operation_logs VALUES
                 (1,'F006','jan','CREATE_INVENTORY_SNAPSHOTS','{"skippedMaterials":{"resolved":"NEGATIVE_OWN_STOCK"}}'),
                 (2,'F006','jan','REGENERATE_INVENTORY_SNAPSHOTS','{"month":"2026-01"}'),
@@ -74,27 +74,26 @@ async def snapshots(finance_http, monkeypatch):
         yield pool
 
 
-def _content(card):
-    # detailContext carries a random id and expiresAt with microseconds, which can
-    # contain any digit run (12-15: 98765 matched once). Amount checks cover the rest.
-    return json.dumps({k: v for k, v in card.items() if k != 'detailContext'}, ensure_ascii=False)
+# 12-15: expiresAt microseconds once contained the old sentinel 98765. Keep the
+# whole-card check; drop microseconds and use a sentinel no timestamp can form.
+LEAK_FORMS = ('98765.4321', '98765.43', '98,765', '98765')
 
 
-@pytest.mark.asyncio
-async def test_history_chart_amount_check_ignores_context_timestamp(snapshots, monkeypatch):
-    from datetime import datetime as real, timezone
+@pytest.fixture(autouse=True)
+def _whole_second_context_expiry(monkeypatch):
+    from datetime import datetime as real
     from . import detail_store
 
-    class Fixed(real):
+    class WholeSecond(real):
         @classmethod
         def now(cls, tz=None):
-            return real(2026, 12, 15, 17, 0, 0, 987650, tzinfo=tz or timezone.utc)
+            return real.now(tz).replace(microsecond=0)
 
-    monkeypatch.setattr(detail_store, 'datetime', Fixed)
-    async with caller(role='viewer') as client:
-        [card] = cards_for(await recommendations(client), 'historical-inventory')
-    assert '98765' in card['detailContext']['expiresAt']
-    assert '98765' not in _content(card) and '73591.25' not in _content(card)
+    monkeypatch.setattr(detail_store, 'datetime', WholeSecond)
+
+
+def _leaks(text):
+    return [form for form in LEAK_FORMS if form in text]
 
 
 @pytest.mark.asyncio
@@ -109,12 +108,12 @@ async def test_history_chart(snapshots, role):
             ('实物总量', [20, 12]), ('客供数量', [None, 5]), ('自有数量', [None, 7])]
         assert '旧口径，无法拆分' in str(card['findings'])
         assert '2 个物料未计入' in str(card['findings'])
-        assert '98765' not in _content(card)
-        assert ('73591.25' in _content(card)) == (role == 'department_admin')
+        assert _leaks(json.dumps(card)) == []
+        assert ('73591.25' in json.dumps(card)) == (role == 'department_admin')
         assert 'closing_amount' not in finance_sources.HISTORY_SQL
         saved = await snapshots.fetchval(
             "SELECT rows::text FROM pg_temp.smart_bi_factory_chart_detail_snapshots WHERE source LIKE 'historical-inventory%'")
-        assert saved and '98765' not in saved
+        assert saved and _leaks(saved) == []
         assert ('73591.25' in saved) == (role == 'department_admin')
 
 
