@@ -173,11 +173,11 @@ class PythonLLMClientUsageLogContractTest {
     }
 
     // ──────────────────────────────────────────────────────────────────────────
-    // UT-LLMU-04: usage null (provider did not return usage) → total_tokens=0, no NPE
+    // UT-LLMU-04: usage null (provider did not return usage) → total_tokens=null, no NPE
     // ──────────────────────────────────────────────────────────────────────────
 
     @Test
-    @DisplayName("UT-LLMU-04: null usage in response → log total_tokens=0 without NPE")
+    @DisplayName("UT-LLMU-04: null usage in response → log total_tokens=null without NPE")
     void nullUsageDoesNotThrow() throws Exception {
         String responseJson = """
                 {
@@ -193,7 +193,7 @@ class PythonLLMClientUsageLogContractTest {
 
         assertThat(result).isEqualTo("ok");
         List<String> logs = captureUsageLogs();
-        assertThat(logs).anyMatch(m -> m.contains("total_tokens=0"));
+        assertThat(logs).anyMatch(m -> m.contains("prompt_tokens=null completion_tokens=null total_tokens=null"));
     }
 
     // ──────────────────────────────────────────────────────────────────────────
