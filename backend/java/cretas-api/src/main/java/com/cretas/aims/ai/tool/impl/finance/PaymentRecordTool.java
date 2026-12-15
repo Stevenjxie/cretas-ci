@@ -29,7 +29,7 @@ public class PaymentRecordTool extends AbstractBusinessTool {
 
     @Override
     public Map<String, Object> getParametersSchema() {
-        return Map.of("type", "object", "properties", Map.of(
+        return Map.of("type", "object", "x-llm-extract-missing-optional", true, "properties", Map.of(
                 "salesOrderId", Map.of("type", "string", "description", "销售订单ID"),
                 "amount", Map.of("type", "number", "description", "收款金额"),
                 "paymentMethod", Map.of("type", "string", "description", "支付方式: BANK_TRANSFER/CASH/WECHAT/ALIPAY"),
@@ -107,6 +107,6 @@ public class PaymentRecordTool extends AbstractBusinessTool {
      */
     @Override
     public java.util.Set<String> getRequiredPermissions() {
-        return java.util.Set.of("finance:read_write", "sales:read_write");
+        return com.cretas.aims.controller.finance.PaymentWritePermission.REGISTER;
     }
 }

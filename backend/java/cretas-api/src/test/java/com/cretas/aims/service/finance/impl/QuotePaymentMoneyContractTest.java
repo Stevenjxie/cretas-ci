@@ -19,12 +19,13 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class QuotePaymentMoneyContractTest {
+    final ArApTransactionRepository ledger = mock(ArApTransactionRepository.class);
     final PaymentRecordRepository payments = mock(PaymentRecordRepository.class);
     final SalesOrderRepository orders = mock(SalesOrderRepository.class);
     final CustomerRepository customers = mock(CustomerRepository.class);
     final ArApService ar = mock(ArApService.class);
     final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
-    final PaymentRecordServiceImpl service = new PaymentRecordServiceImpl(payments, orders, customers, ar, events);
+    final PaymentRecordServiceImpl service = new PaymentRecordServiceImpl(ledger, payments, orders, customers, ar, events);
     final SalesOrder order = order();
     static SalesOrder order() {
         var o = new SalesOrder(); o.setId("SO-1"); o.setFactoryId("TEST-A"); o.setCustomerId("C-1");
@@ -32,6 +33,8 @@ class QuotePaymentMoneyContractTest {
         o.setTaxAmount(new BigDecimal("14.27")); o.setPaidAmount(BigDecimal.ZERO); return o;
     }
     void stubRecord() {
+        when(ledger.sumArPaymentsBySalesOrderId(any(), any())).thenReturn(BigDecimal.ZERO);
+        when(payments.sumForOrder(any(), any(), any())).thenReturn(BigDecimal.ZERO);
         when(orders.findByIdAndFactoryIdForUpdate("SO-1", "TEST-A")).thenReturn(Optional.of(order));
         when(payments.save(any())).thenAnswer(i -> i.getArgument(0));
     }

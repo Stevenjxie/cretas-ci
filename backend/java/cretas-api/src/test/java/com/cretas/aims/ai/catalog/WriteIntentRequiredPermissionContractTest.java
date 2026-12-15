@@ -178,6 +178,7 @@ class WriteIntentRequiredPermissionContractTest {
         int marked = 0;
         int standardLeaveReplacements = 0;
         int standardPaymentReplacements = 0;
+        int restoredPayments = 0;
         for (Resource r : WriteIntentPermissionSources.markedMigrations()) {
             marked++;
             String sql = WriteIntentPermissionSources.read(r);
@@ -187,6 +188,9 @@ class WriteIntentRequiredPermissionContractTest {
             } else if (sql.contains(WriteIntentPermissionSources.MARKER + " replace-standard-finance-payment")) {
                 standardPaymentReplacements++;
                 assertThat(isScopedReplacement(sql, SCOPED_PAYMENT_UPDATE)).as(r.getFilename()).isTrue();
+            } else if (sql.contains(WriteIntentPermissionSources.MARKER + " restore-standard-finance-payment")) {
+                restoredPayments++;
+                assertThat(isScopedReplacement(sql, RESTORE_PAYMENT_UPDATE)).as(r.getFilename()).isTrue();
             } else {
                 assertThat(overwriteReason(sql)).as(r.getFilename()).isNull();
             }
@@ -194,6 +198,9 @@ class WriteIntentRequiredPermissionContractTest {
         assertThat(marked).as("阳性对照: 至少扫到本 PR 的补空迁移").isPositive();
         assertThat(standardLeaveReplacements).isOne();
         assertThat(standardPaymentReplacements).isOne();
+        assertThat(restoredPayments).isOne();
+        assertThat(WriteIntentPermissionSources.migratedPermissions().get("FINANCE_PAYMENT_RECORD"))
+                .isEqualTo("finance:read_write,sales:read_write");
     }
 
     @Test
@@ -260,6 +267,20 @@ class WriteIntentRequiredPermissionContractTest {
             AND c.deleted_at IS NULL
             AND c.required_permission IS NOT DISTINCT FROM b.old_required_permission
             AND COALESCE(btrim(c.required_permission), '') IN ('', 'hr:read,hr:read_write')
+            """;
+
+    private static final String RESTORE_PAYMENT_UPDATE = """
+            UPDATE ai_intent_configs c
+            SET required_permission = p.new_required_permission, updated_at = NOW()
+            FROM ai_payment_permission_bak_20261216 b
+            CROSS JOIN (VALUES ('FINANCE_PAYMENT_RECORD', 'finance:read_write,sales:read_write'))
+                AS p(intent_code, new_required_permission)
+            WHERE c.id = b.id
+              AND c.intent_code = p.intent_code
+              AND c.tool_name = 'finance_payment_record'
+              AND c.factory_id IS NULL AND c.deleted_at IS NULL
+              AND c.required_permission = b.old_required_permission
+              AND c.required_permission = 'finance:read_write'
             """;
 
     private static final String SCOPED_PAYMENT_UPDATE = """
