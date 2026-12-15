@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
-class ToolPrincipalPolicyTest {
+class ToolPrincipalPolicyContractTest {
 
     @Mock UserRepository userRepository;
     @Mock FactoryRepository factoryRepository;
@@ -187,7 +187,7 @@ class ToolPrincipalPolicyTest {
 
     /** S5-12: 工具通道的采购价口径与 HTTP 一致 —— 在旧名单里 (price:view) 不等于能看采购价。 */
     @Test
-    void purchasePriceVisibilityFollowsConfiguredProcurementReadNotTheRoleList() {
+    void purchasePriceVisibilityFollowsProcurementPurchasePriceViewNotProcurementRead() {
         user.setRoleCode("sales_manager");
         when(userRepository.findById(42L)).thenReturn(Optional.of(user));
         when(factoryRepository.findById("F006")).thenReturn(Optional.of(factory));
@@ -206,10 +206,16 @@ class ToolPrincipalPolicyTest {
                 .containsEntry("canViewPurchasePrices", false)
                 .containsEntry("canViewPurchaseOrFinancePrices", false);
 
-        // 配置给了采购读 → 同一个人重新 rehydrate 就能看
+        // procurement:read permits the approval view only.
         org.mockito.Mockito.lenient().when(permissionService.hasConfiguredPermission(
                 org.mockito.ArgumentMatchers.eq(user), org.mockito.ArgumentMatchers.eq("procurement:read"),
                 org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        assertThat(policy.rehydrate(principal("F006", "FACTORY", Set.of("sales_manager"), Set.of()))
+                .orElseThrow().executionContext())
+                .containsEntry("canViewPurchasePrices", false)
+                .containsEntry("canViewPurchaseOrFinancePrices", true);
+
+        when(permissionService.hasPermission(user, "procurement:purchase_price:view")).thenReturn(true);
         assertThat(policy.rehydrate(principal("F006", "FACTORY", Set.of("sales_manager"), Set.of()))
                 .orElseThrow().executionContext())
                 .containsEntry("canViewPurchasePrices", true)
