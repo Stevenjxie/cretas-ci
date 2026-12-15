@@ -382,6 +382,22 @@ class TransferOutHoldPostgresContractTest {
 
     // ------------------------------------------------------------------ 夹具
 
+    @Test
+    void workshopReturnCannotMoveStockReservedAfterDrafting() {
+        sourceWarehouse = warehouse(sourceFactory, "WH-WKS");
+        sourceSecondWarehouse = warehouse(sourceFactory, "WH-LOG");
+        String stock = fgBatch(sourceFactory, sourceWarehouse, "QA-461", "10", 180);
+        String move = transfer(sourceFactory, sourceFactory, TransferItemType.FINISHED_GOODS, "6", null);
+        jdbc.update("UPDATE finished_goods_batches SET reserved_quantity = 6 WHERE id = ?", stock);
+        assertThatThrownBy(() -> transferService.confirmTransfer(sourceFactory, move, sourceUser))
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(409));
+        assertThat(produced(stock)).isEqualByComparingTo("10");
+        jdbc.update("UPDATE finished_goods_batches SET reserved_quantity = 4 WHERE id = ?", stock);
+        transferService.confirmTransfer(sourceFactory, move, sourceUser);
+        assertThat(produced(stock)).isEqualByComparingTo("4");
+        assertThat(targetBatchQuantity(move)).isEqualByComparingTo("6");
+    }
+
     private void shipReceiveConfirm(String transferId) {
         transferService.shipTransfer(sourceFactory, transferId, sourceUser);
         transferService.receiveTransfer(targetFactory, transferId, targetUser);
