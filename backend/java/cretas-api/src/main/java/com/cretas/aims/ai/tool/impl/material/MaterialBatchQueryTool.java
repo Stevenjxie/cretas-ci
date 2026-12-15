@@ -297,11 +297,76 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
         if (endDate != null) queryConditions.put("endDate", endDate.toString());
         result.put("queryConditions", queryConditions);
         // totalElements 用数据库给的真实总数 (buildPageResult 已写入); ⛔ 不再改成「本页条数」
+        // STOCK-REMAINING-TOTAL-1215: 点名了一种原料 ⇒ 另给它不限入库日期的当前剩余合计。
+        // 12-15 线上「这个月牛肉还剩多少」: 句子里的「这个月」被当成入库日期窗口, 回「没有找到…批次（0 条）」, 读起来像没货。
+        // 批次列表照旧按窗口筛; 合计不看入库日期, 其余条件 (本厂 / 原料 / 状态) 与列表同一个查询。
+        if (named != null && named.status() == FactoryEntityResolver.Status.UNIQUE
+                && materialTypeId != null && !materialTypeId.isBlank()) {
+            // 列表这一次查询本身就是「这种原料、不限日期、没有别的关键字、一页装完」时, 合计直接用它, 不再查第二次。
+            boolean sameScope = startDate == null && endDate == null && pageRequest.getKeyword() == null
+                    && (batchNumber == null || batchNumber.isBlank()) && page == 1
+                    && content != null && pageResponse.getTotalElements() != null
+                    && pageResponse.getTotalElements() <= content.size();
+            result.put(CURRENT_REMAINING, currentRemaining(factoryId, materialTypeId.trim(), status,
+                    sameScope ? pageResponse : null));
+        }
 
         log.info("原料批次查询完成 - 总记录数: {}, 当前页: {}",
                 pageResponse.getTotalElements(), page);
 
         return result;
+    }
+
+    /** 结果键: 点名原料不限入库日期的当前剩余合计 {byUnit: [{unit, quantity}], batchCount, complete}。 */
+    public static final String CURRENT_REMAINING = "currentRemainingTotal";
+    private static final int REMAINING_PAGE_SIZE = 100;
+    private static final int REMAINING_MAX_PAGES = 100;
+
+    /**
+     * 逐页读完这一种原料的全部批次 (与列表同一个服务方法, 只是不带入库日期), 按单位分别合计账面数量。
+     * 有批次没有账面数量、或页数超过上限 ⇒ complete=false (回复如实说算不出), ⛔ 不给半个合计。
+     */
+    private Map<String, Object> currentRemaining(String factoryId, String materialTypeId, String status,
+                                                 PageResponse<MaterialBatchDTO> alreadyRead) {
+        Map<String, java.math.BigDecimal> byUnit = new LinkedHashMap<>();
+        long batchCount = 0;
+        boolean complete = true;
+        for (int page = 1; ; page++) {
+            if (page > REMAINING_MAX_PAGES) {
+                complete = false;
+                break;
+            }
+            PageRequest request = new PageRequest();
+            request.setPage(page);
+            request.setSize(REMAINING_PAGE_SIZE);
+            if (status != null && !status.trim().isEmpty()) request.setStatus(status);
+            PageResponse<MaterialBatchDTO> response = alreadyRead != null ? alreadyRead
+                    : materialBatchService.getMaterialBatchList(
+                            factoryId, request, new MaterialBatchListFilter(materialTypeId, null, null));
+            if (response == null) {
+                throw new IllegalStateException("原料批次查询没有返回分页结果 (factoryId=" + factoryId + ")");
+            }
+            List<MaterialBatchDTO> rows = response.getContent() == null ? List.of() : response.getContent();
+            for (MaterialBatchDTO row : rows) {
+                batchCount++;
+                if (row.getCurrentQuantity() == null) {
+                    complete = false;
+                    continue;
+                }
+                String unit = row.getQuantityUnit() != null && !row.getQuantityUnit().isBlank()
+                        ? row.getQuantityUnit().trim() : row.getUnit() != null ? row.getUnit().trim() : "";
+                byUnit.merge(unit, row.getCurrentQuantity(), java.math.BigDecimal::add);
+            }
+            Integer totalPages = response.getTotalPages();
+            if (alreadyRead != null || rows.isEmpty() || totalPages == null || page >= totalPages) break;
+        }
+        List<Map<String, Object>> totals = new ArrayList<>();
+        byUnit.forEach((unit, quantity) -> totals.add(Map.of("unit", unit, "quantity", quantity)));
+        Map<String, Object> remaining = new LinkedHashMap<>();
+        remaining.put("byUnit", totals);
+        remaining.put("batchCount", batchCount);
+        remaining.put("complete", complete);
+        return remaining;
     }
 
     private static List<SameNameMatches.Match> matchesOf(FactoryEntityResolver.Resolution resolution) {

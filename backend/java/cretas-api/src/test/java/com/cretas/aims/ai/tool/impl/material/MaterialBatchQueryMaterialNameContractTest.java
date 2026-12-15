@@ -62,8 +62,10 @@ class MaterialBatchQueryMaterialNameContractTest {
     void materialNameFiltersByItsType() throws Exception {
         run("牛前腱");
         ArgumentCaptor<MaterialBatchListFilter> filter = ArgumentCaptor.forClass(MaterialBatchListFilter.class);
-        verify(service).getMaterialBatchList(eq(FACTORY), any(), filter.capture());
-        assertThat(filter.getValue().materialTypeId()).isEqualTo("RMT-1");
+        // 点名原料后另有一次不限入库日期的合计查询 (STOCK-REMAINING-TOTAL-1215): 每一次都必须按这种原料筛
+        verify(service, org.mockito.Mockito.atLeastOnce()).getMaterialBatchList(eq(FACTORY), any(), filter.capture());
+        assertThat(filter.getAllValues()).isNotEmpty()
+                .allSatisfy(f -> assertThat(f.materialTypeId()).isEqualTo("RMT-1"));
     }
 
     @Test

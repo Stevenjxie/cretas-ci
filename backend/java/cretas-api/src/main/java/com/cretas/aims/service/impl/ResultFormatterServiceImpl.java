@@ -104,6 +104,11 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
 
     @Override
     public String format(IntentExecuteResponse response) {
+        // 点名原料的当前剩余合计: 不管下面走哪个模板 (0 条 / 列表 / 时间提示 / 通用) 都在最后补一行
+        return withCurrentRemaining(response, formatReply(response));
+    }
+
+    private String formatReply(IntentExecuteResponse response) {
         if (response == null || response.getResultData() == null) {
             return response != null ? response.getMessage() : null;
         }
@@ -469,6 +474,44 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         }
 
         return sb.toString();
+    }
+
+    /**
+     * STOCK-REMAINING-TOTAL-1215: 点名原料的「当前剩余合计（不限入库日期）」一行; 工具没给 = null。
+     * 批次列表按入库日期窗口筛过时, 这一行说明它不受窗口限制。
+     */
+    private String withCurrentRemaining(IntentExecuteResponse response, String reply) {
+        if (reply == null || response == null || !"MATERIAL_BATCH_QUERY".equals(response.getIntentCode())
+                || !"SUCCESS".equals(response.getStatus()) || reply.contains(CURRENT_REMAINING_LABEL)) {
+            return reply;
+        }
+        String line = currentRemainingLine(asMap(com.cretas.aims.ai.tool.TimeRangeFilter.toolResultOf(response.getResultData())));
+        return line == null ? reply : reply.stripTrailing() + "\n\n" + line;
+    }
+
+    private static final String CURRENT_REMAINING_LABEL = "当前剩余合计（不限入库日期";
+
+    private String currentRemainingLine(Map<String, Object> data) {
+        Map<String, Object> remaining = data == null ? null
+                : asMap(data.get(com.cretas.aims.ai.tool.impl.material.MaterialBatchQueryTool.CURRENT_REMAINING));
+        if (remaining == null) return null;
+        Map<String, Object> conditions = asMap(data.get("queryConditions"));
+        String label = conditions != null && conditions.get("status") != null
+                ? CURRENT_REMAINING_LABEL + "，状态同上）：" : CURRENT_REMAINING_LABEL + "）：";
+        if (!Boolean.TRUE.equals(remaining.get("complete"))) {
+            return label + "暂时算不出，有批次没有账面数量或批次太多。";
+        }
+        long batches = remaining.get("batchCount") instanceof Number n ? n.longValue() : 0;
+        List<Map<String, Object>> totals = getList(remaining, "byUnit");
+        if (batches == 0 || totals == null || totals.isEmpty()) return label + "0（没有任何批次）";
+        StringBuilder line = new StringBuilder(label);
+        for (int i = 0; i < totals.size(); i++) {
+            BigDecimal quantity = getBigDecimal(totals.get(i), "quantity");
+            String unit = getString(totals.get(i), "unit");
+            if (i > 0) line.append("、");
+            line.append(quantity == null ? "?" : QUANTITY_FORMATTER.format(quantity)).append(unit == null ? "" : unit);
+        }
+        return line.append("（共 ").append(batches).append(" 批）").toString();
     }
 
     private String formatMaterialStatus(String status) {
