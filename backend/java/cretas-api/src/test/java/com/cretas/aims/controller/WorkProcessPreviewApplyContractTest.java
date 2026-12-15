@@ -1,5 +1,7 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.gateway.*;
@@ -36,6 +38,13 @@ import static org.mockito.ArgumentMatchers.*;
 
 /** Public chat -> actual gateway/tool -> protocol apply -> actual service -> repository IO. */
 class WorkProcessPreviewApplyContractTest {
+    private AuthenticatedActor.ActorScope caller;
+
+    @org.junit.jupiter.api.AfterEach
+    void closeCaller() {
+        if (caller != null) caller.close();
+    }
+
     final ObjectMapper mapper = new ObjectMapper();
     final WorkProcessRepository repository = mock(WorkProcessRepository.class);
     final DashScopeClient llm = mock(DashScopeClient.class);
@@ -48,6 +57,8 @@ class WorkProcessPreviewApplyContractTest {
     CanvasAIController controller;
 
     @BeforeEach void setUp() {
+        caller = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, "F006", "factory_super_admin"));
         var service = new WorkProcessServiceImpl(repository,
                 mock(WorkProcessGovernanceAuditRepository.class), mock(ProductWorkProcessRepository.class),
                 mock(ProductProcessWorkflowRepository.class), mock(WorkProcessTaskRepository.class), mapper,

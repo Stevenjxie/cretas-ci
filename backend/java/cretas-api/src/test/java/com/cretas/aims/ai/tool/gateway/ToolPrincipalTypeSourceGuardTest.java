@@ -15,8 +15,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import com.sun.source.tree.*;
+import com.sun.source.util.JavacTask;
+import com.sun.source.util.TreeScanner;
+import javax.tools.DiagnosticCollector;
+import javax.tools.JavaFileObject;
+import javax.tools.ToolProvider;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -25,9 +29,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * B397 source gate: every gateway principal is built with an explicit type that comes from the
  * authenticated context, never assumed or inferred from the numeric id.
  *
- * <p>Scans {@code src/main/java} (comments and string literals blanked) for every
+ * <p>Scans {@code src/main/java} using the JDK parser for every
  * {@code new ExecutionPrincipal(...)} and every {@code <AuthenticatedToolPrincipalFactory>.create(...)}
- * call, parses the argument list and checks the type argument against a closed list of sources:</p>
+ * call, checks the type argument against a closed list of sources:</p>
  * <ul>
  *   <li>interactive entries: {@code PrincipalType.fromActor(actor.type())} or
  *       {@code AuthenticatedToolPrincipalFactory.interactiveType(...)} (JWT / trusted async actor);</li>
@@ -42,12 +46,6 @@ class ToolPrincipalTypeSourceGuardTest {
 
     private static final Path MAIN = Paths.get("src", "main", "java");
 
-    private static final Pattern INTERACTIVE = Pattern.compile(
-            "^(PrincipalType\\.fromActor\\(.+\\)"
-                    + "|(com\\.cretas\\.aims\\.ai\\.tool\\.gateway\\.)?AuthenticatedToolPrincipalFactory"
-                    + "\\.interactiveType\\(.+\\))$", Pattern.DOTALL);
-
-    /** file -> allowed type expressions beyond {@link #INTERACTIVE}. */
     private static final Map<String, Set<String>> EXTRA_ALLOWED = Map.of(
             "AutonomousToolRunner.java", Set.of("PrincipalType.SYSTEM_RUN_AS", "PrincipalType.SYSTEM"),
             "AuthenticatedToolPrincipalFactory.java", Set.of("principalType"),
@@ -75,50 +73,89 @@ class ToolPrincipalTypeSourceGuardTest {
             "ToolExecutionLedgerService.java", 1,
             "AutonomousGrantService.java", 1);
 
-    private static final Pattern FACTORY_HOLDER = Pattern.compile(
-            "AuthenticatedToolPrincipalFactory\\s+(\\w+)\\s*[;=,)]");
-    private static final Pattern NEW_PRINCIPAL = Pattern.compile(
-            "new\\s+(com\\.cretas\\.aims\\.ai\\.tool\\.gateway\\.)?ExecutionPrincipal\\s*\\(");
-    private static final Pattern LEGACY_USER = Pattern.compile("PrincipalType\\s*\\.\\s*USER\\b");
-
     @Test
     void everyGatewayPrincipalCarriesATypeFromTheAuthenticatedContext() throws IOException {
         Map<String, Integer> sites = new TreeMap<>();
         Map<String, Integer> legacy = new TreeMap<>();
         List<String> violations = new ArrayList<>();
         List<String> table = new ArrayList<>();
-        try (Stream<Path> files = Files.walk(MAIN)) {
-            for (Path file : (Iterable<Path>) files.filter(p -> p.toString().endsWith(".java"))::iterator) {
-                String name = file.getFileName().toString();
-                String code = blankCommentsAndStrings(Files.readString(file, StandardCharsets.UTF_8));
-                if (!name.equals("PrincipalType.java")) {
-                    Matcher legacyUse = LEGACY_USER.matcher(code);
-                    while (legacyUse.find()) {
-                        legacy.merge(name, 1, Integer::sum);
-                    }
-                }
-                Matcher ctor = NEW_PRINCIPAL.matcher(code);
-                while (ctor.find()) {
-                    List<String> args = arguments(code, ctor.end());
-                    String type = args.size() == 7 ? args.get(3) : "<" + args.size() + " args>";
-                    check(name, "new ExecutionPrincipal", type, code, sites, violations, table);
-                }
-                Set<String> holders = new LinkedHashSet<>();
-                Matcher holder = FACTORY_HOLDER.matcher(code);
-                while (holder.find()) {
-                    holders.add(holder.group(1));
-                }
-                for (String receiver : holders) {
-                    Matcher call = Pattern.compile("\\b" + Pattern.quote(receiver) + "\\s*\\.\\s*create\\s*\\(")
-                            .matcher(code);
-                    while (call.find()) {
-                        List<String> args = arguments(code, call.end());
-                        String type = args.size() == 4 ? args.get(0) : "<" + args.size() + " args>";
-                        check(name, receiver + ".create", type, code, sites, violations, table);
-                    }
+        List<String> canvasAssignments = new ArrayList<>();
+        var compiler = ToolProvider.getSystemJavaCompiler();
+        var diagnostics = new DiagnosticCollector<JavaFileObject>();
+        try (var manager = compiler.getStandardFileManager(diagnostics, null, StandardCharsets.UTF_8);
+             Stream<Path> files = Files.walk(MAIN)) {
+            List<Path> candidates = new ArrayList<>();
+            for (Path file : files.filter(p -> p.toString().endsWith(".java")).toList()) {
+                String source = Files.readString(file);
+                if (source.contains("ExecutionPrincipal") || source.contains("AuthenticatedToolPrincipalFactory")
+                        || source.contains("PrincipalType") || source.contains("fromActor")) {
+                    candidates.add(file);
                 }
             }
+            var task = (JavacTask) compiler.getTask(null, manager, diagnostics, List.of("-proc:none"),
+                    null, manager.getJavaFileObjectsFromPaths(candidates));
+            for (CompilationUnitTree unit : task.parse()) {
+                String name = Path.of(unit.getSourceFile().toUri()).getFileName().toString();
+                Set<String> holders = new LinkedHashSet<>();
+                new TreeScanner<Void, Void>() {
+                    @Override public Void visitVariable(VariableTree node, Void unused) {
+                        if (node.getType() != null && simple(node.getType()).equals("AuthenticatedToolPrincipalFactory")) {
+                            holders.add(node.getName().toString());
+                        }
+                        return super.visitVariable(node, unused);
+                    }
+                }.scan(unit, null);
+                new TreeScanner<Void, Void>() {
+                    @Override public Void visitNewClass(NewClassTree node, Void unused) {
+                        if (simple(node.getIdentifier()).equals("ExecutionPrincipal")) {
+                            check("new ExecutionPrincipal", node.getArguments(), 7, 3);
+                        }
+                        return super.visitNewClass(node, unused);
+                    }
+
+                    @Override public Void visitMethodInvocation(MethodInvocationTree node, Void unused) {
+                        var method = node.getMethodSelect();
+                        if (simple(method).equals("fromActor") && !isActorConversion(node)) {
+                            violations.add(name + ": " + node);
+                        }
+                        if (method instanceof MemberSelectTree call && call.getIdentifier().contentEquals("create")
+                                && holders.contains(simple(call.getExpression()))) {
+                            check(method.toString(), node.getArguments(), 4, 0);
+                        }
+                        return super.visitMethodInvocation(node, unused);
+                    }
+
+                    @Override public Void visitAssignment(AssignmentTree node, Void unused) {
+                        if (name.equals("CanvasAIController.java") && simple(node.getVariable()).equals("principalType")) {
+                            canvasAssignments.add(node.toString());
+                            if (!isInteractive(node.getExpression())) violations.add(name + ": " + node);
+                        }
+                        return super.visitAssignment(node, unused);
+                    }
+
+                    @Override public Void visitMemberSelect(MemberSelectTree node, Void unused) {
+                        if (node.getIdentifier().contentEquals("USER") && simple(node.getExpression()).equals("PrincipalType")
+                                && !name.equals("PrincipalType.java")) {
+                            legacy.merge(name, 1, Integer::sum);
+                        }
+                        return super.visitMemberSelect(node, unused);
+                    }
+
+                    private void check(String site, List<? extends ExpressionTree> args, int count, int index) {
+                        sites.merge(name, 1, Integer::sum);
+                        ExpressionTree type = args.size() == count ? args.get(index) : null;
+                        String row = name + " | " + site + " | " + type;
+                        table.add(row);
+                        if (type == null || !(isInteractive(type)
+                                || EXTRA_ALLOWED.getOrDefault(name, Set.of()).contains(type.toString()))) {
+                            violations.add(row);
+                        }
+                    }
+                }.scan(unit, null);
+            }
         }
+        assertThat(diagnostics.getDiagnostics()).isEmpty();
+        assertThat(canvasAssignments).as("Canvas principal type assignment").hasSize(1);
         System.out.println("B397 typed principal sites (" + table.size() + "):\n  " + String.join("\n  ", table));
 
         assertThat(violations).as("untyped or assumed gateway principals").isEmpty();
@@ -138,94 +175,22 @@ class ToolPrincipalTypeSourceGuardTest {
                 .as(method.toString()).isEqualTo(PrincipalType.class));
     }
 
-    private static void check(String file, String site, String type, String code,
-            Map<String, Integer> sites, List<String> violations, List<String> table) {
-        String normalized = type.replaceAll("\\s+", "");
-        boolean allowed = INTERACTIVE.matcher(normalized).matches()
-                || EXTRA_ALLOWED.getOrDefault(file, Set.of()).contains(normalized);
-        if (allowed && file.equals("CanvasAIController.java") && normalized.equals("principalType")) {
-            allowed = Pattern.compile("principalType\\s*=\\s*[\\w.\\s]*AuthenticatedToolPrincipalFactory"
-                    + "\\s*\\.\\s*interactiveType\\s*\\(").matcher(code).find();
-        }
-        sites.merge(file, 1, Integer::sum);
-        table.add(file + " | " + site + " | " + normalized + (allowed ? "" : "  <-- VIOLATION"));
-        if (!allowed) {
-            violations.add(file + ": " + site + " type=" + normalized);
-        }
+    private static String simple(Tree tree) {
+        return tree instanceof MemberSelectTree member ? member.getIdentifier().toString() : tree.toString();
     }
 
-    /** Top-level arguments of the call whose '(' ends right before {@code start}. */
-    static List<String> arguments(String code, int start) {
-        List<String> args = new ArrayList<>();
-        int depth = 0;
-        StringBuilder current = new StringBuilder();
-        for (int i = start; i < code.length(); i++) {
-            char c = code.charAt(i);
-            if (c == '(' || c == '[' || c == '{' || c == '<' && isGenericOpen(code, i)) {
-                depth++;
-            } else if (c == ')' || c == ']' || c == '}' || c == '>' && depth > 0 && isGenericClose(code, i)) {
-                if (depth == 0 && c == ')') {
-                    if (!current.toString().isBlank()) {
-                        args.add(current.toString().trim());
-                    }
-                    return args;
-                }
-                depth--;
-            } else if (c == ',' && depth == 0) {
-                args.add(current.toString().trim());
-                current.setLength(0);
-                continue;
-            }
-            current.append(c);
-        }
-        throw new IllegalStateException("unterminated call at " + start);
+    private static boolean isInteractive(ExpressionTree type) {
+        if (!(type instanceof MethodInvocationTree call)) return false;
+        return isActorConversion(call) || call.getMethodSelect() instanceof MemberSelectTree method
+                && method.getIdentifier().contentEquals("interactiveType")
+                && simple(method.getExpression()).equals("AuthenticatedToolPrincipalFactory");
     }
 
-    private static boolean isGenericOpen(String code, int i) {
-        return i > 0 && Character.isJavaIdentifierPart(code.charAt(i - 1))
-                && i + 1 < code.length() && Character.isUpperCase(code.charAt(i + 1));
-    }
-
-    private static boolean isGenericClose(String code, int i) {
-        return i > 0 && (Character.isJavaIdentifierPart(code.charAt(i - 1)) || code.charAt(i - 1) == '>');
-    }
-
-    /** Replaces comments and string/char literal contents with spaces, keeping offsets. */
-    static String blankCommentsAndStrings(String source) {
-        StringBuilder out = new StringBuilder(source.length());
-        int i = 0;
-        while (i < source.length()) {
-            char c = source.charAt(i);
-            if (source.startsWith("\"\"\"", i)) {
-                int end = source.indexOf("\"\"\"", i + 3);
-                end = end < 0 ? source.length() : end + 3;
-                out.append("\"\"").append(" ".repeat(Math.max(0, end - i - 2)));
-                i = end;
-            } else if (c == '"' || c == '\'') {
-                int j = i + 1;
-                while (j < source.length() && source.charAt(j) != c) {
-                    j += source.charAt(j) == '\\' ? 2 : 1;
-                }
-                j = Math.min(j + 1, source.length());
-                out.append(c).append(" ".repeat(Math.max(0, j - i - 2))).append(c);
-                i = j;
-            } else if (source.startsWith("//", i)) {
-                int end = source.indexOf('\n', i);
-                end = end < 0 ? source.length() : end;
-                out.append(" ".repeat(end - i));
-                i = end;
-            } else if (source.startsWith("/*", i)) {
-                int end = source.indexOf("*/", i + 2);
-                end = end < 0 ? source.length() : end + 2;
-                for (int k = i; k < end; k++) {
-                    out.append(source.charAt(k) == '\n' ? '\n' : ' ');
-                }
-                i = end;
-            } else {
-                out.append(c);
-                i++;
-            }
-        }
-        return out.toString();
+    private static boolean isActorConversion(MethodInvocationTree call) {
+        return call.getMethodSelect().toString().equals("PrincipalType.fromActor")
+                && call.getArguments().size() == 1
+                && call.getArguments().getFirst() instanceof MethodInvocationTree accessor
+                && accessor.getArguments().isEmpty()
+                && accessor.getMethodSelect().toString().equals("actor.type");
     }
 }

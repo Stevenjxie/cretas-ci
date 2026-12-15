@@ -1,5 +1,7 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
@@ -46,6 +48,13 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class CanvasAIWorkflowConfigTest {
+    private AuthenticatedActor.ActorScope caller;
+
+    @org.junit.jupiter.api.AfterEach
+    void closeCaller() {
+        if (caller != null) caller.close();
+    }
+
 
     private static final String TOOL_NAME = "canvas_product_process_workflow_config";
 
@@ -213,6 +222,8 @@ class CanvasAIWorkflowConfigTest {
     @Test
     void applyDiffsHardRejectsWorkflowPreviewToolWithoutExecute() throws Exception {
         UserDTO actor = new UserDTO();
+        caller = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 7L, "F006", "factory_super_admin"));
         actor.setId(7L);
         actor.setFactoryId("F006");
         actor.setFactoryType("FACTORY");
@@ -438,6 +449,8 @@ class CanvasAIWorkflowConfigTest {
     }
 
     private void stubAuthenticated(FactoryUserRole role) {
+        caller = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, "F006", role.name()));
         when(mobileService.getUserFromToken("test-token")).thenReturn(UserDTO.builder()
                 .id(42L)
                 .factoryId("F006")

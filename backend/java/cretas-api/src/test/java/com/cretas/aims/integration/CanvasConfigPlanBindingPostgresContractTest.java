@@ -163,6 +163,13 @@ import static org.mockito.Mockito.when;
         CanvasToggleToolTool.class, CanvasToggleSkillTool.class, CanvasUpdateTriggerChainTool.class,
         CanvasConfigPlanBindingPostgresContractTest.CanvasSchemaFilterConfiguration.class})
 class CanvasConfigPlanBindingPostgresContractTest {
+    private AuthenticatedActor.ActorScope caller;
+
+    @org.junit.jupiter.api.AfterEach
+    void closeCaller() {
+        if (caller != null) caller.close();
+    }
+
     private static final String PRIVATE_SCHEMA =
             "canvas_plan_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
     private static final String APPLICATION_NAME = "cretas_canvas_plan_binding_test";
@@ -256,6 +263,8 @@ class CanvasConfigPlanBindingPostgresContractTest {
     @BeforeEach
     void seed() {
         factoryId = "CPB-PG-" + UUID.randomUUID().toString().replace("-", "");
+        caller = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER_ID, factoryId, "permission_admin"));
         moduleCode = "inventory_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
         transactionTemplate().executeWithoutResult(status -> {
             Factory factory = new Factory();
@@ -1111,15 +1120,18 @@ class CanvasConfigPlanBindingPostgresContractTest {
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
+            AuthenticatedActor captured = AuthenticatedActor.fromCurrentExecution().orElseThrow();
             Future<?> ai = pool.submit(() -> {
                 aiThread.set(Thread.currentThread());
-                return new TransactionTemplate(transactionManager).execute(status -> {
-                    try {
-                        return aiWriter.call();
-                    } catch (Exception failure) {
-                        throw new IllegalStateException("AI writer failed", failure);
-                    }
-                });
+                try (var ignored = AuthenticatedActor.trustedAsyncScope(captured)) {
+                    return new TransactionTemplate(transactionManager).execute(status -> {
+                        try {
+                            return aiWriter.call();
+                        } catch (Exception failure) {
+                            throw new IllegalStateException("AI writer failed", failure);
+                        }
+                    });
+                }
             });
             assertThat(aiLocked.await(10, TimeUnit.SECONDS)).isTrue();
 
