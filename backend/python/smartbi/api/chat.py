@@ -1937,9 +1937,10 @@ async def _general_analysis(
     use_legacy_cache = (locale == DEFAULT_AI_LOCALE and not no_capture and not selected_upload
                         and not getattr(http_request.state, "auth_method", None))
     batch_cost = request.batch_cost and not request.allow_tenant_data_fallback and not selected_upload
+    text_version = "chat-general-text-v5" if batch_cost else "chat-general-text-v4"
     cache_key = _make_chat_cache_key(
         "general_analysis_v4",
-        text_version="chat-general-text-v4",
+        text_version=text_version,
         batch_cost=batch_cost,
         factory_id=trusted_factory_id,
         trusted_user_id=trusted_user_key,
@@ -2007,7 +2008,7 @@ async def _general_analysis(
                     key = result_key(cache_scope, "chat-general-text",
                                      (analysis_context, validated_upload_id,
                                       request.enable_thinking, request.thinking_budget, batch_cost),
-                                     prompt_version="chat-general-text-v4", model_version="insights-routing-v1",
+                                     prompt_version=text_version, model_version="insights-routing-v1",
                                      question=query)
                     generated = await cached_response(
                         key, generate_text,
