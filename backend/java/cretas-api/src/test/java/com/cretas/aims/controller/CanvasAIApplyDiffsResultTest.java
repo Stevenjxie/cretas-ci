@@ -1,5 +1,7 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
@@ -29,6 +31,13 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 class CanvasAIApplyDiffsResultTest {
+    private AuthenticatedActor.ActorScope caller;
+
+    @org.junit.jupiter.api.AfterEach
+    void closeCaller() {
+        if (caller != null) caller.close();
+    }
+
     private ToolRegistry registry;
     private CanvasAIController controller;
     private MobileService mobile;
@@ -37,6 +46,8 @@ class CanvasAIApplyDiffsResultTest {
     private static final String TOOL = "canvas_work_process_catalog";
 
     @BeforeEach void setUp() {
+        caller = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "LOCAL_B05", "permission_admin"));
         registry = mock(ToolRegistry.class);
         mobile = mock(MobileService.class);
         var user = new com.cretas.aims.dto.user.UserDTO();

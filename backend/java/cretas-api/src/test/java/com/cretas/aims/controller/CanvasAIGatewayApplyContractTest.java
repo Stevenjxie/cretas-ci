@@ -20,6 +20,11 @@ import com.cretas.aims.service.PreviewTokenService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -51,8 +56,21 @@ class CanvasAIGatewayApplyContractTest {
     private ToolExecutionGateway gateway;
     private CanvasAIController controller;
 
+    private AuthenticatedActor.ActorScope caller;
+
+    @AfterEach
+    void closeCaller() {
+        caller.close();
+    }
+
+    private AuthenticatedActor.ActorScope factoryCaller(long id) {
+        return AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, id, FACTORY, "permission_admin"));
+    }
+
     @BeforeEach
     void setUp() {
+        caller = factoryCaller(7L);
         ToolRegistry registry = mock(ToolRegistry.class);
         MobileService mobile = mock(MobileService.class);
         tokens = mock(PreviewTokenService.class);
@@ -66,6 +84,32 @@ class CanvasAIGatewayApplyContractTest {
         controller = new CanvasAIController(registry, mapper, mock(DashScopeClient.class), mobile, gateway);
         ReflectionTestUtils.setField(controller, "previewTokenService", tokens);
         wireBinding(controller, tokens, LocalDateTime.now().plusMinutes(5));
+    }
+
+    @Test
+    void protocolThreeReturnsPlatformDenialInThePerItemReceipt() throws Exception {
+        Map<String, Object> params = Map.of("moduleCode", "inventory", "enabled", true);
+        String token = "proof-" + UUID.randomUUID();
+        String digest = ToolCommandDigest.commandDigest(FACTORY, 7L, TOOL, "2.0.0",
+                ToolExecutionMode.EXECUTE, mapper.valueToTree(commandParameters(params)));
+        when(tokens.readBoundSnapshot(token, FACTORY, 7L)).thenReturn(Optional.of(snapshot(token, digest)));
+        when(gateway.execute(any())).thenReturn(new ToolExecutionResult("request", TOOL, "2.0.0", "audit",
+                "trace", ToolExecutionStatus.DENIED, mapper.createObjectNode(),
+                DefaultToolExecutionGateway.PLATFORM_WRITE_DENIED_MESSAGE, false));
+        var diff = Map.of("tool", TOOL, "params", params,
+                "proof", Map.of("token", token, "commandDigest", digest, "descriptorVersion", "2.0.0"));
+        MockMvcBuilders.standaloneSetup(controller).build()
+                .perform(post("/api/mobile/{factoryId}/config/v2/ai/apply-diffs", FACTORY)
+                        .header("Authorization", "Bearer local-test").header("X-Canvas-Result-Protocol", "3")
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                                new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 7L, null, "super_admin"))
+                        .contentType("application/json").content(mapper.writeValueAsBytes(List.of(diff))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.data.applied").value(0))
+                .andExpect(jsonPath("$.data.items[0].status").value("FAILURE"))
+                .andExpect(jsonPath("$.data.items[0].message").value("平台账号暂不能执行工厂写操作"));
+        verify(gateway).execute(argThat(command -> command.principal().principalType() == PrincipalType.PLATFORM_USER));
     }
 
     @Test
@@ -271,10 +315,12 @@ class CanvasAIGatewayApplyContractTest {
         CanvasAIController otherController = new CanvasAIController(
                 mock(ToolRegistry.class), mapper, mock(DashScopeClient.class), otherMobile, h.gateway);
         ReflectionTestUtils.setField(otherController, "previewTokenService", h.previewTokens);
-        var crossActor = otherController.applyDiffs(
-                FACTORY, "Bearer other-user", List.of(h.diff())).getData();
-        assertThat(crossActor.items()).singleElement()
-                .extracting(CanvasAIController.ApplyDiffResult::status).isEqualTo("FAILURE");
+        try (var otherCaller = factoryCaller(8L)) {
+            var crossActor = otherController.applyDiffs(
+                    FACTORY, "Bearer other-user", List.of(h.diff())).getData();
+            assertThat(crossActor.items()).singleElement()
+                    .extracting(CanvasAIController.ApplyDiffResult::status).isEqualTo("FAILURE");
+        }
         verify(h.executor, never()).execute(any(ToolCall.class), any());
 
         var crossTenant = h.controller.applyDiffs(

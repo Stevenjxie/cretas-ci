@@ -1,5 +1,7 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRbacEnforcer;
@@ -45,6 +47,13 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class ToolDispatchServiceGatewayMigrationTest {
+    private AuthenticatedActor.ActorScope caller;
+
+    @org.junit.jupiter.api.AfterEach
+    void closeCaller() {
+        if (caller != null) caller.close();
+    }
+
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private ToolRegistry toolRegistry;
@@ -57,6 +66,8 @@ class ToolDispatchServiceGatewayMigrationTest {
 
     @BeforeEach
     void setUp() {
+        caller = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, "R-1", "restaurant_manager"));
         toolRegistry = mock(ToolRegistry.class);
         redundancyService = mock(ToolCallRedundancyService.class);
         gateway = mock(ToolExecutionGateway.class);

@@ -1,5 +1,7 @@
 package com.cretas.aims.service.skill.impl;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
@@ -43,6 +45,19 @@ import static org.mockito.Mockito.when;
  * </ul>
  */
 class SkillSwitchedOffRefusalContractTest {
+    private AuthenticatedActor.ActorScope caller;
+
+    @org.junit.jupiter.api.AfterEach
+    void closeCaller() {
+        if (caller != null) caller.close();
+    }
+
+    @org.junit.jupiter.api.BeforeEach
+    void setUp() {
+        caller = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, FACTORY, "operator"));
+    }
+
     private static final String FACTORY = "F006";
     private static final String SWITCH_WORDING = "功能配置";
     private static final String PERMISSION_WORDING = "无权直接查看";

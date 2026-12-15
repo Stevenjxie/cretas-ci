@@ -1,5 +1,7 @@
 package com.cretas.aims.engine;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
@@ -193,7 +195,21 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
         });
     }
 
+    private AuthenticatedActor.ActorScope caller;
+
+    private void bindCaller(Long id) {
+        caller = AuthenticatedActor.trustedAsyncScope(new AuthenticatedActor(
+                AuthenticatedActorType.FACTORY_USER, id, "F-SK",
+                id.equals(warehouseUser) ? "warehouse_manager" : "sales_manager"));
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void closeCaller() {
+        if (caller != null) caller.close();
+    }
+
     @Test void skillGovernedToolRunsThroughTheRealGatewayAsTheSkillUserWithAReceipt() {
+        bindCaller(warehouseUser);
         SkillResult result = skills.execute(skill(), context(warehouseUser, Map.of("limit", 5)));
 
         assertThat(result.isSuccess()).as(result.getMessage()).isTrue();
@@ -211,6 +227,7 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
     }
 
     @Test void skillUserWithoutTheToolPermissionIsDeniedByTheGatewayAndTheToolNeverRuns() {
+        bindCaller(salesUser);
         SkillResult result = skills.execute(skill(), context(salesUser, Map.of()));
 
         assertThat(result.isSuccess()).isFalse();
@@ -224,6 +241,7 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
     }
 
     @Test void savedSkillRerunsWithNewParametersAsANewReceiptAndRefusesOutOfContractParameters() throws Exception {
+        bindCaller(warehouseUser);
         SkillResult source = skills.execute(skill(), context(warehouseUser, Map.of("limit", 5, "supplierId", "SUP-OWN")));
         assertThat(source.isSuccess()).as(source.getMessage()).isTrue();
         var contract = new ObjectMapper().readTree("{\"params\":["
@@ -287,6 +305,7 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
     }
 
     @Test void theRegisteredSkillEntryRunsAsTheCallerAndLeavesASavableReceipt() {
+        bindCaller(warehouseUser);
         when(skillRegistry.getSkill("expired-materials")).thenReturn(java.util.Optional.of(skill()));
         when(skillRouter.executeSkill(org.mockito.ArgumentMatchers.eq("expired-materials"), any()))
                 .thenAnswer(call -> skills.execute(skill(), call.getArgument(1)));
@@ -309,6 +328,7 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
     }
 
     @Test void theBuiltInMaterialBatchLookupSkillRunsSavesAndRerunsWithNewParameters() {
+        bindCaller(warehouseUser);
         // The real built-in definition, as the application registers it (not a test-made one).
         SkillDefinition lookup = com.cretas.aims.ai.tool.GatedDataToolAiPathPermissionTest.defaultSkills()
                 .getSkill("material-batch-lookup").orElseThrow();
@@ -361,6 +381,7 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
     }
 
     @Test void theRegisteredSkillEntryEnforcesTheSkillsOwnRequiredPermission() {
+        bindCaller(warehouseUser);
         SkillDefinition guarded = SkillDefinition.builder().name("guarded-materials").displayName("受限原料")
                 .tools(List.of(TOOL)).enabled(true).requiredPermission("inventory:read, warehouse:read").build();
         when(skillRegistry.getSkill("guarded-materials")).thenReturn(java.util.Optional.of(guarded));

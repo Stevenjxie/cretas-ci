@@ -1,5 +1,7 @@
 package com.cretas.aims.ai.workflow.inventory;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.ai.capability.FactoryCapabilityPackRegistry;
 import com.cretas.aims.ai.tool.gateway.AuthenticatedToolPrincipalFactory;
 import com.cretas.aims.ai.tool.gateway.ExecutionPrincipal;
@@ -26,6 +28,19 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class InventoryAnalysisWorkflowTest {
+    private AuthenticatedActor.ActorScope caller;
+
+    @org.junit.jupiter.api.AfterEach
+    void closeCaller() {
+        if (caller != null) caller.close();
+    }
+
+    @org.junit.jupiter.api.BeforeEach
+    void setUp() {
+        caller = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, "F006", "skill_workflow"));
+    }
+
 
     @Test
     void executesExactlyThreePackApprovedGatewayCallsInFixedOrder() {
