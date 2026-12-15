@@ -9,6 +9,7 @@ import asyncpg
 import pandas as pd
 import pytest
 
+from ._test_postgres import workflow_dsn
 from . import sources
 from .test_ask_quality_ruling import row
 from .test_exit_guard import choose  # noqa: F401
@@ -178,10 +179,12 @@ async def test_named_least_and_rank_use_only_subject_rows(material_receipts, que
 
 
 async def test_minimum_scope_rejects_same_name_at_another_factory(monkeypatch):
-    dsn = os.getenv("CBI_PG_TEST_DSN")
-    if not dsn:
-        pytest.skip("requires task-owned PostgreSQL")
-    assert urlsplit(dsn).hostname == "127.0.0.1" and urlsplit(dsn).port == 55439
+    dsn = workflow_dsn()
+    if dsn is None:
+        dsn = os.getenv("CBI_PG_TEST_DSN")
+        if not dsn:
+            pytest.skip("requires task-owned PostgreSQL")
+        assert urlsplit(dsn).hostname == "127.0.0.1" and urlsplit(dsn).port == 55439
     from .test_ask_quality_ruling import _LOAD_MINIMUMS
 
     conn = await asyncpg.connect(dsn)

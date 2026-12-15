@@ -3,6 +3,7 @@ from datetime import date
 
 import pytest
 
+from ._test_postgres import workflow_dsn
 from smartbi.services.factory_charts import settled_sources
 
 
@@ -177,12 +178,14 @@ async def test_real_pg_interim_scope_rejects_malformed_sessions_without_cross_te
     import json
     import os
     from urllib.parse import urlparse
-    dsn = os.environ.get('DETAIL_STORE_TEST_PG_URL')
-    if not dsn:
-        pytest.skip('set DETAIL_STORE_TEST_PG_URL to the owned disposable PostgreSQL')
-    target = urlparse(dsn)
-    assert target.hostname in ('127.0.0.1', 'localhost') and target.port == 55439
-    assert target.path == '/cretas_sc28_disposable_test'
+    dsn = workflow_dsn()
+    if dsn is None:
+        dsn = os.environ.get('DETAIL_STORE_TEST_PG_URL')
+        if not dsn:
+            pytest.skip('set DETAIL_STORE_TEST_PG_URL to the owned disposable PostgreSQL')
+        target = urlparse(dsn)
+        assert target.hostname in ('127.0.0.1', 'localhost') and target.port == 55439
+        assert target.path == '/cretas_sc28_disposable_test'
     asyncpg = pytest.importorskip('asyncpg')
     # Execute the actual source CTE, including its tenant predicate and safe JSON
     # expansion, against malformed same/other-tenant sessions in the real parser.

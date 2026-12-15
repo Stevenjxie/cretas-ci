@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 
 import pytest
 
+from ._test_postgres import workflow_dsn
 from . import conversation, conversation_store, details
 
 
@@ -151,18 +152,23 @@ asyncio.run(main())
 
 @pytest.mark.asyncio
 async def test_postgres_two_process_worker_reconstruction_rls_and_leases():
-    dsn = os.getenv("FACTORY_ANALYSIS_CONVERSATION_TEST_PG_URL")
-    if not dsn:
-        pytest.skip("set FACTORY_ANALYSIS_CONVERSATION_TEST_PG_URL for disposable PostgreSQL")
-    target = urlparse(dsn)
-    assert target.hostname in ("localhost", "127.0.0.1")
-    assert target.port == 55439 or (target.port == 5432 and (target.path or "").lstrip("/").startswith("fadctx27_validation_"))
+    dsn = workflow_dsn()
+    if dsn is None:
+        dsn = os.getenv("FACTORY_ANALYSIS_CONVERSATION_TEST_PG_URL")
+        if not dsn:
+            pytest.skip("set FACTORY_ANALYSIS_CONVERSATION_TEST_PG_URL for disposable PostgreSQL")
+        target = urlparse(dsn)
+        assert target.hostname in ("localhost", "127.0.0.1")
+        assert target.port == 55439 or (target.port == 5432 and (target.path or "").lstrip("/").startswith("fadctx27_validation_"))
     asyncpg = pytest.importorskip("asyncpg")
     admin = await asyncpg.connect(dsn)
     schema = "factory_analysis_conversation_test_" + uuid.uuid4().hex[:12]
     role = "conversation_test_" + uuid.uuid4().hex[:12]
     migration = Path(__file__).parents[3] / "smartbi" / "database" / "migrations" / "V20261101_20__factory_analysis_conversations.sql"
     try:
+        # The migration grants privileges to this role even on a fresh cluster.
+        if workflow_dsn() and not await admin.fetchval("SELECT 1 FROM pg_roles WHERE rolname='smartbi_user'"):
+            await admin.execute("CREATE ROLE smartbi_user NOLOGIN")
         await admin.execute(f"CREATE SCHEMA {schema}")
         await admin.execute(f"CREATE ROLE {role} NOLOGIN")
         await admin.execute(f"SET search_path TO {schema},public")

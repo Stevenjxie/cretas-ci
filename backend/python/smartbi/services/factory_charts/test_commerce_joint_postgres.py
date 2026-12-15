@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 import pytest
 
+from ._test_postgres import workflow_dsn
 from . import commerce_joint, trusted_business_sources
 
 
@@ -19,11 +20,13 @@ def _request():
 
 
 def _dsn():
-    value = os.getenv("COMMERCE_JOINT_TEST_PG_URL")
-    if not value:
-        pytest.skip("owned disposable PostgreSQL fixture is required")
-    target = urlparse(value)
-    assert target.hostname in {"127.0.0.1", "localhost"} and target.port == 55439
+    value = workflow_dsn()
+    if value is None:
+        value = os.getenv("COMMERCE_JOINT_TEST_PG_URL")
+        if not value:
+            pytest.skip("owned disposable PostgreSQL fixture is required")
+        target = urlparse(value)
+        assert target.hostname in {"127.0.0.1", "localhost"} and target.port == 55439
     return value, pytest.importorskip("asyncpg")
 
 

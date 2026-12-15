@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 import pandas as pd
 import pytest
 
+from ._test_postgres import workflow_dsn
 from . import detail_store, details
 from . import engine
 from .engine import Dataset
@@ -64,12 +65,14 @@ def test_shared_snapshot_binds_all_three_upload_ids_even_for_identical_rows():
 @pytest.mark.asyncio
 @pytest.mark.timeout(180)
 async def test_two_processes_register_then_read_shared_context(monkeypatch):
-    dsn = os.getenv("FACTORY_SELECTION_TEST_PG_URL") or os.getenv("DETAIL_STORE_TEST_PG_URL")
-    if not dsn:
-        pytest.skip("set FACTORY_SELECTION_TEST_PG_URL for disposable PostgreSQL")
-    target = urlparse(dsn)
-    assert target.hostname in ("localhost", "127.0.0.1"), "dedicated local test cluster only"
-    assert target.port == 55439, "owned disposable cluster only"
+    dsn = workflow_dsn()
+    if dsn is None:
+        dsn = os.getenv("FACTORY_SELECTION_TEST_PG_URL") or os.getenv("DETAIL_STORE_TEST_PG_URL")
+        if not dsn:
+            pytest.skip("set FACTORY_SELECTION_TEST_PG_URL for disposable PostgreSQL")
+        target = urlparse(dsn)
+        assert target.hostname in ("localhost", "127.0.0.1"), "dedicated local test cluster only"
+        assert target.port == 55439, "owned disposable cluster only"
     asyncpg = pytest.importorskip("asyncpg")
     admin = await asyncpg.connect(dsn)
     schema = "factory_chart_detail_" + uuid.uuid4().hex
@@ -268,11 +271,13 @@ asyncio.run(main())
 
 @pytest.mark.asyncio
 async def test_real_shared_store_stock_count_mixed_units_and_bucket_point(monkeypatch):
-    dsn = os.getenv("FACTORY_SELECTION_TEST_PG_URL") or os.getenv("DETAIL_STORE_TEST_PG_URL")
-    if not dsn:
-        pytest.skip("set FACTORY_SELECTION_TEST_PG_URL for disposable PostgreSQL")
-    target = urlparse(dsn)
-    assert target.hostname in ("localhost", "127.0.0.1") and target.port == 55439
+    dsn = workflow_dsn()
+    if dsn is None:
+        dsn = os.getenv("FACTORY_SELECTION_TEST_PG_URL") or os.getenv("DETAIL_STORE_TEST_PG_URL")
+        if not dsn:
+            pytest.skip("set FACTORY_SELECTION_TEST_PG_URL for disposable PostgreSQL")
+        target = urlparse(dsn)
+        assert target.hostname in ("localhost", "127.0.0.1") and target.port == 55439
     asyncpg = pytest.importorskip("asyncpg")
     admin = await asyncpg.connect(dsn)
     schema = "stock_detail_" + uuid.uuid4().hex
