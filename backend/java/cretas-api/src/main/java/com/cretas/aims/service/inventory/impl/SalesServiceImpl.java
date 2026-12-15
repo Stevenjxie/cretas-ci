@@ -81,6 +81,9 @@ import java.util.stream.Collectors;
 
 @Service
 public class SalesServiceImpl implements SalesService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.production.PendingProductionCost pendingProductionCost;
+
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.inventory.FinishedGoodsReservationLock finishedGoodsReservationLock;
@@ -1842,8 +1845,23 @@ public class SalesServiceImpl implements SalesService {
         BigDecimal totalAmount = order.getTotalAmount() != null
                 ? order.getTotalAmount()
                 : BigDecimal.ZERO;
-        BigDecimal estimatedCost = order.getEstimatedCost();
-        BigDecimal estimatedProfit = order.getEstimatedProfit();
+        Set<Long> pendingItems = new HashSet<>();
+        int pendingCount = 0;
+        LocalDate day = order.getOrderDate();
+        if (day != null && !order.getItems().isEmpty()) {
+            Set<Long> ids = order.getItems().stream().map(SalesOrderItem::getId)
+                    .filter(Objects::nonNull).collect(Collectors.toSet());
+            if (!ids.isEmpty()) {
+                for (var line : pendingProductionCost.findPendingShipmentLinesByOrderDate(factoryId, day, day)) {
+                    if (ids.contains(line.salesOrderItemId())) {
+                        pendingItems.add(line.salesOrderItemId());
+                        pendingCount++;
+                    }
+                }
+            }
+        }
+        BigDecimal estimatedCost = pendingCount > 0 ? null : order.getEstimatedCost();
+        BigDecimal estimatedProfit = pendingCount > 0 ? null : order.getEstimatedProfit();
 
         BigDecimal bomStandardCostSum = BigDecimal.ZERO;
         BigDecimal actualCostSum = BigDecimal.ZERO;
@@ -1858,7 +1876,7 @@ public class SalesServiceImpl implements SalesService {
         for (SalesOrderItem item : order.getItems()) {
             BigDecimal qty = item.getQuantity() != null ? item.getQuantity() : BigDecimal.ZERO;
             BigDecimal sellUnit = item.getUnitPrice();
-            BigDecimal costUnit = item.getCostUnitPrice();
+            BigDecimal costUnit = pendingItems.contains(item.getId()) ? null : item.getCostUnitPrice();
             BigDecimal lineAmount = (sellUnit != null)
                     ? qty.multiply(sellUnit).setScale(2, java.math.RoundingMode.HALF_UP)
                     : null;
@@ -1979,7 +1997,10 @@ public class SalesServiceImpl implements SalesService {
             hint.append("部分产品的 BOM 标准成本不可用 (无 ACTIVE BOM 配方, 或 BOM 配方中原料单价未配置). ");
             hint.append("请到「配方管理」为 BOM 原料填写单价后重新查看. ");
         }
-        if (actualCost == null) {
+        if (pendingCount > 0) {
+            hint.append(com.cretas.aims.service.production.PendingProductionCost.message(pendingCount))
+                    .append("，预估和实际利润及利润率未知。");
+        } else if (actualCost == null) {
             hint.append("实际成本暂不可用: 订单行成本单价未录入 (生产批次完工后系统自动回填). ");
         }
         // D1: 标准成本口径不全 (缺研发预估人工) → 提示财务标准成本未含人工, 超支对比已跳过.
@@ -2027,6 +2048,7 @@ public class SalesServiceImpl implements SalesService {
                 .taxAmount(soTaxAmount)
                 .totalAmountWithTax(totalAmountWithTax)
                 .bomStandardCost(bomStandardCost)
+                .pendingProductionCostCount(pendingCount)
                 .currentEstimatedCost(estimatedCost)
                 .currentEstimatedProfit(estimatedProfit)
                 .actualCost(actualCost)
