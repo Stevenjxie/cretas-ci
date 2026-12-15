@@ -49,6 +49,7 @@
   "common.factoryConfigAssistant.enabled": "Enabled",
   "common.factoryConfigAssistant.disabled": "Disabled",
   "common.shortageDecision.name": "Material shortage decision",
+  "common.productionReportCorrection.name": "Approval of production reporting corrections",
   "common.shortageDecision.choose": "Select one approver",
   "common.smartBiNav.productionAnalysis": "Production data analysis",
   "common.smartBiNav.bomComparison": "BOM usage comparison",
