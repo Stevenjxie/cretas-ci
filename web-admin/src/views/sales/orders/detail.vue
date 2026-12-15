@@ -80,6 +80,8 @@ const canViewProfitReport = computed(() => permissionStore.canAccess('finance') 
 const { label } = useBusinessMode();
 const factoryId = computed(() => authStore.factoryId);
 const canWrite = computed(() => permissionStore.canWrite('sales'));
+import { useSalesAmountVisibility } from '@/views/sales/useSalesAmountVisibility';
+const canViewSales = useSalesAmountVisibility();
 const canViewPrice = computed(() => permissionStore.canViewPrice);
 // 🔴 2026-08-22: 开票/收款这几个入口原来挂的是 canWrite('sales'),
 //   而它们调的端点要过**两道闸**, 第二道 @RequireModule("finance_ar"/"finance")
@@ -575,7 +577,7 @@ const suppliedColumns: TableColumn<CustomerSuppliedMaterialRequirement>[] = [
   { id: 'state', header: '状态' },
 ];
 const itemColumns = computed<TableColumn<TableRow>[]>(() => {
-  const price = canViewPrice.value;
+  const price = canViewSales.value;
   const cols: (TableColumn<TableRow> | false)[] = [
     { id: 'productName', accessorFn: (r) => r.productName || '—', header: label('product') },
     { id: 'specification', accessorFn: (r) => r.specification || '—', header: '规格' },
@@ -2374,7 +2376,7 @@ async function handleQuickPayFull() {
                后端要 finance|procurement ⇒ 只看 canViewPrice 会让 sales_manager 点出 403。
                ▎「看得到金额」不等于「进得去利润报表」—— 两个判据不是一回事。 -->
           <UButton
-            v-if="canViewPrice && canViewProfitReport && order.status !== 'DRAFT'"
+            v-if="canViewSales && canViewProfitReport && order.status !== 'DRAFT'"
             color="neutral"
             variant="outline"
             @click="router.push(`/sales/orders/${orderId}/profit`)"
@@ -2412,10 +2414,10 @@ async function handleQuickPayFull() {
               </UBadge>
             </dd>
           </div>
-          <div v-if="canViewPrice"><dt>未税总额</dt><dd class="num">{{ formatAmount(order.totalAmount) }}</dd></div>
-          <div v-if="canViewPrice"><dt>已发货金额</dt><dd class="num">{{ formatAmount(order.actualShippedAmount || 0) }}</dd></div>
-          <div v-if="canViewPrice"><dt>已开票</dt><dd class="num">{{ formatAmount(order.invoicedAmount || 0) }}</dd></div>
-          <div v-if="canViewPrice"><dt>已收款</dt><dd class="num">{{ formatAmount(order.paidAmount || 0) }}</dd></div>
+          <div v-if="canViewSales"><dt>未税总额</dt><dd class="num">{{ formatAmount(order.totalAmount) }}</dd></div>
+          <div v-if="canViewSales"><dt>已发货金额</dt><dd class="num">{{ formatAmount(order.actualShippedAmount || 0) }}</dd></div>
+          <div v-if="canViewSales"><dt>已开票</dt><dd class="num">{{ formatAmount(order.invoicedAmount || 0) }}</dd></div>
+          <div v-if="canViewSales"><dt>已收款</dt><dd class="num">{{ formatAmount(order.paidAmount || 0) }}</dd></div>
         </dl>
 
         <!-- 4 tab 业务中心 (V3 P0-11 — 金矿截图 49m17s) -->
@@ -2431,9 +2433,9 @@ async function handleQuickPayFull() {
             <dl class="desc-grid cols-3">
               <div><dt>交货日期</dt><dd>{{ order.requiredDeliveryDate || '—' }}</dd></div>
               <div><dt>下单箱数</dt><dd>{{ order.boxQuantity || '—' }}</dd></div>
-              <div v-if="canViewPrice"><dt>折扣</dt><dd class="num">{{ order.discountAmount ? formatAmount(order.discountAmount) : '—' }}</dd></div>
+              <div v-if="canViewSales"><dt>折扣</dt><dd class="num">{{ order.discountAmount ? formatAmount(order.discountAmount) : '—' }}</dd></div>
               <div><dt>含运费</dt><dd>{{ order.shippingIncluded ? '是' : '否' }}</dd></div>
-              <div v-if="canViewPrice"><dt>运费</dt><dd class="num">{{ order.shippingFee ? formatAmount(order.shippingFee) : '—' }}</dd></div>
+              <div v-if="canViewSales"><dt>运费</dt><dd class="num">{{ order.shippingFee ? formatAmount(order.shippingFee) : '—' }}</dd></div>
               <div v-if="canViewPrice"><dt>预估利润</dt><dd class="num">{{ order.estimatedProfit ? formatAmount(order.estimatedProfit) : '—' }}</dd></div>
               <div class="wide"><dt>交货地址</dt><dd>{{ order.deliveryAddress || '—' }}</dd></div>
               <div class="wide"><dt>备注</dt><dd>{{ order.remark || '—' }}</dd></div>
@@ -2536,7 +2538,7 @@ async function handleQuickPayFull() {
             </UTable>
 
             <!-- E-4 含税/未税汇总条 (仅在有税率数据时展示) -->
-            <div v-if="canViewPrice && order.items && order.items.length > 0" class="tax-summary-bar">
+            <div v-if="canViewSales && order.items && order.items.length > 0" class="tax-summary-bar">
               <template v-if="order.items.some((item: TableRow) => item.taxRate != null && Number(item.taxRate) > 0)">
                 <span class="tax-summary-item">
                   <span class="tax-summary-label">未税总额</span>
@@ -2562,7 +2564,7 @@ async function handleQuickPayFull() {
             </div>
 
             <!-- ─── R14: 税率分组汇总 (Canvas FormulaEngine 驱动) ─── -->
-            <div v-if="canViewPrice && taxGroupData" class="tax-group-section">
+            <div v-if="canViewSales && taxGroupData" class="tax-group-section">
               <h3 class="sub-title">税率分组汇总</h3>
               <div class="tax-group-wrap"><UTable :data="taxGroupData" :columns="taxGroupColumns" class="cs-table">
                 <template #rate-cell="{ row }">
@@ -2617,7 +2619,7 @@ async function handleQuickPayFull() {
           <!-- ─── Tab 2: 自动生成的开票记录 ─── -->
           <template #invoice>
             <div class="tab-toolbar">
-              <span v-if="canViewPrice" class="tab-hint">订单未税总额 {{ formatAmount(order.totalAmount) }} / 已开票（含税）{{ formatAmount(order.invoicedAmount || 0) }}</span>
+              <span v-if="canViewSales" class="tab-hint">订单未税总额 {{ formatAmount(order.totalAmount) }} / 已开票（含税）{{ formatAmount(order.invoicedAmount || 0) }}</span>
               <span class="tab-hint">全部发货完成后，系统自动按税率分组生成待审核开票记录</span>
             </div>
 
@@ -2738,7 +2740,7 @@ async function handleQuickPayFull() {
                    Auto-fills remaining amount + BANK_TRANSFER + today; bypasses dialog form. -->
               <UButton v-if="canWrite && canWriteFinance && computedRemainingAmount() > 0" color="success"
                        :loading="submitting" @click="handleQuickPayFull">一键收款 (全额)</UButton>
-              <span v-if="canViewPrice" class="tab-hint">应收总额（含税）{{ formatAmount(salesOrderReceivableAmount(order)) }} / 已收 {{ formatAmount(order.paidAmount || 0) }} / 待收 {{ formatAmount(computedRemainingAmount()) }}</span>
+              <span v-if="canViewSales" class="tab-hint">应收总额（含税）{{ formatAmount(salesOrderReceivableAmount(order)) }} / 已收 {{ formatAmount(order.paidAmount || 0) }} / 待收 {{ formatAmount(computedRemainingAmount()) }}</span>
             </div>
 
             <!-- 🔴「查不到」不能长成「没有」: 加载失败时明确说出来 + 给下一步动作, 不再静默空表。 -->
@@ -2815,7 +2817,7 @@ async function handleQuickPayFull() {
             <template #subtotal-cell="{ row }"><span class="num">{{ formatAmount(Number(row.original.deliveredQuantity || 0) * Number(row.original.unitPrice || 0)) }}</span></template>
             <template #tax-cell="{ row }"><span class="num">{{ formatAmount(deliveryMoney([row.original]).tax) }}</span></template>
           </UTable>
-          <div v-if="canViewPrice" class="delivery-amount-summary">
+          <div v-if="canViewSales" class="delivery-amount-summary">
             <span>本次未税合计 <strong>{{ formatAmount(deliveryTotals.untaxed) }}</strong></span>
             <span>税额 <strong>{{ formatAmount(deliveryTotals.tax) }}</strong></span>
             <span>本次含税合计 <strong>{{ formatAmount(deliveryTotals.taxIncluded) }}</strong></span>

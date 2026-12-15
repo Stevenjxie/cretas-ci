@@ -65,7 +65,7 @@ public class CustomerPriceHistory extends BaseEntity {
     private String productTypeId;
 
     /** 成交单价 (含税与否由 source SO 决定) */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     @Column(name = "unit_price", nullable = false, precision = 15, scale = 4)
     private BigDecimal unitPrice;
 

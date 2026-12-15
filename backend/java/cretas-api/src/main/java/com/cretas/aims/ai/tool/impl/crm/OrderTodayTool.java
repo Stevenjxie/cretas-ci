@@ -51,7 +51,7 @@ public class OrderTodayTool extends AbstractBusinessTool {
         LocalDate today = LocalDate.now();
         List<SalesOrder> orders = salesOrderRepository.findByFactoryIdAndDateRange(factoryId, today, today);
         return Map.of(
-                "orders", OrderListTool.toSummaries(orders),
+                "orders", OrderListTool.toSummaries(orders, replyShowsPriceSpec(context, com.cretas.aims.security.PriceSensitive.SALES)),
                 "total", orders.size(),
                 "orderDate", today,
                 "source", "sales_orders",

@@ -25,12 +25,15 @@ class OrderListToolTest {
         when(salesService.getSalesOrders("F001", 1, 20)).thenReturn(page);
 
         OrderListTool tool = new OrderListTool(salesService);
+        var visibility = mock(com.cretas.aims.security.PriceFieldResponseAdvice.class);
+        when(visibility.showsSpec(42L, "sales:read")).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "priceView", visibility);
         org.springframework.test.util.ReflectionTestUtils.setField(tool, "businessRowScope",
                 com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
-        Map<String, Object> result = tool.doExecute("F001", Map.of(), Map.of());
+        Map<String, Object> result = tool.doExecute("F001", Map.of(), Map.of("userId", 42L));
 
         assertThat(result.get("source")).isEqualTo("sales_orders");
-        assertThat(result.get("orders")).isEqualTo(OrderListTool.toSummaries(List.of(order)));
+        assertThat(result.get("orders")).isEqualTo(OrderListTool.toSummaries(List.of(order), true));
         assertThat(((List<Map<String, Object>>) result.get("orders")).get(0))
                 .containsEntry("orderNumber", "SO-001").containsEntry("id", "SO-ID-1");
         assertThat(result.get("total")).isEqualTo(1L);

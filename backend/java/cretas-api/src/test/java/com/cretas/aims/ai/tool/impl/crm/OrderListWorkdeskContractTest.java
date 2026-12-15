@@ -48,6 +48,9 @@ class OrderListWorkdeskContractTest {
 
     @org.junit.jupiter.api.BeforeEach
     void configureCustomerScope() {
+        var visibility = org.mockito.Mockito.mock(com.cretas.aims.security.PriceFieldResponseAdvice.class);
+        org.mockito.Mockito.when(visibility.showsSpec(42L, "sales:read")).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "priceView", visibility);
         org.springframework.test.util.ReflectionTestUtils.setField(tool, "businessRowScope",
                 com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
     }
@@ -92,7 +95,7 @@ class OrderListWorkdeskContractTest {
 
         Map<String, Object> params = new HashMap<>(Map.of("startDate", "2026-11-01", "endDate", "2026-11-30",
                 "originalUserInput", "本月销售订单按客户汇总，哪个客户下单最多？"));
-        Map<String, Object> result = tool.doExecute("F", params, Map.of());
+        Map<String, Object> result = tool.doExecute("F", params, Map.of("userId", 42L));
 
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> summary = (List<Map<String, Object>>) result.get("customerSummary");
@@ -129,5 +132,19 @@ class OrderListWorkdeskContractTest {
                 .intentCode("ORDER_LIST").intentCategory("CRM").status("SUCCESS").resultData(data).build());
         assertThat(reply).startsWith("最近 7 天内没有记录；最近一次有记录是 2026-11-05");
         assertThat(reply).contains("SO-1");
+    }
+
+    @Test
+    void noSalesReadHidesOrderRowsSummaryAndReply() {
+        when(salesService.getSalesOrdersFiltered(eq("F"), any(), any(), any(), anyInt(), anyInt()))
+                .thenReturn(page(List.of(order("SO-1", "甲", "2026-11-05", "9876"))));
+        var params = new HashMap<String,Object>(Map.of("startDate", "2026-11-01", "endDate", "2026-11-30",
+                "groupBy", "customer"));
+        var result = tool.doExecute("F", params, Map.of("userId", 43L));
+        assertThat(result).containsKeys("orders", "customerSummary");
+        assertThat(result.toString()).contains("SO-1").doesNotContain("9876");
+        String reply = new ResultFormatterServiceImpl().format(IntentExecuteResponse.builder()
+                .intentCode("ORDER_LIST").intentCategory("CRM").status("SUCCESS").resultData(result).build());
+        assertThat(reply).doesNotContain("9876", "9,876", "¥");
     }
 }

@@ -14,6 +14,10 @@ vi.mock('@/api/request', () => ({
 }));
 
 const canViewPriceRef = ref(true);
+vi.mock('@/views/sales/useSalesAmountVisibility', () => ({
+  useSalesAmountVisibility: () => canViewSalesRef,
+}));
+const canViewSalesRef = ref(true);
 const factoryIdRef = ref('F999');
 
 vi.mock('@/store/modules/auth', () => ({
@@ -58,6 +62,7 @@ const globalStubs = {
 describe('OrdersTab', () => {
   beforeEach(() => {
     mockGet.mockReset();
+    canViewSalesRef.value = true;
     canViewPriceRef.value = true;
   });
 
@@ -121,12 +126,13 @@ describe('OrdersTab', () => {
     expect(w.html()).toContain('无权');
   });
 
-  it('canViewPrice=false 时总额/已收款显示 **** 且金额不进 DOM; true 时显示金额', async () => {
+  it('canViewSales=false 时总额/已收款显示 **** 且金额不进 DOM; true 时显示金额', async () => {
     const payload = {
       success: true,
       data: { content: [{ id: '1', orderNumber: 'SO-001', status: 'NEW', totalAmount: 12345.67, paidAmount: 888.01 }], totalElements: 1 },
     };
-    canViewPriceRef.value = false;
+    canViewSalesRef.value = false;
+    canViewPriceRef.value = true;
     mockGet.mockResolvedValueOnce(payload);
     const masked = mount(OrdersTab, { props: { customerId: 'cust-1' }, global: { stubs: globalStubs } });
     await flushPromises();
@@ -134,6 +140,7 @@ describe('OrdersTab', () => {
     expect(masked.html()).not.toContain('12,345.67');
     expect(masked.html()).not.toContain('888.01');
 
+    canViewSalesRef.value = true;
     canViewPriceRef.value = true;
     mockGet.mockResolvedValueOnce(payload);
     const open = mount(OrdersTab, { props: { customerId: 'cust-1' }, global: { stubs: globalStubs } });

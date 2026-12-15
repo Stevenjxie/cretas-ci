@@ -1,5 +1,6 @@
 package com.cretas.aims.dto.sales;
 
+import com.cretas.aims.security.PriceSensitive;
 import java.math.BigDecimal;
 
 /**
@@ -9,8 +10,8 @@ public record AdjustPriceResponse(
         String adjustmentRecordId,
         String salesOrderId,
         Long lineId,
-        BigDecimal oldPrice,
-        BigDecimal newPrice,
+        @PriceSensitive(permission = PriceSensitive.SALES) BigDecimal oldPrice,
+        @PriceSensitive(permission = PriceSensitive.SALES) BigDecimal newPrice,
         boolean approvalRequired,
         /** 审批状态 (NOT_REQUIRED / PENDING / APPROVED / REJECTED) */
         String approvalStatus,

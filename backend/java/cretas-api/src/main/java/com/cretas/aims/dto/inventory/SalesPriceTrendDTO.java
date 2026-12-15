@@ -30,7 +30,7 @@ public class SalesPriceTrendDTO {
     private LocalDate orderDate;
 
     /** 本单该产品销售单价. */
-    @com.cretas.aims.security.PriceSensitive
+    @com.cretas.aims.security.PriceSensitive(permission = com.cretas.aims.security.PriceSensitive.SALES)
     private BigDecimal unitPrice;
 
     /** 本单该产品销售数量 (辅助判断大客户折扣). */
