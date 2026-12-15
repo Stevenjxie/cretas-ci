@@ -76,6 +76,43 @@ class LineCapacityVersionsPostgresContractTest extends LineCapacityWriteFixture 
     }
 
     @Test
+    void retiredUpcomingVersionCannotHideCurrentAfterItsScheduledStart() {
+        var current = write("100", null);
+        var upcoming = write("20", start);
+        assertThat(capacity.findEffectiveForProduct(F, "PT-1", start)).containsExactly(upcoming);
+        service.retireCapacity(F, upcoming.getId());
+        entityManager.clear();
+
+        var after = start.plusMinutes(1);
+        assertThat(capacity.findEffectiveForProduct(F, "PT-1", after))
+                .extracting(ProductionLineCapacityConfig::getId).containsExactly(current.getId());
+        assertThat(capacity.findCurrentAndUpcoming(F, after))
+                .extracting(ProductionLineCapacityConfig::getId).containsExactly(current.getId());
+    }
+
+    @Test
+    void newerVersionSubqueryExplicitlyExcludesRetiredRows() {
+        // Hibernate can mask a missing predicate by applying the entity's @Where.
+        assertThat(ProductionLineCapacityConfigRepository.NO_NEWER_AT)
+                .contains("and n.deletedAt is null");
+    }
+
+    @Test
+    void immediateReplacementKeepsUpcomingVersionAndSwitchesAtItsStart() {
+        write("100", null);
+        var upcoming = write("20", start);
+        var replacement = write("70", null);
+        entityManager.clear();
+
+        assertThat(service.listCapacity(F)).extracting(ProductionLineCapacityConfig::getId)
+                .containsExactly(replacement.getId(), upcoming.getId());
+        assertThat(capacity.findEffectiveForProduct(F, "PT-1", LocalDateTime.now()))
+                .singleElement().satisfies(row -> assertThat(row.getCapacityPerHour()).isEqualByComparingTo("70"));
+        assertThat(capacity.findEffectiveForProduct(F, "PT-1", start))
+                .singleElement().satisfies(row -> assertThat(row.getCapacityPerHour()).isEqualByComparingTo("20"));
+    }
+
+    @Test
     void retiringCurrentDoesNotReviveHistoryOrCancelFuture() {
         write("100", null);
         var current = write("30", null);

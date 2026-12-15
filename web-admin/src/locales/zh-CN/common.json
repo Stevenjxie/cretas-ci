@@ -2879,5 +2879,6 @@
   "common.lineCapacity.removed": "已删除",
   "common.lineCapacity.deleteFailed": "删除失败",
   "common.lineCapacity.select": "先选单位",
-  "common.lineCapacity.hour": "小时"
+  "common.lineCapacity.hour": "小时",
+  "common.lineCapacity.pastTime": "请选择未来时间，或留空立即生效"
 }

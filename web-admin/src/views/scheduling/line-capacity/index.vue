@@ -187,6 +187,9 @@ async function saveStaffing() {
 // ---------------------------------------------------------------- 设定产能
 
 const effectiveFrom = ref<string | null>(null);
+const disablePastDate = (date: Date) => date.getTime() < new Date().setHours(0, 0, 0, 0);
+const isPastTime = () => !!effectiveFrom.value && Date.parse(effectiveFrom.value) <= Date.now();
+const pastTime = computed(isPastTime);
 const capacityDialog = ref(false);
 const capacityForm = ref<{ productionLineId: string; productTypeId: string | null; capacityPerHour: number | undefined; capacityUnit: CapacityUnit | ''; packageUnit: string }>({
   productionLineId: '',
@@ -206,6 +209,7 @@ const existingCapacity = computed(() =>
 );
 const capacityValid = computed(() =>
   !!capacityForm.value.productionLineId
+  && !pastTime.value
   && !!capacityForm.value.capacityUnit
   && (capacityForm.value.capacityUnit !== 'PACKAGE' || !!capacityForm.value.packageUnit.trim())
   && (capacityForm.value.capacityPerHour ?? 0) > 0,
@@ -221,6 +225,11 @@ function openCapacityDialog(row?: LineCapacityConfig) {
 
 async function saveCapacity() {
   if (!capacityValid.value) return;
+  // A selected time can expire while the dialog stays open.
+  if (isPastTime()) {
+    ElMessage.error(t('common.lineCapacity.pastTime'));
+    return;
+  }
   savingCapacity.value = true;
   try {
     const f = capacityForm.value;
@@ -539,8 +548,9 @@ async function saveEquipment() {
           <el-input-number v-model="capacityForm.capacityPerHour" :min="0.001" :precision="3" :step="10" controls-position="right" />
           <span class="unit-suffix">{{ capacityForm.capacityUnit ? `${unitLabel(capacityForm.capacityUnit, capacityForm.packageUnit.trim())}/${t('common.lineCapacity.hour')}` : t('common.lineCapacity.select') }}</span>
         </el-form-item>
-        <el-form-item :label="t('common.lineCapacity.time')">
+        <el-form-item :label="t('common.lineCapacity.time')" :error="pastTime ? t('common.lineCapacity.pastTime') : ''">
           <el-date-picker v-model="effectiveFrom" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss"
+            :disabled-date="disablePastDate"
             :placeholder="t('common.lineCapacity.now')" style="width: 100%" />
         </el-form-item>
       </el-form>

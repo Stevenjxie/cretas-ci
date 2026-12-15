@@ -3005,5 +3005,6 @@
   "common.lineCapacity.removed": "Eliminato",
   "common.lineCapacity.deleteFailed": "Eliminazione non riuscita",
   "common.lineCapacity.select": "Seleziona unità",
-  "common.lineCapacity.hour": "ora"
+  "common.lineCapacity.hour": "ora",
+  "common.lineCapacity.pastTime": "Scegli un orario futuro o lascia vuoto per applicare subito."
 }

@@ -17,6 +17,7 @@ public interface ProductionLineCapacityConfigRepository extends JpaRepository<Pr
     String NO_NEWER_AT = """
              and not exists (select n.id from ProductionLineCapacityConfig n
                  where n.factoryId = c.factoryId and n.productionLineId = c.productionLineId
+                   and n.deletedAt is null
                    and (n.productTypeId = c.productTypeId or (n.productTypeId is null and c.productTypeId is null))
                    and n.effectiveFrom > c.effectiveFrom and n.effectiveFrom <= :at)
             """;

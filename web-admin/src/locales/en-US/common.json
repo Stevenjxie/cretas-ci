@@ -3005,5 +3005,6 @@
   "common.lineCapacity.removed": "Deleted",
   "common.lineCapacity.deleteFailed": "Delete failed",
   "common.lineCapacity.select": "Select a unit",
-  "common.lineCapacity.hour": "hour"
+  "common.lineCapacity.hour": "hour",
+  "common.lineCapacity.pastTime": "Choose a future time or leave blank to apply now."
 }

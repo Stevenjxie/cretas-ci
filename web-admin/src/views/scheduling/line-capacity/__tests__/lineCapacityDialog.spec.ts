@@ -69,11 +69,23 @@ describe('产线产能 — 设定产能弹窗', () => {
     await flushPromises();
     const picker = wrapper.findComponent(ElDatePicker);
     expect(picker.props('valueFormat')).toBe('YYYY-MM-DDTHH:mm:ss');
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const disabled = picker.props('disabledDate')!;
+    expect(disabled(new Date(today.getTime() - 1))).toBe(true);
+    expect(disabled(today)).toBe(false);
+    const saveButton = Array.from(document.querySelectorAll<HTMLButtonElement>('.el-dialog button'))
+      .find(b => b.textContent?.trim() === '保存')!;
+    picker.vm.$emit('update:modelValue', today.toLocaleDateString('sv-SE') + 'T00:00:00');
+    await flushPromises();
+    expect(saveButton.disabled).toBe(true);
+    await vi.waitFor(() => expect(document.querySelector('.el-form-item__error')?.textContent).toContain('请选择未来时间'));
+    picker.vm.$emit('update:modelValue', null);
+    await flushPromises();
+    expect(saveButton.disabled).toBe(false);
     picker.vm.$emit('update:modelValue', '2031-01-02T08:15:00');
     await flushPromises();
-    const save = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.el-dialog button'))
-      .find(b => b.textContent?.trim() === '保存')!.click();
-    save();
+    saveButton.click();
     await flushPromises();
     expect(harness.save).toHaveBeenCalledWith('F006', expect.objectContaining({
       productionLineId: 'L1', productTypeId: 'P1', effectiveFrom: '2031-01-02T08:15:00',
