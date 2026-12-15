@@ -32,7 +32,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from smartbi.config import coerce_numeric_columns
 from smartbi.gold.customer_text import (
     has_displayable_business_result,
@@ -637,7 +637,7 @@ class GeneralAnalysisRequest(BaseModel):
     auto_select_upload: bool = Field(False, description="Select an upload by model decision after the business lookup")
     query: Optional[str] = Field(None, description="Analysis query/question")
     message: Optional[str] = Field(None, description="Alias for query (Java compat)")
-    batch_cost: bool = False
+    batch_cost: StrictBool = False
     data: Optional[List[Dict[str, Any]]] = Field(None, description="Data to analyze")
     context: Optional[Dict[str, Any]] = Field(None, description="Additional context")
     fields: Optional[List[Dict[str, str]]] = Field(None, description="Field mappings")

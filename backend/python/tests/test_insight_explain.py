@@ -7,7 +7,7 @@ import pytest
 from common import llm_router
 from smartbi.services import cross_sheet_aggregator as sheets
 from smartbi.services.insights import llm_client
-from smartbi.services.insights.plain_analysis import commentary
+from smartbi.services.insights.plain_analysis import batch_conclusion, commentary
 
 COST = """批次 - 产品
 
@@ -22,6 +22,19 @@ FACTS = """产品表：销售收入 939.00，毛利率 36.2%。
 
 def reply(text):
     return AsyncMock(return_value={"choices": [{"message": {"content": text}}]})
+
+
+def test_unmarked_cost_block_is_not_a_system_conclusion():
+    assert batch_conclusion(COST) == ""
+
+
+@pytest.mark.parametrize("marker", ["true", "yes", 1])
+def test_batch_marker_requires_json_boolean(marker):
+    from pydantic import ValidationError
+    from smartbi.api.chat import GeneralAnalysisRequest
+
+    with pytest.raises(ValidationError, match="batch_cost"):
+        GeneralAnalysisRequest(query=COST, batch_cost=marker, allow_tenant_data_fallback=False)
 
 
 @pytest.mark.asyncio
@@ -138,6 +151,10 @@ async def test_general_analysis_separates_identical_paste_and_batch(monkeypatch)
         result = await chat._general_analysis(request, web, "zh-CN", "TEST", None, {}, source=(None, None))
         assert "建议复核原料消耗" in result.answer
         assert result.answer.startswith("本批次总成本") == bool(marker)
+        if marker:
+            assert result.answer.startswith(
+                "本批次总成本为 11,157.68 元，按产量 688.00 公斤计算，每公斤成本为 16.22 元。"
+            )
     assert len(set(keys)) == 2
     assert versions == ["chat-general-text-v4", "chat-general-text-v5"]
 
