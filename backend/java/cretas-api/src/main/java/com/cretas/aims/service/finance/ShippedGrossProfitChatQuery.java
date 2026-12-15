@@ -56,7 +56,7 @@ public class ShippedGrossProfitChatQuery {
                 amount(result.getRevenue()), amount(result.getCost()), amount(result.getGrossProfit()),
                 result.getMarginRate() == null ? amount(null) : result.getMarginRate().toPlainString() + "%",
                 ShippedGrossProfitDTO.OK.equals(result.getStatus())
-                        ? "" : ChatReadMessages.text("shippedProfit.status." + result.getStatus()));
+                        ? "" : ChatReadMessages.text("shippedProfit.status." + result.getStatus(), result.getPendingProductionCostCount()));
     }
 
     private static String amount(BigDecimal value) {

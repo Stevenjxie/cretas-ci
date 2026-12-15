@@ -64,7 +64,7 @@ watch(() => [props.factoryId, props.periodStart, props.periodEnd], load, { immed
 /** 后端状态 OK 但金额为 null ⇒ 被权限脱敏, 不是算不出。 */
 const masked = computed(() => {
   const d = data.value;
-  return !!d && (d.status === 'OK' || d.status === 'COST_INCOMPLETE') && d.revenue == null;
+  return !!d && (d.status === 'OK' || d.status === 'COST_INCOMPLETE' || d.status === 'COST_PENDING') && d.revenue == null;
 });
 const revenueKnown = computed(() => data.value?.revenue != null);
 const profitKnown = computed(() => data.value?.status === 'OK' && data.value.grossProfit != null);
