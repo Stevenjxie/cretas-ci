@@ -1,6 +1,6 @@
 """Opt-in real PostgreSQL coverage for the captured factory sources.
 
-Only ``127.0.0.1:55439`` is accepted.  The test creates and drops a unique
+Local runs require loopback port 55439.  The test creates and drops a unique
 schema, so it never writes to a shared or production database.
 """
 from __future__ import annotations
@@ -13,17 +13,20 @@ from urllib.parse import urlparse
 
 import pytest
 
+from ._test_postgres import workflow_dsn
 from smartbi.api.financial_dashboard import FactoryRecommendationRequest
 from smartbi.services.factory_charts import captured_sources, engine
 
 
 def _url() -> str | None:
-    value = os.environ.get("FACTORY_SELECTION_TEST_PG_URL")
-    if not value:
-        return None
-    parsed = urlparse(value)
-    if parsed.hostname not in {"127.0.0.1", "localhost"} or parsed.port != 55439:
-        raise AssertionError("FACTORY_SELECTION_TEST_PG_URL must point to owned localhost:55439")
+    value = workflow_dsn()
+    if value is None:
+        value = os.environ.get("FACTORY_SELECTION_TEST_PG_URL")
+        if not value:
+            return None
+        parsed = urlparse(value)
+        if parsed.hostname not in {"127.0.0.1", "localhost"} or parsed.port != 55439:
+            raise AssertionError("FACTORY_SELECTION_TEST_PG_URL must point to owned localhost:55439")
     return value
 
 

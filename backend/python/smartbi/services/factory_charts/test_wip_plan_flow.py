@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 
 import pandas as pd
 
+from ._test_postgres import workflow_dsn
 from . import detail_store, details, engine
 from . import detail_store
 from .wip_plan_flow import WIP_PLAN_FLOW_SQL, assemble_wip_plan_flows
@@ -223,14 +224,16 @@ def test_mixed_units_full_engine_local_and_shared_detail_are_isolated_without_pr
 
 
 def _pg_dsn():
-    value = os.getenv('DETAIL_STORE_TEST_PG_URL') or os.getenv('COMMERCE_JOINT_TEST_PG_URL')
-    if not value:
-        import pytest
-        pytest.skip('local disposable PostgreSQL DSN required')
-    parsed = urlparse(value)
-    assert parsed.hostname in {'127.0.0.1', 'localhost'} and parsed.port == 55439
-    if parsed.port == 55439:
-        assert parsed.path == '/cretas_sc28_disposable_test'
+    value = workflow_dsn()
+    if value is None:
+        value = os.getenv('DETAIL_STORE_TEST_PG_URL') or os.getenv('COMMERCE_JOINT_TEST_PG_URL')
+        if not value:
+            import pytest
+            pytest.skip('local disposable PostgreSQL DSN required')
+        parsed = urlparse(value)
+        assert parsed.hostname in {'127.0.0.1', 'localhost'} and parsed.port == 55439
+        if parsed.port == 55439:
+            assert parsed.path == '/cretas_sc28_disposable_test'
     return value
 
 

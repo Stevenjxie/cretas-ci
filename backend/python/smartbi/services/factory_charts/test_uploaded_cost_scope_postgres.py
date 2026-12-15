@@ -14,17 +14,20 @@ from urllib.parse import urlparse
 
 import pytest
 
+from ._test_postgres import workflow_dsn
 from smartbi.api import financial_dashboard as dashboard
 from smartbi.services.factory_charts import cost_authorization
 
 
 def _dsn_or_skip():
-    dsn = os.getenv("FACTORY_SELECTION_TEST_PG_URL")
-    if not dsn:
-        pytest.skip("set FACTORY_SELECTION_TEST_PG_URL for disposable PostgreSQL")
-    parsed = urlparse(dsn)
-    assert parsed.hostname in {"127.0.0.1", "localhost"}, "dedicated local test cluster only"
-    assert parsed.port == 55439, "owned disposable cluster only"
+    dsn = workflow_dsn()
+    if dsn is None:
+        dsn = os.getenv("FACTORY_SELECTION_TEST_PG_URL")
+        if not dsn:
+            pytest.skip("set FACTORY_SELECTION_TEST_PG_URL for disposable PostgreSQL")
+        parsed = urlparse(dsn)
+        assert parsed.hostname in {"127.0.0.1", "localhost"}, "dedicated local test cluster only"
+        assert parsed.port == 55439, "owned disposable cluster only"
     return dsn
 
 

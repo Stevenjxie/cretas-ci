@@ -7,17 +7,20 @@ from urllib.parse import urlparse
 import pandas as pd
 import pytest
 
+from ._test_postgres import workflow_dsn
 from . import detail_store
 from .test_detail_store_postgres import MIGRATION
 
 
 @pytest.mark.asyncio
 async def test_actual_256_concurrent_admission_reuse_owner_and_expiry(monkeypatch):
-    dsn = os.getenv('DETAIL_STORE_TEST_PG_URL')
-    if not dsn:
-        pytest.skip('Owned disposable PostgreSQL fixture is required')
-    target = urlparse(dsn)
-    assert target.hostname in ('127.0.0.1', 'localhost') and target.port == 55439
+    dsn = workflow_dsn()
+    if dsn is None:
+        dsn = os.getenv('DETAIL_STORE_TEST_PG_URL')
+        if not dsn:
+            pytest.skip('Owned disposable PostgreSQL fixture is required')
+        target = urlparse(dsn)
+        assert target.hostname in ('127.0.0.1', 'localhost') and target.port == 55439
     assert detail_store.MAX_CONTEXTS == 256
     assert detail_store.CONTEXT_TTL_SECONDS == 300
     asyncpg = pytest.importorskip('asyncpg')
