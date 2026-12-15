@@ -183,13 +183,8 @@ class FinancePreviewDispatchPostgresContractTest {
         var chain = new ToolPermissionChain(enforcer, mock(FrontlineAiWriteGrantService.class));
         ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", new WriteConversationAdmission(chain, registry, null));
 
-        var factory = new com.cretas.aims.entity.Factory();
-        factory.setId(FACTORY);
-        factory.setName("测试工厂");
-        em.persist(factory);
-        em.flush();
-        jdbc.update("insert into users(id, factory_id, username, password_hash, is_active, created_at, updated_at) "
-                + "values (42,'F006','QA-payment','!',true,now(),now())");
+        // Only the fixture bypasses unrelated factory/user FKs in the disposable database.
+        jdbc.execute("set local session_replication_role = replica");
         jdbc.update("insert into customers(id, factory_id, code, customer_code, name, is_active, created_by, version, created_at, updated_at) "
                 + "values ('C1','F006','C1','C1','QA客户',true,42,0,now(),now())");
         SalesOrder order = new SalesOrder();
@@ -212,6 +207,7 @@ class FinancePreviewDispatchPostgresContractTest {
         inv.setTotalAmount(BigDecimal.TEN);
         inv.setStatus(InvoiceStatus.REQUESTED);
         invoiceId = invoices.saveAndFlush(inv).getId();
+        jdbc.execute("set local session_replication_role = origin");
         em.clear();
     }
 
@@ -284,8 +280,17 @@ class FinancePreviewDispatchPostgresContractTest {
         jdbc.update("update ai_intent_configs set required_permission='finance:read_write' where id in (4,5,6)");
         jdbc.update("update ai_intent_configs set tool_name='sales_record_payment' where id=5");
         String restore = new org.springframework.core.io.ClassPathResource(
-                "db/flyway/V20261216_6791__restore_payment_page_permission.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+                "db/flyway/V20261216_6793__restore_payment_page_permission.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        String eligible = "select count(*) from ai_intent_configs c join ai_payment_permission_bak_20261215 b "
+                + "on c.id=b.id where c.factory_id is null and c.deleted_at is null "
+                + "and c.intent_code='FINANCE_PAYMENT_RECORD' and c.tool_name='finance_payment_record' "
+                + "and c.required_permission='finance:read_write'";
+        String live = "select count(*) from ai_intent_configs where deleted_at is null";
+        assertThat(jdbc.queryForObject(live, Integer.class)).isEqualTo(6);
+        assertThat(jdbc.queryForObject(eligible, Integer.class)).isOne();
         jdbc.execute(restore);
+        assertThat(jdbc.queryForObject(eligible, Integer.class)).isZero();
+        assertThat(jdbc.queryForObject(live, Integer.class)).isEqualTo(6);
         jdbc.execute(restore);
         assertThat(jdbc.queryForList("select required_permission from ai_intent_configs order by id", String.class))
                 .containsExactly("finance:read_write,sales:read_write", "finance:read_write", "custom:read_write",
@@ -340,6 +345,14 @@ class FinancePreviewDispatchPostgresContractTest {
     @ParameterizedTest
     @MethodSource("roles")
     void quickMatchesPage(String role) {
+        // A real AR posting updates the customer and checks its factory and creator foreign keys.
+        var factory = new com.cretas.aims.entity.Factory();
+        factory.setId(FACTORY);
+        factory.setName("测试工厂");
+        em.persist(factory);
+        em.flush();
+        jdbc.update("insert into users(id, factory_id, username, password_hash, is_active, created_at, updated_at) "
+                + "values (42,'F006','QA-payment','!',true,now(),now())");
         checkPage(role, quick, ArApController.class, "recordArPayment", "ar_ap_transactions");
     }
 
