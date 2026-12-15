@@ -86,6 +86,11 @@ def is_unique_choice_winner(winner: str, model_probs: Mapping[str, float]) -> bo
     return all(code == winner or p < model_probs[winner] for code, p in model_probs.items())
 
 
+def log_luna_call(name: str, started: float, outcome: str) -> None:
+    """每次 Luna 调用一行耗时 (只有调用名 / 毫秒 / 结果码, 没有原话), 用来量三次串行调用与总时限的关系。"""
+    logger.info("luna_call name=%s ms=%d outcome=%s", name, int((time.monotonic() - started) * 1000), outcome)
+
+
 class _PredicateStatus(Enum):
     BACKPRESSURE = "backpressure"
 
@@ -666,12 +671,15 @@ class DecisionMatcher:
         from ai import legacy_exit_metrics as exit_metrics  # 只计数 (INTENT-DISTILL-20261111)
 
         exit_metrics.record_luna_request()
+        started = time.monotonic()
         try:
             with llm_caller_context("ai_decision"), utterance_egress():
                 dist = await call_decision_choice(messages, choices, name="intent",
                                                   timeout=self.luna_timeout_s())
+            log_luna_call("choice", started, "ok" if dist is not None else "no_probs")
         except Exception as ex:  # noqa: BLE001
             reason = exit_metrics.classify_exception(ex)
+            log_luna_call("choice", started, reason)
             if reason not in ("busy", "cb_open"):
                 logger.warning("decision native choice unavailable, falling back to logprobs: %s", str(ex)[:300])
             exit_metrics.set_luna_failure_reason(reason)
@@ -693,13 +701,17 @@ class DecisionMatcher:
         if not decision_choice_enabled():
             record_decision_outcome("decision_predicate", "not_configured")
             return None
+        started = time.monotonic()
         try:
             with llm_caller_context("ai_decision"), utterance_egress():
-                return await call_decision_predicate(rules or ASK_PREDICATE_RULES,
-                                                     ask_predicate_text(query, role, history),
-                                                     name=ASK_PREDICATE_NAME, timeout=self.luna_timeout_s())
+                p_ask = await call_decision_predicate(rules or ASK_PREDICATE_RULES,
+                                                      ask_predicate_text(query, role, history),
+                                                      name=ASK_PREDICATE_NAME, timeout=self.luna_timeout_s())
+            log_luna_call("ask", started, "ok" if p_ask is not None else "no_probs")
+            return p_ask
         except Exception as ex:  # noqa: BLE001
             reason = exit_metrics.classify_exception(ex)
+            log_luna_call("ask", started, reason)
             if reason not in ("busy", "cb_open"):
                 logger.warning("decision ask predicate unavailable: %s", str(ex)[:300])
             if reason in ("busy", "pool_timeout"):
@@ -802,14 +814,19 @@ class DecisionMatcher:
         async def ask(text, options, name):
             nonlocal luna_failed
             if native and not luna_failed:   # Luna 在这一轮已经答不上一道题, 下一道不再等它一次
+                started = time.monotonic()
                 try:
                     dist = await call_decision_choice([{"role": "user", "content": text}], options,
                                                       name=name, timeout=left())
-                    if isinstance(dist, Mapping) and set(dist) == {value for value, _ in options}:
+                    usable = isinstance(dist, Mapping) and set(dist) == {value for value, _ in options}
+                    log_luna_call("purpose", started, "ok" if usable else "no_probs")
+                    if usable:
                         PURPOSE_SOURCE.set("decision_choice")
                         return dist
                     logger.warning("request purpose native choice returned no usable distribution name=%s", name)
                 except Exception as ex:  # noqa: BLE001
+                    from ai import legacy_exit_metrics as _exit_metrics
+                    log_luna_call("purpose", started, _exit_metrics.classify_exception(ex))
                     logger.warning("request purpose native choice unavailable name=%s: %s", name, str(ex)[:200])
                 luna_failed = True
             if not workspace:
