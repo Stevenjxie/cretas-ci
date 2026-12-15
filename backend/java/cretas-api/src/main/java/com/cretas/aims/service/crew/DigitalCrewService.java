@@ -319,7 +319,16 @@ public class DigitalCrewService {
         String requiredPermission = intent == null ? null : intent.getRequiredPermission();
         // 逗号 = 任一即可 (与意图权限门 IntentPermissionGate 同一拆法); 模块取这位员工管得着的那一个
         String module = DigitalCrewCatalog.moduleOf(requiredPermission, member);
+        // 真人可凭销售或财务权限登记，但数字班组的收款登记只归成本会计。
+        boolean paymentRegistration = "FINANCE_PAYMENT_RECORD".equals(resp.getIntentCode()) && module != null;
+        if (paymentRegistration) {
+            module = "finance";
+        }
         if (module != null && !member.modules().contains(module)) {
+            if (paymentRegistration) {
+                var refusal = disabledPaymentRefusal(factoryId, intent, memberKey, resp, pack);
+                if (refusal.isPresent()) return refusal.get();
+            }
             String owner = DigitalCrewCatalog.ownerOf(module).map(Member::key).orElse(null);
             String ownerName = owner == null ? "其他岗位" : DigitalCrewCatalog.member(owner).map(Member::name).orElse(owner);
             return new AskView("OUT_OF_SCOPE", memberKey, resp.getStatus(),
@@ -366,6 +375,8 @@ public class DigitalCrewService {
                                         resp.getIntentCode(), requiredPermission, module, member.key()))),
                         resp.getIntentCode(), resp.getIntentName(), pack, null, null, List.of(), resp.getSessionId());
             }
+            var refusal = disabledPaymentRefusal(factoryId, intent, memberKey, resp, pack);
+            if (refusal.isPresent()) return refusal.get();
             ItemView item = delegate(factoryId, actor, member, input, intent, requiredPermission, module);
             String who = deniedWrite ? "你没有这项写权限，" : "";
             return new AskView("DELEGATED", memberKey, resp.getStatus(),
@@ -382,6 +393,13 @@ public class DigitalCrewService {
         String answer = nz(resp.getFormattedText(), resp.getMessage());
         return new AskView("ANSWER", memberKey, resp.getStatus(), answer == null ? "" : answer, resp.getIntentCode(),
                 resp.getIntentName(), pack, null, null, choices, resp.getSessionId());
+    }
+
+    private Optional<AskView> disabledPaymentRefusal(String factoryId, AIIntentConfig intent, String memberKey,
+                                                     IntentExecuteResponse resp, String pack) {
+        return executionGate.disabledPaymentReason(factoryId, intent)
+                .map(reason -> new AskView("REFUSED", memberKey, "NO_PERMISSION", reason,
+                        resp.getIntentCode(), resp.getIntentName(), pack, null, null, List.of(), resp.getSessionId()));
     }
 
     private ItemView delegate(String factoryId, Actor actor, Member member, String input, AIIntentConfig intent,

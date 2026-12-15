@@ -8,6 +8,8 @@ import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.config.PermissionInterceptor;
+import com.cretas.aims.controller.finance.PaymentWritePermission;
+import com.cretas.aims.service.config.FactoryConfigService;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.entity.User;
@@ -35,6 +37,8 @@ import com.cretas.aims.service.execution.IntentPermissionGate;
 import com.cretas.aims.service.execution.IntentTurnSharedSteps;
 import com.cretas.aims.service.execution.ToolPermissionChain;
 import com.cretas.aims.service.impl.PermissionServiceImpl;
+import com.cretas.aims.service.intent.IntentAccessModeFilter;
+import com.cretas.aims.service.intent.IntentConfigManagementService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -96,6 +100,9 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
     }
 
     private final UserRepository users = mock(UserRepository.class);
+    private final FactoryConfigService config = mock(FactoryConfigService.class);
+    private final PermissionServiceImpl permissions = new PermissionServiceImpl();
+    private final User user = new User();
     private final DigitalCrewWorkItemRepository items = mock(DigitalCrewWorkItemRepository.class);
     private final DigitalCrewDelegationLockRepository locks = mock(DigitalCrewDelegationLockRepository.class);
     private final IntentExecutorService intents = mock(IntentExecutorService.class);
@@ -107,7 +114,6 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
 
     @BeforeEach
     void setUp() {
-        PermissionServiceImpl permissions = new PermissionServiceImpl();
         ReflectionTestUtils.setField(permissions, "factoryConfigRepo", mock(FactoryModuleConfigRepository.class));
         ReflectionTestUtils.setField(permissions, "platformRepo", mock(PlatformRolePermissionRepository.class));
         ToolRbacGuard rbac = new ToolRbacGuard();
@@ -116,6 +122,11 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
         IntentPermissionGate gate = new IntentPermissionGate();
         ReflectionTestUtils.setField(gate, "rbacGuard", rbac);
         WriteGuardService writeGuard = mock(WriteGuardService.class, withSettings().defaultAnswer(CALLS_REAL_METHODS));
+        Map<String, ToolExecutor> tools = WriteIntentPermissionSources.tools();
+        ToolRegistry registry = mock(ToolRegistry.class);
+        when(registry.getExecutor(anyString())).thenAnswer(inv -> Optional.ofNullable(tools.get(inv.<String>getArgument(0))));
+        IntentAccessModeFilter accessMode = new IntentAccessModeFilter(
+                mock(IntentConfigManagementService.class), writeGuard, registry);
 
         migrated = WriteIntentPermissionSources.migratedPermissions();
         intent("TRANSFER_CREATE", "创建调拨单", "transfer_create");
@@ -132,11 +143,11 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
             String role = inv.getArgument(3);
             IntentPermissionGate.PermissionCheck check = gate.check(cfg, userId, role);
             if (check.isDenied()) {
-                String msg = IntentTurnSharedSteps.intentPermissionDeniedMessage(cfg, null, writeGuard);
+                String msg = IntentTurnSharedSteps.intentPermissionDeniedMessage(cfg, accessMode, writeGuard);
                 return IntentExecuteResponse.builder().intentRecognized(true).intentCode(code)
                         .intentName(cfg.getIntentName()).status("NO_PERMISSION").message(msg).formattedText(msg).build();
             }
-            IntentExecuteResponse blocked = IntentTurnSharedSteps.readModeWriteBlocked(req, cfg, null, writeGuard);
+            IntentExecuteResponse blocked = IntentTurnSharedSteps.readModeWriteBlocked(req, cfg, accessMode, writeGuard);
             assertThat(blocked).as("咨询 tab 下 %s 必须被当写拦住", code).isNotNull();
             return blocked;
         });
@@ -169,10 +180,9 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
                         mock(com.cretas.aims.repository.config.AiFrontlineIntentGrantRepository.class), writeGuard,
                         mock(com.cretas.aims.service.intent.IntentConfigManagementService.class),
                         mock(ToolRegistry.class)));
-        Map<String, ToolExecutor> tools = WriteIntentPermissionSources.tools();
-        ToolRegistry registry = mock(ToolRegistry.class);
-        when(registry.getExecutor(anyString())).thenAnswer(inv -> Optional.ofNullable(tools.get(inv.<String>getArgument(0))));
         executionGate = new DigitalCrewExecutionGate(intentConfigs, registry, chain);
+        ReflectionTestUtils.setField(executionGate, "factoryConfig", config);
+        when(config.isModuleEnabled(F, "finance_ar")).thenReturn(true);
 
         DigitalCrewService service = new DigitalCrewService(items, mock(DigitalCrewMemberSettingRepository.class),
                 mock(DigitalCrewRoleMappingRepository.class), mock(DigitalCrewSettingLogRepository.class), locks, users,
@@ -184,13 +194,12 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 
-        User u = new User();
-        u.setId(USER);
-        u.setFactoryId(F);
-        u.setUsername("u" + USER);
-        u.setRoleCode(ROLE);
-        when(users.findById(USER)).thenReturn(Optional.of(u));
-        when(users.findByIdAndFactoryId(USER, F)).thenReturn(Optional.of(u));
+        user.setId(USER);
+        user.setFactoryId(F);
+        user.setUsername("u" + USER);
+        user.setRoleCode(ROLE);
+        when(users.findById(USER)).thenReturn(Optional.of(user));
+        when(users.findByIdAndFactoryId(USER, F)).thenReturn(Optional.of(user));
     }
 
     private static String key(DigitalCrewWorkItem w) {
@@ -215,7 +224,7 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
                 .content(new ObjectMapper().writeValueAsString(Map.of("text", text)))
                 .requestAttr("userId", USER)
                 .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
-                        new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, F, ROLE)));
+                        new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, F, user.getRoleCode())));
     }
 
     private ResultActions inbox() throws Exception {
@@ -255,8 +264,11 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
     }
 
     /** 财务单码收款不归销售文员办理。财务岗位可交办，仍无业务写入。 */
-    @Test
-    void clerkRedirectsPaymentToAccountantForPreview() throws Exception {
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"sales_manager", "finance_manager"})
+    void clerkRedirectsPaymentToAccountantForPreview(String role) throws Exception {
+        user.setRoleCode(role);
+        assertThat(permissions.hasAnyPermission(user, PaymentWritePermission.REGISTER.toArray(String[]::new))).isTrue();
         assertThat(previewSupported("FINANCE_PAYMENT_RECORD")).isTrue();
         ask("clerk", "登记客户张三付款 5000")
                 .andExpect(jsonPath("$.data.kind").value("OUT_OF_SCOPE"))
@@ -266,8 +278,45 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
         noBusinessWrite();
         ask("accountant", "登记客户张三付款 5000")
                 .andExpect(jsonPath("$.data.kind").value("DELEGATED"))
-                .andExpect(jsonPath("$.data.item.status").value("DELEGATED"));
+                .andExpect(jsonPath("$.data.status").value("READ_MODE_WRITE_BLOCKED"))
+                .andExpect(jsonPath("$.data.item.module").value("finance"))
+                .andExpect(jsonPath("$.data.item.status").value("DELEGATED"))
+                .andExpect(jsonPath("$.data.item.canConfirm").value(true));
         assertThat(saved).hasSize(1);
+        noBusinessWrite();
+    }
+
+    @Test
+    void warehouseManagerCanDelegateButCannotPreviewPayment() throws Exception {
+        assertThat(permissions.hasAnyPermission(user, PaymentWritePermission.REGISTER.toArray(String[]::new))).isFalse();
+        ask("clerk", "登记客户张三付款 5000")
+                .andExpect(jsonPath("$.data.kind").value("OUT_OF_SCOPE"))
+                .andExpect(jsonPath("$.data.ownerKey").value("accountant"));
+        assertThat(saved).isEmpty();
+        ask("accountant", "登记客户张三付款 5000")
+                .andExpect(jsonPath("$.data.kind").value("DELEGATED"))
+                .andExpect(jsonPath("$.data.status").value("NO_PERMISSION"))
+                .andExpect(jsonPath("$.data.item.canConfirm").value(false));
+        assertThat(saved).hasSize(1);
+        mvc.perform(post("/api/mobile/" + F + "/digital-crew/items/{id}/preview", saved.get(0).getId())
+                .requestAttr("userId", USER)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                        new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, F, ROLE)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message", containsString("登记收付款")));
+        noBusinessWrite();
+    }
+
+    @Test
+    void clerkRefusesPaymentWhenReceivablesDisabled() throws Exception {
+        user.setRoleCode("sales_manager");
+        when(config.isModuleEnabled(F, "finance_ar")).thenReturn(false);
+        ask("clerk", "登记客户张三付款 5000")
+                .andExpect(jsonPath("$.data.kind").value("REFUSED"))
+                .andExpect(jsonPath("$.data.status").value("NO_PERMISSION"))
+                .andExpect(jsonPath("$.data.text", containsString("模块 finance_ar 未启用")))
+                .andExpect(jsonPath("$.data.item").doesNotExist());
+        assertThat(saved).isEmpty();
         noBusinessWrite();
     }
 

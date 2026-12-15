@@ -92,6 +92,7 @@ public class ArApController {
 
     @RequireModule("finance_ar")
     @PostMapping("/receivable/payment")
+    @RequirePermission(PaymentWritePermission.FINANCE)
     @Operation(summary = "记录客户付款（冲减应收）")
     public ApiResponse<ArApTransaction> recordArPayment(
             @PathVariable @NotBlank String factoryId,

@@ -202,7 +202,6 @@ public class ToolRbacEnforcer {
             Map.entry("return_order_create", Set.of("sales:read_write", "procurement:read_write")),
 
             // ===== 财务: 发票/账期/凭证/采购财审 (资金路径, 最高敏感) =====
-            Map.entry("finance_payment_record", Set.of("finance:read_write")),
             Map.entry("finance_invoice_approve", Set.of("finance:read_write")),
             Map.entry("purchase_finance_approve", Set.of("finance:read_write")),
             Map.entry("period_request_close", Set.of("finance:read_write")),
@@ -396,10 +395,6 @@ public class ToolRbacEnforcer {
     public Set<String> resolveRequiredPermissions(ToolExecutor tool) {
         if (tool == null) {
             return Set.of();
-        }
-        // AI payment confirmation is finance-only even though the page also accepts sales.
-        if ("finance_payment_record".equals(tool.getToolName()) && TOOL_PERMISSION_MAP.containsKey(tool.getToolName())) {
-            return TOOL_PERMISSION_MAP.get(tool.getToolName());
         }
         Set<String> declared = tool.getRequiredPermissions();
         if (declared != null && !declared.isEmpty()) {

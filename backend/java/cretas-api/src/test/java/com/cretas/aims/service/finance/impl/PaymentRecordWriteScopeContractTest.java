@@ -42,7 +42,10 @@ class PaymentRecordWriteScopeContractTest {
         ArApService arAp = mock(ArApService.class);
         ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
         DataScopeResolver resolver = mock(DataScopeResolver.class);
-        PaymentRecordServiceImpl service = new PaymentRecordServiceImpl(payments, orders, customers, arAp, events);
+        var ledger = mock(com.cretas.aims.repository.finance.ArApTransactionRepository.class);
+        when(ledger.sumArPaymentsBySalesOrderId(any(), any())).thenReturn(BigDecimal.ZERO);
+        when(payments.sumForOrder(any(), any(), any())).thenReturn(BigDecimal.ZERO);
+        PaymentRecordServiceImpl service = new PaymentRecordServiceImpl(ledger, payments, orders, customers, arAp, events);
         ReflectionTestUtils.setField(service, "dataScopeResolver", resolver);
         long owner = owned ? 56L : 66L;
         var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,56L,"F1","sales_manager");
@@ -76,7 +79,10 @@ class PaymentRecordWriteScopeContractTest {
         ArApService arAp = mock(ArApService.class);
         ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
         DataScopeResolver resolver = mock(DataScopeResolver.class);
-        PaymentRecordServiceImpl service = new PaymentRecordServiceImpl(payments, orders, customers, arAp, events);
+        var ledger = mock(com.cretas.aims.repository.finance.ArApTransactionRepository.class);
+        when(ledger.sumArPaymentsBySalesOrderId(any(), any())).thenReturn(BigDecimal.ZERO);
+        when(payments.sumForOrder(any(), any(), any())).thenReturn(BigDecimal.ZERO);
+        PaymentRecordServiceImpl service = new PaymentRecordServiceImpl(ledger, payments, orders, customers, arAp, events);
         ReflectionTestUtils.setField(service, "dataScopeResolver", resolver);
 
         SalesOrder hidden = sourceOrder("SO-HIDDEN", "F1", 66L);
@@ -108,7 +114,10 @@ class PaymentRecordWriteScopeContractTest {
         ArApService arAp = mock(ArApService.class);
         ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
         DataScopeResolver resolver = mock(DataScopeResolver.class);
-        PaymentRecordServiceImpl service = new PaymentRecordServiceImpl(payments, orders, customers, arAp, events);
+        var ledger = mock(com.cretas.aims.repository.finance.ArApTransactionRepository.class);
+        when(ledger.sumArPaymentsBySalesOrderId(any(), any())).thenReturn(BigDecimal.ZERO);
+        when(payments.sumForOrder(any(), any(), any())).thenReturn(BigDecimal.ZERO);
+        PaymentRecordServiceImpl service = new PaymentRecordServiceImpl(ledger, payments, orders, customers, arAp, events);
         ReflectionTestUtils.setField(service, "dataScopeResolver", resolver);
 
         SalesOrder owned = sourceOrder("SO-OWN", "F1", 56L);

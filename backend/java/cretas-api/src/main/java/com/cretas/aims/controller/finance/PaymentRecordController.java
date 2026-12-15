@@ -57,7 +57,7 @@ public class PaymentRecordController {
     // the AR/AP module audit pattern from R22 C4 (ArApController.recordReceivable).
     @RequireModule("finance_ar")
     @PostMapping("/record")
-    @RequirePermission({"finance:read_write", "sales:read_write"})
+    @RequirePermission({PaymentWritePermission.FINANCE, PaymentWritePermission.SALES})
     public ResponseEntity<?> recordPayment(
             @PathVariable String factoryId,
             @RequestBody Map<String, Object> body,
