@@ -68,7 +68,7 @@ from contextlib import AsyncExitStack
 from contextvars import ContextVar
 from enum import Enum
 from pathlib import Path
-from threading import Lock
+from threading import Lock, RLock
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple, Union
 from urllib.parse import urlsplit
 from urllib.request import getproxies
@@ -1296,6 +1296,13 @@ CB_THRESHOLD = 2      # consecutive failures before skip kicks in (Apr 28 was 3)
 CB_COOLDOWN = 60.0    # seconds to skip after threshold reached
 
 
+def _cb_limits(provider: str) -> Tuple[int, float]:
+    account, _, model = provider.partition("/")
+    if account == _AURORA_ACCOUNT or (account, model.split("/", 1)[0]) == _LOCAL_27B_PAIR:
+        return 3, 30.0
+    return CB_THRESHOLD, CB_COOLDOWN
+
+
 def _cb_should_skip(provider: str) -> bool:
     """Return True if the provider is currently in cooldown.
 
@@ -1304,10 +1311,11 @@ def _cb_should_skip(provider: str) -> bool:
     """
     with _CB_LOCK:
         fails = _CB_FAILURES.get(provider, 0)
-        if fails < CB_THRESHOLD:
+        threshold, cooldown = _cb_limits(provider)
+        if fails < threshold:
             return False
         last = _CB_LAST_FAIL.get(provider, 0.0)
-        if (time.time() - last) < CB_COOLDOWN:
+        if (time.time() - last) < cooldown:
             return True
         # Cooldown elapsed — reset and allow a re-probe
         _CB_FAILURES[provider] = 0
@@ -1323,9 +1331,10 @@ def _cb_is_open_readonly(provider: str) -> bool:
     """
     with _CB_LOCK:
         fails = _CB_FAILURES.get(provider, 0)
-        if fails < CB_THRESHOLD:
+        threshold, cooldown = _cb_limits(provider)
+        if fails < threshold:
             return False
-        return (time.time() - _CB_LAST_FAIL.get(provider, 0.0)) < CB_COOLDOWN
+        return (time.time() - _CB_LAST_FAIL.get(provider, 0.0)) < cooldown
 
 
 def slot_has_usable_provider(slot: "SLOT") -> bool:
@@ -1387,7 +1396,7 @@ def get_cb_stats() -> Dict[str, Any]:
         now = time.time()
         skip_now = [
             p for p, n in _CB_FAILURES.items()
-            if n >= CB_THRESHOLD and (now - _CB_LAST_FAIL.get(p, 0.0)) < CB_COOLDOWN
+            if n >= _cb_limits(p)[0] and (now - _CB_LAST_FAIL.get(p, 0.0)) < _cb_limits(p)[1]
         ]
         return {
             "failures": dict(_CB_FAILURES),
@@ -1395,6 +1404,7 @@ def get_cb_stats() -> Dict[str, Any]:
             "skip_now": skip_now,
             "threshold": CB_THRESHOLD,
             "cooldown_seconds": CB_COOLDOWN,
+            "local_27b": {"threshold": 3, "cooldown_seconds": 30.0},
         }
 
 
@@ -2057,7 +2067,7 @@ def _action_logprob_chain() -> List[Tuple[str, str]]:
 # OperatingReportGenerator uses chat / chatForAnalysis(..., null), SmartBI uses insights.
 _AURORA_ACCOUNT = "local_aurora_27b"
 _AURORA_MAX_INFLIGHT = max(1, int(os.getenv("LLM_LOCAL_AURORA_27B_MAX_INFLIGHT") or "1"))
-_local_lock = Lock()
+_local_lock = RLock()
 _aurora_first = {}
 
 
@@ -2846,7 +2856,7 @@ def _positive_seconds(key: str, default: float) -> float:
 
 def _insights_stream_hop(default: Optional[float] = None) -> float:
     # Canada proxy: 29.4s to first content at ~3k tokens, before queueing.
-    return _positive_seconds("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", default or 60.0)
+    return _positive_seconds("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", default or 90.0)
 
 
 def _insights_stream_total() -> float:
@@ -2867,29 +2877,32 @@ def insights_stream_timeout(default: float) -> float:
     return min(_local_27b_attempt_budget(SLOT.INSIGHTS, 0, stream=True), _insights_stream_total())
 
 
+def _local_chain_limit(slot: SLOT, *, stream=False, explicit_timeout=False) -> float:
+    if slot is not SLOT.INSIGHTS:
+        return 26.0
+    if stream:
+        return _positive_seconds("LLM_LOCAL_27B_INSIGHTS_STREAM_CHAIN_TIMEOUT_S", 90.0)
+    if explicit_timeout:
+        return _positive_seconds("LLM_LOCAL_27B_INSIGHTS_CHAIN_TIMEOUT_S", 115.0)
+    # Preserve the original fallback window for shorter overrides.
+    return max(26.0, _positive_seconds("LLM_LOCAL_27B_INSIGHTS_TIMEOUT_S", 40.0))
+
+
 def _local_27b_attempt_budget(
     slot: SLOT, chain_elapsed: float, *, stream: bool = False, explicit_timeout: bool = False,
     first_content_timeout: Optional[float] = None,
 ) -> float:
     if _requires_27b(slot):
-        if stream and slot is SLOT.INSIGHTS:
-            # Keep a shared chain cap even for callers with longer prefill.
-            chain = _positive_seconds("LLM_LOCAL_27B_INSIGHTS_STREAM_CHAIN_TIMEOUT_S", 90.0)
+        chain = _local_chain_limit(slot, stream=stream, explicit_timeout=explicit_timeout)
+        if slot is not SLOT.INSIGHTS:
+            hop = _positive_seconds("LLM_LOCAL_27B_CHAT_TIMEOUT_S", 15.0)
+        elif stream:
             hop = _insights_stream_hop(first_content_timeout)
-            return max(0.0, min(hop, chain - chain_elapsed))
-        if slot is SLOT.INSIGHTS:
-            if explicit_timeout:
-                hop = _positive_seconds("LLM_LOCAL_27B_INSIGHTS_MAX_HOP_S", 110.0)
-                chain = _positive_seconds("LLM_LOCAL_27B_INSIGHTS_CHAIN_TIMEOUT_S", 115.0)
-            else:
-                # Upload parsing relies on fast failover when no timeout was requested.
-                hop = _positive_seconds("LLM_LOCAL_27B_INSIGHTS_TIMEOUT_S", 12.0)
-                chain = 26.0
-            return max(0.0, min(hop, chain - chain_elapsed))
-        # CHAT allows 15s for concurrent requests. After a full first hop
-        # at most 11s remain for failover under the shared 26s deadline.
-        hop = _positive_seconds("LLM_LOCAL_27B_CHAT_TIMEOUT_S", 15.0)
-        return max(0.0, min(hop, 26.0 - chain_elapsed))
+        elif explicit_timeout:
+            hop = _positive_seconds("LLM_LOCAL_27B_INSIGHTS_MAX_HOP_S", 110.0)
+        else:
+            hop = _positive_seconds("LLM_LOCAL_27B_INSIGHTS_TIMEOUT_S", 40.0)
+        return max(0.0, min(hop, chain - chain_elapsed))
     if slot is SLOT.INSIGHTS:
         # Not interactive: callers allow 30-60s per hop. Same cap as the 8B hop, no late skip.
         return _LOCAL_ATTEMPT_TIMEOUT_S
@@ -2901,8 +2914,75 @@ def _local_27b_attempt_budget(
     return _LOCAL_27B_ATTEMPT_TIMEOUT_S
 
 
-def _local_try_acquire(pair: Tuple[str, str]) -> bool:
+_LOCAL_QUEUE_SECONDS = 20.0
+_LOCAL_WAITERS: Dict[Tuple[str, str], list] = {}
+
+
+def _wake_local(account: str) -> None:
+    # Aurora also has an account-wide cap. A release on either key may
+    # unblock the other. Each waiter belongs to its own request loop.
+    for (owner, _), queue in _LOCAL_WAITERS.items():
+        if owner == account and queue:
+            loop, ready = queue[0]
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(ready.set)
+
+
+async def _local_acquire(pair: Tuple[str, str], *, wait: float, cb_key: str) -> bool:
+    if wait <= 0:
+        return _local_try_acquire(pair)
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    ticket = (loop, asyncio.Event())
+
+    def log(action):
+        logger.info("[llm_router] %s %s/%s wait_ms=%d", action, *pair,
+                    round((loop.time() - start) * 1000))
+
     with _local_lock:
+        if _local_try_acquire(pair):
+            return True
+        if pair[0] == _AURORA_ACCOUNT and (_aurora_quiet_hours() or not _f006_lease_is_idle()):
+            return False
+        queue = _LOCAL_WAITERS.setdefault(pair, [])
+        if len(queue) >= 3:
+            log("queue-full")
+            return False
+        queue.append(ticket)
+        log("enqueue")
+
+    try:
+        async with asyncio.timeout_at(start + wait):
+            while True:
+                await ticket[1].wait()
+                with _local_lock:
+                    ticket[1].clear()
+                    if loop.time() >= start + wait:
+                        break
+                    if queue[0] != ticket:
+                        continue
+                    if _cb_should_skip(cb_key) or _quota_should_skip("/".join(cb_key.split("/")[:2])):
+                        log("dequeue-skip")
+                        return False
+                    if _local_try_acquire(pair, ticket):
+                        log("dequeue")
+                        return True
+    except asyncio.TimeoutError:
+        pass
+    finally:
+        with _local_lock:
+            queue.remove(ticket)
+            if not queue:
+                del _LOCAL_WAITERS[pair]
+            _wake_local(pair[0])
+    log("queue-timeout")
+    return False
+
+
+def _local_try_acquire(pair: Tuple[str, str], ticket=None) -> bool:
+    with _local_lock:
+        if _LOCAL_WAITERS.get(pair) and _LOCAL_WAITERS[pair][0] != ticket:
+            return False
         if pair[0] == _AURORA_ACCOUNT:
             if _aurora_quiet_hours() or not _f006_lease_is_idle():
                 return False
@@ -2925,6 +3005,7 @@ def _local_release(pair: Tuple[str, str]) -> None:
             _local_inflight.pop(pair, None)
         else:
             _local_inflight[pair] = count - 1
+        _wake_local(pair[0])
 
 
 #: 经 ``LLM_EGRESS_PROXY`` 出境的账号(2026-11-12: prod 在国内, 直连这两家 403 / 超时)。
@@ -3525,7 +3606,8 @@ async def _call_chain_attempts(
         timeout = attempt_limit if timeout is None else min(timeout, attempt_limit)
         total_timeout = chain_limit if total_timeout is None or total_timeout <= 0 else min(total_timeout, chain_limit)
     elif timeout is None:
-        timeout = 30.0
+        timeout = (_local_27b_attempt_budget(slot, 0)
+                   if slot is SLOT.INSIGHTS and _requires_27b(slot) else 30.0)
     if chain is not None:
         # Optional account-filter override (legacy callers pass account names).
         slot_chain = [(ac, m) for (ac, m) in slot_chain if ac in chain]
@@ -3557,6 +3639,7 @@ async def _call_chain_attempts(
     # function does NOT re-sort it. _refuse_reason drops expired/unsafe entries so
     # heads auto-switch as grants lapse, without anyone hand-reordering the list.
     errors: List[str] = []
+    queue_left = _LOCAL_QUEUE_SECONDS
     chain_started = time.monotonic()
     deadline = (
         chain_started + total_timeout
@@ -3612,7 +3695,7 @@ async def _call_chain_attempts(
             if _cb_should_skip(cb_key):
                 logger.info(
                     f"[llm_router] slot={slot.value} skipping {account}/{model} "
-                    f"(circuit breaker open, cooldown {CB_COOLDOWN}s)"
+                    f"(circuit breaker open, cooldown {_cb_limits(cb_key)[1]}s)"
                 )
                 errors.append(f"{cb_key}: cb_open")
                 continue
@@ -3639,11 +3722,28 @@ async def _call_chain_attempts(
             headers = _auth_headers(account, api_key)
             holds_local = False
             if account in (_LOCAL_ACCOUNT, _AURORA_ACCOUNT):
-                if not _local_try_acquire((account, model)):
+                queued = attempt_27b is not None and _requires_27b(slot)
+                wait = min(queue_left, remaining if remaining is not None else queue_left) if queued else 0
+                if queued:
+                    wait = min(wait, _local_chain_limit(slot, explicit_timeout=explicit_timeout) - (now - chain_started))
+                before = asyncio.get_running_loop().time()
+                acquired = await _local_acquire((account, model), wait=wait, cb_key=cb_key)
+                queue_left -= asyncio.get_running_loop().time() - before
+                if not acquired:
                     logger.info(f"[llm_router] slot={slot.value} {account}/{model} busy — trying next candidate")
                     errors.append(f"{account}/{model}: local_busy")
                     busy_candidates.append((account, model))
                     continue
+                if queued:
+                    now = time.monotonic()
+                    remaining = deadline - now if deadline is not None else None
+                    attempt_27b = _local_27b_attempt_budget(
+                        slot, now - chain_started, explicit_timeout=explicit_timeout,
+                    )
+                    if attempt_27b <= 0 or (remaining is not None and remaining <= 0):
+                        _local_release((account, model))
+                        errors.append(f"{account}/{model}: local_busy")
+                        continue
                 holds_local = True
                 local_called = True
 
@@ -3802,22 +3902,22 @@ async def _call_chain_attempts(
                 if _is_quota_exhausted(resp.status_code, body_text):
                     _cb_record_failure(cb_key)
                     _quota_record_exhausted(quota_key)
-                    fails = _CB_FAILURES.get(account, 0)
+                    fails = _CB_FAILURES.get(cb_key, 0)
                     logger.warning(
                         f"[llm_router] slot={slot.value} {account}/{model} "
                         f"quota exhausted (status={resp.status_code}, "
-                        f"cb_fails={fails}/{CB_THRESHOLD}), skip {QUOTA_SKIP_TTL/3600:.0f}h, falling back"
+                        f"cb_fails={fails}/{_cb_limits(cb_key)[0]}), skip {QUOTA_SKIP_TTL/3600:.0f}h, falling back"
                     )
                     errors.append(f"{account}/{model}: quota {resp.status_code}")
                     continue
 
                 # Other errors: don't blindly fallback — log and raise
                 _cb_record_failure(cb_key)
-                fails = _CB_FAILURES.get(account, 0)
+                fails = _CB_FAILURES.get(cb_key, 0)
                 diagnostic = "media response" if has_media else body_text[:200]
                 logger.error(
                     f"[llm_router] slot={slot.value} {account}/{model} "
-                    f"error status={resp.status_code} (cb_fails={fails}/{CB_THRESHOLD}): "
+                    f"error status={resp.status_code} (cb_fails={fails}/{_cb_limits(cb_key)[0]}): "
                     f"{diagnostic}"
                 )
                 errors.append(f"{account}/{model}: http {resp.status_code}")
@@ -3838,7 +3938,7 @@ async def _call_chain_attempts(
                 fails = _CB_FAILURES.get(cb_key, 0)
                 logger.warning(
                     f"[llm_router] {account}/{model} timeout "
-                    f"(cb_fails={fails}/{CB_THRESHOLD})"
+                    f"(cb_fails={fails}/{_cb_limits(cb_key)[0]})"
                 )
                 errors.append(f"{account}/{model}: timeout")
                 continue
@@ -3847,11 +3947,11 @@ async def _call_chain_attempts(
                 raise
             except Exception as e:
                 _cb_record_failure(cb_key)
-                fails = _CB_FAILURES.get(account, 0)
+                fails = _CB_FAILURES.get(cb_key, 0)
                 diagnostic = type(e).__name__ if has_media else str(e)
                 logger.warning(
                     f"[llm_router] {account}/{model} exception "
-                    f"(cb_fails={fails}/{CB_THRESHOLD}): {diagnostic}"
+                    f"(cb_fails={fails}/{_cb_limits(cb_key)[0]}): {diagnostic}"
                 )
                 reason = "timeout" if is_factory_chart_plan and isinstance(e, httpx.TimeoutException) else type(e).__name__
                 errors.append(f"{account}/{model}: {reason}")
@@ -4603,6 +4703,7 @@ async def _call_chain_stream_attempts(
     # flags. AgentOrchestrator already sets this; chat path does not need it.
     payload.setdefault("stream_options", {"include_usage": True})
 
+    queue_left = _LOCAL_QUEUE_SECONDS
     chain_started = time.monotonic()
     local_insights = slot is SLOT.INSIGHTS and _requires_27b(slot)
     total_deadline = None
@@ -4651,7 +4752,7 @@ async def _call_chain_stream_attempts(
         if _cb_should_skip(cb_key):
             logger.info(
                 f"[llm_router_stream] slot={slot.value} skipping {account}/{model} "
-                f"(circuit breaker open, cooldown {CB_COOLDOWN}s)"
+                f"(circuit breaker open, cooldown {_cb_limits(cb_key)[1]}s)"
             )
             errors.append(f"{account}: cb_open")
             continue
@@ -4680,9 +4781,27 @@ async def _call_chain_stream_attempts(
         holds_local = False
         if account in (_LOCAL_ACCOUNT, _AURORA_ACCOUNT):
             gate = (account, _INSIGHTS_STREAM_GATE if local_insights else model)
-            if not _local_try_acquire(gate):
+            queued = attempt_27b is not None and _requires_27b(slot)
+            before = asyncio.get_running_loop().time()
+            wait = (min(queue_left, _local_chain_limit(slot, stream=True) - (time.monotonic() - chain_started))
+                    if queued else 0)
+            if total_deadline is not None:
+                wait = min(wait, total_deadline - before)
+            acquired = await _local_acquire(gate, wait=wait, cb_key=cb_key)
+            after = asyncio.get_running_loop().time()
+            queue_left -= after - before
+            if not acquired:
                 errors.append(f"{account}/{model}: local_busy")
                 continue
+            if queued:
+                attempt_27b = _local_27b_attempt_budget(
+                    slot, time.monotonic() - chain_started, stream=True,
+                    first_content_timeout=first_content_timeout,
+                )
+                if attempt_27b <= 0 or (total_deadline is not None and after >= total_deadline):
+                    _local_release(gate)
+                    errors.append(f"{account}/{model}: local_busy")
+                    continue
             holds_local = True
         # Anthropic: redact the chat-shaped payload here (same choke point), translate, and stream
         # /v1/messages; the shared client treats that URL as passthrough, so we hold the egress
@@ -4726,10 +4845,9 @@ async def _call_chain_stream_attempts(
             # the existing per-read timeout and partial-result behavior.
             read_deadline = total_deadline
             if attempt_27b is not None:
-                # The cumulative wait may exceed an individual httpx read.
-                budget = (attempt_27b if local_insights and first_content_timeout is not None
-                          else min(request_timeout, attempt_27b))
-                read_deadline = started + budget
+                if local_insights and first_content_timeout is not None:
+                    request_timeout = attempt_27b
+                read_deadline = started + min(request_timeout, attempt_27b)
                 if total_deadline is not None:
                     read_deadline = min(read_deadline, total_deadline)
             async with AsyncExitStack() as stream:
@@ -4750,13 +4868,13 @@ async def _call_chain_stream_attempts(
                         logger.warning(
                             f"[llm_router_stream] slot={slot.value} {account}/{model} "
                             f"quota exhausted (status={resp.status_code}, "
-                            f"cb_fails={fails}/{CB_THRESHOLD}), skip {QUOTA_SKIP_TTL/3600:.0f}h, falling back"
+                            f"cb_fails={fails}/{_cb_limits(cb_key)[0]}), skip {QUOTA_SKIP_TTL/3600:.0f}h, falling back"
                         )
                         errors.append(f"{account}/{model}: quota {resp.status_code}")
                         continue
                     logger.error(
                         f"[llm_router_stream] slot={slot.value} {account}/{model} "
-                        f"error status={resp.status_code} (cb_fails={fails}/{CB_THRESHOLD}): "
+                        f"error status={resp.status_code} (cb_fails={fails}/{_cb_limits(cb_key)[0]}): "
                         f"{body_text[:200]}"
                     )
                     errors.append(f"{account}/{model}: http {resp.status_code}")
@@ -4970,7 +5088,7 @@ async def _call_chain_stream_attempts(
             fails = _CB_FAILURES.get(cb_key, 0)
             logger.warning(
                 f"[llm_router_stream] {account}/{model} pre-stream timeout, "
-                f"falling back (cb_fails={fails}/{CB_THRESHOLD})"
+                f"falling back (cb_fails={fails}/{_cb_limits(cb_key)[0]})"
             )
             errors.append(f"{account}/{model}: timeout")
             continue
@@ -4992,7 +5110,7 @@ async def _call_chain_stream_attempts(
             fails = _CB_FAILURES.get(cb_key, 0)
             logger.warning(
                 f"[llm_router_stream] {account}/{model} pre-stream exception "
-                f"(cb_fails={fails}/{CB_THRESHOLD}): {e}"
+                f"(cb_fails={fails}/{_cb_limits(cb_key)[0]}): {e}"
             )
             errors.append(f"{account}/{model}: {type(e).__name__}")
             continue

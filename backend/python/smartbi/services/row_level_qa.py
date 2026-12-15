@@ -154,7 +154,7 @@ def _col_profile(df: pd.DataFrame, col: str) -> str:
 
 
 def build_plan_prompt(question: str, df: pd.DataFrame, *, daily: bool = False, bind_answer: bool = False,
-                      previous_question: str | None = None) -> str:
+                      previous_question: str | None = None, field_meta=None) -> str:
     cols = "\n".join(f"- {c} ({_col_profile(df, c)})" for c in df.columns)
     previous = f"同一来源的上一轮问题（只用于理解本轮指代）：{previous_question}\n" if previous_question else ""
     answer_contract = _PLAN_ANSWER_CONTRACT if bind_answer else ""
@@ -182,6 +182,19 @@ stat 使用 mean、max、min 或 total，例如 ["mean"] 或 ["max","min"]。
 多指标或无法确认的指标或筛选，输出 {{"intent":"none"}}，不要替代。
 {_OPERATION_PROMPT}
 {answer_contract}"""
+    from smartbi.services.upload_summary_rows import summary_rows
+
+    summary = summary_rows(df, field_meta)
+    scope = (
+        f"Default aggregate input: {len(df) - len(summary.positions)} rows. "
+        f"Verified subtotal/total rows automatically excluded: {len(summary.positions)}. "
+        "Unverified rows remain included. Detail is the default aggregation scope, not a filter value. "
+        "Only select a reported total row if specifically requested. "
+        "For a single additive measure over all detail rows, use the original column name in place of COLUMN: "
+        '{"intent":"compute","metrics":[{"func":"sum","col":"COLUMN","name":"COLUMN"}],"filters":[]'
+        + (',"publish":"exact"' if bind_answer else "") + '}. '
+        "Keep all requested restrictions and groupings."
+    )
     hint = ""
     if WEEK_ROLLUP_COL in df.columns and _WEEK_ASK_RE.search(question or ""):
         hint = (f"\n周汇总或排名使用「{WEEK_ROLLUP_COL}」分组。它是 ISO 周标签，"
@@ -191,6 +204,7 @@ stat 使用 mean、max、min 或 total，例如 ["mean"] 或 ["max","min"]。
                 "直接在日期行上排序/定位, 并在 note 写明「当前是按日表」。\n")
     return f"""数据表共 {len(df)} 行。全部字段:
 {cols}
+{scope}
 {hint}
 {previous}用户问题: {question}
 
@@ -3285,7 +3299,7 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
         if (partition := cache_identity()) is not None:
             cache_key += (partition,)
     prompt = build_plan_prompt(question, df, daily=daily_locale is not None, bind_answer=bind_answer,
-                               previous_question=previous_question)
+                               previous_question=previous_question, field_meta=field_meta)
     if required_calendar is not None:
         prompt += "\n须验证以下运算是否完整回答原问；如有其他未满足的条件，返回 intent=none。\n" + json.dumps(
             required_calendar, ensure_ascii=False)
