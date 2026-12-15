@@ -64,6 +64,8 @@ import static org.mockito.ArgumentMatchers.argThat;
 
 class MaterialPreviewDispatchContractTest {
     private final WriteGuardService guard = new WriteGuardService();
+    private final UserRepository users = mock(UserRepository.class);
+    private final com.cretas.aims.security.PriceVisibility prices = mock(com.cretas.aims.security.PriceVisibility.class);
     private final User user = new User();
     private static final String FACTORY = "F006";
     private static final long USER = 42L;
@@ -90,7 +92,7 @@ class MaterialPreviewDispatchContractTest {
         previewTokenService = tokenService();
         ReflectionTestUtils.setField(dispatch, "previewTokenService", previewTokenService);
         ReflectionTestUtils.setField(dispatch, "writeGuardService", guard);
-        var users = mock(UserRepository.class);
+        when(users.findByIdAndFactoryId(USER, FACTORY)).thenReturn(Optional.of(user));
         user.setId(USER);
         user.setFactoryId(FACTORY);
         when(users.findById(USER)).thenReturn(Optional.of(user));
@@ -298,7 +300,10 @@ class MaterialPreviewDispatchContractTest {
         unchanged();
         assertThat(response.getStatus()).as("%s %s", tool.getToolName(), response.getMessage()).isEqualTo("PREVIEW");
         assertThat(response.getMessage()).contains("牛肉", "kg", "LOT-798", "currentValues", "newValues")
-                .doesNotContain("unitPrice", "totalCost", "totalValue");
+                .doesNotContain("totalValue");
+        if (!(tool instanceof BatchConsumptionAdjustTool || tool instanceof MaterialBatchConsumeTool)) {
+            assertThat(response.getMessage()).doesNotContain("unitPrice", "totalCost");
+        }
         var action = response.getConfirmableAction();
         assertThat(action).isNotNull();
         var after = action.getNewValues();
@@ -482,6 +487,100 @@ class MaterialPreviewDispatchContractTest {
         var proof = new ConfirmationProof(action.getConfirmToken(), action.getCommandDigest(), action.getExpiresAt());
         assertThat(confirm(proof).getStatus()).isEqualTo("PREVIEW_STALE");
         assertThat(second.getCurrentQuantity()).isEqualByComparingTo("10");
+        unchanged();
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"consume,true", "consume,false", "increase,true",
+            "increase,false", "reverse,true", "reverse,false"})
+    void costRowsMatchConfirmationOrStayMasked(String mode, boolean permitted) throws Exception {
+        boolean adjust = !mode.equals("consume");
+        boolean reversal = mode.equals("reverse");
+        ToolExecutor tool = adjust ? new BatchConsumptionAdjustTool() : new MaterialBatchConsumeTool();
+        wire(tool);
+        when(prices.canViewPurchasePrices(user)).thenReturn(permitted);
+        stock.setUnitPrice(new BigDecimal("17.435"));
+        var old = new MaterialConsumption();
+        old.setQuantity(BigDecimal.valueOf(4));
+        old.setBatchId("B");
+        old.setUnitPrice(new BigDecimal("13.21"));
+        old.setTotalCost(new BigDecimal("52.84"));
+        var ledger = new java.util.ArrayList<>(List.of(old));
+        when(consumptions.findByProductionBatchIdAndFactoryId(7L, FACTORY)).thenReturn(ledger);
+        if (reversal) when(consumptions.findByProductionBatchIdAndMaterialTypeId(7L, "M")).thenReturn(List.of(old));
+        when(consumptions.save(any())).thenAnswer(i -> {
+            MaterialConsumption saved = i.getArgument(0);
+            ledger.add(saved);
+            return saved;
+        });
+        Map<String, Object> params = adjust
+                ? Map.of("batchId", 7, "materialName", "牛肉", "actualQuantity", reversal ? 2 : 3)
+                : Map.of("batchId", "B", "quantity", 3, "productionPlanId", "P");
+        var response = call(tool, true, params);
+        assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("PREVIEW");
+        unchanged();
+        var action = response.getConfirmableAction();
+        var after = mapper.valueToTree(action.getNewValues());
+        var row = adjust ? after.path("adjustments").path(0) : after.path("consumption");
+        if (!permitted) {
+            assertThat(row.path("unitPrice").asText()).isEqualTo("PRICE_MASKED");
+            assertThat(row.path("totalCost").asText()).isEqualTo("PRICE_MASKED");
+            if (adjust) assertThat(after.path("materialCost").asText()).isEqualTo("PRICE_MASKED");
+            assertThat(mapper.copy().findAndRegisterModules().writeValueAsString(response))
+                    .doesNotContain("17.435", "13.21", "52.84", "52.305", "52.31", "26.42", "105.15");
+        }
+        var result = confirm(new ConfirmationProof(action.getConfirmToken(), action.getCommandDigest(), action.getExpiresAt()));
+        assertThat(result.getStatus()).as(result.getMessage()).isEqualTo("SUCCESS");
+        assertThat(ledger).hasSize(2);
+        var saved = ledger.get(1);
+        assertThat(saved.getUnitPrice()).isEqualByComparingTo(reversal ? "13.21" : "17.435");
+        assertThat(saved.getTotalCost()).isEqualByComparingTo(reversal ? "-26.42" : adjust ? "52.31" : "52.305");
+        if (permitted) {
+            assertThat(row.path("unitPrice").decimalValue()).isEqualByComparingTo(saved.getUnitPrice());
+            assertThat(row.path("totalCost").decimalValue()).isEqualByComparingTo(saved.getTotalCost());
+            if (adjust) {
+                verify(production).save(batch);
+                assertThat(after.path("materialCost").decimalValue()).isEqualByComparingTo(batch.getMaterialCost());
+                assertThat(batch.getMaterialCost()).isEqualByComparingTo(reversal ? "26.42" : "105.15");
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"reserve,6,DEPLETED", "reserve,2,AVAILABLE",
+            "consume,3,DEPLETED", "consume,2,AVAILABLE", "adjust,6,USED_UP", "adjust,2,AVAILABLE"})
+    void statusMatchesSavedStock(String mode, int quantity, String expected) {
+        ToolExecutor tool = switch (mode) {
+            case "reserve" -> new MaterialBatchReserveTool();
+            case "consume" -> new MaterialBatchConsumeTool();
+            default -> new BatchConsumptionAdjustTool();
+        };
+        wire(tool);
+        if (mode.equals("consume")) stock.setReceiptQuantity(BigDecimal.valueOf(4));
+        var response = call(tool, true, mode.equals("adjust")
+                ? Map.of("batchId", 7, "materialName", "牛肉", "actualQuantity", quantity)
+                : Map.of("batchId", "B", "quantity", quantity, "productionPlanId", "P"));
+        assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("PREVIEW");
+        var action = response.getConfirmableAction();
+        var after = mapper.valueToTree(action.getNewValues());
+        var status = mode.equals("adjust") ? after.path("adjustments").path(0).path("statusAfter") : after.path("status");
+        var result = confirm(new ConfirmationProof(action.getConfirmToken(), action.getCommandDigest(), action.getExpiresAt()));
+        assertThat(result.getStatus()).as(result.getMessage()).isEqualTo("SUCCESS");
+        verify(stocks).save(stock);
+        assertThat(stock.getStatus().name()).isEqualTo(expected);
+        assertThat(status.asText()).isEqualTo(stock.getStatus().name());
+    }
+
+    @org.junit.jupiter.api.Test
+    void nullAdjustmentMetadataDoesNotBreakPreview() {
+        var tool = new MaterialAdjustQuantityTool();
+        wire(tool);
+        var service = (MaterialBatchService) ReflectionTestUtils.getField(tool, "materialBatchService");
+        var result = service.previewChange(FACTORY, "B", MaterialBatchService.PreviewOperation.ADJUST,
+                BigDecimal.ONE, null, null, null, null);
+        var row = mapper.valueToTree(result).path("newValues").path("adjustment");
+        assertThat(row.path("reason").isNull()).isTrue();
+        assertThat(row.path("adjustedBy").isNull()).isTrue();
         unchanged();
     }
 }
