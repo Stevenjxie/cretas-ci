@@ -135,6 +135,17 @@ public class ClarificationCandidateService {
     /** 一次澄清的结果: 选项 + 话术 + 状态。普通入口与 SSE 用同一份。 */
     public record Clarification(List<IntentExecuteResponse.SuggestedAction> actions, String message, String status) { }
 
+    /** Cost analysis accepts read choices only and never promotes the remaining choice. */
+    public Clarification clarifyCost(IntentMatchResult result, String factoryId, Long userId, String userRole) {
+        var actions = buildCandidateActions(result, factoryId, userId, userRole, MODE_READ);
+        if (actions.stream().noneMatch(action -> "SELECT_INTENT".equals(action.getActionCode()))) {
+            actions = List.of();
+        }
+        String question = result.getClarificationQuestion();
+        return new Clarification(actions, question == null || question.isBlank()
+                ? clarificationMessage(actions) : question, STATUS_NEED_CLARIFICATION);
+    }
+
     /**
      * READ 首选被拒时不能让低排名候选顶替。其它模式仍只在业务候选一个都没剩、且排名最高的那个
      * 是因为当前账号没有权限被滤掉时, 不再说「没有可安全提供的业务选项」, 而是按执行期同一份拒答说明缺什么权限
