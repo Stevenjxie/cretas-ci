@@ -1,6 +1,11 @@
 package com.cretas.aims.service.execution;
 
 import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.dto.ToolCall;
+import com.cretas.aims.ai.tool.impl.alert.AlertListTool;
+import com.cretas.aims.dto.common.PageResponse;
+import com.cretas.aims.dto.equipment.EquipmentAlertDTO;
+import com.cretas.aims.service.EquipmentAlertsService;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.AuthenticatedActor;
@@ -13,6 +18,7 @@ import com.cretas.aims.repository.config.FactoryModuleConfigRepository;
 import com.cretas.aims.repository.permission.PlatformRolePermissionRepository;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.cretas.aims.security.PriceSensitiveContext;
+import com.cretas.aims.security.ToolResultPriceMask;
 import com.cretas.aims.service.impl.PermissionServiceImpl;
 import com.cretas.aims.service.impl.ResultFormatterServiceImpl;
 import com.cretas.aims.utils.SecurityUtils;
@@ -22,6 +28,7 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.MediaType;
 import org.springframework.http.server.ServletServerHttpRequest;
@@ -38,6 +45,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -55,7 +63,7 @@ class ChatReplyPriceTextContractTest {
 
     private static final String F = "F006";
     private static final Map<String, Long> USERS = Map.of(
-            "factory_super_admin", 1L, "finance_manager", 2L,
+            "factory_super_admin", 1L, "finance_manager", 2L, "warehouse_manager", 6L,
             "production_manager", 3L, "sales_manager", 4L, "procurement_manager", 5L);
     /** 线上读到的那组数 —— 任何一个出现在非财务角色的文字里都是泄漏。 */
     private static final List<String> AMOUNTS = List.of("100.00", "-3.00", "3.00", "2.00", "1.00", "¥");
@@ -66,6 +74,7 @@ class ChatReplyPriceTextContractTest {
     private final ObjectMapper json = new ObjectMapper().registerModule(new JavaTimeModule());
     private PriceFieldResponseAdvice advice;
     private ResultFormatterServiceImpl formatter;
+    private final Map<String, Map<String, String>> override = new HashMap<>();
 
     @BeforeEach
     void setUp() {
@@ -73,8 +82,8 @@ class ChatReplyPriceTextContractTest {
         ReflectionTestUtils.setField(permissions, "platformRepo", l1);
         ReflectionTestUtils.setField(permissions, "factoryConfigRepo", l2);
         when(l1.findByRoleCodeAndModuleCodeAndDeletedAtIsNull(anyString(), anyString())).thenReturn(Optional.empty());
-        Map<String, Map<String, String>> override = new HashMap<>();
         override.put("finance_manager", Map.of("finance", "rw"));
+        override.put("warehouse_manager", Map.of("finance", "-", "sales", "-", "warehouse", "rw"));
         override.put("production_manager", Map.of("finance", "-", "production", "rw"));
         override.put("sales_manager", Map.of("finance", "-", "sales", "rw"));
         override.put("procurement_manager", Map.of("finance", "-", "procurement", "rw"));
@@ -102,6 +111,126 @@ class ChatReplyPriceTextContractTest {
         formatter = new ResultFormatterServiceImpl();
         ReflectionTestUtils.setField(formatter, "priceView", advice);
         PriceSensitiveContext.clear();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "QUALITY,QUALITY_CHECK_QUERY,qualityGrade,暂无质检,条质检记录",
+            "REPORT,PRODUCTION_STATUS_QUERY,productName,暂无生产,条记录",
+            "HR,WORKER_QUERY,name,暂无匹配,名员工",
+            "CRM,SUPPLIER_LIST,name,暂无供应商,个供应商",
+            "ALERT,ALERT_LIST,message,没有未处理,条告警"
+    })
+    void listTotals(String category, String intent, String field, String empty, String unit) throws Exception {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (int count : List.of(0, 1, 7)) {
+            while (rows.size() < count) rows.add(Map.of(field, "条目" + (rows.size() + 1)));
+            int total = count == 7 ? 11 : count;
+            var data = category.equals("ALERT") ? alertPage(rows, total) : Map.of("content", rows, "totalElements", total);
+            var response = IntentExecuteResponse.builder().intentCategory(category).intentCode(intent)
+                    .status("SUCCESS").message("查询成功").resultData(data).build();
+            formatAs(response, USERS.get("finance_manager"));
+            String text = response.getFormattedText();
+            if (count == 0) assertThat(text).contains(empty);
+            else assertThat(text).contains(total + " " + unit);
+            for (int i = 1; i <= count; i++) assertThat(text).containsOnlyOnce("条目" + i);
+            if (count < total) assertThat(text).contains("另有 4 ", "未列出");
+            else assertThat(text).doesNotContain("另有");
+        }
+    }
+
+    private Map<String, Object> alertPage(List<Map<String, Object>> rows, int total) throws Exception {
+        var alerts = rows.stream().map(row -> EquipmentAlertDTO.builder().message((String) row.get("message")).build()).toList();
+        var service = mock(EquipmentAlertsService.class);
+        when(service.getAlertList(anyString(), any(), any(), any(), any()))
+                .thenReturn(PageResponse.of(alerts, 1, 7, (long) total));
+        var tool = new AlertListTool();
+        ReflectionTestUtils.setField(tool, "equipmentAlertsService", service);
+        ReflectionTestUtils.setField(tool, "objectMapper", json);
+        ReflectionTestUtils.setField(tool, "priceView", advice);
+        String result = tool.execute(ToolCall.of("alerts", tool.getToolName(), "{\"size\":7}"),
+                Map.of("factoryId", F, "userId", USERS.get("finance_manager")));
+        JsonNode data = json.readTree(result).path("data");
+        assertThat(data.path("totalElements").asLong(-1)).isEqualTo(total);
+        assertThat(data.has("total")).isFalse();
+        assertThat(data.path("content").size()).isEqualTo(rows.size());
+        return json.convertValue(data, new com.fasterxml.jackson.core.type.TypeReference<>() {});
+    }
+
+    @ParameterizedTest
+    @CsvSource({"finance_manager,true", "sales_manager,true", "finance_manager,false", "warehouse_manager,false",
+            "procurement_manager,false", "production_manager,false"})
+    void shipmentPrices(String role, boolean salesRead) throws Exception {
+        override.put("finance_manager", Map.of("sales", salesRead ? "r" : "-", "finance", "rw"));
+        long id = USERS.get(role);
+        Map<String, Object> row = Map.of("shipmentNumber", "DEMO-20261105-DLV-024",
+                "quantity", 645, "unit", "袋", "unitPrice", new BigDecimal("19.80"),
+                "totalAmount", new BigDecimal("12771.00"));
+        List<Map<String, Object>> page = new ArrayList<>();
+        // Two priced rows meet the minimum for a total, but the intervening rows lack amounts.
+        page.add(Map.of("shipmentNumber", "DLV-1", "quantity", 1, "totalAmount", new BigDecimal("8.25")));
+        for (int i = 2; i <= 5; i++) page.add(Map.of("shipmentNumber", "DLV-" + i, "quantity", 1));
+        page.add(row);
+        for (var data : List.of(Map.of("content", page, "totalElements", 24),
+                Map.of("found", true, "shipment", row))) {
+            var response = shipmentReply(data, id);
+            var stream = shipmentReply(data, id);
+            try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                    new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, id, F, null))) {
+                boolean masked = IntentTurnSharedSteps.applyCallerPriceView(advice, response, id);
+                formatter.formatAndSet(response, id);
+                IntentTurnSharedSteps.applyTextFallback(response, null, F, masked);
+            }
+            String text = response.getFormattedText();
+            assertThat(text).contains("DEMO-20261105-DLV-024", "645袋");
+            if (salesRead) {
+                assertThat(text).contains("单价 ¥19.80", "金额 ¥12,771.00");
+                if (data.containsKey("content")) {
+                    var rows = text.lines().filter(line -> line.contains("DLV-")).toList();
+                    assertThat(rows).hasSize(6);
+                    assertThat(rows.get(0)).contains("DLV-1 ", "金额 ¥8.25").doesNotContain("单价");
+                    assertThat(rows.subList(1, 5)).allSatisfy(line -> assertThat(line).doesNotContain("金额", "¥"));
+                    assertThat(rows.get(5)).contains("DEMO-20261105-DLV-024", "单价 ¥19.80", "金额 ¥12,771.00");
+                }
+            } else {
+                assertThat(text).doesNotContain("19.8", "12,771", "12771", "8.25", "¥");
+            }
+            assertThat(text).doesNotContain("合计金额", "¥0.00");
+            if (data.containsKey("content")) assertThat(text).containsOnlyOnce("共 24 条");
+            assertThat(response.getMessage()).isEqualTo(text);
+            JsonNode sent = sseResult(stream, id, true);
+            assertThat(sent.path("formattedText").asText()).isEqualTo(text);
+            assertThat(sent.path("message").asText()).isEqualTo(text);
+        }
+    }
+
+    private IntentExecuteResponse shipmentReply(Map<String, ?> data, long id) throws Exception {
+        // Mirror ToolDispatchService: bind only the keys the tool serializer actually released.
+        // Without this metadata the generic finance mask strips numeric prices for sales_manager.
+        String payload;
+        java.util.Set<String> visible;
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, id, F, null))) {
+            PriceSensitiveContext.startRecordingVisible();
+            try {
+                payload = ToolResultPriceMask.writeSuccess(json, "shipment_query", data,
+                        advice.toolPriceVisibility(id, "shipment_query"));
+            } finally {
+                visible = PriceSensitiveContext.stopRecordingVisible();
+            }
+        }
+        Object projected = json.readValue(payload, Map.class).get("data");
+        PriceSensitiveContext.approveKeys(projected, visible);
+        var builder = IntentExecuteResponse.builder().intentCategory("SHIPMENT").intentCode("SHIPMENT_QUERY")
+                .status("SUCCESS").resultData(projected);
+        if (data.containsKey("content")) {
+            String notice = "共 24 条，这里是第 1–6 条";
+            builder.metadata(Map.of("readNotices", List.of(Map.of("text", notice))))
+                    .message(notice + "\n操作已完成。");
+        } else {
+            builder.message("查询到出货单: DEMO-20261105-DLV-024");
+        }
+        return builder.build();
     }
 
     @AfterEach
@@ -300,6 +429,10 @@ class ChatReplyPriceTextContractTest {
 
     /** SSE: 不经过 HTTP 响应层, 推送的 result 由 sendSseEvent 自己按看的人遮蔽。 */
     private JsonNode sseResult(IntentExecuteResponse response, long userId) throws Exception {
+        return sseResult(response, userId, false);
+    }
+
+    private JsonNode sseResult(IntentExecuteResponse response, long userId, boolean formatShipment) throws Exception {
         SseStreamingService sse = new SseStreamingService(null, null, null, null, json, null, null, null, null, null);
         org.springframework.test.util.ReflectionTestUtils.setField(sse, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(sse, "priceView", advice);
@@ -315,6 +448,10 @@ class ChatReplyPriceTextContractTest {
         try (SecurityUtils.Scope ignored = SecurityUtils.trustedUserIdScope(userId);
              var actor = AuthenticatedActor.trustedAsyncScope(
                      new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, F, null))) {
+            if (formatShipment) {
+                ReflectionTestUtils.setField(sse, "resultFormatterService", formatter);
+                ReflectionTestUtils.invokeMethod(sse, "applySharedResultSteps", response, null, "shipment_query", F, userId);
+            }
             sse.sendSseEvent(emitter, "result", response);
         } finally {
             sse.destroy();

@@ -67,17 +67,26 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
                     .resultData(priceView.maskedViewFor(response.getResultData(), viewerUserId))
                     .build();
         }
-        String formatted = format(view);
+        // showsSpec(SALES) gates shipment unitPrice and totalAmount in text, even when the caller view retains them.
+        boolean showShipmentPrices = "SHIPMENT".equals(view.getIntentCategory()) && priceView != null
+                && priceView.showsSpec(viewerUserId, com.cretas.aims.security.PriceSensitive.SALES);
+        String formatted = format(view, showShipmentPrices);
         if (formatted != null && !formatted.isEmpty()) {
             // 只读执行写明的默认 / 被替换的口径 (metadata.readNotices) 不能被重新格式化冲掉 (Steve 2026-11-12 口径)
             response.setFormattedText(com.cretas.aims.ai.tool.ReadReplyNotices.prefix(formatted,
                     com.cretas.aims.ai.tool.ReadReplyNotices.texts(response.getMetadata())));
+            // A paging notice before the placeholder defeats the generic message fallback.
+            if ("SHIPMENT_QUERY".equals(view.getIntentCode()) && view.getResultData() instanceof Map<?, ?> data
+                    && (data.get("content") instanceof List<?> rows && !rows.isEmpty()
+                        || Boolean.TRUE.equals(data.get("found")) && data.get("shipment") instanceof Map<?, ?>)) {
+                response.setMessage(response.getFormattedText());
+            }
         }
         return response;
     }
 
     /** 去掉「时间没用上」标记后照常格式化, 供在前面加提示用。 */
-    private String formatIgnoringTimeNotice(IntentExecuteResponse response) {
+    private String formatIgnoringTimeNotice(IntentExecuteResponse response, boolean showShipmentPrices) {
         Map<String, Object> data = new java.util.LinkedHashMap<>();
         ((Map<?, ?>) response.getResultData()).forEach((k, v) -> data.put(String.valueOf(k), v));
         data.remove(com.cretas.aims.ai.tool.TimeRangeFilter.NOT_APPLIED);
@@ -99,16 +108,20 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
                 .status(response.getStatus())
                 .message(response.getMessage())
                 .resultData(data)
-                .build());
+                .build(), showShipmentPrices);
     }
 
     @Override
     public String format(IntentExecuteResponse response) {
-        // 点名原料的当前剩余合计: 不管下面走哪个模板 (0 条 / 列表 / 时间提示 / 通用) 都在最后补一行
-        return withCurrentRemaining(response, formatReply(response));
+        return format(response, false);
     }
 
-    private String formatReply(IntentExecuteResponse response) {
+    private String format(IntentExecuteResponse response, boolean showShipmentPrices) {
+        // 点名原料的当前剩余合计: 不管下面走哪个模板 (0 条 / 列表 / 时间提示 / 通用) 都在最后补一行
+        return withCurrentRemaining(response, formatReply(response, showShipmentPrices));
+    }
+
+    private String formatReply(IntentExecuteResponse response, boolean showShipmentPrices) {
         if (response == null || response.getResultData() == null) {
             return response != null ? response.getMessage() : null;
         }
@@ -159,7 +172,7 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
             // 用户说了时间, 这个工具却不能按时间筛: 回复开头说出来, 再给不限时间的结果 (⛔ 不静默当成按时间查过)
             String timeNotice = com.cretas.aims.ai.tool.TimeRangeFilter.notAppliedNotice(resultData);
             if (timeNotice != null) {
-                String rest = formatIgnoringTimeNotice(response);
+                String rest = formatIgnoringTimeNotice(response, showShipmentPrices);
                 return rest == null ? timeNotice : timeNotice + "\n" + rest;
             }
             // The bound scheduling Skill already rendered the approved tool result. Preserve
@@ -178,7 +191,7 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
             }
             // 根据意图分类选择格式化器
             String formatted = switch (intentCategory) {
-                case "SHIPMENT" -> formatShipmentResult(intentCode, resultData);
+                case "SHIPMENT" -> formatShipmentResult(intentCode, resultData, showShipmentPrices);
                 case "MATERIAL" -> formatMaterialResult(intentCode, resultData);
                 case "QUALITY" -> formatQualityResult(intentCode, resultData);
                 case "PRODUCTION" -> formatProductionResult(intentCode, resultData);
@@ -275,12 +288,12 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
 
     // ==================== 出货/发货 格式化 ====================
 
-    private String formatShipmentResult(String intentCode, Object resultData) {
+    private String formatShipmentResult(String intentCode, Object resultData, boolean showPrices) {
         Map<String, Object> data = asMap(resultData);
         if (data == null) return null;
 
         return switch (intentCode) {
-            case "SHIPMENT_QUERY", "SHIPMENT_BY_DATE", "SHIPMENT_BY_CUSTOMER" -> formatShipmentList(data);
+            case "SHIPMENT_QUERY", "SHIPMENT_BY_DATE", "SHIPMENT_BY_CUSTOMER" -> formatShipmentList(data, showPrices);
             case "SHIPMENT_CREATE" -> formatShipmentCreated(data);
             case "SHIPMENT_STATS" -> formatShipmentStats(data);
             case "TRACE_BATCH", "TRACE_FULL" -> formatTraceResult(data);
@@ -288,10 +301,12 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         };
     }
 
-    private String formatShipmentList(Map<String, Object> data) {
+    private String formatShipmentList(Map<String, Object> data, boolean showPrices) {
         StringBuilder sb = new StringBuilder();
 
         List<Map<String, Object>> content = getList(data, "content");
+        Map<String, Object> shipment = asMap(data.get("shipment"));
+        if (Boolean.TRUE.equals(data.get("found")) && shipment != null) content = List.of(shipment);
         Integer total = getInteger(data, "totalElements");
         Integer currentPage = getInteger(data, "currentPage");
         if (currentPage == null) currentPage = getInteger(data, "page");
@@ -309,19 +324,16 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
 
         int count = 0;
         BigDecimal totalAmount = BigDecimal.ZERO;
+        int pricedRows = 0;
         for (Map<String, Object> item : content) {
-            if (count >= 5) {
-                sb.append(String.format("\n... 还有 %d 条记录", content.size() - 5));
-                break;
-            }
-
             String shipmentNumber = getString(item, "shipmentNumber");
             String productName = getString(item, "productName");
             BigDecimal quantity = getBigDecimal(item, "quantity");
             String unit = getString(item, "unit");
             String status = translateStatus(getString(item, "status"));
             LocalDate shipmentDate = getLocalDate(item, "shipmentDate");
-            BigDecimal amount = getBigDecimal(item, "totalAmount");
+            BigDecimal unitPrice = showPrices ? getBigDecimal(item, "unitPrice") : null;
+            BigDecimal amount = showPrices ? getBigDecimal(item, "totalAmount") : null;
 
             sb.append(String.format("%d. %s | %s %s%s | %s",
                     ++count,
@@ -334,15 +346,17 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
             if (shipmentDate != null) {
                 sb.append(" | ").append(shipmentDate.format(DATE_FORMATTER));
             }
-            sb.append("\n");
-
+            if (unitPrice != null) sb.append(String.format(java.util.Locale.ROOT, " | 单价 ¥%,.2f", unitPrice));
             if (amount != null) {
+                sb.append(String.format(java.util.Locale.ROOT, " | 金额 ¥%,.2f", amount));
                 totalAmount = totalAmount.add(amount);
+                pricedRows++;
             }
+            sb.append("\n");
         }
 
-        if (totalAmount.compareTo(BigDecimal.ZERO) > 0) {
-            sb.append(String.format("\n合计金额：¥%s", AMOUNT_FORMATTER.format(totalAmount)));
+        if (pricedRows > 1 && pricedRows == content.size()) {
+            sb.append(String.format(java.util.Locale.ROOT, "\n本页合计金额：¥%,.2f", totalAmount));
         }
 
         return sb.toString();
@@ -1591,7 +1605,7 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
             return "暂无匹配的员工信息。请核实查询条件后重试。";
         }
 
-        StringBuilder sb = new StringBuilder(String.format("查询到 %d 名员工：\n\n", content.size()));
+        StringBuilder sb = new StringBuilder(String.format("查询到 %d 名员工：\n\n", total != null ? total : content.size()));
         int count = 0;
         for (Map<String, Object> worker : content) {
             String name = getString(worker, "name");
@@ -1976,10 +1990,9 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         if (alerts == null) alerts = getList(data, "alerts");
         if (alerts == null) alerts = getList(data, "activeAlerts");
 
-        Integer total = getInteger(data, "total");
-        Integer totalActive = getInteger(data, "totalActive");
-
-        Integer listTotal = total != null ? total : (data.containsKey("activeAlerts") ? totalActive : null);
+        Integer listTotal = getInteger(data, "total");
+        if (listTotal == null) listTotal = getInteger(data, "totalElements");
+        if (listTotal == null && data.containsKey("activeAlerts")) listTotal = getInteger(data, "totalActive");
         if (alerts == null || alerts.isEmpty()) {
             if (listTotal != null && listTotal > 0) {
                 return String.format("另有 %d 条未列出，请加条件缩小或到告警页面查看", listTotal);
@@ -1987,7 +2000,7 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
             return "告警检查完成：当前没有未处理的告警，所有设备运行正常。";
         }
 
-        StringBuilder sb = new StringBuilder(String.format("发现 %d 条告警：\n\n", alerts.size()));
+        StringBuilder sb = new StringBuilder(String.format("发现 %d 条告警：\n\n", listTotal != null ? listTotal : alerts.size()));
         int count = 0;
         for (Map<String, Object> alert : alerts) {
             String type = getString(alert, "alertType");
