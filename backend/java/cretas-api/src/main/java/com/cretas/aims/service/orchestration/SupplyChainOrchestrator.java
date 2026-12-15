@@ -274,7 +274,15 @@ public class SupplyChainOrchestrator {
                 return;
             }
 
+            // The order is locked. Anchor replay protection to a line, including repeated SKUs.
+            var plannedLines = productionPlanRepository
+                    .findByFactoryIdAndSourceOrderId(event.getFactoryId(), event.getSalesOrderId()).stream()
+                    .filter(plan -> plan.getSourceType() == PlanSourceType.CUSTOMER_ORDER
+                            && plan.getStatus() != ProductionPlanStatus.CANCELLED)
+                    .map(ProductionPlan::getSourceOrderItemId).filter(java.util.Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
             for (LineItemMatch match : result.getLineItems()) {
+                if (plannedLines.contains(match.getSalesOrderItemId())) continue;
                 // 物料行 / 主数据缺失行既不预留也不建计划。
                 if (!match.isFullySatisfied()
                         && !canBecomeAProductionPlan(event.getFactoryId(), event.getSalesOrderId(), match)) {
@@ -302,7 +310,7 @@ public class SupplyChainOrchestrator {
                     // 系统自动审批时没有审批人, 用事件自带的触发人 (见 planCreatorOf)。
                     try {
                         createProductionPlanFromSO(
-                                event.getFactoryId(), sourceOrder,
+                                event.getFactoryId(), sourceOrder, match.getSalesOrderItemId(),
                                 match.getProductTypeId(), match.getProductTypeName(), shortfall, match.getMatchingUnit(),
                                 planCreatorOf(event), autoApprovalNoteOf(event));
                     } catch (BusinessException e) {
@@ -313,7 +321,10 @@ public class SupplyChainOrchestrator {
                 }
             }
         } catch (Exception e) {
-            // Log but never re-throw — approval must succeed even if orchestration fails
+            // Approval already committed. Preserve the reason for the async failure ledger.
+            if (e instanceof BusinessException problem && "FG_ALLOCATION_UNKNOWN".equals(problem.getErrorCode())) {
+                throw problem;
+            }
             log.error("财务审核通过联动失败(不影响审批状态): SO={}", event.getSalesOrderId(), e);
         }
     }
@@ -628,7 +639,7 @@ public class SupplyChainOrchestrator {
                 + event.getTriggeredBy();
     }
 
-    private void createProductionPlanFromSO(String factoryId, SalesOrder sourceOrder,
+    private void createProductionPlanFromSO(String factoryId, SalesOrder sourceOrder, String sourceOrderItemId,
                                             String productTypeId, String productTypeName,
                                             BigDecimal shortfallQuantity, String shortfallUnit,
                                             Long createdBy, String autoApprovalNote) {
@@ -650,6 +661,19 @@ public class SupplyChainOrchestrator {
         plan.setPlannedUnit(planUnit);
         plan.setSourceType(PlanSourceType.CUSTOMER_ORDER);
         plan.setSourceOrderId(salesOrderId);
+        plan.setSourceOrderItemId(sourceOrderItemId);
+        // Remaining-to-plan is measured in order units. Matching expands packaging before reserving.
+        for (var line : sourceOrder.getItems()) {
+            if (!String.valueOf(line.getId()).equals(sourceOrderItemId)) continue;
+            boolean packaged = line.getUnit() != null && line.getUnit().equals(line.getPackagingUnit())
+                    && line.getPackagingBaseUnit() != null && line.getPackagingFactor() != null
+                    && line.getPackagingFactor().signum() > 0;
+            plan.setSourceDisplayQuantity(packaged
+                    ? shortfallQuantity.divide(line.getPackagingFactor(), 6, RoundingMode.HALF_UP)
+                    : shortfallQuantity);
+            plan.setSourceDisplayUnit(line.getUnit());
+            break;
+        }
         plan.setCustomerId(sourceOrder.getCustomerId());
         plan.setProcessingMode(sourceOrder.getProcessingMode());
         plan.setMaterialSupplyMode(sourceOrder.getMaterialSupplyMode());
