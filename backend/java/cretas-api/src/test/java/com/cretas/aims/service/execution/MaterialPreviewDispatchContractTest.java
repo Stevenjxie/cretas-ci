@@ -64,6 +64,8 @@ import static org.mockito.ArgumentMatchers.argThat;
 
 class MaterialPreviewDispatchContractTest {
     private final WriteGuardService guard = new WriteGuardService();
+    private final com.cretas.aims.repository.config.FactoryValidationRuleRepository rules =
+            mock(com.cretas.aims.repository.config.FactoryValidationRuleRepository.class);
     private final UserRepository users = mock(UserRepository.class);
     private final com.cretas.aims.security.PriceVisibility prices = mock(com.cretas.aims.security.PriceVisibility.class);
     private final User user = new User();
@@ -220,6 +222,12 @@ class MaterialPreviewDispatchContractTest {
         when(usages.findByProductionPlanIdAndMaterialBatchId("P", "B")).thenReturn(Optional.of(usage));
         var service = new MaterialBatchServiceImpl(stocks, adjustments, types, new MaterialBatchMapper(),
                 consumptions, usages, null, null);
+        if (tool instanceof MaterialUpdateTool) {
+            ReflectionTestUtils.setField(service, "validationRuleEvaluator",
+                    new com.cretas.aims.engine.ValidationRuleEvaluator(rules, mock(com.cretas.aims.engine.SpelConditionEvaluator.class)));
+        }
+        var previewPrices = new com.cretas.aims.service.material.MaterialPreviewPrices(users, prices);
+        ReflectionTestUtils.setField(service, "previewPrices", previewPrices);
         ReflectionTestUtils.setField(service, "productionPlanRepository", plans);
         ReflectionTestUtils.setField(service, "inventoryLowStockEventPublisher",
                 mock(com.cretas.aims.service.alerts.InventoryLowStockEventPublisher.class));
@@ -238,8 +246,10 @@ class MaterialPreviewDispatchContractTest {
             when(stocks.findAvailableBatchesFEFOByWarehouse(FACTORY, "M", "W")).thenReturn(List.of(stock));
             ReflectionTestUtils.setField(tool, "productionBatchRepository", production);
             ReflectionTestUtils.setField(tool, "rawMaterialTypeRepository", types);
-            ReflectionTestUtils.setField(tool, "batchConsumptionService", new BatchConsumptionServiceImpl(
-                    null, service, stocks, consumptions, production, types, warehouse));
+            var consumptionService = new BatchConsumptionServiceImpl(
+                    null, service, stocks, consumptions, production, types, warehouse);
+            ReflectionTestUtils.setField(consumptionService, "previewPrices", previewPrices);
+            ReflectionTestUtils.setField(tool, "batchConsumptionService", consumptionService);
         } else {
             ReflectionTestUtils.setField(tool, "materialBatchService", service);
         }
@@ -282,7 +292,7 @@ class MaterialPreviewDispatchContractTest {
     }
 
     private void unchanged() {
-        for (Object repo : List.of(stocks, adjustments, usages, consumptions, logs, production, types)) {
+        for (Object repo : List.of(stocks, adjustments, usages, consumptions, logs, production, types, rules)) {
             assertThat(org.mockito.Mockito.mockingDetails(repo).getInvocations())
                     .noneMatch(i -> i.getMethod().getName().matches("(save|delete|update|insert|remove|flush).*"));
         }
@@ -317,7 +327,11 @@ class MaterialPreviewDispatchContractTest {
                 number(after, "actualQuantity", "2");
                 assertThat(after.get("adjustments").toString()).contains("LOT-798", "availableBefore=6", "availableAfter=4");
             }
-            case "material_update" -> assertThat(after).containsEntry("notes", "QA");
+            case "material_update" -> {
+                assertThat(after).containsEntry("notes", "QA");
+                verify(rules, org.mockito.Mockito.atLeastOnce())
+                        .findByFactoryIdAndModuleCodeAndOperationAndEnabledTrueOrderBySortOrder(FACTORY, "material_batch", "UPDATE");
+            }
             case "material_adjust_quantity" -> {
                 number(after, "availableQuantity", "2");
                 number(after, "receiptQuantity", "6");
@@ -525,7 +539,10 @@ class MaterialPreviewDispatchContractTest {
         if (!permitted) {
             assertThat(row.path("unitPrice").asText()).isEqualTo("PRICE_MASKED");
             assertThat(row.path("totalCost").asText()).isEqualTo("PRICE_MASKED");
-            if (adjust) assertThat(after.path("materialCost").asText()).isEqualTo("PRICE_MASKED");
+            if (adjust) {
+                assertThat(after.path("materialCost").asText()).isEqualTo("PRICE_MASKED");
+                assertThat(after.path("costDelta").asText()).isEqualTo("PRICE_MASKED");
+            }
             assertThat(mapper.copy().findAndRegisterModules().writeValueAsString(response))
                     .doesNotContain("17.435", "13.21", "52.84", "52.305", "52.31", "26.42", "105.15");
         }
@@ -540,6 +557,7 @@ class MaterialPreviewDispatchContractTest {
             assertThat(row.path("totalCost").decimalValue()).isEqualByComparingTo(saved.getTotalCost());
             if (adjust) {
                 verify(production).save(batch);
+                assertThat(after.path("costDelta").decimalValue()).isEqualByComparingTo(saved.getTotalCost());
                 assertThat(after.path("materialCost").decimalValue()).isEqualByComparingTo(batch.getMaterialCost());
                 assertThat(batch.getMaterialCost()).isEqualByComparingTo(reversal ? "26.42" : "105.15");
             }

@@ -58,11 +58,10 @@ public class BatchConsumptionAdjustTool extends AbstractBusinessTool {
     @Override
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params,
                                             Map<String, Object> context) throws Exception {
-        return process(factoryId, params, context, false);
+        return process(factoryId, params, false, null);
     }
 
-    private Map<String, Object> process(String factoryId, Map<String, Object> params, Map<String, Object> context,
-                                        boolean preview) {
+    private Map<String, Object> process(String factoryId, Map<String, Object> params, boolean preview, Long previewActor) {
         BigDecimal actualQuantity = getBigDecimal(params, "actualQuantity");
         String reason = getString(params, "reason");
         if (reason == null) reason = "AI语音调整";
@@ -93,7 +92,9 @@ public class BatchConsumptionAdjustTool extends AbstractBusinessTool {
                 .map(RawMaterialType::getId)
                 .orElseThrow(() -> new IllegalArgumentException("找不到物料: " + materialName));
 
-        if (preview) return batchConsumptionService.previewAdjustment(factoryId, batchId, materialTypeId, actualQuantity, reason);
+        if (preview) {
+            return batchConsumptionService.previewAdjustment(factoryId, batchId, materialTypeId, actualQuantity, reason, previewActor);
+        }
         batchConsumptionService.adjustConsumption(factoryId, batchId, materialTypeId, actualQuantity, reason);
 
         return buildSimpleResult("调整成功", Map.of(
@@ -141,7 +142,7 @@ public class BatchConsumptionAdjustTool extends AbstractBusinessTool {
 
     @Override
     protected Map<String, Object> doPreview(String factoryId, Map<String, Object> params, Map<String, Object> context) {
-        com.cretas.aims.security.ActorIdentityGuard.requireFactoryToolActor(factoryId, context);
-        return process(factoryId, params, context, true);
+        Long actor = com.cretas.aims.security.ActorIdentityGuard.requireFactoryToolActor(factoryId, context);
+        return process(factoryId, params, true, actor);
     }
 }
