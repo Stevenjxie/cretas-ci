@@ -49,6 +49,7 @@ import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.consent.LlmEgressGuard;
 import com.cretas.aims.service.execution.BusinessTypeGate;
 import com.cretas.aims.service.execution.IntentExecutionOrchestrator;
+import com.cretas.aims.service.execution.IntentPermissionGate;
 import com.cretas.aims.service.execution.MultiIntentExecutionService;
 import com.cretas.aims.service.execution.SseStreamingService;
 import com.cretas.aims.service.impl.FactorySettingsServiceImpl;
@@ -164,7 +165,7 @@ class LocalePostgresRepositoryQueryValidationTest {
             PythonSmartBIConfig.class, AgentInsightsClient.class,
             FinanceAnalysisServiceImpl.class, AIIntentConfigController.class, IntentExecutorServiceImpl.class,
             MultiIntentExecutionService.class, PythonLLMClient.class,
-            ToolRbacEnforcer.class, ToolRbacGuard.class})
+            ToolRbacEnforcer.class, ToolRbacGuard.class, IntentPermissionGate.class})
     static class Runtime {
         @Bean
         SseStreamingService sseStreamingService(AIIntentService intents, ObjectMapper mapper) {

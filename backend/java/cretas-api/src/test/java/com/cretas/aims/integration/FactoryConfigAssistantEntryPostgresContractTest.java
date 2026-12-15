@@ -4,6 +4,7 @@ import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolRbacEnforcer;
+import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.gateway.AuthenticatedToolPrincipalFactory;
@@ -66,6 +67,7 @@ import com.cretas.aims.service.config.aiconfig.WipOverflowConfig;
 import com.cretas.aims.service.consent.LlmEgressGuard;
 import com.cretas.aims.service.execution.BusinessTypeGate;
 import com.cretas.aims.service.execution.IntentExecutionOrchestrator;
+import com.cretas.aims.service.execution.IntentPermissionGate;
 import com.cretas.aims.service.execution.ToolDispatchService;
 import com.cretas.aims.service.execution.WriteConversationAdmission;
 import com.cretas.aims.service.governance.ToolSimilarityService;
@@ -227,6 +229,7 @@ class FactoryConfigAssistantEntryPostgresContractTest {
             + "|PlatformRolePermissionRepository|IntentPreviewTokenRepository|ToolExecutionIdempotencyRepository"
             + "|ToolExecutionAuditEventRepository|OperationLogRepository)"))
     @Import({FactoryConfigAssistantController.class, AIIntentConfigController.class, ToolDispatchService.class,
+            IntentPermissionGate.class, ToolRbacGuard.class,
             com.cretas.aims.security.PriceFieldResponseAdvice.class,
             FactoryConfigAgentTool.class, WriteGuardService.class,
             FactoryConfigAssistantPilot.class, FactoryConfigAssistantPreview.class,

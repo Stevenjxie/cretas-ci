@@ -110,7 +110,7 @@ public class ApprovalActionExecuteTool extends AbstractBusinessTool {
         Map<String, Object> expectedNodeId = new HashMap<>();
         expectedNodeId.put("type", "string");
         expectedNodeId.put("description",
-                "必填. 用户看到的待审节点编号 (待审批列表里的 currentNodeId). 节点已变化时不会审批下一节点, 会提示刷新. "
+                "必填. 用户看到的待审节点编号 (待审批列表里的当前节点编号). 节点已变化时不会审批下一节点, 会提示刷新. "
                         + "重试前先重新查待审批列表取当前节点, 不要省略.");
         properties.put("expectedNodeId", expectedNodeId);
 

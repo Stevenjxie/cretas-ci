@@ -1553,22 +1553,6 @@ async def auto_parse_excel(
         _section_label = None
         _SECTION_COL = '_门店或时段'
 
-        def _looks_like_label(v):
-            if not isinstance(v, str):
-                return False
-            s = v.strip()
-            if not s:
-                return False
-            # Reject pure numeric strings
-            try:
-                float(s.replace(',', ''))
-                return False
-            except ValueError:
-                pass
-            # Reject pseudo-row prefixes (those handled by F2-v3 below)
-            return not s.lower().startswith(_PREFIX_LOWER) if False else True
-        # forward-define _PREFIX_LOWER below; do simpler check:
-
         def _is_section_header(row_dict, headers):
             if not headers:
                 return False, None
@@ -1763,37 +1747,12 @@ async def auto_parse_excel(
                 f"header rows). Sample label: {_section_label!r}"
             )
 
-        # F2-v3 (Apr 28 2026): drop pseudo-rows that pollute downstream AI
-        # context. qa-prompt v2.4 Phase 10 Q7 caught: AI saw "总计 ... 73,761"
-        # row and treated 73,761 as a single store's max revenue (real max
-        # was 39,617). Filter at API response layer so all downstream
-        # consumers (AI Query, template materializer) see clean rows.
-        _PSEUDO_PREFIXES = (
-            '总计', '合计', '小计', '汇总',
-            'total', 'sum', 'subtotal', 'grand total',
-            '注：', '注:', '注 :', '说明：', '说明:', '备注：', '备注:',
-            'note:', 'note ：', 'remark:',
-        )
-        _PREFIX_LOWER = tuple(p.lower() for p in _PSEUDO_PREFIXES)
+        # Java persists previewData. Keep original JSON scalars, including nulls.
+        from smartbi.services.upload_summary_rows import import_details
 
-        def _is_pseudo_row(row_dict):
-            for v in row_dict.values():
-                if v is None or v == '':
-                    continue
-                if isinstance(v, str) and not v.strip():
-                    continue
-                s = str(v).strip().lower()
-                return s.startswith(_PREFIX_LOWER)
-            return False
-
-        before_n = len(preview_data)
-        preview_data = [r for r in preview_data if not _is_pseudo_row(r)]
-        dropped_n = before_n - len(preview_data)
-        if dropped_n > 0:
-            logger.info(
-                f"[F2-v3] dropped {dropped_n} pseudo-rows "
-                f"(总计/合计/注：/etc) of {before_n} preview rows"
-            )
+        if preview_data:
+            details = import_details(pd.DataFrame.from_records(preview_data))
+            preview_data = [preview_data[i] for i in details.index]
 
         return AutoParseResponse(
             # Core Java-compatible fields

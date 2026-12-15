@@ -22,6 +22,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -105,6 +106,74 @@ class ToolReadPermissionGateTest {
         when(t.getRequiredPermissions()).thenReturn(perms);
         when(t.execute(any(), any())).thenReturn(result);
         return t;
+    }
+
+    @Test
+    void purchaseTotalsAndSnapshotsUsePurchaseVisibilityInBothDirections() throws Exception {
+        env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");
+        String data = """
+                {"totalAmount":123,"items":[{"unitPrice":11,"taxAmountSnapshot":12,
+                 "referencePrice":13,"lineAmountWithTax":14,"quantity":2}]}""";
+        for (String name : List.of("purchase_order_list", "purchase_order_detail")) {
+            when(prices.canViewPurchasePrices(viewer)).thenReturn(true);
+            when(statements.canView(FACTORY, 7L)).thenReturn(false);
+            assertThat(run(readTool(name, Set.of(), data))).isEqualTo(data);
+            when(prices.canViewPurchasePrices(viewer)).thenReturn(false);
+            when(statements.canView(FACTORY, 7L)).thenReturn(true);
+            assertThat(run(readTool(name, Set.of(), data))).isEqualTo("{\"items\":[{\"quantity\":2}]}");
+        }
+    }
+
+    @Test
+    void restrictedContainersSummariesAndExportsAreRemovedRegardlessOfOrder() throws Exception {
+        String data = """
+                {"summary":"private","data":[{"exportUrl":"private","message":"private",
+                 "accountsReceivable":{"rows":[42]},"name":"kept"}],"export":{"file":"private"}}""";
+        var tool = readTool("report_finance", Set.of(), data);
+        assertThat(run(tool)).isEqualTo(data);
+        assertThat(ReadPermShadowLedger.recent()).singleElement().satisfies(event ->
+                assertThat(event.fields().toString()).contains("summary", "exportUrl"));
+        env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");
+        assertThat(run(tool)).isEqualTo("{\"data\":[{\"name\":\"kept\"}]}");
+        for (String text : List.of("private", "\"private\"", "[\"private\"]", "{\"data\":\"private\"}")) {
+            assertThat(run(readTool("report_finance", Set.of(), text))).doesNotContain("private");
+        }
+        assertThat(run(readTool("customer_list", Set.of(), data))).doesNotContain("private");
+        assertThat(run(readTool("customer_list", Set.of(), "{\"message\":\"ok\"}"))).contains("ok");
+    }
+
+    @Test
+    void matchingUsesKeyWordsAndPreservesUnrelatedFragments() {
+        for (String key : List.of("yearAmount", "total_amount", "gross-profit", "毛利率")) {
+            assertThat(SensitiveField.classify(key)).as(key).contains(SensitiveField.AMOUNT);
+        }
+        for (String key : List.of("costume", "unprofitable", "unitPriceless", "preceivable", "收入库时间")) {
+            assertThat(SensitiveField.classify(key)).as(key).isEmpty();
+        }
+        assertThat(SensitiveField.classify("ARAmount")).contains(SensitiveField.RECEIVABLE);
+        assertThat(SensitiveField.classify("average_unit_price")).contains(SensitiveField.UNIT_PRICE);
+    }
+
+    @Test
+    void roleOnlyReadsUseStoredRole() throws Exception {
+        var tool = readTool("operation_log_query", Set.of(), "{}");
+        when(tool.requiresPermission()).thenReturn(true);
+        when(tool.hasPermission("permission_admin")).thenReturn(true);
+        assertThat(gate.denyReason(tool, ctx())).contains(ToolReadPermissionGate.DenyReason.MISSING_PERMISSION);
+        viewer.setRoleCode("permission_admin");
+        assertThat(gate.denyReason(tool, ctx())).isEmpty();
+    }
+
+    @Test
+    void typedPlatformAccountsStayUnapprovedEvenWithMatchingNumericIds() throws Exception {
+        var tool = readTool("supplier_list", Set.of(), "{}");
+        var platform = new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, 7L, null, "platform_admin");
+        var context = ctx();
+        context.put(com.cretas.aims.ai.tool.ToolRbacGuard.SUBJECT_KEY, platform);
+        assertThat(gate.denyReason(tool, context)).contains(ToolReadPermissionGate.DenyReason.UNKNOWN_ACTOR);
+        context.remove("factoryId");
+        assertThat(gate.denyReason(tool, context)).contains(ToolReadPermissionGate.DenyReason.UNKNOWN_ACTOR);
     }
 
     private static Map<String, Object> ctx() {

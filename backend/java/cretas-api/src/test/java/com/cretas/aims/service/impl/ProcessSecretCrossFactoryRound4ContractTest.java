@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import com.cretas.aims.ai.tool.ToolRbacGuard;
+import com.cretas.aims.service.execution.IntentPermissionGate;
 import com.cretas.aims.controller.AIIntentConfigController;
 import com.cretas.aims.controller.IntentAnalysisController;
 import com.cretas.aims.entity.ProductType;
@@ -89,9 +91,13 @@ class ProcessSecretCrossFactoryRound4ContractTest {
     }
 
     static void bindFactoryAdmin() {
+        bindActor("factory_super_admin");
+    }
+
+    static void bindActor(String role) {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE,
-                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 7L, FA, "factory_super_admin"));
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 7L, FA, role));
         request.setAttribute("userId", 7L);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
     }
@@ -283,11 +289,41 @@ class ProcessSecretCrossFactoryRound4ContractTest {
     @Test
     void permissionCheckUsesFactoryScopedOverloads() {
         AIIntentService service = mock(AIIntentService.class);
-        controller(service, mock(IntentConfigRollbackService.class)).checkPermission(FA, "PRODUCTION_QUERY", "operator");
+        bindActor("operator");
+        when(service.getIntentByCode(FA, "PRODUCTION_QUERY")).thenReturn(Optional.of(row(FA, "[]")));
+        var c = controller(service, mock(IntentConfigRollbackService.class));
+        ReflectionTestUtils.setField(c, "intentPermissionGate", new IntentPermissionGate());
+        c.checkPermission(FA, "PRODUCTION_QUERY", "operator");
         verify(service).hasPermission(FA, "PRODUCTION_QUERY", "operator");
         verify(service).requiresApproval(FA, "PRODUCTION_QUERY");
         verify(service).getQuotaCost(FA, "PRODUCTION_QUERY");
         verify(service, never()).hasPermission(anyString(), anyString());
+    }
+
+    @Test
+    void permissionUsesRuntimeCodeAndSessionIdentity() {
+        String code = "WORK_PROCESS_TASK_COMPLETE";
+        AIIntentConfig intent = row(null, "[]");
+        intent.setIntentCode(code);
+        intent.setRequiredPermission("production:read_write");
+        AIIntentService service = mock(AIIntentService.class);
+        when(service.getIntentByCode(FA, code)).thenReturn(Optional.of(intent));
+        when(service.hasPermission(FA, code, "viewer")).thenReturn(true);
+        var c = controller(service, mock(IntentConfigRollbackService.class));
+        var gate = new IntentPermissionGate();
+        var rbac = mock(ToolRbacGuard.class);
+        ReflectionTestUtils.setField(gate, "rbacGuard", rbac);
+        ReflectionTestUtils.setField(c, "intentPermissionGate", gate);
+        bindActor("viewer");
+        var denied = c.checkPermission(FA, code, "viewer").getBody().getData();
+        assertThat(denied.isHasPermission()).isFalse();
+        assertThat(c.checkPermission(FA, code, "manager").getBody().getData().getUserRole()).isEqualTo("viewer");
+        bindActor("production_manager");
+        when(rbac.hasAnyPermission(Map.of("userId", 7L), "production:read_write")).thenReturn(true);
+        assertThat(c.checkPermission(FA, code, null).getBody().getData().isHasPermission()).isTrue();
+        assertThat(c.checkPermission(FB, code, null).getStatusCode().value()).isEqualTo(403);
+        verify(service, never()).getIntentByCode(FB, code);
+        verify(service, never()).hasPermission(anyString(), anyString(), anyString());
     }
 
     // ---------------------------------------------------------------- L3 代码全库唯一

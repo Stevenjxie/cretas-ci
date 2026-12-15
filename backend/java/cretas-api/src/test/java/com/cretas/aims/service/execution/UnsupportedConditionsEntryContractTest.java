@@ -294,6 +294,8 @@ class UnsupportedConditionsEntryContractTest {
         var stockService = mock(MaterialBatchService.class);
         var report = new ReportProductionTool();
         var stock = new MaterialLowStockAlertTool();
+        var dashboard = new com.cretas.aims.ai.tool.impl.production.ProductionProgressDashboardTool();
+        ReflectionTestUtils.setField(dashboard, "objectMapper", mapper);
         ReflectionTestUtils.setField(report, "objectMapper", mapper);
         ReflectionTestUtils.setField(stock, "objectMapper", mapper);
         ReflectionTestUtils.setField(report, "reportService", reportService);
@@ -306,6 +308,8 @@ class UnsupportedConditionsEntryContractTest {
                 h.recognizer, h.facade(), null, null, null, jwt, h.configService)).build();
         try {
             for (var item : List.of(
+                    new Object[]{report, "REPORT_PRODUCTION", "W41 计划完成了多少品项", "W41 计划"},
+                    new Object[]{dashboard, "PRODUCTION_PROGRESS_DASHBOARD", "W50 计划达成率多少", "W50"},
                     new Object[]{report, "REPORT_PRODUCTION", "查询3号产线这周的生产报表", "3号产线"},
                     new Object[]{report, "REPORT_PRODUCTION", "查询三号产线这周的生产报表", "3号产线"},
                     new Object[]{report, "REPORT_PRODUCTION", "查询3号产线这周的生产报表", "三号产线"},
@@ -329,6 +333,8 @@ class UnsupportedConditionsEntryContractTest {
                 var data = mapper.readTree(response.getContentAsByteArray()).path("data");
                 assertThat(data.path("status").asText()).isEqualTo("NEED_MORE_INFO");
                 assertThat(data.path("message").asText()).contains(condition, "去掉");
+                assertThat(data.path("aiMode").asText()).isEqualTo("READ");
+                assertThat(data.path("resultData").path("unsupportedReadFilter").asBoolean()).isTrue();
                 var async = mvc.perform(post("/api/mobile/{factory}/ai-intents/execute/stream", actor.factoryId())
                                 .header("Authorization", "Bearer test-only").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
                                 .contentType(MediaType.APPLICATION_JSON).content(body))

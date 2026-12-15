@@ -46,7 +46,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-class SseStreamingServiceFactoryPackRouteTest {
+class SseStreamingServiceFactoryPackRouteContractTest {
 
     @Test
     void packExternalQueryFailsClosedBeforeEveryLegacyRoute() throws Exception {
