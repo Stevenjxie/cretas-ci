@@ -6,7 +6,23 @@ set -euo pipefail
 # GitHub-hosted ubuntu-latest ships PostgreSQL 16 only; install 17 (prod major) from PGDG.
 # The package auto-starts a 5432 cluster; this helper uses its own cluster on a free port.
 if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ ! -x /usr/lib/postgresql/17/bin/initdb ]; then
-    sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+    # 2026-12-14 r347 PG 分片 4/6 (job 151382354484): 下面的 PGDG 脚本会 apt-get update 全部源, 托管机镜像自带的
+    # packages.microsoft.com 源返回 403 "no longer signed" ⇒ exit 100, 分片在装库这步就红 (同日 r358 也因此重跑)。
+    # 本脚本只需要 PGDG 和 Ubuntu 官方源; 一次性托管机上先摘掉微软源, 再给 PGDG 脚本一次重试。摘了几个打读数。
+    ms_lists=$(grep -rl 'packages\.microsoft\.com' /etc/apt/sources.list.d 2>/dev/null || true)
+    ms_removed=0
+    if [ -n "$ms_lists" ]; then
+        while IFS= read -r ms_list; do
+            sudo rm -f -- "$ms_list"
+            ms_removed=$((ms_removed + 1))
+        done <<< "$ms_lists"
+    fi
+    echo "READING: APT_MS_SOURCES_REMOVED=$ms_removed"
+    if ! sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null; then
+        echo "::warning::PGDG 源配置失败一次 (apt 源抖动), 20 秒后重试一次"
+        sleep 20
+        sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+    fi
     if ! sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q postgresql-17 postgresql-17-pgvector >/dev/null; then
         # 2026-11-12 实测: PGDG 先发了要求 postgresql-17 (> 17.12) 的 pgvector, 服务端包还没跟上,
         # apt 依赖无解 (exit 100), 全部 PG 闸在装库这步就红。服务端照装, pgvector 改从官方源码按已装版本编译。
