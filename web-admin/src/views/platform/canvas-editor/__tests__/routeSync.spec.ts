@@ -1,10 +1,13 @@
-import { flushPromises, shallowMount } from '@vue/test-utils';
+import { flushPromises, mount, shallowMount } from '@vue/test-utils';
+import ElementPlus from 'element-plus';
+import { createMemoryHistory, createRouter } from 'vue-router';
 import { nextTick } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 
 const routerHarness = vi.hoisted(() => ({
   route: null as any,
   push: vi.fn().mockResolvedValue(undefined),
+  resolve: vi.fn(),
 }));
 const canvasHarness = vi.hoisted(() => ({ state: null as any }));
 
@@ -14,8 +17,9 @@ vi.mock('vue-router', async () => {
     query: { tab: 'approval', decisionType: 'SALES_ORDER_APPROVAL' } as Record<string, string | undefined>,
   });
   return {
+    ...await vi.importActual<typeof import('vue-router')>('vue-router'),
     useRoute: () => routerHarness.route,
-    useRouter: () => ({ push: routerHarness.push }),
+    useRouter: () => routerHarness,
   };
 });
 
@@ -42,15 +46,21 @@ vi.mock('../composables/useCanvasEditor', async () => {
 });
 
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F006' }) }));
+vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ currentRole: 'factory_super_admin' }) }));
 vi.mock('@/api/approvalWorkflow', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/api/approvalWorkflow')>(),
   getDecisionTypes: async () => ({ success: true, data: ['SHORTAGE_DECISION'] }),
-  getDecisionTypesMetadata: async () => ({ success: true, data: [] }),
+  getDecisionTypesMetadata: async () => ({ success: true, data: [{
+    decisionType: 'SHORTAGE_DECISION', chineseName: 'Shortage', description: '',
+    category: 'PRODUCTION', defaultApproverRoles: [], moduleCode: 'SHORTAGE_DECISION', wired: true,
+  }] }),
+  getAllWorkflows: async () => ({ success: true, data: [] }),
+  getApprovalCutoverReadiness: async () => ({ success: true, data: [] }),
   getWorkflowsByDecisionType: async () => ({ success: true, data: [] }),
   getApprovalDirectory: async () => ({ roles: [], users: [] }),
 }));
 
-import { buildApprovalCatalog, buildOaCanvasQuery } from '@/views/system/approval-chains/approvalCatalog';
+import ApprovalChains from '@/views/system/approval-chains/list.vue';
 import ApprovalWorkflowEditor from '../../approval-workflow-editor/index.vue';
 import StepListEditor from '../../approval-workflow-editor/components/StepListEditor.vue';
 import CanvasEditor from '../index.vue';
@@ -76,12 +86,19 @@ describe('Canvas editor route query synchronization', () => {
     wrapper.unmount();
   });
 
-  it('opens the shortage chain in step mode and generates a single blocking approval', async () => {
-    const [item] = buildApprovalCatalog([{
-      decisionType: 'SHORTAGE_DECISION', chineseName: '缺料决定', description: '',
-      category: 'QUALITY_MATERIAL', defaultApproverRoles: [], moduleCode: 'SHORTAGE_DECISION', wired: true,
-    }], [], []);
-    routerHarness.route.query = buildOaCanvasQuery(item);
+  it('opens the shortage row configure link in step mode and generates a single blocking approval', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/platform/canvas-editor', name: 'CanvasEditor', component: CanvasEditor }],
+    });
+    routerHarness.resolve.mockImplementation(router.resolve);
+    const chains = mount(ApprovalChains, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    const target = router.resolve(chains.get('a[href]').attributes('href'));
+    expect(target.name).toBe('CanvasEditor');
+    expect(target.query).toEqual({ tab: 'approval', decisionType: 'SHORTAGE_DECISION', source: 'approval-chains' });
+    chains.unmount();
+    routerHarness.route.query = target.query;
     const wrapper = shallowMount(CanvasEditor, {
       global: { stubs: { ApprovalWorkflowEditor: false, StepListEditor: false } },
     });
