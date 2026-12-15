@@ -186,7 +186,7 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
                 target.setFactoryId(factoryId);
                 target.setStorageLocation(batch.getStorageLocation());
                 target.setNotes(batch.getNotes());
-                materialBatchMapper.updateEntity(target, update); materialBatchRepository.save(target);
+                materialBatchMapper.updateEntity(target, update);
                 before.put("storageLocation", batch.getStorageLocation());
                 before.put("notes", batch.getNotes());
                 after.put("storageLocation", target.getStorageLocation());
@@ -201,7 +201,7 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
                 after.put("receiptQuantity", batch.getReceiptQuantity().add(delta));
                 var adjustment = new LinkedHashMap<String, Object>();
                 adjustment.put("quantity", delta.abs());
-                adjustment.put("reason", String.valueOf(reason));
+                adjustment.put("reason", reason);
                 adjustment.put("adjustedBy", actor);
                 adjustment.put("adjustmentType", delta.signum() > 0 ? "INCREASE" : "DECREASE");
                 after.put("adjustment", adjustment);
@@ -232,7 +232,7 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
                     if (available.compareTo(quantity) < 0) throw new BusinessException(409, "批次剩余数量不足以预留");
                     after.put("reservedQuantity", reserved.add(quantity));
                     after.put("availableQuantity", available.subtract(quantity));
-                    after.put("status", MaterialBatchStatus.DEPLETED);
+                    after.put("status", reservationStatus(batch.getStatus(), available.subtract(quantity), BigDecimal.ZERO));
                     after.put("newPlanUsage", Map.of("plannedQuantity", quantity, "reservedQuantity", quantity,
                             "usedQuantity", BigDecimal.ZERO));
                 } else {
@@ -247,9 +247,9 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
                         BigDecimal price = consumptionPrice(batch);
                         before.put("unitPrice", prices.display(price));
                         after.put("consumption", Map.of("quantity", quantity, "recordedBy", actor,
-                                "unitPrice", prices.display(price), "totalCost", prices.display(quantity.multiply(price).add(BigDecimal.ONE)),
+                                "unitPrice", prices.display(price), "totalCost", prices.display(quantity.multiply(price)),
                                 "sourceType", planId == null ? "MANUAL_ISSUE" : "PRODUCTION_ISSUE"));
-                        after.put("status", MaterialBatchStatus.DEPLETED);
+                        after.put("status", reservationStatus(batch.getStatus(), available, reserved.subtract(quantity)));
                     } else {
                         after.put("availableQuantity", available.add(quantity));
                         if (batch.getStatus() == MaterialBatchStatus.DEPLETED && available.add(quantity).signum() > 0) {
