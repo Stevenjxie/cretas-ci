@@ -1,3 +1,5 @@
+import { appAlert, type AppDialogButton } from '../../components/ui/AppDialog';
+import i18n from 'i18next';
 import { apiClient } from './apiClient';
 import { getCurrentFactoryId } from '../../utils/factoryIdHelper';
 import type { IntentRecognizeResponse, IntentExecuteResponse } from '../../types/intent';
@@ -23,6 +25,7 @@ import * as FileSystem from 'expo-file-system';
  * AI批次成本分析请求
  */
 export interface BatchCostAnalysisRequest {
+  reportType?: string;
   batchId: number;
   question?: string;
   sessionId?: string;
@@ -194,6 +197,9 @@ interface ApiResponseWrapper<T> {
  * AI成本分析响应 - 后端原始格式
  */
 interface AICostAnalysisResponseBackend {
+  status?: string;
+  message?: string;
+  suggestedActions?: { actionCode: string; actionName: string; parameters?: { intentCode?: string } }[];
   success: boolean;
   analysis: string;
   reportAnalysis?: string;
@@ -490,14 +496,40 @@ class AIApiClient {
     request: BatchCostAnalysisRequest,
     factoryId?: string
   ): Promise<AICostAnalysisResponse> {
-    // API返回格式: { code, message, data: AICostAnalysisResponseBackend, ... }
-    const response = await apiClient.post<ApiResponseWrapper<AICostAnalysisResponseBackend>>(
-      `${this.getBasePath(factoryId)}/analysis/cost/batch`,
-      request
-    );
-    // 安全提取数据：优先使用 response.data，兼容直接返回数据的情况
-    const data = response?.data ?? (response as unknown as AICostAnalysisResponseBackend);
-    return transformAnalysisResponse(data);
+    return this.requestBatchCost(request, factoryId);
+  }
+
+  private async requestBatchCost(
+    request: Partial<BatchCostAnalysisRequest>,
+    factoryId?: string
+  ): Promise<AICostAnalysisResponse> {
+    const path = `${this.getBasePath(factoryId)}/analysis/cost/batch`;
+    const post = async (body: Partial<BatchCostAnalysisRequest>) => {
+      const response = await apiClient.post<ApiResponseWrapper<AICostAnalysisResponseBackend>>(path, body);
+      return response?.data ?? (response as unknown as AICostAnalysisResponseBackend);
+    };
+    const data = await post(request);
+    if (data?.status !== 'NEED_CLARIFICATION' || !data.message) {
+      return transformAnalysisResponse(data);
+    }
+
+    const question = data.message;
+    const choices = data.suggestedActions?.filter(
+      action => action.actionCode === 'SELECT_INTENT' && action.parameters?.intentCode && action.actionName
+    ) ?? [];
+    if (choices.length) {
+      const reportType = await new Promise<string | undefined>(resolve => {
+        const buttons: AppDialogButton[] = choices.map(action => ({
+          text: action.actionName,
+          onPress: () => resolve(action.parameters?.intentCode),
+        }));
+        const cancel = () => resolve(undefined);
+        buttons.push({ text: i18n.t('common:cancel'), style: 'cancel', onPress: cancel });
+        appAlert(question, undefined, buttons, { onDismiss: cancel });
+      });
+      if (reportType) return transformAnalysisResponse(await post({ ...request, reportType }));
+    }
+    return transformAnalysisResponse({ ...data, analysis: question });
   }
 
   /**
@@ -810,15 +842,7 @@ class AIApiClient {
     factoryId?: string
   ): Promise<AICostAnalysisResponse> {
     // 使用批次成本分析端点的 follow-up 模式（通过 sessionId 关联上下文）
-    const response = await apiClient.post<ApiResponseWrapper<AICostAnalysisResponseBackend>>(
-      `${this.getBasePath(factoryId)}/analysis/cost/batch`,
-      {
-        question: request.message,
-        sessionId: request.sessionId,
-      }
-    );
-    const data = response?.data ?? (response as unknown as AICostAnalysisResponseBackend);
-    return transformAnalysisResponse(data);
+    return this.requestBatchCost({ question: request.message, sessionId: request.sessionId }, factoryId);
   }
 
   /**
