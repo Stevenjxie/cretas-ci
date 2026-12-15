@@ -138,7 +138,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workprocess/P
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workprocess/ProductWorkProcessRecommendToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workprocess/WorkProcessCatalogToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/usage/LlmUsageScopeTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/ai/workflow/inventory/InventoryAnalysisWorkflowTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/aspect/RateLimitAspectTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/audit/RequestAuditAsyncDispatchTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/blueprint/activation/ApprovalLifecycleApproverCannotExecuteTest.java
@@ -187,8 +186,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/controller/BatchRelationCo
 backend/java/cretas-api/src/test/java/com/cretas/aims/controller/BomEnsureDraftDropObsoleteTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/controller/BomRecipeCostCorrectionControllerTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/controller/BusinessRuleControllerTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/controller/CanvasAIApplyDiffsResultTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/controller/CanvasAIWorkflowConfigTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/controller/CanvasAlertControllerTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/controller/CanvasEncodingRuleControllerTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/controller/CanvasEnumDictionaryControllerTest.java
@@ -643,7 +640,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/SseStrea
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/SseStreamingServiceRecentTurnsTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/ToolDispatchServiceBuildNoToolResponseTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/ToolDispatchServiceDishReferenceTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/ToolDispatchServiceGatewayMigrationTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/ToolDispatchServiceLastActionTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/ToolDispatchServicePreviewSafetyTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/ToolDispatchServicePreviewTokenGatingTest.java

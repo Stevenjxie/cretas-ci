@@ -368,6 +368,13 @@ public class AIIntentConfigController {
         String innerMessage = response.getMessage();
         boolean hasInnerMessage = innerMessage != null && !innerMessage.isBlank();
 
+        if ("DENIED".equals(status) && com.cretas.aims.security.AuthenticatedActor.currentPlatformAdmin().isPresent()) {
+            var body = ApiResponse.<IntentExecuteResponse>error(HttpStatus.FORBIDDEN.value(),
+                    hasInnerMessage ? innerMessage : "权限不足");
+            body.setData(response);
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(body);
+        }
+
         if (com.cretas.aims.ai.tool.impl.config.FactoryConfigAgentTool.INTENT.equals(response.getIntentCode())) {
             HttpStatus configurationError = switch (status == null ? "" : status) {
                 case "PERMISSION_DENIED", "NO_PERMISSION" -> HttpStatus.FORBIDDEN;

@@ -1,5 +1,7 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.ai.tool.gateway.PrincipalType;
 
 import com.cretas.aims.ai.tool.ToolExecutor;
@@ -424,9 +426,18 @@ class ClarificationToolRbacParityContractTest {
         assertThat(executionAllows("viewer", toolByIntent.get(CUSTOMERS)))
                 .as("前提: 只看定义里的工具 viewer 是放行的").isTrue();
 
-        assertThat(skillExecutor.permissionRefusal(overridden, skillCtx("viewer"))).isPresent();
-        assertThat(skillExecutor.permissionRefusal(overridden, skillCtx("warehouse_manager")))
-                .as("阴性对照: 网关放行的角色预检也放行").isEmpty();
+        try (var viewer = inventoryCaller("viewer")) {
+            assertThat(skillExecutor.permissionRefusal(overridden, skillCtx("viewer"))).isPresent();
+        }
+        try (var keeper = inventoryCaller("warehouse_manager")) {
+            assertThat(skillExecutor.permissionRefusal(overridden, skillCtx("warehouse_manager")))
+                    .as("阴性对照: 网关放行的角色预检也放行").isEmpty();
+        }
+    }
+
+    private AuthenticatedActor.ActorScope inventoryCaller(String role) {
+        return AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER_OF.get(role), FACTORY, role));
     }
 
     /** 源码里从签名起到下一个方法签名之前的一段 (找不到即红)。 */

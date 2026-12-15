@@ -2756,8 +2756,13 @@ public class ToolDispatchService {
                             .orElseThrow(() -> new SecurityException(
                                     "Legacy migration manifest binding disappeared"));
             String callId = "intent-dispatch-" + java.util.UUID.randomUUID();
-            ExecutionPrincipal principal = authenticatedToolPrincipalFactory.create(
-                    AuthenticatedToolPrincipalFactory.interactiveType(userId), factoryId, userId, userRole);
+            ExecutionPrincipal principal;
+            try {
+                principal = authenticatedToolPrincipalFactory.create(
+                        AuthenticatedToolPrincipalFactory.interactiveType(userId), factoryId, userId, userRole);
+            } catch (SecurityException noIdentity) {
+                return gatewayFailureResponse(intent, toolName, "没有可确认的执行人，未执行「" + toolName + "」。");
+            }
             ToolExecutionCommand command = new ToolExecutionCommand(
                     callId,
                     callId,
@@ -2815,21 +2820,25 @@ public class ToolDispatchService {
                 // 网关已经开始执行写工具后才抛: 写入可能已落下, 不能报失败
                 return writeOutcomeUnknownResponse(intent, selectedTool);
             }
-            return IntentExecuteResponse.builder()
-                    .intentRecognized(true)
-                    .intentCode(intent.getIntentCode())
-                    .intentName(intent.getIntentName())
-                    .intentCategory(intent.getIntentCategory())
-                    .status("FAILED")
-                    .message("Tool gateway execution failed")
-                    .formattedText("Tool gateway execution failed")
-                    .metadata(Map.of(
-                            "toolName", toolName,
-                            "executionBoundary", "TOOL_EXECUTION_GATEWAY",
-                            "gatewayStatus", "FAILED"))
-                    .executedAt(LocalDateTime.now())
-                    .build();
+            return gatewayFailureResponse(intent, toolName, "Tool gateway execution failed");
         }
+    }
+
+    private IntentExecuteResponse gatewayFailureResponse(AIIntentConfig intent, String toolName, String message) {
+        return IntentExecuteResponse.builder()
+                .intentRecognized(true)
+                .intentCode(intent.getIntentCode())
+                .intentName(intent.getIntentName())
+                .intentCategory(intent.getIntentCategory())
+                .status("FAILED")
+                .message(message)
+                .formattedText(message)
+                .metadata(Map.of(
+                        "toolName", toolName,
+                        "executionBoundary", "TOOL_EXECUTION_GATEWAY",
+                        "gatewayStatus", "FAILED"))
+                .executedAt(LocalDateTime.now())
+                .build();
     }
 
     /**

@@ -42,7 +42,7 @@ public final class InventoryAnalysisWorkflow {
             "material_batch_query",
             "material_expired_query");
 
-    private static final String DESCRIPTOR_VERSION = "1.0.0";
+    public static final String DESCRIPTOR_VERSION = "1.0.0";
     private static final String ASSERTED_ROLE_PLACEHOLDER = "skill_workflow";
 
     private final ToolExecutionGateway gateway;
@@ -52,9 +52,14 @@ public final class InventoryAnalysisWorkflow {
 
     public InventoryAnalysisWorkflowResult execute(InventoryAnalysisWorkflowInput input) {
         FactoryCapabilityPack pack = requirePublishedWarehousePack();
-        ExecutionPrincipal principal = principalFactory.create(
-                AuthenticatedToolPrincipalFactory.interactiveType(input.userId()),
-                input.factoryId(), input.userId(), ASSERTED_ROLE_PLACEHOLDER);
+        ExecutionPrincipal principal;
+        try {
+            principal = principalFactory.create(
+                    AuthenticatedToolPrincipalFactory.interactiveType(input.userId()),
+                    input.factoryId(), input.userId(), ASSERTED_ROLE_PLACEHOLDER);
+        } catch (SecurityException noIdentity) {
+            throw new MissingActorException();
+        }
         Instant deadline = Instant.now().plusMillis(input.timeoutMs());
         String correlationId = correlationId(input.sessionId());
         String traceId = "inventory-analysis-" + UUID.randomUUID();
@@ -90,6 +95,12 @@ public final class InventoryAnalysisWorkflow {
                 presenter.present(pack, results),
                 executedTools,
                 "Inventory analysis completed");
+    }
+
+    public static final class MissingActorException extends SecurityException {
+        private MissingActorException() {
+            super("没有可确认的执行人，未执行「库存分析」。");
+        }
     }
 
     private FactoryCapabilityPack requirePublishedWarehousePack() {

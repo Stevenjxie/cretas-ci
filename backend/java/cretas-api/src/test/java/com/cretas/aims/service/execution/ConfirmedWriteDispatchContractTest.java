@@ -1,5 +1,7 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.*;
 import com.cretas.aims.ai.tool.gateway.*;
@@ -148,7 +150,10 @@ class ConfirmedWriteDispatchContractTest {
                     "audit-denied", c.traceId(), ToolExecutionStatus.DENIED, mapper.createObjectNode(),
                     "缺少受治理写操作的绑定确认凭证，未执行", false);
         });
-        assertThat(execute().getStatus()).isEqualTo("DENIED");
+        try (var caller = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, "F006", "factory_super_admin"))) {
+            assertThat(execute().getStatus()).isEqualTo("DENIED");
+        }
         verify(gateway).execute(any());
         verify(tool, never()).execute(any(), anyMap());
         verifyNoInteractions(redundancy);

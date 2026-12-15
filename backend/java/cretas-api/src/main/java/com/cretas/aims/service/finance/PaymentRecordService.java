@@ -1,6 +1,7 @@
 package com.cretas.aims.service.finance;
 
 import com.cretas.aims.entity.finance.PaymentRecord;
+import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.entity.enums.PaymentMethod;
 import com.cretas.aims.entity.enums.PaymentRecordStatus;
 import org.springframework.data.domain.Page;
@@ -10,6 +11,9 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 
 public interface PaymentRecordService {
+
+    /** Check the same order and balance as confirmation, without locking or allocating a number. */
+    SalesOrder previewPayment(String factoryId, String salesOrderId, BigDecimal amount);
 
     PaymentRecord recordPayment(String factoryId, String salesOrderId, BigDecimal amount,
                                  PaymentMethod method, LocalDate paymentDate,

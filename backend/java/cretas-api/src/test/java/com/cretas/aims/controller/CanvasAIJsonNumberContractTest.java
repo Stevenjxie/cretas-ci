@@ -1,5 +1,7 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRegistry;
@@ -35,6 +37,13 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 class CanvasAIJsonNumberContractTest {
+    private AuthenticatedActor.ActorScope caller;
+
+    @org.junit.jupiter.api.AfterEach
+    void closeCaller() {
+        if (caller != null) caller.close();
+    }
+
     private static final String FACTORY = "LOCAL_B05";
     private static final long USER_ID = 7L;
     private static final String TOKEN = "canvas-number-proof";
@@ -53,6 +62,8 @@ class CanvasAIJsonNumberContractTest {
 
     @BeforeEach
     void setUp() {
+        caller = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER_ID, FACTORY, "permission_admin"));
         registry = mock(ToolRegistry.class);
         executor = mock(ToolExecutor.class);
         previewTokens = mock(PreviewTokenService.class);

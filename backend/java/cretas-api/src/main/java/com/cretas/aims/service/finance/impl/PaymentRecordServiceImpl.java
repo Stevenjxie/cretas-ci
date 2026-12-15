@@ -72,6 +72,40 @@ public class PaymentRecordServiceImpl implements PaymentRecordService {
         SalesOrder so = salesOrderRepository.findByIdAndFactoryIdForUpdate(salesOrderId, factoryId)
                 .orElseThrow(() -> new com.cretas.aims.exception.ResourceNotFoundException(
                         "销售订单不存在: " + salesOrderId));
+        validatePayment(factoryId, salesOrderId, amount, so);
+
+        PaymentRecord record = new PaymentRecord();
+        record.setFactoryId(factoryId);
+        record.setPaymentNumber(generatePaymentNumber());
+        record.setSalesOrderId(salesOrderId);
+        record.setCustomerId(so.getCustomerId());
+        record.setCustomerName(so.getCustomerId() != null ?
+                customerRepository.findByIdAndFactoryId(so.getCustomerId(), factoryId).map(c -> c.getName()).orElse(null) : null);
+        record.setAmount(amount);
+        record.setPaymentMethod(method);
+        record.setPaymentDate(paymentDate != null ? paymentDate : LocalDate.now());
+        record.setPaymentReference(paymentReference);
+        record.setReceiptUrl(receiptUrl);
+        record.setStatus(PaymentRecordStatus.PENDING);
+        record.setRecordedBy(recordedBy);
+        record.setRemark(remark);
+
+        log.info("收款记录创建: orderId={}, amount={}", salesOrderId, amount);
+        return paymentRecordRepository.save(record);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public SalesOrder previewPayment(String factoryId, String salesOrderId, BigDecimal amount) {
+        if (financeRowScopeQuery != null) financeRowScopeQuery.requireSalesOrderOwner(factoryId, salesOrderId);
+        SalesOrder order = salesOrderRepository.findByIdAndFactoryId(salesOrderId, factoryId)
+                .orElseThrow(() -> new com.cretas.aims.exception.ResourceNotFoundException(
+                        "销售订单不存在: " + salesOrderId));
+        validatePayment(factoryId, salesOrderId, amount, order);
+        return order;
+    }
+
+    private void validatePayment(String factoryId, String salesOrderId, BigDecimal amount, SalesOrder so) {
         // Check both servlet calls and trusted user scopes used by asynchronous AI tools.
         boolean http = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes() != null;
         Long toolUserId = com.cretas.aims.utils.SecurityUtils.currentUserId();
@@ -91,13 +125,17 @@ public class PaymentRecordServiceImpl implements PaymentRecordService {
                     .withHintTarget("销售订单");
         }
 
+        if (amount == null || amount.signum() <= 0) {
+            throw new com.cretas.aims.exception.BusinessException(400, "收款金额必须大于 0");
+        }
+
         // Bug 5 fix (defense-in-depth, 2026-07): 超额收款此前只有前端 computedRemainingAmount()
         // 拦截 —— 非 UI 客户端 (直接调 API) 可绕过。镜像前端 paymentOverLimit 的上限逻辑,
         // 服务端也拒绝 amount > 待收余额 (totalAmount - paidAmount), 与 400/409 loud-fail 一致。
         BigDecimal totalAmount = so.getPayableAmount() != null ? so.getPayableAmount() : BigDecimal.ZERO;
         BigDecimal paidAmount = so.getPaidAmount() != null ? so.getPaidAmount() : BigDecimal.ZERO;
         BigDecimal remaining = totalAmount.subtract(paidAmount).max(BigDecimal.ZERO);
-        if (amount != null && amount.compareTo(remaining) > 0) {
+        if (amount.compareTo(remaining) > 0) {
             throw new com.cretas.aims.exception.BusinessException(409, "收款金额超过该订单待收余额，请调低")
                     .withHint("待收余额 = 含税应收总额（扣除折扣）- 已收金额, 请核实收款金额后重试")
                     .withHintTarget(salesOrderId);
@@ -122,25 +160,6 @@ public class PaymentRecordServiceImpl implements PaymentRecordService {
                     .withHint("如需查看已有收款记录请打开 " + existing.getPaymentNumber())
                     .withHintTarget(existing.getId());
         }
-
-        PaymentRecord record = new PaymentRecord();
-        record.setFactoryId(factoryId);
-        record.setPaymentNumber(generatePaymentNumber());
-        record.setSalesOrderId(salesOrderId);
-        record.setCustomerId(so.getCustomerId());
-        record.setCustomerName(so.getCustomerId() != null ?
-                customerRepository.findById(so.getCustomerId()).map(c -> c.getName()).orElse(null) : null);
-        record.setAmount(amount);
-        record.setPaymentMethod(method);
-        record.setPaymentDate(paymentDate != null ? paymentDate : LocalDate.now());
-        record.setPaymentReference(paymentReference);
-        record.setReceiptUrl(receiptUrl);
-        record.setStatus(PaymentRecordStatus.PENDING);
-        record.setRecordedBy(recordedBy);
-        record.setRemark(remark);
-
-        log.info("收款记录创建: orderId={}, amount={}", salesOrderId, amount);
-        return paymentRecordRepository.save(record);
     }
 
     /**
