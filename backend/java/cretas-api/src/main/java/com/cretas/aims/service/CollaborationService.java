@@ -4,6 +4,7 @@ import com.cretas.aims.entity.CollaborationDocument;
 import com.cretas.aims.entity.CollaborationDocument.Status;
 import com.cretas.aims.entity.enums.FactoryUserRole;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.repository.CollaborationDocumentRepository;
 import jakarta.validation.constraints.*;
 import lombok.RequiredArgsConstructor;
@@ -30,7 +31,7 @@ public class CollaborationService {
 
     @Transactional
     public CollaborationDocument create(String factory, Create request) {
-        if (EXCLUDED.contains(request.ownerRole())) throw new BusinessException(400, "INVALID_OWNER");
+        if (EXCLUDED.contains(request.ownerRole())) throw new BusinessException(400, TradeErrorCode.INVALID_OWNER.name());
         var doc = new CollaborationDocument();
         doc.setId(UUID.randomUUID().toString());
         doc.setFactoryId(factory);
@@ -45,7 +46,8 @@ public class CollaborationService {
                 if (cause instanceof ConstraintViolationException violation
                         && "23505".equals(violation.getSQLState())
                         && "uq_collaboration_live_task".equals(violation.getConstraintName())) {
-                    throw new BusinessException(409, "TASK_CONFLICT", failure);
+                    throw new BusinessException(409, TradeErrorCode.TASK_CONFLICT.name(), failure)
+                            .withHint(ErrorMessages.text("trade.taskDuplicateHint"));
                 }
             }
             throw failure;
@@ -61,10 +63,11 @@ public class CollaborationService {
     @Transactional
     public CollaborationDocument change(String factory, String id, FactoryUserRole role, Change request) {
         var doc = documents.findByFactoryIdAndId(factory, id)
-                .orElseThrow(() -> new BusinessException(404, "TASK_NOT_FOUND"));
-        if (!doc.getOwnerRole().equals(role.name())) throw new BusinessException(403, "TASK_OWNER_ONLY");
+                .orElseThrow(() -> new BusinessException(404, TradeErrorCode.TASK_NOT_FOUND.name()));
+        if (!doc.getOwnerRole().equals(role.name())) throw new BusinessException(403, TradeErrorCode.TASK_OWNER_ONLY.name());
         if (!request.version().equals(doc.getVersion()) || (doc.getStatus() == Status.OPEN) == (request.status() == Status.OPEN)) {
-            throw new BusinessException(409, "TASK_CONFLICT");
+            throw new BusinessException(409, TradeErrorCode.TASK_CONFLICT.name())
+                    .withHint(ErrorMessages.text("trade.taskStatusHint"));
         }
         doc.setStatus(request.status());
         doc.setClosedAt(request.status() == Status.OPEN ? null : LocalDateTime.now());

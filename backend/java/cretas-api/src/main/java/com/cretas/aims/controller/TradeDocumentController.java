@@ -6,6 +6,7 @@ import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.entity.CollaborationDocument;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.service.TradeErrorCode;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.security.ActorIdentityGuard;
 import com.cretas.aims.security.AuthenticatedActor;
@@ -31,10 +32,10 @@ public class TradeDocumentController {
 
     private User caller(String factory) {
         var actor = AuthenticatedActor.fromCurrentExecution().filter(a -> factory.equals(a.factoryId()))
-                .orElseThrow(() -> new BusinessException(403, "FACTORY_ONLY"));
+                .orElseThrow(() -> new BusinessException(403, TradeErrorCode.FACTORY_ONLY.name()));
         return ActorIdentityGuard.resolveFactoryUser(users, actor.id(), actor)
                 .filter(u -> u.getRoleEnum() != null)
-                .orElseThrow(() -> new BusinessException(403, "FACTORY_ONLY"));
+                .orElseThrow(() -> new BusinessException(403, TradeErrorCode.FACTORY_ONLY.name()));
     }
 
     @GetMapping("/tasks")
@@ -78,7 +79,7 @@ public class TradeDocumentController {
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @Valid @RequestBody BatchFeeService.Registration request) {
         caller(factoryId);
-        if (prices.shouldMaskPrice(authorization)) throw new BusinessException(403, "PRICE_REQUIRED");
+        if (prices.shouldMaskPrice(authorization)) throw new BusinessException(403, TradeErrorCode.PRICE_REQUIRED.name());
         fees.register(factoryId, request);
         return ApiResponse.success(request.feeNumber().strip());
     }

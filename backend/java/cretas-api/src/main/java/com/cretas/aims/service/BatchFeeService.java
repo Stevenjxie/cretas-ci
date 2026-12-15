@@ -1,6 +1,7 @@
 package com.cretas.aims.service;
 
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import jakarta.validation.constraints.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -26,17 +27,20 @@ public class BatchFeeService {
     public void register(String factory, Registration input) {
         String number = input.feeNumber().strip();
         var batches = input.batchNumbers().stream().map(String::strip).distinct().sorted().toList();
-        if (batches.size() != input.batchNumbers().size()) throw new BusinessException(400, "DUPLICATE_BATCH");
+        if (batches.size() != input.batchNumbers().size()) throw new BusinessException(400, TradeErrorCode.DUPLICATE_BATCH.name());
         if (db.update("""
                 INSERT INTO batch_fee_documents(factory_id, fee_number, amount)
                 VALUES (?, ?, ?) ON CONFLICT DO NOTHING
-                """, factory, number, input.amount()) != 1) throw new BusinessException(409, "FEE_CONFLICT");
+                """, factory, number, input.amount()) != 1) {
+            throw new BusinessException(409, TradeErrorCode.FEE_CONFLICT.name())
+                    .withHint(ErrorMessages.text("trade.feeDuplicateHint"));
+        }
         for (String batch : batches) {
             if (db.update("""
                     INSERT INTO batch_fee_lines(factory_id, fee_number, batch_id)
                     SELECT factory_id, ?, id FROM material_batches
                     WHERE factory_id = ? AND batch_number = ? AND deleted_at IS NULL
-                    """, number, factory, batch) != 1) throw new BusinessException(400, "BATCH_NOT_FOUND");
+                    """, number, factory, batch) != 1) throw new BusinessException(400, TradeErrorCode.BATCH_NOT_FOUND.name());
         }
     }
 
@@ -55,7 +59,7 @@ public class BatchFeeService {
         var amounts = db.queryForList("""
                 SELECT amount FROM batch_fee_documents WHERE factory_id = ? AND fee_number = ?
                 """, BigDecimal.class, factory, number);
-        if (amounts.isEmpty()) throw new BusinessException(404, "FEE_NOT_FOUND");
+        if (amounts.isEmpty()) throw new BusinessException(404, TradeErrorCode.FEE_NOT_FOUND.name());
         var weights = db.query("""
                 SELECT b.batch_number, CASE WHEN count(r.id) = 1 THEN
                     max(CASE lower(trim(i.unit))
