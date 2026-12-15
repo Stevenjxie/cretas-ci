@@ -2111,6 +2111,8 @@
   "common.factoryChart.export": "Export",
   "common.factoryChart.unavailableHint": "{count} more charts cannot be drawn yet because data is missing. Open to see what is missing.",
   "common.factoryChart.unavailableHide": "Hide details",
+  "common.dashboard.analysis.sales.rankingEmptyTitle": "No salesperson ranking",
+  "common.dashboard.analysis.sales.rankingEmptyDesc": "No sales breakdown by salesperson is available for this period.",
   "common.dashboard.analysis.sales.emptyNoDataDesc": "Neither the business system nor the uploaded data has sales data for this period.",
   "common.factoryChart.otherProducts": "Other {count} products",
   "common.blacklakeFixed.module.dashboard": "Operations dashboard",
