@@ -2185,7 +2185,7 @@ public class TransferServiceImpl implements TransferService {
                     // 跨厂调拨 = 成品离开本厂, 记 shippedQuantity (原行为不变)。
                     batch.setShippedQuantity(batch.getShippedQuantity().add(deduct));
                 }
-                if (batch.isDepleted()) batch.setStatus("DEPLETED");
+                batch.reconcileQuantityStatus(deduct.negate());
                 finishedGoodsBatchRepository.save(batch);
                 if (sourceAllocations != null && deduct.signum() > 0) {
                     sourceAllocations.add(new TransferSourceAllocation(batch.getId(), deduct, sourceUnit, null));

@@ -329,6 +329,15 @@ public class FinishedGoodsBatch extends BaseEntity {
         return physicalBalance().compareTo(BigDecimal.ZERO) <= 0;
     }
 
+    /** 仅同步数量状态。补量前须判定召回/隔离；实物中仍有预留时不能判耗尽。 */
+    public void reconcileQuantityStatus(BigDecimal delta) {
+        if (delta.signum() < 0 && Status.AVAILABLE.equals(status) && isDepleted()) {
+            status = Status.DEPLETED;
+        } else if (delta.signum() > 0 && Status.DEPLETED.equals(status) && getAvailableQuantity().signum() > 0) {
+            status = Status.AVAILABLE;
+        }
+    }
+
     /** 是否过期 —— 口径见 {@link com.cretas.aims.util.InventoryExpiry} (到期日当天仍可用, 东八区日历日)。 */
     @Transient
     public boolean isExpired() {

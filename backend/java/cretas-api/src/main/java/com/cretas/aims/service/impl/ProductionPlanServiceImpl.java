@@ -9631,15 +9631,17 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             }
             batch.setProducedQuantity(previousProducedQuantity.add(receiptDelta));
             batch.setUnitCost(output.getUnitCost());
-            // 质检放行: 同批号追加入库 = 一笔新的产出, 需检产品重新待检 (只动 AVAILABLE)。
-            batch.setStatus(finishedGoodsOutputStatus(settlement.getFactoryId(), batch.getProductTypeId(),
-                    batch.getBatchNumber(), plan.getId(), batch.getStatus()));
             // B325: 追加的实收进了已关联召回的成品批 ⇒ 数量进不合格 (DEFECTIVE), 不进可售池。
             //   行受 @Version 保护: 召回发起对该行加锁改状态后, 本次保存乐观锁冲突回滚。
             if (receiptDelta.signum() > 0 && restorableStatus(batch.getStatus())
                     && finishedGoodsRecallGuard.staysDefectiveOnRestore(batch)) {
                 batch.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
+            } else {
+                batch.reconcileQuantityStatus(receiptDelta);
             }
+            // 追加实收是新产出，恢复数量状态后再判待检（只动 AVAILABLE）。
+            batch.setStatus(finishedGoodsOutputStatus(settlement.getFactoryId(), batch.getProductTypeId(),
+                    batch.getBatchNumber(), plan.getId(), batch.getStatus()));
             FinishedGoodsBatch saved = finishedGoodsBatchRepository.save(batch);
             // B291: 同批号追加实收 = 一笔新的生产入库, 按这一笔的发生时间记流水 (receiptDelta 为 0 不写)。
             com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.recordVia(finishedGoodsInboundLedger, saved, receiptDelta,
