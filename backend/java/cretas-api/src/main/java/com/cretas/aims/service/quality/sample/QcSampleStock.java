@@ -167,9 +167,7 @@ class QcSampleStock {
         if (locked.row() instanceof FinishedGoodsBatch batch) {
             BigDecimal before = batch.physicalBalance();
             batch.setSampleConsumedQuantity(nz(batch.getSampleConsumedQuantity()).add(quantity));
-            if (batch.physicalBalance().signum() <= 0 && FinishedGoodsBatch.Status.AVAILABLE.equals(batch.getStatus())) {
-                batch.setStatus(FinishedGoodsBatch.Status.DEPLETED);
-            }
+            batch.reconcileQuantityStatus(quantity.negate());
             finishedGoodsRepository.saveAndFlush(batch);
             return new Posting(before, batch.physicalBalance(), null);
         }
@@ -252,7 +250,7 @@ class QcSampleStock {
             } else if (restoringStock) {
                 // 旧批次缺计划或计划已经漂移时，计划级隔离扫不到该成品，不能恢复可售。
                 if (sourceInPlan && planId.equals(batch.getProductionPlanId())) {
-                    batch.setStatus(FinishedGoodsBatch.Status.AVAILABLE);
+                    batch.reconcileQuantityStatus(quantity);
                 } else {
                     batch.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
                     stockActionHint = "该批缺少可核对的生产计划，退样已隔离。请在「成品报损」选择批次 "
