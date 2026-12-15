@@ -286,3 +286,42 @@ jobs:
           echo "::error title=退出码不在三态里::scan=${{ steps.scan.outputs.rc }} artifact_policy=${{ steps.artifact_policy.outputs.rc }} scheduled_cron=${{ steps.scheduled_cron.outputs.rc }} dispatch_active=${{ steps.dispatch_active.outputs.rc }}"
           echo "三态判定只列了 0/1/2, 任何第四种退出码都会两条判定都不命中 ⇒ 静默落进绿。"
           exit 1
+
+      # This required check runs on every PR, including changes outside Python Gate's paths.
+      - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: scripts/ci/no_sentence_rules_requirements.txt
+      - name: Install offline script test dependencies
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python -m pip install -r scripts/ci/no_sentence_rules_requirements.txt \
+            pytest==8.4.2 PyYAML==6.0.3 jsonschema==4.26.0 requests==2.32.5 \
+            psycopg[binary]==3.2.9 numpy==1.26.4
+      # Only the standalone entry creates and tears down its private PostgreSQL cluster.
+      - name: Run isolated demo scan tests
+        run: python scripts/demo-data/lsmdemo/p2r8/test_scan.py
+      - name: Run offline script tests and reject orphan test files
+        run: >-
+          python -m pytest -q -p scripts.ci.script_collection --tb=short
+          scripts/ci scripts/ai-live-probe scripts/demo-data/lsmdemo
+          --ignore=scripts/demo-data/lsmdemo/p2r8/test_scan.py
+          scripts/demo-sandbox/tests --ignore=scripts/demo-sandbox/tests/test_postgres_restore.py
+          scripts/e2e/daily-review scripts/finetune scripts/integrations/blacklake_snapshot_push
+          scripts/ops/tests scripts/security scripts/stage scripts/tests/test_vision_local_execution.py
+      - name: B827 isolated mutation proof
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          set -eu
+          tmp=$(mktemp -d)
+          mkdir -p "$tmp/scripts/ci"
+          cp scripts/ci/{check_no_sentence_rules,test_no_sentence_rules}.py "$tmp/scripts/ci/"
+          cd "$tmp"
+          sed -i 's/for entry, amount in (current - prior).items():/for entry, amount in ():/' scripts/ci/check_no_sentence_rules.py
+          rc=0
+          python -m pytest -q scripts/ci/test_no_sentence_rules.py --tb=line > result.log 2>&1 || rc=$?
+          cat result.log
+          test "$rc" = 1
+          grep -F 'test_same_phrase_with_new_intent_is_blocked' result.log
