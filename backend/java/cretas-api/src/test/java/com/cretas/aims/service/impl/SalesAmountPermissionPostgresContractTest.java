@@ -26,7 +26,7 @@ class SalesAmountPermissionPostgresContractTest {
         String url = System.getenv("CRETAS_WORKFLOW_PG_URL");
         assertThat(url).matches("jdbc:postgresql://(127\\.0\\.0\\.1|localhost):[0-9]+/[a-zA-Z0-9_]*test(\\?.*)?");
         var dir = Path.of("src/main/resources/db/flyway");
-        var migration = Files.readString(dir.resolve("V20261215_6785__sales_amount_view_permission.sql"));
+        var migration = Files.readString(dir.resolve("V20261215_6791__sales_amount_view_permission.sql"));
         try (var conn = DriverManager.getConnection(url,
                 System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_USER", "cretas_ci"),
                 System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", ""));
