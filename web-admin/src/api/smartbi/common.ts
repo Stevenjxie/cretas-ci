@@ -646,7 +646,7 @@ export function computeSensitivityFallback(fm: FinancialMetrics): StructuredAIDa
  */
 export interface EnrichProgress {
   phase: 'data' | 'kpi' | 'charts' | 'chart-single' | 'ai' | 'ai-streaming' | 'complete';
-  partial: Partial<EnrichResult> & { aiStreamChunk?: string; chartsTotal?: number };
+  partial: Partial<EnrichResult> & { chartsTotal?: number };
 }
 
 /**
@@ -747,7 +747,6 @@ export interface SheetResult {
     structuredAI?: StructuredAIData;
     displayNameMap?: Record<string, string>;
     financialMetrics?: FinancialMetrics;
-    _streamingAIText?: string;
   };
 }
 

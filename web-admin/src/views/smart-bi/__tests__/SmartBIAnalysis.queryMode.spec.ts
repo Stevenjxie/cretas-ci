@@ -79,6 +79,49 @@ it('shows the completed result and opens a visible upload area from 上传新文
   expect(page.find('.upload-section').exists()).toBe(false);
 });
 
+it('keeps the generating state and parsed preview across split model JSON chunks', async () => {
+  vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} unobserve() {} });
+  h.route!.query = { tab: 'analysis' };
+  h.history.mockResolvedValue({ success: true, data: [
+    { id: 5274, fileName: 'report.xlsx', sheetName: 'Sales', rowCount: 2, createdAt: '2026-10-27T00:00:00Z', status: 'COMPLETED' },
+  ] });
+  let finish!: (result: unknown) => void;
+  h.enrich.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  page = shallowMount(SmartBIAnalysis, {
+    attachTo: document.body,
+    global: {
+      plugins: [ElementPlus],
+      stubs: { ElTabs: false, ElTabPane: false, ElCard: false, AIInsightsStream: false, AIInsightPanel: false,
+        ElCollapse: false, ElCollapseItem: false, ChartSkeleton: false },
+    },
+  });
+  await flushPromises();
+  const progress = h.enrich.mock.calls[0][2];
+  const panel = page.get('.ai-analysis-section');
+  // ACC-POST-1215G call2, 7.360–8.141s (decoded newlines).
+  const chunks = [
+    '"insight"', 's: [\n', '        {\n            ', '"dimension"', ': ',
+    '"what_happene"', 'd,\n            ', '"typ"', 'e: ', '"tren"', 'd,\n            ',
+  ];
+  const preview = 'Sales increased this year.';
+  for (const [index, aiStreamChunk] of chunks.entries()) {
+    if (index === 3) {
+      progress({ phase: 'ai-streaming', partial: { aiAnalysis: preview } });
+      await flushPromises();
+      expect(panel.text()).toContain(preview);
+    }
+    progress({ phase: 'ai-streaming', partial: { aiStreamChunk } });
+    await flushPromises();
+    expect(panel.text()).not.toMatch(/\{|"insights?"|"type?"|"dimension"/);
+    if (index < 3) expect(panel.find('.skeleton--ai').exists()).toBe(true);
+    else expect(panel.text()).toContain(preview);
+  }
+  finish({ success: true, aiAnalysis: 'Final report' });
+  await flushPromises();
+  expect(panel.text()).toContain('Final report');
+  expect(panel.text()).not.toContain(preview);
+});
+
 describe('factory question mode in the real SmartBIAnalysis parent', () => {
   it.each(['FACTORY', 'RESTAURANT'])('does not start hidden upload workspace for explicit question view in %s', async factoryType => {
     h.auth.factoryType = factoryType;

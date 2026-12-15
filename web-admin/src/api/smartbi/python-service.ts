@@ -416,15 +416,13 @@ export async function invalidateAnalysisCache(uploadId: number): Promise<void> {
 
 /**
  * Streaming insight generation via SSE.
- * Calls /api/insight/generate-stream, yields raw text chunks as they arrive,
- * then returns the final parsed result from the 'done' event.
+ * Only preview and done contain parsed insights. Chunks can split JSON fields.
  */
 export async function generateInsightsStream(params: {
   data: unknown[];
   analysisContext?: string;
   maxInsights?: number;
   signal?: AbortSignal;
-  onChunk?: (text: string) => void;
   onPreview?: (text: string) => void;
 }): Promise<InsightsResult & { _streamingUsed?: boolean }> {
   try {
@@ -458,9 +456,7 @@ export async function generateInsightsStream(params: {
       buffer = rest;
       for (const frame of frames) {
         const event = parseSseFrame(frame);
-        if (event?.event === 'chunk') {
-          params.onChunk?.(event.data.replace(/\\n/g, '\n'));
-        } else if (event?.event === 'preview') {
+        if (event?.event === 'preview') {
           const preview: Pick<InsightsResult, 'insights'> = JSON.parse(event.data);
           const text = preview.insights?.map(item => item.text).filter(Boolean).join('\n');
           if (text) params.onPreview?.(text);

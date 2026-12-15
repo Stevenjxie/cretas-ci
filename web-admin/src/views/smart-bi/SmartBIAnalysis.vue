@@ -794,8 +794,6 @@ interface SheetResult {
     structuredAI?: StructuredAIData;
     displayNameMap?: Record<string, string>;
     financialMetrics?: FinancialMetrics;
-    /** Internal streaming buffer used during SSE AI text accumulation. */
-    _streamingAIText?: string;
   };
 }
 
@@ -2820,8 +2818,7 @@ const buildBasicOptions = (chartType: string, data: Record<string, unknown>): Re
 const getAIAnalysis = (sheet: SheetResult): string => {
   const chartConfigAi = sheet.flowResult?.chartConfig?.aiAnalysis;
   return sheet.flowResult?.aiAnalysis ||
-         (typeof chartConfigAi === 'string' ? chartConfigAi : '') ||
-         '暂无 AI 分析';
+         (typeof chartConfigAi === 'string' ? chartConfigAi : '');
 };
 
 // 格式化分析结果 — 增强版：按句号分段 + 关键数字加粗
@@ -3059,17 +3056,9 @@ const enrichSheet = async (sheet: SheetResult, forceRefresh = false) => {
         }
       }
 
-      // T1.1: Handle streaming AI text chunks — show progressively before final parse
+      // Keep the loading skeleton until a parsed preview or final result arrives.
       if (progress.phase === 'ai-streaming' && progress.partial.aiAnalysis) {
         currentSheet.flowResult.aiAnalysis = progress.partial.aiAnalysis;
-      }
-      if (progress.phase === 'ai-streaming' && progress.partial.aiStreamChunk) {
-        if (!currentSheet.flowResult._streamingAIText) {
-          currentSheet.flowResult._streamingAIText = '';
-        }
-        currentSheet.flowResult._streamingAIText += progress.partial.aiStreamChunk;
-        // Show raw streaming text as preview (will be replaced by structured result)
-        currentSheet.flowResult.aiAnalysis = currentSheet.flowResult._streamingAIText;
       }
 
       if (progress.phase === 'ai') {
@@ -3080,8 +3069,6 @@ const enrichSheet = async (sheet: SheetResult, forceRefresh = false) => {
         if (progress.partial.structuredAI) {
           currentSheet.flowResult.structuredAI = progress.partial.structuredAI;
         }
-        // Clear streaming preview
-        delete currentSheet.flowResult._streamingAIText;
         if (phase) phase.ai = true;
       }
     });
