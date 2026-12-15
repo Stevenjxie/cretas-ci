@@ -122,6 +122,47 @@ class FactoryChartAnalysisGatewayContractTest {
         }
     }
 
+
+    @ParameterizedTest
+    @ValueSource(strings = {"corr-fa-42", ""})
+    void correlatesPythonClarification(String correlation) throws Exception {
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(FactoryChartAnalysisController.class);
+        var events = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        events.start();
+        logger.addAppender(events);
+        try (var server = new MockWebServer()) {
+            server.start();
+            server.enqueue(new MockResponse().setHeader("Content-Type", "application/json")
+                    .setBody("{\"success\":true,\"data\":{\"status\":\"clarification\",\"reasonCode\":\"FA_SUBJECT_UNKNOWN\"}}"));
+            var config = new PythonSmartBIConfig();
+            config.setEnabled(true);
+            config.setUrl(server.url("/").newBuilder().host("127.0.0.1").build().toString());
+            var client = new PythonSmartBIClient(config, new OkHttpClient(), new ObjectMapper(),
+                    new PythonServiceCircuitBreaker(), "test-secret");
+            var relay = new FactoryChartAnalysisFailureRelay();
+            var realTool = new FactoryChartAnalysisTool(client, relay);
+            ReflectionTestUtils.setField(realTool, "objectMapper", new ObjectMapper());
+            lenient().when(toolRegistry.getExecutor("smartbi_factory_analysis")).thenReturn(Optional.of(realTool));
+
+            var body = new ObjectMapper().createObjectNode().put("question", "private-question").put("source", "business");
+            var post = factoryAnalysisPost(body);
+            if (!correlation.isEmpty()) post.header("X-Correlation-ID", correlation);
+            mockMvc(relay).perform(post).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.reasonCode").value("FA_SUBJECT_UNKNOWN"));
+            var outgoing = server.takeRequest(2, TimeUnit.SECONDS);
+            assertThat(outgoing).isNotNull();
+            String trace = outgoing.getHeader("X-Correlation-ID");
+            if (correlation.isEmpty()) assertThat(trace).startsWith("factory-analysis-").endsWith("-trace");
+            else assertThat(trace).isEqualTo(correlation);
+            assertThat(events.list).singleElement().satisfies(event ->
+                    assertThat(event.getFormattedMessage()).contains(trace, "reasonCode=FA_SUBJECT_UNKNOWN")
+                            .doesNotContain("private-question"));
+        } finally {
+            logger.detachAppender(events);
+            events.stop();
+        }
+    }
+
     private static Stream<Arguments> pointFocusRequests() {
         return Stream.of(
                 Arguments.of("成品入库良品", "只看「成品入库良品」在 2026-10-28 这一点（2,682.13 KG）：这个数是怎么来的？和其他日期相比是否异常？可能原因是什么？\n"
