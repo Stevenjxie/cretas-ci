@@ -99,11 +99,14 @@ class OrderListWorkdeskContractTest {
         assertThat(summary).hasSize(2);
         assertThat(summary.get(0).get("customerName")).isEqualTo("甲");
         assertThat(summary.get(0).get("orderCount")).isEqualTo(2);
-        assertThat((BigDecimal) summary.get(0).get("totalAmount")).isEqualByComparingTo("150");
+        // 这里没有装配价格判定 (= 看不到销售金额): 行里不带任何金额, 按订单数排并标明 (R12, 12-15)
+        assertThat(summary.get(0)).doesNotContainKeys("totalAmount", OrderListTool.CUSTOMER_AMOUNT);
+        assertThat(result).containsEntry("rankBy", OrderListTool.RANK_BY_COUNT);
 
         String reply = new ResultFormatterServiceImpl().format(IntentExecuteResponse.builder()
                 .intentCode("ORDER_LIST").intentCategory("CRM").status("SUCCESS").resultData(result).build());
-        assertThat(reply).contains("| 甲 | 2 |").contains("下单最多的是 甲（2 单）");
+        assertThat(reply).contains("按订单数排名（无销售金额权限）").contains("| 甲 | 2 |")
+                .contains("下单最多的是 甲（2 单）").doesNotContain("¥");
         assertThat(reply).doesNotContain("periodMonths");
     }
 
