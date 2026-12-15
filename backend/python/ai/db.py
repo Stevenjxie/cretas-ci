@@ -209,6 +209,22 @@ def filter_intents_for_request(
     return filter_runtime_rows(visible)
 
 
+def _load_tool_access_modes() -> Dict[str, str]:
+    """工具名 -> Java 工具自己声明的 getAccessMode() (READ / WRITE / 其它未解析值)。
+
+    B786: Java 执行期按工具声明判写 (WriteGuardService.isWriteTool), 这里读同一份声明的生成副本,
+    由 scripts/finetune/tool_access_modes.py --write 从 Java 源码生成, 闸
+    tests/test_ai_tool_access_mode_parity.py 钉「副本是最新的」。文件缺失 / 读不出直接启动失败, 不猜。"""
+    import json
+    from pathlib import Path
+    path = Path(__file__).resolve().parent / "data" / "tool-access-modes.json"
+    tools = json.loads(path.read_text(encoding="utf-8"))["tools"]
+    if len(tools) < 400:
+        raise RuntimeError("tool-access-modes.json too small: %d" % len(tools))
+    return {str(k): str(v) for k, v in tools.items()}
+
+
+_TOOL_ACCESS_MODES = _load_tool_access_modes()
 _WRITE_SENSITIVITY = frozenset({"HIGH", "CRITICAL"})
 _WRITE_PERMISSION_ACTIONS = frozenset({"write", "read_write"})
 
@@ -230,8 +246,12 @@ def _is_write_row(r: Dict[str, Any]) -> bool:
     这个意图就不是写 (AI-DECISION-FIX4-1130: 旧口径「任一码写级即写」把它判成写,
     组合退路把「查库存」转成三选一按钮)。
 
+    B786 (12-15): 意图挂的工具声明 getAccessMode() 不是 READ ⇒ 写 (与 Java 执行期 isWriteTool 同一份声明)。
+    此前 18 个工具声明 WRITE 的意图在这里判读 (APPROVAL_ACTION_EXECUTE 等), 首选是它们时跳过
+    「写目标接近打平先问」, 把猜的意图交给 Java 出了一张不对的确认卡。
+
     与 Java ``WriteGuardService.isWriteIntent`` 的差异 (逐条登记在
-    tests/test_ai_decision_fix4_write_parity.py 的 PARITY_EXCEPTIONS, 由同一份目录 +
+    tests/test_ai_decision_fix4_write_parity.py (B786 起不再有手工差异表), 由同一份目录 +
     迁移逐行比对钉住):
     - 敏感级别条两边相同 (HIGH/CRITICAL ⇒ 写)。
     - Java 第二条看意图码写动词后缀 (_CREATE/_COMPLETE/...), Python 看权限码级别。
@@ -246,6 +266,11 @@ def _is_write_row(r: Dict[str, Any]) -> bool:
     执行期权限不放宽: Java 工具 getRequiredPermissions / ToolRbacEnforcer 仍要该码, 缺码用户被 Java 拒绝。
     """
     if str(r.get("sensitivity_level") or "").upper() in _WRITE_SENSITIVITY:
+        return True
+    # B786: 工具自己声明的访问模式不是 READ (WRITE, 或声明读不出来 — Java 默认按写) ⇒ 写, 排在下面两条之前。
+    # 只收紧: 声明 READ 或表里没有这个工具名时照旧往下判。
+    tool_mode = _TOOL_ACCESS_MODES.get(str(r.get("tool_name") or ""))
+    if tool_mode is not None and tool_mode != "READ":
         return True
     if str(r.get("intent_category") or "").upper() == "QUERY":
         return False

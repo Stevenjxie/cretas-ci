@@ -216,14 +216,30 @@ def test_orchestrator_does_not_narrow_contextual_turns():
     assert dec.shortlist_visible == _codes(ALL + [CUSTOM]) and trace["domainScope"] == "contextual"
 
 
-def test_exact_phrase_hit_outside_the_detected_domain_still_wins():
+def _exact_phrase(code):
     registry.set_registry(registry.build_snapshot(
         [{"factory_id": "F006", "business_type": "FACTORY", "normalized_text": "考勤看一下", "sample_text": "考勤看一下",
-          "intent_code": "CAMERA_SUBSCRIBE"}], []))
+          "intent_code": code}], []))
+
+
+def test_exact_phrase_hit_outside_the_detected_domain_still_wins():
+    # 审核过的精确句指向域外的只读意图 (订单列表, 不在 HR 域): 业务域缩小不拦它, 不经决策模型直接命中。
+    # B786 前这里用的样本是 CAMERA_SUBSCRIBE: 它的工具声明 WRITE, 现在按写, 精确句不再替写意图抢答 (见下一条)。
+    assert TABLE.domain_of("ORDER_LIST") != "HR"
+    _exact_phrase("ORDER_LIST")
     dec = FakeDecision(["CLOCK_IN"], {"CLOCK_IN": 0.95})
     res, _trace = _match(dec, "考勤看一下", VERSION)
-    assert res.bestMatch.intentCode == "CAMERA_SUBSCRIBE" and res.matchMethod == MatchMethod.EXACT
+    assert res.bestMatch.intentCode == "ORDER_LIST" and res.matchMethod == MatchMethod.EXACT
     assert dec.shortlist_visible is None
+
+
+def test_exact_phrase_pointing_at_a_write_declared_tool_goes_to_the_decision_model():
+    # 阴性对照: 同一句精确句指向工具声明 WRITE 的意图 ⇒ 不抢答, 交决策模型 (它选了打卡), 写仍由 Java 出确认卡。
+    _exact_phrase("CAMERA_SUBSCRIBE")
+    dec = FakeDecision(["CLOCK_IN"], {"CLOCK_IN": 0.95})
+    res, _trace = _match(dec, "考勤看一下", VERSION)
+    assert res.matchMethod != MatchMethod.EXACT and res.bestMatch.intentCode == "CLOCK_IN"
+    assert dec.shortlist_visible is not None
 
 
 # ---------------- 终审修改项 (M1 / M2 / L1 / L2) ----------------

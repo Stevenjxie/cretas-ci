@@ -218,6 +218,71 @@ def test_missing_ask_judgement_still_asks_when_the_read_is_not_clear(monkeypatch
     assert res.bestMatch is None or res.requiresConfirmation is True, why
 
 
+# B786: 12-15 18:27:52 线上 corr f8d473d6 的形状。APPROVAL_ACTION_EXECUTE 的行在库里没有写级权限码、敏感级别也不高,
+# 旧口径判读 ⇒ 0.24 过读门槛直接交 Java (出了一张「执行审批」确认卡, 用户要的是补录微信备注)。
+# 它挂的工具 approval_action_execute 声明 WRITE ⇒ 现在按写: 不到 0.4 且与第二名接近打平 ⇒ 先问, 两个都给用户选。
+APPROVAL_ROWS = [
+    {"id": "11", "intent_code": "APPROVAL_ACTION_EXECUTE", "intent_name": "执行审批操作", "description": "审批通过或驳回",
+     "keywords": None, "intent_category": "DATA_OP", "is_active": True, "sensitivity_level": "LOW",
+     "tool_name": "approval_action_execute", "required_permission": None},
+    {"id": "12", "intent_code": "WECHAT_CREATE", "intent_name": "补录微信消息", "description": "补录一条微信消息",
+     "keywords": None, "intent_category": "CRM", "is_active": True, "sensitivity_level": "LOW",
+     "tool_name": "wechat_record_create", "required_permission": "crm:read_write"},
+    {"id": "13", "intent_code": "APPROVAL_PENDING_QUERY", "intent_name": "待审批查询", "description": "查待我审批的单",
+     "keywords": None, "intent_category": "QUERY", "is_active": True, "sensitivity_level": "LOW",
+     "tool_name": "approval_pending_query", "required_permission": None},
+]
+LOGGED_APPROVAL_NEAR_TIE = {"APPROVAL_ACTION_EXECUTE": 0.24, "WECHAT_CREATE": 0.23, "APPROVAL_PENDING_QUERY": 0.09,
+                            "NONE": 0.04, "CLARIFY": 0.03}
+
+
+def _run_rows(rows, query):
+    class RowsMatcher(Matcher):
+        async def shortlist(self, query, role, visible, history=None):
+            return [r["intent_code"] for r in rows]
+    orch = Orchestrator(semantic_matcher=Empty(), classifier_matcher=Empty(), llm_matcher=LegacyMustNotRun(),
+                        decision_matcher=RowsMatcher(), candidate_retriever=Empty(), config=_cfg())
+    return asyncio.run(orch.match(query=query, factoryId=FACTORY, businessType="FACTORY", userId="u",
+                                  role="sales_manager", visible_intents=rows, history=[], min_confidence=0.7,
+                                  enable_llm=True))
+
+
+def test_near_tie_with_a_write_declared_tool_on_top_asks_instead_of_guessing(monkeypatch, _isolate):
+    _luna(monkeypatch, _isolate, LOGGED_APPROVAL_NEAR_TIE, ask=0.05)
+    res = _run_rows(APPROVAL_ROWS, "补录一条微信内部备注，客户编号 C-1，消息内容：下周回访")
+    assert res.requiresConfirmation is True
+    assert res.timingMs["lunaWriteWeak"] == 1 and res.timingMs["lunaWriteNearTie"] == 1
+    assert "lunaReadWithDefaults" not in res.timingMs
+    offered = {c.intentCode for c in res.topCandidates}
+    assert {"APPROVAL_ACTION_EXECUTE", "WECHAT_CREATE"} <= offered, offered
+
+    # 阴性对照 1: 同一组数字, 首选换成工具声明 READ 的查询 ⇒ 照旧按默认值办 (没有把读也收紧)
+    read_top = dict(LOGGED_APPROVAL_NEAR_TIE, APPROVAL_PENDING_QUERY=0.24, APPROVAL_ACTION_EXECUTE=0.09)
+    _luna(monkeypatch, _isolate, read_top, ask=0.05)
+    res = _run_rows(APPROVAL_ROWS, "有哪些单等我审批")
+    assert res.bestMatch.intentCode == "APPROVAL_PENDING_QUERY" and res.requiresConfirmation is False
+    assert res.timingMs["lunaReadWithDefaults"] == 1
+
+    # 阴性对照 2: 审批把握够 (>= 0.4) ⇒ 交 Java 出写确认卡, 不是多问一轮
+    sure = dict(LOGGED_APPROVAL_NEAR_TIE, APPROVAL_ACTION_EXECUTE=0.8, WECHAT_CREATE=0.05)
+    _luna(monkeypatch, _isolate, sure, ask=0.05)
+    res = _run_rows(APPROVAL_ROWS, "把这张采购单批了")
+    assert res.bestMatch.intentCode == "APPROVAL_ACTION_EXECUTE" and res.requiresConfirmation is False
+    assert res.timingMs["lunaWriteToConfirm"] == 1
+
+
+@pytest.mark.parametrize("ask_raises", [
+    llm_router.LLMChainExhausted("decision_predicate", ["openai/gpt-6-luna: timeout"]),
+    llm_router.LLMChainExhausted("decision_predicate", ["openai/gpt-6-luna: pool_timeout"])], ids=["timeout", "pool_timeout"])
+def test_missing_ask_judgement_never_executes_a_write_declared_tool(monkeypatch, _isolate, ask_raises):
+    """判断题没回来 + 工具声明 WRITE 的意图遥遥领先: 12-15 的「读直接办」不许带上它。"""
+    lead = {"APPROVAL_ACTION_EXECUTE": 0.9, "WECHAT_CREATE": 0.02, "APPROVAL_PENDING_QUERY": 0.02, "NONE": 0.02,
+            "CLARIFY": 0.02}
+    _luna(monkeypatch, _isolate, lead, ask_raises=ask_raises)
+    res = _run_rows(APPROVAL_ROWS, "把这张采购单批了")
+    assert "lunaAskMissingRead" not in res.timingMs and "purposeReadOnly" not in res.timingMs
+
+
 def test_choice_and_ask_calls_each_log_one_duration_line_without_the_sentence(monkeypatch, _isolate, caplog):
     import re
     from ai.matcher import decision as decision_mod
