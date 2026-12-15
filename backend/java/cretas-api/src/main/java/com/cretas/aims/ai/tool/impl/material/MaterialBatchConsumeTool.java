@@ -159,7 +159,7 @@ public class MaterialBatchConsumeTool extends AbstractBusinessTool {
 
     @Override
     public boolean supportsPreview() {
-        return false;
+        return true;
     }
 
     @Override
