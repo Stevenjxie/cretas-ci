@@ -77,9 +77,12 @@ public class SendWechatNotificationTool extends AbstractBusinessTool {
                 "code", "SERVICE_NOT_AVAILABLE"));
     }
 
-    /** spec §8.2 只读查询, 无副作用 */
+    /**
+     * 发通知是对外动作, 不是只读查询: 现在的实现只回「尚未实现」, 但声明必须按用途写,
+     * 否则接上企业微信那天它会绕过写确认 (B786 终审, 2026-12-15)。
+     */
     @Override
     public AccessMode getAccessMode() {
-        return AccessMode.READ;
+        return AccessMode.WRITE;
     }
 }

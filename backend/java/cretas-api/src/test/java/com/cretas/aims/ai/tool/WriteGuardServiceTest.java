@@ -139,4 +139,18 @@ class WriteGuardServiceTest {
         assertFalse(guard.isConfirmed(dispatchable));
         assertEquals(Map.of("amount", 5), dispatchable);
     }
+
+    /** 动词在前的「发送」也算写 (send_wechat_notification 之前漏在 "_SEND" 之外); 查通知记录仍是读。 */
+    @Test
+    void verbFirstSendIsAWriteAndNotificationQueriesStayReads() {
+        WriteGuardService guard = new WriteGuardService();
+        assertTrue(guard.hasWriteSuffix("send_wechat_notification"));
+        assertTrue(guard.isWriteTool(toolNamed("send_wechat_notification", ToolExecutor.ActionType.READ)),
+                "即使声明和动作类型都写成 READ, 名字也要把它拦进写确认");
+        assertTrue(guard.hasWriteSuffix("notify_send"));
+        assertFalse(guard.hasWriteSuffix("notify_log_query"));
+        assertFalse(guard.hasWriteSuffix("system_notification_settings"));
+        assertEquals(ToolExecutor.AccessMode.WRITE,
+                new com.cretas.aims.ai.tool.impl.system.SendWechatNotificationTool().getAccessMode());
+    }
 }
