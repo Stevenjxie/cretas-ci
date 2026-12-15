@@ -23,7 +23,7 @@
   "trade.amount": "Total fee",
   "trade.batches": "Batch numbers (comma-separated, up to 200)",
   "trade.register": "Register fee",
-  "trade.note": "Allocated by confirmed received quantity (there is no separate net-weight field yet). Cents are rounded down first; remaining cents go to the shares with the largest remainders. Stock valuation is unchanged.",
+  "trade.note": "Allocated by confirmed received quantity. Cents are rounded down first; remaining cents go to the shares with the largest remainders. Stock valuation is unchanged.",
   "trade.batch": "Batch number",
   "trade.weight": "Confirmed received quantity (kg)",
   "trade.share": "Allocated fee",
