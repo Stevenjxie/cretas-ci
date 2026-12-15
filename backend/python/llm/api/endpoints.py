@@ -29,13 +29,13 @@ import logging
 from contextlib import nullcontext
 from typing import Any, AsyncIterator, Dict, List, Optional, Union
 
-from fastapi import APIRouter, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Form, HTTPException, Response, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from common.ai_failures import failure_text
 from common.llm_client import EgressRedactionError, _egress_factory
-from common.llm_router import AliyunDisabledError, LocalModelBusy, SLOT, LLMChainExhausted, call_chain, call_chain_stream, is_vision_request
+from common.llm_router import AliyunDisabledError, LocalModelBusy, SLOT, LLMChainExhausted, begin_served_capture, call_chain, call_chain_stream, is_vision_request
 from common.llm_metrics import llm_caller_context
 from common.responses import ErrorCode, error_response
 
@@ -286,7 +286,7 @@ async def chat_stream(req: LLMRequest) -> Union[StreamingResponse, JSONResponse]
 
 
 @router.post("/tool-call", response_model=None)
-async def tool_call(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
+async def tool_call(req: LLMRequest, response: Response) -> Union[Dict[str, Any], JSONResponse]:
     """Function-calling passthrough — transparently forwards tools / tool_choice.
 
     Every provider failing/being rejected answers **503** with the project's
@@ -311,7 +311,12 @@ async def tool_call(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
         return _missing_visual_factory()
     with llm_caller_context(req.caller or "llm_api.tool_call"), nullcontext() if visual else utterance_egress():
         try:
-            return await call_chain(slot, payload)
+            served = begin_served_capture()
+            body = await call_chain(slot, payload)
+            provider, separator, _ = served.get("served_by", "").partition("/")
+            if separator and provider:
+                response.headers["X-LLM-Provider"] = provider
+            return body
         except (AliyunDisabledError, LocalModelBusy) as exc:
             return _unavailable(exc)
         except EgressRedactionError as exc:
