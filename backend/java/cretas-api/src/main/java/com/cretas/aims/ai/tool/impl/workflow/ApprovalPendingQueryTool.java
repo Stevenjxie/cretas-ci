@@ -253,7 +253,8 @@ public class ApprovalPendingQueryTool extends AbstractBusinessTool {
             msg = String.format("您 (%s) 当前有 %d 项待审批%s — 列表:",
                     userRole, instances.getTotalElements(),
                     moduleCode != null ? " (模块: " + moduleCode + ")" : "");
-            for (int i = 0; i < Math.min(5, items.size()); i++) {
+            int preview = Math.min(5, items.size());
+            for (int i = 0; i < preview; i++) {
                 Map<String, Object> it = items.get(i);
                 msg += String.format("\n  %d. %s | 当前节点: %s | 发起人: %s",
                         i + 1,
@@ -261,8 +262,9 @@ public class ApprovalPendingQueryTool extends AbstractBusinessTool {
                         it.get("currentNodeLabel"),
                         it.getOrDefault("initiatedByUsername", "系统"));
             }
-            if (items.size() > 5) {
-                msg += String.format("\n  ... 还有 %d 项, 详见前端列表", items.size() - 5);
+            long omitted = instances.getTotalElements() - preview;
+            if (omitted > 0) {
+                msg += String.format("\n另有 %d 项未列出，请加条件缩小或到待审批列表查看", omitted);
             }
         }
         data.put("message", msg);
