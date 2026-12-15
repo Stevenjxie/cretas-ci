@@ -496,22 +496,47 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
                 : asMap(data.get(com.cretas.aims.ai.tool.impl.material.MaterialBatchQueryTool.CURRENT_REMAINING));
         if (remaining == null) return null;
         Map<String, Object> conditions = asMap(data.get("queryConditions"));
-        String label = conditions != null && conditions.get("status") != null
+        boolean usableOnly = Boolean.TRUE.equals(remaining.get("usableOnly"));
+        String label = usableOnly ? CURRENT_REMAINING_LABEL + "，只算可用批次）："
+                : conditions != null && conditions.get("status") != null
                 ? CURRENT_REMAINING_LABEL + "，状态同上）：" : CURRENT_REMAINING_LABEL + "）：";
         if (!Boolean.TRUE.equals(remaining.get("complete"))) {
             return label + "暂时算不出，有批次没有账面数量或批次太多。";
         }
         long batches = remaining.get("batchCount") instanceof Number n ? n.longValue() : 0;
         List<Map<String, Object>> totals = getList(remaining, "byUnit");
-        if (batches == 0 || totals == null || totals.isEmpty()) return label + "0（没有任何批次）";
+        List<Map<String, Object>> excluded = getList(remaining, "excluded");
         StringBuilder line = new StringBuilder(label);
-        for (int i = 0; i < totals.size(); i++) {
+        if (batches == 0 || totals == null || totals.isEmpty()) {
+            line.append(usableOnly ? "0（没有可用批次）" : "0（没有任何批次）");
+        } else {
+            line.append(quantitiesByUnit(totals)).append("（共 ").append(batches).append(" 批）");
+        }
+        if (!usableOnly) return line.toString();
+        // 没说状态: 合计只算可用; 其它状态有量的逐类单列, 不并入合计也不藏
+        line.append("。已过期、质检中、已用完等其他状态不计入");
+        if (excluded != null && !excluded.isEmpty()) {
+            line.append("；另有");
+            for (int i = 0; i < excluded.size(); i++) {
+                if (i > 0) line.append("，");
+                line.append(getString(excluded.get(i), "label")).append(" ")
+                        .append(quantitiesByUnit(getList(excluded.get(i), "byUnit")));
+            }
+        }
+        return line.append("。").toString();
+    }
+
+    /** 「32kg、4箱」; 没有单位的量不写成光秃秃的数, 标「单位未知」。 */
+    private String quantitiesByUnit(List<Map<String, Object>> totals) {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; totals != null && i < totals.size(); i++) {
             BigDecimal quantity = getBigDecimal(totals.get(i), "quantity");
             String unit = getString(totals.get(i), "unit");
-            if (i > 0) line.append("、");
-            line.append(quantity == null ? "?" : QUANTITY_FORMATTER.format(quantity)).append(unit == null ? "" : unit);
+            String amount = quantity == null ? "?" : QUANTITY_FORMATTER.format(quantity);
+            if (i > 0) text.append("、");
+            text.append(unit == null || unit.isBlank() ? "单位未知 " + amount : amount + unit);
         }
-        return line.append("（共 ").append(batches).append(" 批）").toString();
+        return text.toString();
     }
 
     private String formatMaterialStatus(String status) {

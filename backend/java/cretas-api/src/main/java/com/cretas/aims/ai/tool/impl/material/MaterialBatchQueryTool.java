@@ -328,8 +328,11 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
      */
     private Map<String, Object> currentRemaining(String factoryId, String materialTypeId, String status,
                                                  PageResponse<MaterialBatchDTO> alreadyRead) {
-        Map<String, java.math.BigDecimal> byUnit = new LinkedHashMap<>();
-        long batchCount = 0;
+        // 没说状态 ⇒ 合计只算「可用」(与 MaterialBatchDTO#getAvailableQuantityReason 同一个判断); 其余状态各自单列, 不并入也不藏。
+        // 说了状态 ⇒ 查询本身已按该状态筛过, 全部算进合计。
+        boolean usableOnly = status == null || status.trim().isEmpty();
+        Bucket total = new Bucket();
+        Map<String, Bucket> others = new LinkedHashMap<>();
         boolean complete = true;
         for (int page = 1; ; page++) {
             if (page > REMAINING_MAX_PAGES) {
@@ -348,25 +351,62 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
             }
             List<MaterialBatchDTO> rows = response.getContent() == null ? List.of() : response.getContent();
             for (MaterialBatchDTO row : rows) {
-                batchCount++;
+                String other = usableOnly ? notUsableLabel(row) : null;
+                Bucket bucket = other == null ? total : others.computeIfAbsent(other, key -> new Bucket());
+                bucket.batchCount++;
                 if (row.getCurrentQuantity() == null) {
                     complete = false;
                     continue;
                 }
                 String unit = row.getQuantityUnit() != null && !row.getQuantityUnit().isBlank()
                         ? row.getQuantityUnit().trim() : row.getUnit() != null ? row.getUnit().trim() : "";
-                byUnit.merge(unit, row.getCurrentQuantity(), java.math.BigDecimal::add);
+                bucket.byUnit.merge(unit, row.getCurrentQuantity(), java.math.BigDecimal::add);
             }
             Integer totalPages = response.getTotalPages();
-            if (alreadyRead != null || rows.isEmpty() || totalPages == null || page >= totalPages) break;
+            if (alreadyRead != null || rows.isEmpty()) break;
+            if (totalPages == null) {
+                // 不知道一共几页: 这一页没装满才能确定读完了; 装满了就不知道后面还有没有, 不给半个数
+                if (rows.size() >= REMAINING_PAGE_SIZE) complete = false;
+                break;
+            }
+            if (page >= totalPages) break;
         }
-        List<Map<String, Object>> totals = new ArrayList<>();
-        byUnit.forEach((unit, quantity) -> totals.add(Map.of("unit", unit, "quantity", quantity)));
         Map<String, Object> remaining = new LinkedHashMap<>();
-        remaining.put("byUnit", totals);
-        remaining.put("batchCount", batchCount);
+        remaining.put("byUnit", total.totals());
+        remaining.put("batchCount", total.batchCount);
         remaining.put("complete", complete);
+        remaining.put("usableOnly", usableOnly);
+        List<Map<String, Object>> excluded = new ArrayList<>();
+        others.forEach((label, bucket) -> {
+            // 数量全为 0 的 (已用完等) 不占一行; 有量的一个都不藏
+            if (bucket.byUnit.values().stream().anyMatch(quantity -> quantity.signum() != 0)) {
+                Map<String, Object> entry = new LinkedHashMap<>();
+                entry.put("label", label);
+                entry.put("byUnit", bucket.totals());
+                entry.put("batchCount", bucket.batchCount);
+                excluded.add(entry);
+            }
+        });
+        remaining.put("excluded", excluded);
         return remaining;
+    }
+
+    /** 不计入「可用」合计的批次归到哪一类 (给人看的名字); 可用批次返回 null。 */
+    private static String notUsableLabel(MaterialBatchDTO row) {
+        if (row.getStatus() == null) return "状态未知";
+        if (row.getStatus() != com.cretas.aims.entity.enums.MaterialBatchStatus.AVAILABLE) return row.getStatus().getDisplayName();
+        return row.getAvailableQuantityReason() != null ? "客户自有" : null;
+    }
+
+    private static final class Bucket {
+        final Map<String, java.math.BigDecimal> byUnit = new LinkedHashMap<>();
+        long batchCount;
+
+        List<Map<String, Object>> totals() {
+            List<Map<String, Object>> totals = new ArrayList<>();
+            byUnit.forEach((unit, quantity) -> totals.add(Map.of("unit", unit, "quantity", quantity)));
+            return totals;
+        }
     }
 
     private static List<SameNameMatches.Match> matchesOf(FactoryEntityResolver.Resolution resolution) {

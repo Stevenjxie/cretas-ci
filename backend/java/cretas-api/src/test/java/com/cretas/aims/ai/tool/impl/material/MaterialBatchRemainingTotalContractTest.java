@@ -5,6 +5,8 @@ import com.cretas.aims.dto.common.PageRequest;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.material.MaterialBatchDTO;
 import com.cretas.aims.dto.material.MaterialBatchListFilter;
+import com.cretas.aims.entity.enums.InventoryOwnership;
+import com.cretas.aims.entity.enums.MaterialBatchStatus;
 import com.cretas.aims.repository.FactoryEntityDirectoryRepository;
 import com.cretas.aims.repository.intent.FlywheelMasterDataRepository;
 import com.cretas.aims.service.MaterialBatchService;
@@ -36,7 +38,7 @@ import static org.mockito.Mockito.when;
 class MaterialBatchRemainingTotalContractTest {
 
     private static final String FACTORY = "F006";
-    private static final String LABEL = "当前剩余合计（不限入库日期）：";
+    private static final String LABEL = "当前剩余合计（不限入库日期，只算可用批次）：";
 
     private final MaterialBatchService service = mock(MaterialBatchService.class);
     private final MaterialBatchQueryTool tool = new MaterialBatchQueryTool();
@@ -62,12 +64,20 @@ class MaterialBatchRemainingTotalContractTest {
             List<MaterialBatchDTO> rows = filter.receiptFrom() != null || filter.receiptTo() != null ? inWindow : all;
             int from = Math.min(rows.size(), (request.getPage() - 1) * request.getSize());
             int to = Math.min(rows.size(), from + request.getSize());
-            return PageResponse.of(rows.subList(from, to), request.getPage(), request.getSize(), (long) rows.size());
+            PageResponse<MaterialBatchDTO> page = PageResponse.of(rows.subList(from, to), request.getPage(), request.getSize(), (long) rows.size());
+            if (noPageCount) page.setTotalPages(null);
+            return page;
         });
     }
 
+    private boolean noPageCount;
+
     private static MaterialBatchDTO batch(String number, String quantity, String unit) {
-        return MaterialBatchDTO.builder().batchNumber(number).materialTypeId("RMT-1").materialName("牛肉")
+        return batch(number, quantity, unit, MaterialBatchStatus.AVAILABLE);
+    }
+
+    private static MaterialBatchDTO batch(String number, String quantity, String unit, MaterialBatchStatus status) {
+        return MaterialBatchDTO.builder().batchNumber(number).materialTypeId("RMT-1").materialName("牛肉").status(status)
                 .currentQuantity(quantity == null ? null : new BigDecimal(quantity)).quantityUnit(unit).build();
     }
 
@@ -168,5 +178,44 @@ class MaterialBatchRemainingTotalContractTest {
         String reply = reply(params);
         assertThat(reply).contains("当前剩余合计（不限入库日期，状态同上）：30kg（共 1 批）");
         assertThat(requests).allSatisfy(r -> assertThat(r.getStatus()).isEqualTo("AVAILABLE"));
+    }
+
+    @Test
+    @DisplayName("没说状态: 合计只算可用批次; 过期、质检中等有量的逐类单列, 不并入也不藏; 数量为 0 的不占一行")
+    void withoutAStatusOnlyUsableStockIsTotalledAndTheRestIsListedSeparately() throws Exception {
+        MaterialBatchDTO customerOwned = batch("B-6", "7", "kg");
+        customerOwned.setOwnership(InventoryOwnership.CUSTOMER_OWNED);
+        all = List.of(batch("B-1", "30", "kg"), batch("B-2", "5", "kg", MaterialBatchStatus.EXPIRED),
+                batch("B-3", "3", "kg", MaterialBatchStatus.INSPECTING), batch("B-4", "0", "kg", MaterialBatchStatus.USED_UP),
+                batch("B-5", "2", "kg", null), customerOwned, batch("B-7", "1.5", "kg", MaterialBatchStatus.EXPIRED));
+        String reply = reply(thisMonth("牛肉"));
+        assertThat(reply).contains(LABEL + "30kg（共 1 批）。已过期、质检中、已用完等其他状态不计入；"
+                + "另有已过期 6.5kg，质检中 3kg，状态未知 2kg，客户自有 7kg。");
+        assertThat(reply).doesNotContain("48.5", "已用完 0");
+        // 一个可用批次都没有: 合计是 0, 其它状态照样列
+        all = List.of(batch("B-2", "5", "kg", MaterialBatchStatus.EXPIRED));
+        assertThat(reply(thisMonth("牛肉"))).contains(LABEL + "0（没有可用批次）。已过期、质检中、已用完等其他状态不计入；另有已过期 5kg。");
+        // 全是可用批次: 说明照给, 没有「另有」
+        all = List.of(batch("B-1", "30", "kg"));
+        assertThat(reply(thisMonth("牛肉"))).contains(LABEL + "30kg（共 1 批）。已过期、质检中、已用完等其他状态不计入。").doesNotContain("另有");
+    }
+
+    @Test
+    @DisplayName("没有单位的批次不写成光秃秃的数: 单列为「单位未知」")
+    void aBatchWithoutAUnitIsLabelledNotShownAsABareNumber() throws Exception {
+        all = List.of(batch("B-1", "30", "kg"), batch("B-2", "4", null), batch("B-3", "6", " "));
+        assertThat(reply(thisMonth("牛肉"))).contains(LABEL + "30kg、单位未知 10（共 3 批）");
+    }
+
+    @Test
+    @DisplayName("服务没给总页数且这一页装满了: 不知道后面还有没有, 说算不出; 没装满才算读完")
+    void aFullPageWithoutAPageCountIsNotTreatedAsEverything() throws Exception {
+        noPageCount = true;
+        List<MaterialBatchDTO> many = new ArrayList<>();
+        for (int i = 0; i < 100; i++) many.add(batch("B-" + i, "1", "kg"));
+        all = many;
+        assertThat(reply(thisMonth("牛肉"))).contains(LABEL + "暂时算不出").doesNotContain("100kg（共");
+        all = many.subList(0, 99);
+        assertThat(reply(thisMonth("牛肉"))).contains(LABEL + "99kg（共 99 批）");
     }
 }
