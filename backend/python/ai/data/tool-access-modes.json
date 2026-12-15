@@ -432,7 +432,7 @@
   "scheduling_set_auto": "WRITE",
   "scheduling_set_disabled": "WRITE",
   "scheduling_set_manual": "WRITE",
-  "send_wechat_notification": "READ",
+  "send_wechat_notification": "WRITE",
   "shipment_by_customer": "READ",
   "shipment_by_date": "READ",
   "shipment_confirm_create": "WRITE",

@@ -48,7 +48,11 @@ public class WriteGuardService {
             // Verb-FIRST form: split_order names the verb as a prefix, so "_SPLIT" (leading underscore)
             // never matches "SPLIT_ORDER". Add the "SPLIT_" prefix form. Verified: only SPLIT_ORDER
             // starts with SPLIT_ among all getToolName() literals — no read-style over-match.
-            "SPLIT_");
+            "SPLIT_",
+            // Same verb-first gap for sending (B786 review, 2026-12-15): send_wechat_notification never
+            // matched "_SEND". Scanned every tool name: it is the only one containing "SEND_";
+            // NOTIFY_ / PUSH_ are not added because notify_log_query is a read.
+            "SEND_");
 
     /**
      * 后缀启发式的**具名例外** —— 名字里带写动词、实际只读的那些。
