@@ -223,7 +223,7 @@ stat 使用 mean、max、min 或 total，例如 ["mean"] 或 ["max","min"]。
    相关业务指标在表里没有相应字段时，选 intent=no_metric。用户明确要求概括当前整表时，选 intent=overview，由服务端按整表事实生成概述，不要自己写数值。具体的比较、比值或图表无法用上述运算表达时，选 intent=none。
    对当前表所涉业务的原因、建议、安排或关系，设 judgement=true，并选 intent=overview（概述整表），或在上述运算能给出可核实的相关数据时选 intent=compute；服务端会说明判断边界并给出可核实的数据，不要自己写结论。
 6. 全部筛选/聚合都针对整张表, 不要自己估算数值。
-7. 金额或数量合计用 sum，不取最大值。数明细行用 count_rows 且不传 col，不数非空金额、不对订单去重。
+7. 可加指标合计用 sum，不取最大值。数明细行用 count_rows 且不传 col，不数非空值、不对订单去重。
 8. is_null 匹配空白、空串和 null；present 匹配有值（零也有值）。两者都不带 value。明细可以选择源表的文字列。
 9. 同时询问排名和覆盖范围的整体合计时，设置 include_total=true。只问每组的合计时不要设置。
 10. 超限筛选只能用问题中给的界限或绑定源表阈值列：范围外用 outside 且 value={{"lower": 下限, "upper": 上限}}；逐行阈值比较用 >、< 等且 value={{"column":"源表阈值列名"}}。要列超限行和计数时用明细计划，服务端给出命中数。无依据的判定只给所测量的主数据。
@@ -243,8 +243,8 @@ _OPERATION_PROMPT = """
 - 所问的数量本身就是记录条数（有几条、几行、几笔、几车没填或填了这个字段）时，加 "counts":"rows"；问的是字段里存的数量时不要加，也不要用 missing_count。
 - 同时有前提和缺值判定时，前提放 filters（例如已完成的数量 > 0），目标字段及 is_null 放在 operation，不要因目标缺值删除该行。
 - calendar: col 为度量字段，aggregate 为 sum、count、nunique、min 或 max，bucket 为 none、iso_week 或 month。min/max 用日期列时返回日期。
-- 时间窗口内的金额合计用 calendar 的 sum 和原金额列。数上传明细行用 count_rows，col 必须与 window.col 相同；
-  这会数窗口内所有明细，包含金额空白的行。不同于 count（非空字段）、nunique（去重）或汇总数量列的 sum。
+- 时间窗口内的指标合计用 calendar 的 sum 和原度量列。数上传明细行用 count_rows，col 必须与 window.col 相同；
+  这会数窗口内所有明细，包含度量值空白的行。不同于 count（非空字段）、nunique（去重）或汇总数量列的 sum。
 - 单行最高/最低用 max/min，不能用它代替按日汇总后的极值。连接词不表示维度条件；明确的产品、班次等必须保留。
 - 日合计的平均、最高、最低、同时取最高和最低分别用 mean_day_total、max_day_total、min_day_total、extremes_day_total。bucket 用 none。程序先按日期合计再运算；分母是有效记录日数，极值保留并列日期。即使提问使用自然语言而没有说「日均」或「日极值」，也按所需粒度选择运算。
 - 跨月分别合计用一个 calendar 计划：bucket=month，window 用原日期字段覆盖完整所问月份，不能 group_by 一个不存在的月份列。年份需由原话或已绑定的源表日期范围唯一确定。
