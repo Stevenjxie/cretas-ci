@@ -375,7 +375,7 @@ async def generate_text_analysis(
     # cache (90% off vs implicit 80% off). Sister sweep with call_llm_stream_text.
     from .plain_analysis import STYLE, batch_conclusion, commentary
 
-    conclusion = batch_conclusion(text) if batch_cost else ""
+    conclusion = batch_conclusion(text, batch_cost=batch_cost)
     system_role = (
         "你是一位服务于食品加工企业的资深分析师。"
         "请根据提供的数据进行深入分析，给出关键发现和可执行建议。"
