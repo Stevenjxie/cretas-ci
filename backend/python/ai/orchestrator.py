@@ -527,12 +527,12 @@ class Orchestrator:
 
     async def _multi_read(self, resolved, query, role, history, probabilities, codes, by_code, visible_intents,
                           timing, t0, state, purpose, purpose_enabled, fallback, ask_tier):
-        """WEIMEI-ASK-1212: 单选没定下、正要出按钮时, 问决策模型这句话是不是同时要几项只读数据。
+        """单选待澄清或默认执行有第二个可信只读候选时，问模型是否同时要几项只读数据。
 
         线上「10月一共生产了多少批，总产量多少公斤」: 批次数与产量分属两个只读功能, 没有一个功能两样都给,
         模型就把概率压在「以上都不是」(0.46) 上, 结果出了二选一的按钮, 一个数都没给。
-        这里只在「本来就要澄清」时多问一道组合题; 模型选中的是 ≥2 项的组合、概率够且唯一最高 ⇒ 交 Java 逐项只读执行
-        (Java 再按自己的工具登记核一遍是不是只读, 逐项过权限与遮价), 否则原样返回原来的澄清。
+        模型选中的是 ≥2 项的组合、概率够且唯一最高 ⇒ 交 Java 逐项只读执行
+        (Java 再按自己的工具登记核一遍是不是只读, 逐项过权限与遮价), 否则保留原决策。
         ⛔ 不看原话: 候选、组合、选不选都由模型给的概率定; 写意图不进组合; 「必须先问」的信号在时不问这道题。
         """
         audit = {"selected": [], "reason": "not_applicable"}
@@ -546,10 +546,13 @@ class Orchestrator:
             return None
 
         threshold = getattr(self.config, "multi_read_threshold", 0.0)
-        if (threshold <= 0 or resolved is None or resolved.bestMatch is not None
-                or not resolved.requiresConfirmation or state.get("purposeRestricted")):
+        if threshold <= 0 or resolved is None or state.get("purposeRestricted"):
             return decline("not_eligible")
         marks = resolved.timingMs or {}
+        defaults = (resolved.bestMatch is not None and not resolved.requiresConfirmation
+                    and marks.get("lunaReadWithDefaults") and ask_tier is not None)
+        if not defaults and (resolved.bestMatch is not None or not resolved.requiresConfirmation):
+            return decline("not_eligible")
         if any(marks.get(k) for k in ("requestPurposeUnresolved", "requestPurposeUnavailable",
                                       "requestPurposeInformation", "mergedCancel")):
             return decline("purpose_guard")
@@ -561,12 +564,18 @@ class Orchestrator:
                 and probabilities[ASK_KEY] >= ask_tier.ask_threshold):
             return decline("ask_threshold")
         model_probs = {k: v for k, v in probabilities.items() if k not in NON_INTENT_KEYS}
-        reads = [c for c in sorted((c for c in (codes or []) if c in by_code and model_probs.get(c, 0.0) > 0),
-                                   key=lambda c: -model_probs.get(c, 0.0))
-                 if not _is_write_row(by_code[c])][:multi_read_limit(self.config)]
+        ranked = sorted((c for c in (codes or []) if c in by_code and model_probs.get(c, 0.0) > 0),
+                        key=lambda c: -model_probs[c])
+        # Check the original pair before filtering writes. A third read cannot replace a write.
+        if defaults and (len(ranked) < 2 or model_probs[ranked[1]] < ask_tier.read_threshold
+                         or any(_is_write_row(by_code[c]) for c in ranked[:2])):
+            return decline("no_second_read")
+        reads = [c for c in ranked if not _is_write_row(by_code[c])][:multi_read_limit(self.config)]
         audit["candidates"] = reads
         if len(reads) < 2:
             return decline("insufficient_reads")
+        audit["admission"] = "lunaReadWithDefaults" if defaults else "clarification"
+        logger.info("intent_multi_read reason=%s reads=%s", audit["admission"], ",".join(reads))
         started = time.time()
         dist = await self.decision_matcher.read_set(query, role, [by_code[c] for c in reads], history)
         timing["multiReadMs"] = int((time.time() - started) * 1000)

@@ -9,7 +9,7 @@ from smartbi.services import row_level_qa as qa
 from smartbi.services.insights import data_summarizer as ds, prompt_builder as pb
 from smartbi.services.upload_auto_select import UploadCandidate, decide_upload
 from tests.test_weimei_ask_1212 import (
-    BOTH, COUNT, IT, Matcher, PROD_ACT, REPORT, ZH, _do_match, _isolate, _models, _row,
+    BOTH, COUNT, IT, Matcher, PROD_ACT, REPORT, WRITE, ZH, _do_match, _isolate, _models, _row,
 )
 
 
@@ -122,6 +122,59 @@ def test_coverage_audit(monkeypatch, _isolate, question, language, codes, clarif
     assert audit["reason"] == ("clarify_signal" if clarify else "complete_set")
     assert not _isolate["read_set_calls"] if clarify else res.isMultiIntent
     assert set(audit["selected"]) == (set() if clarify else set(codes))
+
+
+@pytest.mark.parametrize("query,lang,report,count,write,pick,expected_calls", [
+    pytest.param(ZH, "zh-CN", .47, .31, .0, BOTH, 1, id="1a"),
+    pytest.param(IT, "it-IT", .27, .60, .0, BOTH, 1, id="1b"),
+    pytest.param(ZH, "zh-CN", .47, .31, .0, REPORT, 1, id="single"),
+    pytest.param(ZH, "zh-CN", .47, .20, .31, BOTH, 0, id="write-second"),
+    pytest.param(ZH, "zh-CN", .31, .20, .47, BOTH, 0, id="write-first"),
+    pytest.param(ZH, "zh-CN", .95, .03, .0, BOTH, 0, id="weak-second"),
+])
+def test_luna_read_admission(monkeypatch, _isolate, caplog, query, lang, report, count, write,
+                             pick, expected_calls):
+    from ai.matcher.decision import READ_SET_NAME
+    from common import llm_router
+
+    scores = {REPORT: report, COUNT: count, WRITE: write, "NONE": .01, "CLARIFY": .01}
+    calls = []
+
+    async def choice(messages, choices, *, name, **kwargs):
+        calls.append(name)
+        if name == READ_SET_NAME:
+            key = f"{COUNT}+{REPORT}" if pick == BOTH and count > report else pick
+            return {code: float(code == key) for code, _ in choices}
+        return {letter: scores[desc.split("：", 1)[0]] for letter, desc in choices}
+
+    async def predicate(*args, **kwargs):
+        return 0.0
+
+    _models(monkeypatch, _isolate)
+    monkeypatch.setattr(llm_router, "decision_choice_enabled", lambda: True)
+    monkeypatch.setattr(llm_router, "decision_choice_available", lambda: True)
+    monkeypatch.setattr(llm_router, "call_decision_choice", choice)
+    monkeypatch.setattr(llm_router, "call_decision_predicate", predicate)
+    caplog.set_level("INFO", logger="ai.orchestrator")
+    res = _do_match(Matcher(act=PROD_ACT, qwen_intent={}), query, language=lang, monkeypatch=monkeypatch)
+    top = max(scores, key=scores.get)
+    assert res.bestMatch.intentCode == top
+    assert res.timingMs["lunaWriteToConfirm" if top == WRITE else "lunaReadWithDefaults"] == 1
+    assert res.timingMs["lunaAskP"] == 0
+    print("choice calls", calls, "fallback read sets", len(_isolate["read_set_calls"]))
+    assert calls == ["intent"] + [READ_SET_NAME] * expected_calls
+    assert not _isolate["read_set_calls"]
+    if expected_calls:
+        assert any("intent_multi_read" in m and "lunaReadWithDefaults" in m for m in caplog.messages)
+    if expected_calls and pick == BOTH:
+        assert res.isMultiIntent and not res.requiresConfirmation
+        assert [a.intentCode for a in res.additionalIntents] == [COUNT if top == REPORT else REPORT]
+        assert res.timingMs["multiReadExecute"] == res.timingMs["purposeReadOnly"] == 1
+    else:
+        assert not res.isMultiIntent and not res.additionalIntents
+        assert not res.timingMs.get("multiReadExecute")
+        if top != WRITE:
+            assert not res.requiresConfirmation
 
 
 @pytest.mark.usefixtures("aliyun_enabled_offline")
