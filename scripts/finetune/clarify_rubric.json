@@ -2,7 +2,7 @@
  "version": 1,
  "batch": "INTENT-DISTILL-20261111",
  "generated_by": "scripts/finetune/build_clarify_rubric.py",
- "source_head": "ed5efe6cf7b29900c0aef5eb45f69a6b0aa8e476",
+ "source_head": "0a4543a293a7777114e9e155bacc43948f6a67b9",
  "purpose": "Luna 与 Terra 各自独立依据本标准判断 NEED_CLARIFY；只读意图的参数来自 Java Tool 源码。老师一致仍只是银标。",
  "rules": [
   {
@@ -3908,7 +3908,7 @@
     },
     {
      "param": "groupBy",
-     "description": "按客户汇总 (每个客户的订单数与金额, 按订单数排名); 用户说「按客户汇总 / 各客户下单 / 哪个客户下单最多」时填 customer",
+     "description": "要按客户比较、排名或汇总订单时填 customer (例如问哪个客户买得最多、各客户各下了多少单); ",
      "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:74"
     },
     {
@@ -3926,7 +3926,7 @@
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:53"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:87"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:90"
    ],
    "confusions": [
     "C_ORDER_KIND"

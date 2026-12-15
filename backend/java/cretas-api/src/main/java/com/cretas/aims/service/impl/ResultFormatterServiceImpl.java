@@ -1660,26 +1660,46 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         return windowNotice == null || body == null ? body : windowNotice + "\n\n" + body;
     }
 
-    /** 按客户汇总: 订单数多的在前, 合计一行; 汇总被截断 (>100 单) 时明说。 */
+    /**
+     * 按客户汇总。有销售金额权限 (rankBy=SALES_AMOUNT, 行里带 customerSalesAmount) ⇒ 按金额排并给金额;
+     * 否则按订单数排, 标明没有销售金额权限, 整段不出现任何金额。没汇总完整个窗口时明说汇总了多少单。
+     */
     private String formatCustomerSummary(Map<String, Object> data, List<Map<String, Object>> summary) {
+        boolean amounts = com.cretas.aims.ai.tool.impl.crm.OrderListTool.RANK_BY_AMOUNT.equals(getString(data, "rankBy"))
+                && summary.stream().allMatch(row -> getBigDecimal(row,
+                        com.cretas.aims.ai.tool.impl.crm.OrderListTool.CUSTOMER_AMOUNT) != null);
         int orderTotal = 0;
         BigDecimal amountTotal = BigDecimal.ZERO;
         StringBuilder sb = new StringBuilder();
-        sb.append("按客户汇总（订单数从多到少）：\n\n| 客户 | 订单数 | 金额 |\n| --- | ---: | ---: |\n");
+        sb.append(amounts ? "按客户汇总（按销售金额从高到低）：\n\n| 客户 | 订单数 | 金额 |\n| --- | ---: | ---: |\n"
+                : "按订单数排名（无销售金额权限）：\n\n| 客户 | 订单数 |\n| --- | ---: |\n");
         for (Map<String, Object> row : summary) {
             Integer count = getInteger(row, "orderCount");
-            BigDecimal amount = getBigDecimal(row, "totalAmount");
             orderTotal += count == null ? 0 : count;
-            if (amount != null) amountTotal = amountTotal.add(amount);
-            sb.append("| ").append(getString(row, "customerName")).append(" | ").append(count).append(" | ¥")
-                    .append(amount == null ? "0" : AMOUNT_FORMATTER.format(amount)).append(" |\n");
+            sb.append("| ").append(getString(row, "customerName")).append(" | ").append(count);
+            if (amounts) {
+                BigDecimal amount = getBigDecimal(row, com.cretas.aims.ai.tool.impl.crm.OrderListTool.CUSTOMER_AMOUNT);
+                amountTotal = amountTotal.add(amount);
+                sb.append(" | ¥").append(AMOUNT_FORMATTER.format(amount));
+            }
+            sb.append(" |\n");
         }
-        sb.append(String.format("\n共 %d 位客户、%d 单，合计 ¥%s。", summary.size(), orderTotal, AMOUNT_FORMATTER.format(amountTotal)));
+        sb.append(String.format("\n共 %d 位客户、%d 单", summary.size(), orderTotal));
+        if (amounts) sb.append(String.format("，合计 ¥%s", AMOUNT_FORMATTER.format(amountTotal)));
+        sb.append("。");
         if (Boolean.TRUE.equals(data.get("summaryTruncated"))) {
-            sb.append("订单很多，这里只汇总了最近的 100 单。");
+            Object all = data.get("total");
+            sb.append(String.format("订单太多，这里只汇总了最近的 %d 单%s，排名可能不完整。", orderTotal,
+                    all instanceof Number n ? "（这段时间共 " + n.longValue() + " 单）" : ""));
         }
         Map<String, Object> top = summary.get(0);
-        sb.append(String.format("\n下单最多的是 %s（%s 单）。", getString(top, "customerName"), getInteger(top, "orderCount")));
+        if (amounts) {
+            sb.append(String.format("\n买得最多的是 %s（¥%s，%s 单）。", getString(top, "customerName"),
+                    AMOUNT_FORMATTER.format(getBigDecimal(top, com.cretas.aims.ai.tool.impl.crm.OrderListTool.CUSTOMER_AMOUNT)),
+                    getInteger(top, "orderCount")));
+        } else {
+            sb.append(String.format("\n下单最多的是 %s（%s 单）。", getString(top, "customerName"), getInteger(top, "orderCount")));
+        }
         return sb.toString();
     }
 
