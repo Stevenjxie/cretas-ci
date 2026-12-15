@@ -2762,6 +2762,12 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         String child = batchIn("WH-FG", "6");
         transferred(parent, child);
         String source = "QA-461-" + UUID.randomUUID().toString().substring(0, 6);
+        tx().executeWithoutResult(status -> {
+            Factory other = new Factory();
+            other.setId(source);
+            other.setName(source);
+            em.persist(other);
+        });
         jdbc.update("UPDATE sales_orders SET factory_id = ? WHERE id = ?", source, owner);
         jdbc.update("UPDATE finished_goods_batches SET factory_id = ?, source_sales_order_id = ? WHERE id = ?",
                 source, owner, parent);
@@ -2771,6 +2777,44 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         approveAndLink(later);
         assertThat(batchReserved(child)).isZero();
         assertThat(planned(later)).isEqualByComparingTo("6");
+    }
+
+    @Test
+    void unresolvedDraftDoesNotTurnIntoAnInventedShortfall() throws Exception {
+        String stock = batchIn("WH-FG", "10");
+        String first = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        String item = itemOf(unallocated(first, "6"));
+        allocate(item, stock, "6");
+        assertThat(jdbc.update("UPDATE sales_delivery_item_batch_allocations SET unit = 'unknown' "
+                + "WHERE delivery_item_id = ?", item)).isOne();
+        String later = orderOf("4", stockedProduct);
+        approve(later);
+        drain();
+        assertThat(batchReserved(stock)).isZero();
+        assertThat(plans(later)).isEmpty();
+        assertThat(failedMethods()).anyMatch(method -> method.contains("SupplyChainOrchestrator"));
+    }
+
+    @Test
+    void groupWarehouseAccountsForDraftFromAnotherFactory() {
+        String stock = batchIn("WH-LOG", "10");
+        String first = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        String item = itemOf(unallocated(first, "6"));
+        allocate(item, stock, "6");
+        String later = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        String other = "OTHER-" + factory;
+        tx().executeWithoutResult(status -> {
+            Factory target = new Factory();
+            target.setId(other);
+            target.setName(other);
+            em.persist(target);
+            em.flush();
+            jdbc.update("UPDATE sales_orders SET factory_id = ? WHERE id = ?", other, later);
+            assertThat(allocations.heldByOtherOrders(List.of(em.find(FinishedGoodsBatch.class, stock)), later))
+                    .containsKey(stock);
+            assertThat(allocations.heldByOtherOrders(List.of(em.find(FinishedGoodsBatch.class, stock)), later)
+                    .get(stock)).isEqualByComparingTo("6");
+        });
     }
 
     @Test
