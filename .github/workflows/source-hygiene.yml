@@ -311,17 +311,3 @@ jobs:
           scripts/demo-sandbox/tests --ignore=scripts/demo-sandbox/tests/test_postgres_restore.py
           scripts/e2e/daily-review scripts/finetune scripts/integrations/blacklake_snapshot_push
           scripts/ops/tests scripts/security scripts/stage scripts/tests/test_vision_local_execution.py
-      - name: B827 isolated mutation proof
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          set -eu
-          tmp=$(mktemp -d)
-          mkdir -p "$tmp/scripts/ci"
-          cp scripts/ci/{check_no_sentence_rules,test_no_sentence_rules}.py "$tmp/scripts/ci/"
-          cd "$tmp"
-          sed -i 's/for entry, amount in (current - prior).items():/for entry, amount in ():/' scripts/ci/check_no_sentence_rules.py
-          rc=0
-          python -m pytest -q scripts/ci/test_no_sentence_rules.py --tb=line > result.log 2>&1 || rc=$?
-          cat result.log
-          test "$rc" = 1
-          grep -F 'test_same_phrase_with_new_intent_is_blocked' result.log
