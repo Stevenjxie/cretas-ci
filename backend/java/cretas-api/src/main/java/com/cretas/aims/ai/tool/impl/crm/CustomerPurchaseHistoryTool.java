@@ -5,6 +5,7 @@ import com.cretas.aims.dto.common.PageRequest;
 import com.cretas.aims.dto.customer.CustomerDTO;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.EntityNotFoundException;
+import com.cretas.aims.security.PriceSensitive;
 import com.cretas.aims.service.CustomerService;
 import com.cretas.aims.service.entity.EntityKind;
 import com.cretas.aims.service.entity.FactoryEntityResolver;
@@ -110,6 +111,10 @@ public class CustomerPurchaseHistoryTool extends AbstractBusinessTool {
         if (purchaseHistory != null && purchaseHistory.size() > limit) {
             purchaseHistory = purchaseHistory.subList(0, limit);
         }
+        // These are sales lines. Project before the tool JSON reaches the model, including future totals.
+        if (purchaseHistory != null && !replyShowsPriceSpec(context, PriceSensitive.SALES)) {
+            purchaseHistory = purchaseHistory.stream().map(CustomerPurchaseHistoryTool::withoutAmounts).toList();
+        }
 
         Map<String, Object> result = new HashMap<>();
         result.put("customerId", customerId);
@@ -121,6 +126,16 @@ public class CustomerPurchaseHistoryTool extends AbstractBusinessTool {
                 purchaseHistory != null ? purchaseHistory.size() : 0);
 
         return result;
+    }
+
+    private static Map<String, Object> withoutAmounts(Map<String, Object> row) {
+        Map<String, Object> visible = new LinkedHashMap<>();
+        for (String key : List.of("orderNumber", "orderDate", "status", "productName", "quantity", "unit", "deliveredQuantity")) {
+            if (row.containsKey(key)) visible.put(key, row.get(key));
+        }
+        visible.put("unitPrice", "按权限不显示");
+        visible.put("amount", "按权限不显示");
+        return visible;
     }
 
     private CustomerDTO findCustomer(String factoryId, String customerId) {

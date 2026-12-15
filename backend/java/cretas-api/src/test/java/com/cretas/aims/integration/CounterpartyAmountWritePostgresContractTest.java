@@ -2,7 +2,20 @@ package com.cretas.aims.integration;
 
 import com.cretas.aims.config.PermissionInterceptor;
 import com.cretas.aims.config.PriceSensitiveContextFilter;
+import com.cretas.aims.ai.dto.ToolCall;
+import com.cretas.aims.ai.tool.impl.crm.CustomerPurchaseHistoryTool;
+import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.impl.crm.CustomerStatsTool;
+import com.cretas.aims.ai.tool.impl.crm.OrderListTool;
+import com.cretas.aims.dto.common.PageResponse;
+import com.cretas.aims.entity.inventory.SalesOrder;
+import com.cretas.aims.service.inventory.SalesService;
+import com.cretas.aims.security.CustomerScopeTestFixture;
 import com.cretas.aims.controller.CustomerController;
+import com.cretas.aims.repository.FactoryEntityDirectoryRepository;
+import com.cretas.aims.service.entity.FactoryEntityResolver;
+import com.cretas.aims.service.inventory.CounterpartyLedgerSummaryService;
+import com.cretas.aims.service.inventory.TradeCaliberSettings;
 import com.cretas.aims.controller.SupplierController;
 import com.cretas.aims.dto.user.UserDTO;
 import com.cretas.aims.entity.Customer;
@@ -125,13 +138,15 @@ class CounterpartyAmountWritePostgresContractTest {
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories(basePackages = "com.cretas.aims.repository", includeFilters = @Filter(
             type = FilterType.REGEX, pattern = ".*\\.(UserRepository|RoleDefinitionRepository|ArApTransactionRepository"
-            + "|FactoryModuleConfigRepository|PlatformRolePermissionRepository|CustomerRepository|SupplierRepository)"))
+            + "|FactoryModuleConfigRepository|PlatformRolePermissionRepository|CustomerRepository|SupplierRepository"
+            + "|FactoryEntityDirectoryRepository)"))
     @Import({PermissionServiceImpl.class, PriceVisibility.class, PriceFieldResponseAdvice.class, ArApAmountAccess.class,
             ArApReportProjection.class, ArApServiceImpl.class, FinanceRowScopeQuery.class,
             FinancePaymentReferenceLock.class, BusinessRowScope.class, DataScopeResolver.class,
             PermissionInterceptor.class, CustomerServiceImpl.class, SupplierServiceImpl.class,
-            CustomerMapper.class, SupplierMapper.class})
+            CustomerMapper.class, SupplierMapper.class, CounterpartyLedgerSummaryService.class})
     static class Runtime {
+        @Bean TradeCaliberSettings tradeCaliberSettings() { return mock(TradeCaliberSettings.class); }
         @Bean HibernatePropertiesCustomizer narrowSchema() {
             return FactoryShortageConfigPostgresContractTest.Runtime.createOnly(TABLES);
         }
@@ -198,6 +213,7 @@ class CounterpartyAmountWritePostgresContractTest {
     @Autowired private ArApAmountAccess amountAccess;
     @Autowired private BusinessRowScope rowScope;
     @Autowired private CustomerService customerService;
+    @Autowired private FactoryEntityDirectoryRepository directory;
     @Autowired private SupplierService supplierService;
     @Autowired private ArApServiceImpl ledger;
     @Autowired private ObjectMapper mapper;
@@ -215,8 +231,14 @@ class CounterpartyAmountWritePostgresContractTest {
                 FinanceScopePostgresContractTest.createOwnershipSourceTables(statement);
             }
         }
+        jdbc.execute("ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS order_number varchar,"
+                + " ADD COLUMN IF NOT EXISTS order_date date, ADD COLUMN IF NOT EXISTS status varchar,"
+                + " ADD COLUMN IF NOT EXISTS customer_id varchar, ADD COLUMN IF NOT EXISTS total_amount numeric,"
+                + " ADD COLUMN IF NOT EXISTS invoiced_amount numeric");
+        jdbc.execute("CREATE TABLE IF NOT EXISTS sales_order_items (sales_order_id varchar, product_name varchar,"
+                + " quantity numeric, unit varchar, unit_price numeric, delivered_quantity numeric, deleted_at timestamp)");
         jdbc.execute("CREATE TABLE IF NOT EXISTS factory_role_data_scopes (factory_id varchar, role_code varchar, data_scope varchar)");
-        for (String table : List.of("factory_role_data_scopes", "ar_ap_transactions", "customers", "suppliers",
+        for (String table : List.of("sales_order_items", "sales_orders", "factory_role_data_scopes", "ar_ap_transactions", "customers", "suppliers",
                 "users", "factory_module_configs")) {
             jdbc.execute("DELETE FROM " + table);
         }
@@ -255,6 +277,135 @@ class CounterpartyAmountWritePostgresContractTest {
                 .addFilters(new PriceSensitiveContextFilter())
                 .addInterceptors(permissionInterceptor)
                 .build();
+    }
+
+    @Test
+    void purchaseHistoryUsesSalesReadEvenWhenFinanceReadIsGranted() throws Exception {
+        seedOrders();
+        var config = configs.findByFactoryIdAndConfigVersion(FACTORY, 1).get(0);
+        for (String level : List.of("-", "r", "-")) {
+            config.setRoleModuleOverride(Map.of(sales.role(), Map.of("sales", "r", "finance", "-"),
+                    finance.role(), Map.of("finance", "r", "sales", level)));
+            config = configs.saveAndFlush(config);
+            permissions.invalidateCache();
+            assertThat(permissions.hasPermission(users.findById(finance.id()).orElseThrow(), "finance:read")).isTrue();
+            assertHistory(finance, "r".equals(level));
+            assertHistory(sales, true);
+            assertStats(finance, "r".equals(level));
+            assertStats(sales, true);
+        }
+    }
+
+    private void seedOrders() {
+        jdbc.update("INSERT INTO sales_orders(id,factory_id,order_number,order_date,status,customer_id,total_amount,invoiced_amount)"
+                + " VALUES ('SO1',?,'SO1',CURRENT_DATE,'CONFIRMED','C1',2154.69,0),"
+                + " ('SO2',?,'SO2',CURRENT_DATE,'COMPLETED','C1',831.55,100)", FACTORY, FACTORY);
+        jdbc.update("INSERT INTO sales_order_items VALUES ('SO1','苹果',3,'箱',718.23,1,NULL)");
+    }
+
+    @Test
+    void missingActorAndPermissionInfoMasksBothCustomerTools() throws Exception {
+        seedOrders();
+        assertHistory(null, false);
+        assertStats(null, false);
+    }
+
+    @Test
+    void fallbackOnlySalesReadMasksOrderListSummaryAndBothCustomerToolsUntilB765() throws Exception {
+        seedOrders();
+        configs.deleteAll();
+        permissions.invalidateCache();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM platform_role_permissions", Long.class)).isZero();
+        assertThat(permissions.hasPermission(users.findById(sales.id()).orElseThrow(), "sales:read")).isTrue();
+        var service = mock(SalesService.class);
+        var order = new SalesOrder();
+        order.setCustomerName("C1");
+        order.setTotalAmount(new BigDecimal("2154.69"));
+        when(service.getSalesOrders(FACTORY, 1, OrderListTool.SUMMARY_PAGE_SIZE))
+                .thenReturn(PageResponse.of(List.of(order), 1, OrderListTool.SUMMARY_PAGE_SIZE, 1L));
+        var data = mapper.readTree(execute(new OrderListTool(service), sales, Map.of("groupBy", "customer"))).path("data");
+        assertThat(data.path("rankBy").asText()).as(data.toString()).isEqualTo(OrderListTool.RANK_BY_COUNT);
+        assertThat(data.at("/customerSummary/0/orderCount").asInt()).isOne();
+        assertThat(data.at("/customerSummary/0").has(OrderListTool.CUSTOMER_AMOUNT)).isFalse();
+        assertHistory(sales, false);
+        assertStats(sales, false);
+    }
+
+    private void assertStats(AuthenticatedActor actor, boolean visible) throws Exception {
+        var tool = new CustomerStatsTool();
+        ReflectionTestUtils.setField(tool, "customerService", customerService);
+        ReflectionTestUtils.setField(tool, "customerRepository", customers);
+        ReflectionTestUtils.setField(tool, "arApAmountAccess", amountAccess);
+        ReflectionTestUtils.setField(tool, "counterpartyRowScope", rowScope);
+        String wire = execute(tool, actor, Map.of("customerId", "C1"));
+        var stats = mapper.readTree(wire).at("/data/customerStatistics");
+        assertThat(stats.path("totalOrders").asInt()).as(wire).isEqualTo(2);
+        var amounts = Map.of("contractAmount", "2986.24", "totalSales", "2986.24", "averageOrderValue", "1493.12",
+                "pendingShipmentAmount", "1436.46", "pendingInvoiceAmount", "731.55");
+        amounts.forEach((key, value) -> {
+            if (visible) {
+                assertThat(stats.path(key).decimalValue()).as(key).isEqualByComparingTo(value);
+            } else {
+                assertThat(stats.path(key).asText()).as(key).isEqualTo("按权限不显示");
+                assertThat(wire).doesNotContain(value);
+            }
+        });
+        if (actor == sales) assertThat(stats.has("currentBalance")).isFalse();
+    }
+
+    private void assertHistory(AuthenticatedActor actor, boolean visible) throws Exception {
+        String wire = history(actor, "C1");
+        var row = mapper.readTree(wire).at("/data/purchaseHistory/0");
+        assertThat(row.path("quantity").asInt()).as(wire).isEqualTo(3);
+        if (visible) {
+            assertThat(row.path("unitPrice").decimalValue()).isEqualByComparingTo("718.23");
+            assertThat(row.path("amount").decimalValue()).isEqualByComparingTo("2154.69");
+        } else {
+            assertThat(row.path("unitPrice").asText()).isEqualTo("按权限不显示");
+            assertThat(row.path("amount").asText()).isEqualTo("按权限不显示");
+            assertThat(wire).doesNotContain("718.23", "2154.69");
+        }
+    }
+
+    @Test
+    void purchaseHistoryCannotDistinguishAnotherFactoryCustomerFromMissing() throws Exception {
+        jdbc.update("UPDATE customers SET factory_id='OTHER' WHERE id='C1'");
+        assertThat(customers.findByIdAndFactoryId("C1", "OTHER")).isPresent();
+        var foreign = mapper.readTree(history(finance, "C1"));
+        assertThat(foreign.path("status").asText()).as(foreign.toString()).isEqualTo("NEED_MORE_INFO");
+        assertThat(foreign).isEqualTo(mapper.readTree(history(finance, "MISSING")));
+    }
+
+    private String history(AuthenticatedActor actor, String customerId) throws Exception {
+        var tool = new CustomerPurchaseHistoryTool();
+        CustomerService service = customerService;
+        if (actor == null) {
+            // The directory requires an actor. Supply PG rows before leaving the trusted scope,
+            // then exercise the tool with no actor and no resolvable price identity.
+            service = mock(CustomerService.class);
+            try (var ignored = AuthenticatedActor.trustedAsyncScope(sales)) {
+                var catalog = customerService.searchCustomersInActorScope(FACTORY, null);
+                var rows = customerService.getCustomerPurchaseHistory(FACTORY, customerId);
+                when(service.searchCustomersInActorScope(FACTORY, null)).thenReturn(catalog);
+                when(service.getCustomerPurchaseHistory(FACTORY, customerId)).thenReturn(rows);
+            }
+        }
+        ReflectionTestUtils.setField(tool, "customerService", service);
+        ReflectionTestUtils.setField(tool, "entityResolver", new FactoryEntityResolver(directory, null));
+        return execute(tool, actor, Map.of("customerId", customerId));
+    }
+
+    private String execute(AbstractBusinessTool tool, AuthenticatedActor actor, Map<String, Object> params) throws Exception {
+        // Isolate the missing price identity from the independent row-scope rejection.
+        ReflectionTestUtils.setField(tool, "businessRowScope", actor == null ? CustomerScopeTestFixture.unrestricted() : rowScope);
+        ReflectionTestUtils.setField(tool, "priceView", advice);
+        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        var call = ToolCall.builder().id(tool.getToolName()).function(ToolCall.FunctionCall.builder()
+                .name(tool.getToolName()).arguments(mapper.writeValueAsString(params)).build()).build();
+        if (actor == null) return tool.execute(call, Map.of("factoryId", FACTORY, "userId", Long.MAX_VALUE));
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            return tool.execute(call, Map.of("factoryId", FACTORY, "userId", actor.id(), "userRole", actor.role()));
+        }
     }
 
     @Test

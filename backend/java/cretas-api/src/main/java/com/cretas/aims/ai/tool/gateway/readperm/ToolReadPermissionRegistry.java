@@ -153,6 +153,7 @@ public final class ToolReadPermissionRegistry {
             Map.entry("cold_chain_alert_active", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("commission_pending_total", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("customer_price_memory_query", EnumSet.of(SensitiveField.UNIT_PRICE)),
+            Map.entry("customer_purchase_history", EnumSet.of(SensitiveField.UNIT_PRICE, SensitiveField.AMOUNT)),
             Map.entry("customer_revenue_trend", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("dictionary_list", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("efficiency_comparison", EnumSet.of(SensitiveField.AMOUNT)),
@@ -266,7 +267,7 @@ public final class ToolReadPermissionRegistry {
             Map.entry("return_order_statistics", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("smartbi_factory_analysis", EnumSet.of(SensitiveField.AMOUNT, SensitiveField.COST)),
             Map.entry("report_inventory", EnumSet.of(SensitiveField.AMOUNT, SensitiveField.COST)),
-            Map.entry("customer_stats", EnumSet.of(SensitiveField.AMOUNT)),
+            Map.entry("customer_stats", EnumSet.of(SensitiveField.AMOUNT, SensitiveField.RECEIVABLE)),
             Map.entry("supplier_price_comparison", EnumSet.of(SensitiveField.UNIT_PRICE)));
 
     // Tools whose access codes live only on the executor. This list never grants admission.
