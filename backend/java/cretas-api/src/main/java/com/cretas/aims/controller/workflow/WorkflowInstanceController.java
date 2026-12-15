@@ -908,7 +908,7 @@ public class WorkflowInstanceController {
         }
         return personalView("acted", page, size, moduleCode, keyword, approverRole, initiator,
                 pageable -> workflowEngine.findActedBy(factoryId, user.getId(), pageable),
-                content -> hydrateInstances(factoryId, content, true));
+                content -> hydrateInstances(factoryId, content, user));
     }
 
     /** 兼容旧调用点 (无附加筛选)。 */
@@ -1046,8 +1046,7 @@ public class WorkflowInstanceController {
      * Track A personal view endpoints 复用 (DRY — 避免 PO/user/node label 重复加载逻辑).
      */
     /**
-     * S5-12: 采购单金额 (摘要里的 含税¥ / 未税¥) 只给审批人原样看 (待办、已办);
-     * 发起、参与、抄送、管理员视图里按价格可见性判 —— 抄送人不因被抄送就看到采购价。
+     * 已办与发起、参与、抄送、管理员视图统一按查看者的采购价权限判定。
      */
     private List<WorkflowInstancePendingDTO> hydrateInstances(
             String factoryId, List<ApprovalWorkflowInstance> instances, User viewer) {
