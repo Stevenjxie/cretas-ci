@@ -350,6 +350,12 @@ public class IntentMatchResult {
                 .build();
     }
 
+    /** A ranked candidate alone cannot cancel an explicit question. */
+    public boolean asksForClarification() {
+        return Boolean.TRUE.equals(requiresConfirmation)
+                || (clarificationQuestion != null && !clarificationQuestion.isBlank());
+    }
+
     /**
      * 判断是否有匹配结果
      */
