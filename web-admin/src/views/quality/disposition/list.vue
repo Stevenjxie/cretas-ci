@@ -23,6 +23,7 @@ import { get } from '@/api/request';
 
 import { Refresh, WarningFilled } from '@element-plus/icons-vue';
 import { formatDateTimeCell } from '@/utils/tableFormatters';
+import ProductionBatchPicker from '../ProductionBatchPicker.vue';
 import type { TableRow } from '@/types/api';
 import SelfApprovalReasonField from '@/components/approval/SelfApprovalReasonField.vue';
 import { isSelfApproval, validateSelfApprovalReason } from '@/utils/selfApproval';
@@ -121,27 +122,32 @@ async function handleReleaseHeld(row: HeldGoodsBatchDTO) {
 const inspectionLoading = ref(false);
 const inspectionRows = ref<TableRow[]>([]);
 let openedInspectionQueryId = '';
-// 生产批次号/品名查表 (质检记录接口本身不返回 batchNumber/productName, 只有
-// production_batch_id 外键 —— 借用 inspections/list.vue 已用的同一 /processing/batches
-// 查表模式做展示映射, 不改变后端契约).
 const batchLookup = ref<Map<string, TableRow>>(new Map());
 
-async function loadBatchLookup() {
-  if (!factoryId.value) return;
-  if (scopedBatch.value && scopedBatchId.value) {
-    batchLookup.value = new Map([[scopedBatchId.value, scopedBatch.value]]);
-    return;
-  }
-  try {
-    const res = await get(`/${factoryId.value}/processing/batches`, { params: { size: 200 } });
-    if (res.success && res.data) {
-      const list: TableRow[] = res.data.content || res.data || [];
-      const m = new Map<string, TableRow>();
-      for (const b of list) m.set(String(b.id), b);
-      batchLookup.value = m;
+function filterBatch(batchId?: string) {
+  const query = { ...route.query };
+  delete query.inspectionId;
+  if (batchId) query.batchId = batchId;
+  else delete query.batchId;
+  void router.push({ query });
+}
+
+// Resolve only missing row labels, independently of the search menu's current results.
+let lookupRequest = 0;
+async function loadBatchLookup(missing: Set<string>, token: number) {
+  const factory = factoryId.value;
+  for (let page = 1; factory && missing.size; page++) {
+    const res = await get<{ content: TableRow[]; totalPages: number }>(`/${factory}/processing/batches`, {
+      params: { page, size: 100 },
+    });
+    if (token !== lookupRequest || factory !== factoryId.value || hasBatchContext.value) return;
+    if (!res.success || !Array.isArray(res.data?.content) || !Number.isInteger(res.data.totalPages)) {
+      throw new Error(res.message);
     }
-  } catch {
-    /* silent — 展示层降级为只显示批次ID, 不阻塞主流程 */
+    for (const batch of res.data.content) {
+      if (missing.delete(String(batch.id))) batchLookup.value.set(String(batch.id), batch);
+    }
+    if (page >= res.data.totalPages || !res.data.content.length) break;
   }
 }
 
@@ -175,7 +181,8 @@ watch(() => [route.query.batchId, route.query.inspectionId, factoryId.value], as
   inspectionLoading.value = false;
   openedInspectionQueryId = '';
   if (!hasBatchContext.value) {
-    await Promise.all([loadBatchLookup(), loadPendingInspections(contextRequest, '')]);
+    batchLookup.value.clear();
+    await loadPendingInspections(contextRequest, '');
     return;
   }
   const batchId = route.query.batchId;
@@ -416,6 +423,23 @@ async function submitDisposition() {
 const approvalLoading = ref(false);
 const approvalRows = ref<PendingDispositionDTO[]>([]);
 
+watch([inspectionRows, approvalRows, hasBatchContext, factoryId], async () => {
+  const token = ++lookupRequest;
+  if (hasBatchContext.value || !factoryId.value) return;
+  const missing = new Set<string>();
+  for (const row of [...inspectionRows.value, ...approvalRows.value]) {
+    if (!row.batchNumber && row.productionBatchId != null && !batchInfo(row.productionBatchId)) {
+      missing.add(String(row.productionBatchId));
+    }
+  }
+  try {
+    await loadBatchLookup(missing, token);
+  } catch (error) {
+    if (token === lookupRequest) ElMessage.error(error instanceof Error && error.message
+      ? error.message : t('quality.inspections_list.message_5c05bb94dc40'));
+  }
+});
+
 // 筛选: 处置动作 (decisionMade) 是固定业务枚举 (RELEASE/CONDITIONAL_RELEASE/REWORK/SCRAP/
 // SPECIAL_APPROVAL/HOLD), 复用已从后端加载的 actionOptions 元数据, 走服务端筛选(新 Repository
 // 重载, 见后端 DecisionAuditLogRepository#findQualityPendingApprovals(factoryId, decisionMade))。
@@ -519,7 +543,6 @@ async function submitApprove() {
 function handleRefresh() {
   loadPendingInspections();
   loadPendingApprovals();
-  loadBatchLookup();
   loadHeldBatches();
 }
 
@@ -564,6 +587,9 @@ onMounted(() => {
         :title="`成品隔离情况查不到：${heldError}`" />
       <CompatTabs v-model="activeTab">
         <CompatTabPane :label="t('quality.disposition_list.label_a1ba8efdd1e7')" name="inspections">
+          <ProductionBatchPicker v-if="!hasBatchContext" class="mb-3 max-w-sm" :factory-id="factoryId"
+            @update:model-value="filterBatch" />
+          <UButton v-else class="mb-3" variant="outline" @click="filterBatch()">{{ t('quality.disposition_list.action_cb5d682bac3d') }}</UButton>
           <CompatTable class="cs-table"
             :data="inspectionRows"
             v-loading="inspectionLoading"
@@ -573,7 +599,7 @@ onMounted(() => {
           >
             <template #empty><ListEmptyExplain illustration="quality" empty-title="没有待处置的质检记录" empty-hint="质检不合格的批次会出现在这里等待处置；没有则说明暂无不合格批次。" /></template>
             <CompatTableColumn :label="t('quality.disposition_list.label_c675b0572236')" min-width="200" show-overflow-tooltip>
-              <template #default="{ row }">{{ batchLabel(row.productionBatchId) }}</template>
+              <template #default="{ row }">{{ row.batchNumber || batchLabel(row.productionBatchId) }}</template>
             </CompatTableColumn>
             <CompatTableColumn :label="t('quality.disposition_list.label_cead58e8a929')" width="150" align="center">
               <template #default="{ row }">
@@ -726,7 +752,7 @@ onMounted(() => {
     <!-- 处置对话框: 评估建议 → 人工决策 → 执行 -->
     <CompatDialog
       v-model="dispositionDialogVisible"
-      :title="`不良品处置 — ${batchLabel(dispositionRow?.productionBatchId)}`"
+      :title="`不良品处置 — ${dispositionRow?.batchNumber || batchLabel(dispositionRow?.productionBatchId)}`"
       width="560px"
       destroy-on-close
     >
