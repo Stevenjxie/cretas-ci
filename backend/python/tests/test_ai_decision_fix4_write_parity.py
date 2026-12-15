@@ -2,7 +2,7 @@
 
 A. ``_is_write_row``: required_permission 是「任一即可」的接受列表, 只要有一个读级替代码就不是写。
    Python 与 Java ``WriteGuardService.isWriteIntent`` 口径不同 (Java 看意图码写后缀), 在同一批意图行上逐行比对,
-   差异必须正好等于 PARITY_EXCEPTIONS (逐条写理由), 新增 / 消失的差异都红。
+   B786 起不再手工登记差异: Java 后缀判写的 Python 必须也判写; Python 多判写的必须是工具声明 WRITE。
 B. ``_result_from_fallback``: 退路 EXECUTE 的写目标只交一个选中意图给 Java (Java 执行期先过权限闸, 再出写确认卡),
    不再转三选一按钮; act 判要先问 (clarify_signal) 的写请求仍出按钮, 不因「是写意图」被放行。
 
@@ -130,44 +130,10 @@ def migrated_permissions():
     return out
 
 
-# 两边判定不同的意图 (只登记差异, 不是放宽): 码 -> (Java 判写?, 理由)。新增 / 消失都红。
-_NO_PERM = "迁移里没登记权限码 (Java WriteIntentRequiredPermissionContractTest.EXEMPT 同名), Python 无码判读; " \
-           "识别层按读阈值交 Java, Java 执行期按意图码后缀仍判写出确认卡"
-_PERM_ONLY = "权限码全写级但码名无 Java 写后缀; Python 判写 (更严: 用写阈值), Java 执行期另按工具声明 " \
-             "(isWriteIntentDeclarationAware / isWriteTool) 判写"
-PARITY_EXCEPTIONS = {
-    "APPROVAL_ACTION_EXECUTE": (True, _NO_PERM),
-    "BATCH_CONSUMPTION_ADJUST": (True, _NO_PERM),
-    "CLOCK_IN": (True, _NO_PERM + "; 一线打卡默认开放"),
-    "CLOCK_OUT": (True, _NO_PERM + "; 一线打卡默认开放"),
-    "FINANCIAL_CHART_GENERATE": (True, _NO_PERM + "; 只调 Python 生成, 无业务写"),
-    "MATERIAL_MARK_ABACA": (True, _NO_PERM),
-    "PRINT_TEMPLATE_CREATE_FROM_AI": (True, _NO_PERM),
-    "PURCHASE_FINANCE_APPROVE": (True, _NO_PERM + "; 工具恒 410"),
-    "PURCHASE_ORDER_APPROVE": (True, _NO_PERM + "; 审批走 OA"),
-    "ABACA_WEIGHT_LOG": (False, _PERM_ONLY),
-    "CAMERA_SUBSCRIBE": (False, _PERM_ONLY),
-    "CAMERA_UNSUBSCRIBE": (False, _PERM_ONLY),
-    "FACTORY_NOTIFICATION_CONFIG": (False, _PERM_ONLY),
-    "FINANCE_PAYMENT_RECORD": (False, _PERM_ONLY),
-    "FREE_GIFT_INBOUND": (False, _PERM_ONLY),
-    "INVENTORY_GAIN_INBOUND": (False, _PERM_ONLY),
-    "MATERIAL_BATCH_USE": (False, _PERM_ONLY),
-    "QUALITY_DEFECT_RECORD": (False, _PERM_ONLY),
-    "RECEIVE_WITH_LIMIT": (False, _PERM_ONLY),
-    "RELEASE_DECISION": (False, _PERM_ONLY),
-    "REUSABLE_CONTAINER_LOSS": (False, _PERM_ONLY),
-    "REUSABLE_CONTAINER_RETURN_IN": (False, _PERM_ONLY),
-    "REUSABLE_CONTAINER_SHIP_OUT": (False, _PERM_ONLY),
-    "RULE_CONFIG": (False, _PERM_ONLY),
-    "SALES_NEED_CONVERT": (False, _PERM_ONLY),
-    "SCHEDULING_SET_AUTO": (False, _PERM_ONLY),
-    "SCHEDULING_SET_MANUAL": (False, _PERM_ONLY),
-    "SUPPLIER_EVALUATE": (False, _PERM_ONLY),
-    "WORK_PROCESS_TASK_SPAWN": (False, _PERM_ONLY),
-    "HR_LEAVE_SUBMIT": (True, "一线本人请假按工具声明只要 hr:read (读级码, 非写级), Python 判读 (与旧口径相同, 本次未变); "
-                              "Java 按 _SUBMIT 后缀判写出确认卡"),
-}
+# B786 (12-15): 手工登记的差异表已清空。Python 现在跟 Java 工具自己声明的 getAccessMode() 走 (执行期写闸的同一份声明),
+# 与 Java「意图码写后缀」这条辅助规则剩下的差异只允许一种: 后缀规则没认出来, 但工具声明 WRITE (Python 判写, 更严)。
+# 反方向 (后缀规则判写、Python 判读) 一条都不许有 — 12-15 18:27 APPROVAL_ACTION_EXECUTE 就是这种。
+TOOL_ACCESS_MODES = ROOT / "backend/python/ai/data/tool-access-modes.json"
 
 
 def test_java_and_python_write_judgement_agree_on_the_same_catalog_rows_except_registered():
@@ -175,26 +141,30 @@ def test_java_and_python_write_judgement_agree_on_the_same_catalog_rows_except_r
     suffixes = _java_string_set(java, "WRITE_SUFFIXES")
     exceptions = _java_string_set(java, "NON_DESTRUCTIVE_SUFFIX_EXCEPTIONS")
     catalog = json.loads(CATALOG.read_text(encoding="utf-8"))["canonical_intents"]
+    modes = json.loads(TOOL_ACCESS_MODES.read_text(encoding="utf-8"))["tools"]
     perms = migrated_permissions()
     # 阳性对照: 仪器读到了东西
     assert len(suffixes) >= 50 and "_COMPLETE" in suffixes and "MONTHLY_FINANCIAL_CLOSE" in exceptions
-    assert len(catalog) >= 250 and len(perms) >= 70
+    assert len(catalog) >= 250 and len(perms) >= 70 and len(modes) >= 400
     assert perms["REPORT_INVENTORY"] == REPORT_INVENTORY["required_permission"]
     assert perms["WORK_PROCESS_TASK_COMPLETE"] == "production:read_write"
 
-    # 敏感级别条两边逐字相同 (HIGH/CRITICAL ⇒ 写), 目录快照不含该列, 差异只可能来自第二条; 这里两边都按 LOW 比
-    diff = {}
+    # 敏感级别条两边逐字相同 (HIGH/CRITICAL ⇒ 写), 目录快照不含该列; 这里两边都按 LOW 比
+    java_write_python_read, python_write_only = [], {}
     for row in catalog:
         code = row["intent_code"]
         j = java_is_write_intent(code, "LOW", suffixes, exceptions)
         p = _is_write_row(dict(row, sensitivity_level="LOW", required_permission=perms.get(code)))
-        if j != p:
-            diff[code] = j
+        if j and not p:
+            java_write_python_read.append(code)
+        elif p and not j:
+            python_write_only[code] = modes.get(row.get("tool_name") or "")
         if code in ("REPORT_INVENTORY", "WORK_PROCESS_TASK_COMPLETE"):
             assert j == p, code
-    print("[fix4-parity] rows=%d perms=%d diff=%d" % (len(catalog), len(perms), len(diff)))
-    assert diff == {code: j for code, (j, _why) in PARITY_EXCEPTIONS.items()}
-    assert all(why for _j, why in PARITY_EXCEPTIONS.values())
+    print("[fix4-parity] rows=%d perms=%d java_write_python_read=%d python_write_only=%d" % (
+        len(catalog), len(perms), len(java_write_python_read), len(python_write_only)))
+    assert java_write_python_read == []
+    assert python_write_only and all(mode == "WRITE" for mode in python_write_only.values()), python_write_only
 
 
 # ── B. 真实 /api/ai/intent/match 入口 → Orchestrator → 退路 ──────────────────────────────────────────
