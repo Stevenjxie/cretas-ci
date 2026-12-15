@@ -86,9 +86,8 @@ async def test_actual_least_quantity_remains_ranked(choose, question, locale, am
     "给我库存排行",
     "请列出各物料库存排行",
     "所有原料的库存排行",
-    "牛肉库存不足吗",
 ])
-async def test_unresolved_material_preserves_factory_listing(choose, question):
+async def test_unscoped_material_preserves_factory_listing(choose, question):
     choose["source"] = "inventory"
     result = await ask(question)
     assert all(subject["label"] != "牛肉" for subject in result["subjects"])
@@ -96,6 +95,15 @@ async def test_unresolved_material_preserves_factory_listing(choose, question):
     line = result["answer"].splitlines()[0]
     assert line.startswith("范围：全厂物料。")
     assert ("没有设置最低库存" if "不足" in question else "盐 9,000kg") in line
+
+
+async def test_named_material_outside_catalog_never_lists_the_factory(choose):
+    choose["source"] = "inventory"
+    result = await ask("牛肉库存不足吗")
+    assert all(subject["label"] != "牛肉" for subject in result["subjects"])
+    assert result["status"] == "clarification"
+    assert not result["facts"] and not result["selectedIds"] and not choose["selections"]
+    assert "盐" not in result["answer"] and "9,000" not in result["answer"]
 
 
 @pytest.mark.parametrize(("question", "locale", "scope", "reading"), [
@@ -152,8 +160,8 @@ async def test_named_material_limits_and_ranking_are_scoped(material_receipts):
     for answer in (beef, chicken, ranked):
         assert "范围：全厂物料。" not in answer["answer"]
     unknown = await ask("未知原料库存不足吗")
-    assert unknown["status"] == "answered" and unknown["answer"].startswith("范围：全厂物料。")
-    assert "牛肉 2kg" in unknown["answer"] and "鸡胸 20kg" in unknown["answer"]
+    assert unknown["status"] == "clarification" and not unknown["facts"] and not unknown["selectedIds"]
+    assert "牛肉" not in unknown["answer"] and "鸡胸" not in unknown["answer"]
     factory = await ask("低于最低库存的物料")
     assert "牛肉 2kg" in factory["answer"] and "鸡胸 20kg" in factory["answer"]
     assert material_receipts[-1] == ("F006", None)

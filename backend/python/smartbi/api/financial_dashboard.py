@@ -734,6 +734,68 @@ async def _selected_upload_analysis(request, http_request, factory_id, owner, sc
         raise
 
 
+async def _business_parameters(request, http_request, factory_id, base, data, history=()):
+    """Resolve both turns against this request's metadata, never saved product labels."""
+    from common.smartbi_analysis_cache import request_scope
+
+    subjects = data.get('subjects') or []
+    mode = await conversation.business_scope(
+        request.question, factory_id, base, subjects, data.get('recommendations') or [], history,
+        cache_scope=request_scope(http_request))
+    invalid = '请明确查询期间、产品和所需指标'
+    if mode.get('mode') != 'ai':
+        return base, None, invalid
+    quote, condition = mode.get('periodText'), mode.get('requiredFilter')
+    if any(not isinstance(value, str) or value not in request.question or (value and not value.strip())
+           for value in (quote, condition)):
+        return base, None, invalid
+    if bool(quote) != (mode.get('periodKind') == 'range'):
+        return base, None, invalid
+    subject, error = conversation.planned_subject(mode, request.question, subjects, request.analysis_subject)
+    if error:
+        return base, error, None
+    question = request.question.replace(mode['subjectText'], ' ') if mode['subjectText'] else request.question
+    natural, conflict = _natural_analysis_period(
+        request, question, base, 'business', _exact_day_ranges(http_request, 'business', data))
+    if conflict:
+        return base, None, conflict
+    try:
+        periods = configured_blacklake_ask._validated_periods(mode.get('periods'))
+    except (ValueError, TypeError):
+        return base, None, '日期无效，请明确一个有效日期范围'
+    if mode.get('periodKind') == 'range' and len(periods) == 1:
+        from smartbi.services.factory_charts import sources
+        start, end = periods[0].start, periods[0].end
+        explicit = request.period_type in {'year', 'month_range'} or (
+            request.period_type is None and any(value is not None for value in (
+                request.year, request.start_month, request.end_month)))
+        if explicit:
+            lower, upper = sources.dates(SimpleNamespace(**base))
+            if not lower or not (lower <= start <= end <= upper):
+                return base, None, '问题中的自然语言期间与显式期间不一致，请只指定一个期间'
+        if native_period.calendar_spans(question) or native_period.has_token(question, 'business'):
+            bounds = native_period.window_of(natural) or sources.dates(SimpleNamespace(**natural))
+            if bounds != (start, end):
+                return base, None, '日期范围不一致，请明确一个期间'
+        result = native_period.window_scope(base, start, end)
+        if natural.get(native_period.STOCK_KEY):
+            result[native_period.STOCK_KEY] = True
+        http_request.state.business_period_resolved = True
+    elif mode.get('periodKind') == 'inherit' and not periods:
+        result = dict(natural)
+    else:
+        return base, None, invalid
+    if subject:
+        result['analysis_subject'] = subject
+    items = conversation.metric_items(mode, request.question)
+    if not items:
+        return base, None, invalid
+    http_request.state.business_subject = subject
+    http_request.state.business_filter = condition
+    http_request.state.business_metrics = items
+    return result, None, None
+
+
 def _natural_analysis_period(request, question, base_scope, source, exact_ranges):
     window_scope, error = native_period.resolve(question, base_scope, source=source, exact_ranges=exact_ranges)
     scope = window_scope
@@ -850,26 +912,27 @@ async def factory_analysis(request: FactoryAnalysisRequest, http_request: Reques
             return bound
     subjects = list(recommendation_data.get('subjects') or [])
     configured_blacklake = getattr(http_request.state, 'configured_blacklake_catalogue', False)
-    from smartbi.services.factory_charts import cross_dimension
-    by_product_charts = any(
-        str((item.get('analysis') or {}).get('familyId') or '').endswith((cross_dimension.SALES_QUANTITY, cross_dimension.SALES_AMOUNT))
-        for item in recommendation_data.get('recommendations') or [])
-    resolved_subject, subject_error = conversation.resolve_subject(
-        request.question, subjects, request.analysis_subject, defer_bare=configured_blacklake,
-        grouping_ok=by_product_charts)
-    # Natural-language scope applies on the first turn as well as follow-ups.
-    # Resolve it against the fresh authorized catalogue before returning or
-    # invoking the planner; otherwise "去年/上个月" silently stayed current/all.
-    period_question = request.question
-    if resolved_subject:
+    if (source == 'business' and not configured_blacklake and planned_scope is None
+            and recommendation_data.get('blacklakeReport') is None):
+        natural_scope, subject_error, natural_error = await _business_parameters(
+            request, http_request, factory_id, base_scope, recommendation_data)
+        resolved_subject = natural_scope.get('analysis_subject')
+    else:
+        from smartbi.services.factory_charts import cross_dimension
+        by_product_charts = any(
+            item["familyId"].endswith((cross_dimension.SALES_QUANTITY, cross_dimension.SALES_AMOUNT,
+                                       "production.products", "production.product-share"))
+            for item in conversation.semantic_catalog(recommendation_data.get('recommendations') or []))
+        resolved_subject, subject_error = conversation.resolve_subject(
+            request.question, subjects, request.analysis_subject, defer_bare=configured_blacklake,
+            grouping_ok=by_product_charts)
+        period_question = request.question
         for item in subjects:
             if str(item.get('id')) == resolved_subject:
                 period_question = period_question.replace(str(item.get('label', '')), ' ')
                 break
-    # Relative day/week/month words get a Shanghai calendar window first; the
-    # legacy month resolver then only sees what is left of the question.
-    natural_scope, natural_error = (planned_scope, None) if planned_scope is not None else _natural_analysis_period(
-        request, period_question, base_scope, source, _exact_day_ranges(http_request, source, recommendation_data))
+        natural_scope, natural_error = (planned_scope, None) if planned_scope is not None else _natural_analysis_period(
+            request, period_question, base_scope, source, _exact_day_ranges(http_request, source, recommendation_data))
     if natural_error:
         scope = base_scope
         try:
@@ -891,7 +954,7 @@ async def factory_analysis(request: FactoryAnalysisRequest, http_request: Reques
         except Exception:
             await conversation.release_shared_context(context)
             raise
-    if natural_scope != scope:
+    if natural_scope != scope and not resolved_subject:
         scope = natural_scope
         rec_request = _recommendation_request(source, upload_id, factory_id, scope, guided=True,
                                                analysis_subject=resolved_subject)
@@ -899,7 +962,7 @@ async def factory_analysis(request: FactoryAnalysisRequest, http_request: Reques
         subjects = list(recommendation_data.get('subjects') or subjects)
     unresolved = bool(subject_error)
     if resolved_subject:
-        scope['analysis_subject'] = resolved_subject
+        scope = {**natural_scope, 'analysis_subject': resolved_subject}
         rec_request = _recommendation_request(source, upload_id, factory_id, scope, guided=True,
                                                analysis_subject=resolved_subject)
         recommendation_data = _recommendation_body(await factory_recommendations(rec_request, http_request))['data']
@@ -981,26 +1044,35 @@ async def _factory_analysis_turn(request: FactoryAnalysisRequest, http_request: 
     # only subject metadata in the context is not permission to reuse it.
     current_subject_ids = {str(item.get('id')) for item in subjects if item.get('id')}
     if context.scope.get('analysis_subject') and context.scope.get('analysis_subject') not in current_subject_ids:
+        explicit_scope = {**explicit_scope, 'analysis_subject': None}
         context.scope = {**context.scope, 'analysis_subject': None, 'guided': True}
         context.unresolved_product = True
     configured_blacklake = getattr(http_request.state, 'configured_blacklake_catalogue', False)
-    subject, subject_error = conversation.resolve_subject(
-        request.question, subjects, request.analysis_subject, defer_bare=configured_blacklake)
-    if planned_scope is not None:
-        scope, period_error = dict(planned_scope), None
-        if subject:
-            scope['analysis_subject'] = subject
+    if (context.source == 'business' and not configured_blacklake and planned_scope is None
+            and recommendation_data.get('blacklakeReport') is None):
+        if scope_error:
+            scope, subject_error, period_error = base_scope, None, scope_error
+        else:
+            scope, subject_error, period_error = await _business_parameters(
+                request, http_request, factory_id, explicit_scope, recommendation_data, context.history)
     else:
-        scope, _, period_error = conversation.scope_for_context(
-            context, request.question, request.analysis_subject, subjects,
-            exact_ranges=_exact_day_ranges(http_request, context.source, recommendation_data),
-            defer_bare_subject=configured_blacklake,
-            year=request.year, period_type=request.period_type,
-            start_month=request.start_month, end_month=request.end_month)
+        subject, subject_error = conversation.resolve_subject(
+            request.question, subjects, request.analysis_subject, defer_bare=configured_blacklake)
+        if planned_scope is not None:
+            scope, period_error = dict(planned_scope), None
+            if subject:
+                scope['analysis_subject'] = subject
+        else:
+            scope, _, period_error = conversation.scope_for_context(
+                context, request.question, request.analysis_subject, subjects,
+                exact_ranges=_exact_day_ranges(http_request, context.source, recommendation_data),
+                defer_bare_subject=configured_blacklake,
+                year=request.year, period_type=request.period_type,
+                start_month=request.start_month, end_month=request.end_month)
     if not allow_stock:
         scope.pop(native_period.STOCK_KEY, None)
     if period_error:
-        conversation.touch_context(context, request.question, [], unresolved_product=False,
+        conversation.touch_context(context, request.question, [], unresolved_product=context.unresolved_product,
                                     unresolved_period=True, period_error=period_error)
         return await _render_factory_analysis_turn(request, http_request, factory_id, context,
                                                     recommendation_data, [], None, period_error=period_error, scope=scope)
@@ -1024,16 +1096,18 @@ async def _factory_analysis_turn(request: FactoryAnalysisRequest, http_request: 
                                   subjects=subjects, follow_up_questions=factory_analysis_prompts(locale, 'product', 'cancel'))
     # An unsupported period must be corrected before a bare follow-up can
     # broaden to the saved baseline.  A valid explicit/NL period clears it.
-    has_period_correction = (planned_scope is not None or native_period.has_token(request.question, context.source)
+    has_period_correction = (planned_scope is not None or getattr(http_request.state, 'business_period_resolved', False)
+                             or native_period.has_token(request.question, context.source)
                              or native_period.calendar_spans(request.question)
                              or request.period_type in {'year', 'month_range'})
-    if context.unresolved_period and scope == context.scope and not has_period_correction:
+    if context.unresolved_period and not has_period_correction:
         conversation.touch_context(context, request.question, [], unresolved_product=False,
                                    unresolved_period=True, period_error=context.period_error)
         return await _render_factory_analysis_turn(request, http_request, factory_id, context,
                                                     recommendation_data, [], None,
                                                     period_error=context.period_error, scope=scope)
-    if context.unresolved_product and not scope.get('analysis_subject'):
+    if context.unresolved_product and (not scope.get('analysis_subject') or (
+            getattr(http_request.state, 'business_metrics', None) and not getattr(http_request.state, 'business_subject', None))):
         if conversation.is_cancel(request.question):
             conversation.touch_context(context, request.question, [], unresolved_product=False)
             return _analysis_response(recommendation_data, factory_id=factory_id, source=context.source,
@@ -1114,7 +1188,42 @@ def _stock_analysis_text(data, question, window, locale):
     return '\n'.join(lines), facts, limitations, 'answered' if facts or confirmed_empty else 'unavailable'
 
 
-async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_request: Request,
+async def _render_factory_analysis_turn(request, http_request, factory_id, context, recommendation_data,
+                                        subjects, subject_error, period_error=None, scope=None):
+    items = getattr(http_request.state, 'business_metrics', None)
+    condition = getattr(http_request.state, 'business_filter', '')
+    # Refuse before any renderer can emit unrelated facts or save a substitute selection.
+    if items and not (subject_error or period_error) and (
+            condition or all(item['familyId'] is None for item in items)):
+        locale = request_ai_locale(http_request)
+        reason = 'filter' if condition else 'metric'
+        mode = {'mode': 'unavailable', 'unsupported': reason}
+        if condition:
+            answer = conversation.unsupported_scope_message(reason, locale, condition)
+        else:
+            coverage, notes = conversation.metric_evidence(items, [], [], locale)
+            mode['metrics'] = coverage
+            answer = '\n'.join(notes)
+        conversation.touch_context(context, request.question, [], scope=scope or context.scope)
+        return _analysis_response(
+            recommendation_data, factory_id=factory_id, source=context.source, question=request.question,
+            status='unavailable', answer=answer, selected_ids=[], recommendations=[], catalog=[], facts=[],
+            limitations=[answer], context_id=context.context_id, subjects=subjects, follow_up_questions=[],
+            planner_mode=mode)
+    response = await _render_scoped_analysis(
+        request, http_request, factory_id, context, recommendation_data, subjects, subject_error,
+        period_error=period_error, scope=scope)
+    data = response['data']
+    if items and data['status'] != 'clarification' and (len(items) > 1 or items[0]['unit']):
+        coverage, notes = conversation.metric_evidence(
+            items, data['recommendations'], data['facts'], request_ai_locale(http_request))
+        data['plannerMode'] = {**(data.get('plannerMode') or {}), 'metrics': coverage}
+        data['answer'] = '\n'.join([*notes, data['answer']])
+        data['limitations'].extend(note for row, note in zip(coverage, notes) if row['status'] != 'supported')
+    return response
+
+
+async def _render_scoped_analysis(request: FactoryAnalysisRequest, http_request: Request,
                                         factory_id: str, context: conversation.ConversationContext,
                                         recommendation_data: dict[str, Any], subjects: list[dict[str, Any]],
                                         subject_error: Optional[str],
@@ -1145,7 +1254,8 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
             break
     window = native_period.window_of(effective_scope)
     period_phrase = None
-    if getattr(http_request.state, 'configured_blacklake_planned_scope', None) is None:
+    if (getattr(http_request.state, 'configured_blacklake_planned_scope', None) is None
+            and not getattr(http_request.state, 'business_period_resolved', False)):
         consumed = native_period.calendar_spans(period_question)
         if window and _exact_day_ranges(http_request, context.source, recommendation_data):
             consumed.extend(match.span() for match in configured_blacklake_ask.blacklake_ask.CHINESE_EXACT_DAY_RANGE.finditer(period_question))
@@ -1432,7 +1542,26 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
             if selected_ids:
                 # Native and configured-Blacklake paths alike (NATIVE-UNIT-1212). The question's own unit scope ("按 KG 计量", same extraction as the rule selection) narrows the
                 # per-unit partitions; it reaches the generic path the way it reached the keyword route.
-                scoped = planner_catalog._UNIT_SCOPE.search(request.question.casefold())
+                items = getattr(http_request.state, 'business_metrics', None)
+                scoped = None if items else planner_catalog._UNIT_SCOPE.search(request.question.casefold())
+                if items:
+                    family_by_id = {item['id']: item['familyId'] for item in conversation.semantic_catalog(planning_candidates)}
+                    by_id = conversation._catalog_by_id(planning_candidates)
+                    for family in {item['familyId'] for item in items if item['familyId']}:
+                        units = {planner_catalog._unit(item['unit']) for item in items if item['familyId'] == family}
+                        if '' in units:
+                            continue
+                        ids = [cid for cid in selected_ids if family_by_id.get(cid) == family]
+                        matching = [cid for cid in ids if planner_catalog._unit(str(
+                            (by_id[cid].get('analysis') or {}).get('sourceQuantityUnit') or by_id[cid].get('unit') or '')) in units]
+                        if matching:
+                            selected_ids = [cid for cid in selected_ids if cid not in ids or cid in matching]
+                        elif ids:
+                            named = next(item['unit'] for item in items if item['familyId'] == family)
+                            omitted_units = [*omitted_units, blacklake_ask.localized_text(
+                                locale, f'本期没有按 {named} 计量的数据，以下为其他单位',
+                                f'There is no data measured in {named} for this period; showing the other units',
+                                f'Per questo periodo non ci sono dati misurati in {named}; di seguito le altre unità')]
                 if scoped:
                     wanted = planner_catalog._unit(scoped[1])
                     by_unit = conversation._catalog_by_id(planning_candidates)
@@ -1457,6 +1586,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
     unsupported = planner_mode.get('unsupported')
     if 'outbound' in objects and unsupported == 'metric':
         unsupported = 'shipment'
+        planner_mode = {'mode': 'unavailable', 'unsupported': unsupported}
     if 'outbound' in objects and selected_ids:
         chosen = [item for item in catalog if item['id'] in selected_ids]
         if (native_period.has_object_evidence({'sales'}, chosen)

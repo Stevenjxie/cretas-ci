@@ -190,6 +190,7 @@ async def test_route_across_workers_restart_and_negative_feedback(analysis_cache
                     # Grounded chat plans then drafts. Exports first detect structure;
                     # the repair route also reviews and suggests fixes.
                     expected_calls = {
+                        "factory-analysis": 2,  # scope, then chart selection; both reused on warm requests
                         "chat-insight-sse": 2,
                         "excel-export-review": 2,
                         "excel-export-fix-review": 3,
@@ -285,7 +286,7 @@ async def test_review_2055_factory_and_synthesis_use_locale_and_reuse_results(an
             answers = {}
             for locale in ("zh-CN", "en-US", "it-IT"):
                 auth = {**headers(), "Accept-Language": locale}
-                for index, count in enumerate((1, 0)):
+                for index, count in enumerate((2 if case == "factory-analysis" else 1, 0)):
                     status, raw, calls, _ = request(handle, method, path, body, auth=auth, generation="review-locale")
                     assert status == 200 and calls == count, (case, locale, index, status, calls, raw)
                     if case == "synthesis-sse":
@@ -400,7 +401,7 @@ async def test_review_2055_r2_factory_preserves_daily_series(analysis_cache):
         ):
             auth = {**headers(), "Accept-Language": locale}
             first_answer = None
-            for cached, expected_calls in ((False, 1), (True, 0)):
+            for cached, expected_calls in ((False, 2), (True, 0)):
                 status, raw, calls, _ = request(handle, method, path, body, auth=auth, generation="review-r2-daily")
                 assert status == 200 and calls == expected_calls, (locale, status, calls, raw)
                 result = json.loads(raw)["data"]
