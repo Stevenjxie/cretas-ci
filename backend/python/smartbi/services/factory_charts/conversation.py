@@ -674,10 +674,10 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
             if metric not in (None, "shipment_quantity", "age_batches", "turnover_days"):
                 raise ValueError("invalid requested metric")
             shipment = metric == "shipment_quantity"
-            if business_source and "requiredFilter" in parsed:
-                condition = parsed["requiredFilter"]
+            condition = parsed.get("requiredFilter")
+            if business_source and isinstance(condition, str) and condition:
                 refusal = {"unsupported": "filter"}
-                if isinstance(condition, str) and 0 < len(condition) <= 80 and condition in question:
+                if len(condition) <= 80 and condition in question:
                     refusal["unsupportedFilter"] = condition
                 return [], 0, refusal, periods
             if metric == "turnover_days":
@@ -834,8 +834,8 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
             return [], {"mode": "unavailable"}
         if require_purchase_basis:
             # The legacy selector cannot distinguish order facts from receipts.
-            return [], {"mode": "unavailable", "unsupported": "purchase_order"}
-        if business_source and not required_families:
+            return [], {"mode": "unavailable", "fallback": "refusal", "unsupported": "purchase_order"}
+        if business_source:
             # A keyword match cannot certify the filters or the requested measure.
             return [], {"mode": "rule", "fallback": "refusal", "unsupported": "unverified"}
         selected = rule_selection(question, rule_catalog, required_families, MAX_SELECTED_CHARTS)

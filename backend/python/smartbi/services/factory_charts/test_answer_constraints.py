@@ -27,6 +27,8 @@ from .test_stock_count_details import _dataset
     ("本月发货量", "wrong_source", "发货"),
     ("本月发货量", "shipment_quantity", None),
     ("本月产品产量", "exact", None),
+    ("本月产品产量", "empty_filter", None),
+    ("本月产品产量", "invented_filter", "筛选"),
 ])
 async def test_business_constraints(monkeypatch, harness, question, decision, expected):
     async def scope(*args, **kwargs):
@@ -77,6 +79,8 @@ async def test_business_constraints(monkeypatch, harness, question, decision, ex
                 result["requestedMetric"] = "turnover_days"
             if decision == "chart_filter":
                 result["requiredFilter"] = "1.5-2.5kg"
+            if decision in ("empty_filter", "invented_filter"):
+                result["requiredFilter"] = "" if decision == "empty_filter" else "虚构规格"
             if decision in ("wrong_source", "shipment_quantity"):
                 result["requestedMetric"] = "shipment_quantity"
         return {"choices": [{"message": {"content": json.dumps(result)}}]}
@@ -89,6 +93,9 @@ async def test_business_constraints(monkeypatch, harness, question, decision, ex
         assert data["plannerMode"]["metrics"][0]["status"] == "unsupported"
     if decision == "timeout":
         assert data["plannerMode"]["fallback"] == "refusal"
+    if decision == "invented_filter":
+        assert data["plannerMode"]["unsupported"] == "filter"
+        assert "unsupportedFilter" not in data["plannerMode"] and "虚构规格" not in data["answer"]
     if decision == "purchase_order":
         assert not data["followUpQuestions"] and "例如" not in data["answer"]
     if expected is None:
