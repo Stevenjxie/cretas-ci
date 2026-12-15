@@ -114,7 +114,7 @@ abstract class LineCapacityWriteFixture {
             for (String u : uniques) {
                 em.createNativeQuery(u.replace("CREATE UNIQUE INDEX", "CREATE UNIQUE INDEX IF NOT EXISTS")).executeUpdate();
             }
-            String migration = new ClassPathResource("db/flyway/V20261215_6762__line_capacity_versions.sql")
+            String migration = new ClassPathResource("db/flyway/V20261215_6764__line_capacity_versions.sql")
                     .getContentAsString(StandardCharsets.UTF_8);
             for (String statement : migration.split(";")) {
                 if (!statement.isBlank()) em.createNativeQuery(statement).executeUpdate();
