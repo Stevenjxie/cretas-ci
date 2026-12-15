@@ -69,7 +69,7 @@ class TradeDocumentPostgresContractTest {
                 """);
         db.execute("CREATE TABLE purchase_receive_records(id text PRIMARY KEY, factory_id text, status text, deleted_at timestamp)");
         db.execute("CREATE TABLE purchase_receive_items(receive_record_id text, material_batch_id text, received_quantity numeric, unit text, deleted_at timestamp)");
-        var migration = new ResourceDatabasePopulator(new ClassPathResource("db/flyway/V20261215_6763__collaboration_and_batch_fees.sql"));
+        var migration = new ResourceDatabasePopulator(new ClassPathResource("db/flyway/V20261215_6790__collaboration_and_batch_fees.sql"));
         migration.execute(source);
         migration.execute(source);
         jpa = new LocalContainerEntityManagerFactoryBean();
