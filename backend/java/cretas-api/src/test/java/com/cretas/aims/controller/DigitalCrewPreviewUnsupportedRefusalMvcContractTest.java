@@ -37,6 +37,8 @@ import com.cretas.aims.service.execution.IntentPermissionGate;
 import com.cretas.aims.service.execution.IntentTurnSharedSteps;
 import com.cretas.aims.service.execution.ToolPermissionChain;
 import com.cretas.aims.service.impl.PermissionServiceImpl;
+import com.cretas.aims.service.intent.IntentAccessModeFilter;
+import com.cretas.aims.service.intent.IntentConfigManagementService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -120,6 +122,11 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
         IntentPermissionGate gate = new IntentPermissionGate();
         ReflectionTestUtils.setField(gate, "rbacGuard", rbac);
         WriteGuardService writeGuard = mock(WriteGuardService.class, withSettings().defaultAnswer(CALLS_REAL_METHODS));
+        Map<String, ToolExecutor> tools = WriteIntentPermissionSources.tools();
+        ToolRegistry registry = mock(ToolRegistry.class);
+        when(registry.getExecutor(anyString())).thenAnswer(inv -> Optional.ofNullable(tools.get(inv.<String>getArgument(0))));
+        IntentAccessModeFilter accessMode = new IntentAccessModeFilter(
+                mock(IntentConfigManagementService.class), writeGuard, registry);
 
         migrated = WriteIntentPermissionSources.migratedPermissions();
         intent("TRANSFER_CREATE", "创建调拨单", "transfer_create");
@@ -136,11 +143,11 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
             String role = inv.getArgument(3);
             IntentPermissionGate.PermissionCheck check = gate.check(cfg, userId, role);
             if (check.isDenied()) {
-                String msg = IntentTurnSharedSteps.intentPermissionDeniedMessage(cfg, null, writeGuard);
+                String msg = IntentTurnSharedSteps.intentPermissionDeniedMessage(cfg, accessMode, writeGuard);
                 return IntentExecuteResponse.builder().intentRecognized(true).intentCode(code)
                         .intentName(cfg.getIntentName()).status("NO_PERMISSION").message(msg).formattedText(msg).build();
             }
-            IntentExecuteResponse blocked = IntentTurnSharedSteps.readModeWriteBlocked(req, cfg, null, writeGuard);
+            IntentExecuteResponse blocked = IntentTurnSharedSteps.readModeWriteBlocked(req, cfg, accessMode, writeGuard);
             assertThat(blocked).as("咨询 tab 下 %s 必须被当写拦住", code).isNotNull();
             return blocked;
         });
@@ -173,9 +180,6 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
                         mock(com.cretas.aims.repository.config.AiFrontlineIntentGrantRepository.class), writeGuard,
                         mock(com.cretas.aims.service.intent.IntentConfigManagementService.class),
                         mock(ToolRegistry.class)));
-        Map<String, ToolExecutor> tools = WriteIntentPermissionSources.tools();
-        ToolRegistry registry = mock(ToolRegistry.class);
-        when(registry.getExecutor(anyString())).thenAnswer(inv -> Optional.ofNullable(tools.get(inv.<String>getArgument(0))));
         executionGate = new DigitalCrewExecutionGate(intentConfigs, registry, chain);
         ReflectionTestUtils.setField(executionGate, "factoryConfig", config);
         when(config.isModuleEnabled(F, "finance_ar")).thenReturn(true);
@@ -190,13 +194,12 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 
-        User u = user;
-        u.setId(USER);
-        u.setFactoryId(F);
-        u.setUsername("u" + USER);
-        u.setRoleCode(ROLE);
-        when(users.findById(USER)).thenReturn(Optional.of(u));
-        when(users.findByIdAndFactoryId(USER, F)).thenReturn(Optional.of(u));
+        user.setId(USER);
+        user.setFactoryId(F);
+        user.setUsername("u" + USER);
+        user.setRoleCode(ROLE);
+        when(users.findById(USER)).thenReturn(Optional.of(user));
+        when(users.findByIdAndFactoryId(USER, F)).thenReturn(Optional.of(user));
     }
 
     private static String key(DigitalCrewWorkItem w) {
