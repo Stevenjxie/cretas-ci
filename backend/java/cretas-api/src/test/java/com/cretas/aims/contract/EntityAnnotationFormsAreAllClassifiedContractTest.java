@@ -121,7 +121,8 @@ class EntityAnnotationFormsAreAllClassifiedContractTest {
                 "EntityListeners", "Enumerated", "Formula", "Generated", "GeneratedValue",
                 "GenericGenerator", "Immutable", "JdbcTypeCode", "Lock", "ManyToOne", "MappedSuperclass", "Modifying",
                 "NotFound", "OneToMany", "OrderBy", "Param", "PostLoad", "PrePersist", "PreRemove",
-                "PreUpdate", "Query", "Repository", "SQLDelete", "Transactional", "Transient", "Type",
+                // SQLRestriction 只过滤可见行（如软删除），不声明唯一约束。
+                "PreUpdate", "Query", "Repository", "SQLDelete", "SQLRestriction", "Transactional", "Transient", "Type",
                 "UpdateTimestamp", "Version", "Where");
         // Spring Data 审计
         java.util.Collections.addAll(EXPLICITLY_IRRELEVANT, "CreatedDate", "LastModifiedDate");
