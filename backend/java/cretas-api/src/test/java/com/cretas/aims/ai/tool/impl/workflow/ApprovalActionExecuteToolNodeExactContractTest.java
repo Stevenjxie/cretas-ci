@@ -15,6 +15,7 @@ import com.cretas.aims.service.inventory.SalesService;
 import com.cretas.aims.service.workflow.impl.WorkflowEngineServiceImpl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -28,7 +29,10 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -56,6 +60,11 @@ class ApprovalActionExecuteToolNodeExactContractTest {
     private WorkflowEngineServiceImpl engine;
     private ApprovalActionExecuteTool tool;
 
+    @AfterEach
+    void neverLoadsAnInstanceWithoutItsFactory() {
+        verify(instances, never()).findById(any());
+    }
+
     @BeforeEach
     void setUp() {
         ApprovalWorkflowService workflows = mock(ApprovalWorkflowService.class);
@@ -77,7 +86,6 @@ class ApprovalActionExecuteToolNodeExactContractTest {
                 .moduleCode("PURCHASE_ORDER").businessEntityId("po-p").status(InstanceStatus.RUNNING)
                 .currentNodeIds(new ArrayList<>(List.of("a1", "a2"))).contextJson(new HashMap<>())
                 .initiatedBy(1L).initiatedAt(LocalDateTime.now()).build();
-        when(instances.findById("inst-p")).thenAnswer(call -> Optional.of(instance));
         when(instances.findByFactoryIdAndIdIn(FACTORY, List.of("inst-p")))
                 .thenAnswer(call -> FACTORY.equals(instance.getFactoryId()) ? List.of(instance) : List.of());
         engine = new WorkflowEngineServiceImpl(instances, mock(ApprovalHistoryRepository.class), workflows, null, null);

@@ -132,6 +132,11 @@ public interface WorkflowEngineService {
                                             String notes,
                                             String fromNodeId);
 
+    /** 采购、销售指定节点审批。推进时按调用方工厂重新读取实例。 */
+    ApprovalWorkflowInstance transitionNodeForFactory(String factoryId, String instanceId, Long actorId,
+                                                      String actorRole, HistoryAction action, String notes,
+                                                      String fromNodeId);
+
     /**
      * SEC-XT-FOLLOW F6: 锁住业务单后才发现实例已结束 —— 本次操作没有执行, 调用方必须报失败,
      * 不能按实例的终态报「已批准 / 已驳回」(被吞掉的驳回不能报成已批准)。

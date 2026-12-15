@@ -1685,7 +1685,7 @@ public class SalesServiceImpl implements SalesService {
         }
 
         ApprovalWorkflowInstance updated = pinnedToExpectedNode
-                ? workflowEngine.transitionNode(instanceId, actorId, actorRole, action, notes, expectedNodeId)
+                ? workflowEngine.transitionNodeForFactory(factoryId, instanceId, actorId, actorRole, action, notes, expectedNodeId)
                 : workflowEngine.transitionNode(instanceId, actorId, actorRole, action, notes);
         if (updated.getStatus() == InstanceStatus.RUNNING) {
             if (order.getStatus() != SalesOrderStatus.PENDING_FINANCE_REVIEW) {
