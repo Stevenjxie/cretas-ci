@@ -290,8 +290,13 @@ class OperationalCostToolsContractTest {
     }
 
     private void reportGrants(boolean both) {
+        reportGrants(both, "");
+    }
+
+    private void reportGrants(boolean both, String salesRoles) {
         levels.put("procurement_manager", Map.of("analytics", "rw", "finance", "r"));
         var thresholds = mock(ThresholdResolverService.class);
+        when(thresholds.getString(F, ThresholdKeys.SALES_PERMISSION_AMOUNT_VIEW, null)).thenReturn(salesRoles);
         when(thresholds.getString(F, ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW, null))
                 .thenReturn(both ? "procurement_manager,finance_manager" : "procurement_manager");
         ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
@@ -375,7 +380,7 @@ class OperationalCostToolsContractTest {
     @CsvSource({"viewer,false,false,false", "procurement_manager,true,false,false",
             "finance_manager,false,true,false", "finance_manager,true,true,false", "viewer,false,false,true"})
     void reportWire(String role, boolean price, boolean cost, boolean sales) throws Exception {
-        reportGrants(price && cost);
+        reportGrants(price && cost, sales ? role : "");
         if (sales) levels.put(role, Map.of("finance", "r", "sales", "r"));
         var plans = mock(ProductionPlanRepository.class);
         var variance = mock(PlanCostVarianceService.class);
