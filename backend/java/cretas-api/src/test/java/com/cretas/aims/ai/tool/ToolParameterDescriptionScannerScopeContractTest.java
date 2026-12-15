@@ -13,8 +13,8 @@ class ToolParameterDescriptionScannerScopeContractTest {
     @Test
     @SuppressWarnings("unchecked")
     void actualScannerKeepsProductionToolsAndRejectsTestOutputFixtures() throws Exception {
-        var scanner = new ToolParameterDescriptionLeakScanTest();
-        var method = ToolParameterDescriptionLeakScanTest.class.getDeclaredMethod("toolClasses");
+        var scanner = new ToolParameterDescriptionLeakScanContractTest();
+        var method = ToolParameterDescriptionLeakScanContractTest.class.getDeclaredMethod("toolClasses");
         method.setAccessible(true);
         List<Class<?>> tools = (List<Class<?>>) method.invoke(scanner);
         assertThat(tools).contains(UserDisableTool.class, CustomerCrmStatusQueryTool.class)
