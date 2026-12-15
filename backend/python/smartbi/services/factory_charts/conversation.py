@@ -555,7 +555,7 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
             "只规划查询范围，不计算数值。选择唯一范围候选。仅返回JSON："
             '{"selected_ids":["候选id"],"subjectKind":"none","subjectText":"",'
             '"periodKind":"inherit","periods":[],"metrics":[{"text":"原文片段","unit":"","familyId":null}]}。'
-            "subjectKind为group(按产品分组)、none(未指定)、named(具体产品或SKU，subjectText逐字摘录名称，"
+            "subjectKind为group(按产品或物料分组)、none(未指定)、named(具体产品、物料或SKU，subjectText逐字摘录名称，"
             "包括目录外名称)、unknown(歧义或多个产品)。非named时subjectText为空。"
             "periodKind仅在未指定时间时为inherit并返回空数组；有时间但无法确定为unknown并返回null；"
             "有时间为range，periods逐段给出含首尾的日期[{\"start\":\"YYYY-MM-DD\","

@@ -44,11 +44,14 @@ def pin_today(monkeypatch, today):
 
 async def scope_fixture(question, factory_id, scope, subjects, recommendations, history, *, cache_scope=None):
     """Script the added decision separately from chart/ranking mocks in the existing fixtures."""
-    names = ("P1", "蓝莓果酱", "不存在", "酱牛肉", "牛肉", "鸡胸", "演示产品A", "演示产品B", "演示·藤椒掌中宝200g", "演示·香辣鸡丁300g")
+    from .planner_catalog import _UNIT_SCOPE
+    names = ("P1", "蓝莓果酱", "不存在", "酱牛肉", "牛肉", "鸡胸", "未知原料", "演示产品A", "演示产品B",
+             "演示·藤椒掌中宝200g", "演示·香辣鸡丁300g")
     name = next((name for name in names if name in question), "")
     if question == "产品P的生产、质量和成本放一起看":
         name = "P"
-    unit = next((u for u in ("公斤", "千克", "kg", "袋") if f"按 {u} 计量" in question), "")
+    unit_match = _UNIT_SCOPE.search(question)
+    unit = unit_match[1] if unit_match else ""
     return dict(mode="ai", subjectKind="named" if name else "group" if question == "成品库存按产品分布" else "none", subjectText=name,
                 periods=[], periodKind="inherit", metrics=[dict(text=question, unit=unit,
                 familyId="production.product-share" if unit else "production.products")])
