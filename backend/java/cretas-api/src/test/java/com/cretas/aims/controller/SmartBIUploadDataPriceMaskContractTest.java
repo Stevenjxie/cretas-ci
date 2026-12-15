@@ -334,6 +334,26 @@ class SmartBIUploadDataPriceMaskContractTest {
             "EUR ventotto,EUR ventilazione",
             "USD twenty-two,USD toolbox",
             "euro novantatré,euro ventina",
+            // Restricted uploads mask even ambiguous currency and number-word pairs.
+            "EUR sei cadauno,consegna lunedì",
+            "euro due l'uno,consegna lunedì",
+            "EUR tre IVA inclusa,consegna lunedì",
+            "euro sei più IVA,consegna lunedì",
+            "euro tre circa,consegna lunedì",
+            "EUR due kg,consegna lunedì",
+            "euro uno e cinquanta,consegna lunedì",
+            "EUR due per pezzo,consegna lunedì",
+            "euro sei al kg,consegna lunedì",
+            "€ tre/kg,consegna lunedì",
+            "USD two each,consegna lunedì",
+            "EUR sei a pezzo,consegna lunedì",
+            "USD due next week,consegna lunedì",
+            "EUR una tantum,consegna lunedì",
+            "quanti euro sei disposto,consegna lunedì",
+            "l'euro un tempo,consegna lunedì",
+            "EUR uno dei,consegna lunedì",
+            "euro due,consegna lunedì",
+            "EUR sei,consegna lunedì",
     })
     void viewerMasksSpelledAmountsInNota(String amount, String visible) throws Exception {
         MockMvc client = mvc(false, false);
@@ -344,6 +364,16 @@ class SmartBIUploadDataPriceMaskContractTest {
         fetch(client).andExpect(jsonPath("$.data.maskedColumns", contains("nota")))
                 .andExpect(jsonPath("$.data.data[0].nota").value(org.hamcrest.Matchers.nullValue()))
                 .andExpect(jsonPath("$.data.data[0].remark").value(visible));
+    }
+
+    @Test
+    void authorizedViewerKeepsAmbiguousCurrencyNote() throws Exception {
+        MockMvc client = mvc(true, false);
+        when(analysis.getFieldDefinitions(9L)).thenReturn(List.of(field("nota")));
+        storedRow.clear();
+        storedRow.put("nota", "USD due next week");
+        fetch(client).andExpect(jsonPath("$.data.maskedColumns", empty()))
+                .andExpect(jsonPath("$.data.data[0].nota").value("USD due next week"));
     }
 
     @org.junit.jupiter.params.ParameterizedTest
