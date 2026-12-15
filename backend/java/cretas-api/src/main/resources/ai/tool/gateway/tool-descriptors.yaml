@@ -7132,7 +7132,7 @@ descriptors:
     provenance: LEGACY_INFERRED
     actionType: UPDATE
     riskLevel: LOW
-    supportsPreview: false
+    supportsPreview: true
     requiresPermission: true
     requiredPermissions: []
     version: "1.0.0"
@@ -7140,7 +7140,7 @@ descriptors:
     overrideFlags:
       actionType: false
       riskLevel: false
-      supportsPreview: false
+      supportsPreview: true
       requiresPermission: true
       hasPermission: true
       requiredPermissions: false
@@ -7493,7 +7493,7 @@ descriptors:
     provenance: LEGACY_INFERRED
     actionType: READ
     riskLevel: LOW
-    supportsPreview: false
+    supportsPreview: true
     requiresPermission: false
     requiredPermissions: []
     version: "1.0.0"
@@ -7501,7 +7501,7 @@ descriptors:
     overrideFlags:
       actionType: false
       riskLevel: false
-      supportsPreview: false
+      supportsPreview: true
       requiresPermission: false
       hasPermission: false
       requiredPermissions: false
@@ -7575,7 +7575,7 @@ descriptors:
     provenance: LEGACY_INFERRED
     actionType: READ
     riskLevel: LOW
-    supportsPreview: false
+    supportsPreview: true
     requiresPermission: false
     requiredPermissions: []
     version: "1.0.0"
@@ -7583,7 +7583,7 @@ descriptors:
     overrideFlags:
       actionType: false
       riskLevel: false
-      supportsPreview: false
+      supportsPreview: true
       requiresPermission: false
       hasPermission: false
       requiredPermissions: false
@@ -7615,7 +7615,7 @@ descriptors:
     provenance: LEGACY_INFERRED
     actionType: READ
     riskLevel: LOW
-    supportsPreview: false
+    supportsPreview: true
     requiresPermission: true
     requiredPermissions: []
     version: "1.0.0"
@@ -7623,7 +7623,7 @@ descriptors:
     overrideFlags:
       actionType: false
       riskLevel: false
-      supportsPreview: false
+      supportsPreview: true
       requiresPermission: true
       hasPermission: true
       requiredPermissions: false
@@ -7675,7 +7675,7 @@ descriptors:
     provenance: LEGACY_INFERRED
     actionType: READ
     riskLevel: LOW
-    supportsPreview: false
+    supportsPreview: true
     requiresPermission: true
     requiredPermissions: []
     version: "1.0.0"
@@ -7683,7 +7683,7 @@ descriptors:
     overrideFlags:
       actionType: false
       riskLevel: false
-      supportsPreview: false
+      supportsPreview: true
       requiresPermission: true
       hasPermission: true
       requiredPermissions: false
@@ -9618,7 +9618,7 @@ descriptors:
     provenance: LEGACY_INFERRED
     actionType: WRITE
     riskLevel: LOW
-    supportsPreview: false
+    supportsPreview: true
     requiresPermission: false
     requiredPermissions: ["procurement:read_write"]
     version: "1.0.0"
@@ -9626,7 +9626,7 @@ descriptors:
     overrideFlags:
       actionType: true
       riskLevel: true
-      supportsPreview: false
+      supportsPreview: true
       requiresPermission: false
       hasPermission: false
       requiredPermissions: true
@@ -9658,7 +9658,7 @@ descriptors:
     provenance: LEGACY_INFERRED
     actionType: READ
     riskLevel: LOW
-    supportsPreview: false
+    supportsPreview: true
     requiresPermission: false
     requiredPermissions: []
     version: "1.0.0"
@@ -9666,7 +9666,7 @@ descriptors:
     overrideFlags:
       actionType: false
       riskLevel: false
-      supportsPreview: false
+      supportsPreview: true
       requiresPermission: false
       hasPermission: false
       requiredPermissions: false

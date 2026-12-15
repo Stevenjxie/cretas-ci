@@ -14,6 +14,9 @@ import java.util.Map;
  */
 public interface BatchConsumptionService {
 
+    Map<String, Object> previewAdjustment(String factoryId, Long batchId, String materialTypeId,
+                                          BigDecimal actualQuantity, String reason, Long actor);
+
     /**
      * 自动扣料：根据BOM展开 + FEFO分配，创建MaterialConsumption记录并更新批次成本
      *

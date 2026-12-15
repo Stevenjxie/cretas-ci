@@ -65,6 +65,33 @@ public class AbacaQuantityLogService {
 
     // ==================== 写入 ====================
 
+    @Transactional(readOnly = true)
+    public Map<String, Object> preview(String factoryId, Long userId, CreateAbacaQuantityLogRequest request,
+                                       String batchNumber) {
+        var entry = toEntity(factoryId, userId, request);
+        validateMaterialTypeIsAbaca(factoryId, entry.getRawMaterialTypeId());
+        var type = rawMaterialTypeRepo.findById(entry.getRawMaterialTypeId())
+                .filter(t -> factoryId.equals(t.getFactoryId())).orElseThrow();
+        var before = new LinkedHashMap<String, Object>();
+        before.put("batchId", entry.getMaterialBatchId());
+        before.put("batchNumber", batchNumber);
+        before.put("materialName", type.getName());
+        long count = abacaRepo.countByFactoryIdAndMaterialBatchId(factoryId, entry.getMaterialBatchId());
+        before.put("boxCount", count);
+        before.put("boxIndex", entry.getBoxIndex());
+        var after = new LinkedHashMap<>(before);
+        after.put("boxCount", count + 1);
+        after.put("boxIndex", entry.getBoxIndex());
+        after.put("actualWeight", entry.getActualWeight());
+        after.put("unit", entry.getUnit());
+        after.put("weighingMethod", entry.getWeighingMethod());
+        after.put("scaleDeviceId", entry.getScaleDeviceId());
+        after.put("notes", entry.getNotes());
+        after.put("weighedBy", userId);
+        return Map.of("status", "PREVIEW", "currentValues", before, "newValues", after,
+                "message", "请核对箱号和实重，确认后新增称重记录。");
+    }
+
     /** 单箱称重写入 + 返回新建记录 + 该批次累计汇总. */
     @Transactional
     public Map<String, Object> create(String factoryId, Long weighedBy, CreateAbacaQuantityLogRequest req) {

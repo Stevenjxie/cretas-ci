@@ -152,4 +152,25 @@ public class MaterialUpdateTool extends AbstractBusinessTool {
     public AccessMode getAccessMode() {
         return AccessMode.WRITE;
     }
+
+    @Override
+    public boolean supportsPreview() {
+        return true;
+    }
+
+    @Override
+    public boolean requiresPermissionForPreview() {
+        return true;
+    }
+
+    @Override
+    protected Map<String, Object> doPreview(String factoryId, Map<String, Object> params, Map<String, Object> context) {
+        Long actor = com.cretas.aims.security.ActorIdentityGuard.requireFactoryToolActor(factoryId, context);
+        var update = new UpdateMaterialBatchRequest();
+        update.setStorageLocation(getString(params, "storageLocation"));
+        update.setNotes(getString(params, "notes"));
+        return materialBatchService.previewChange(factoryId, getString(params, "batchId"),
+                MaterialBatchService.PreviewOperation.UPDATE, null, null,
+                actor, null, update);
+    }
 }
