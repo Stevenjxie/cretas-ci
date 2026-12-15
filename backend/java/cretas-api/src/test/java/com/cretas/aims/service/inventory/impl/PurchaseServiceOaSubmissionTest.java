@@ -109,6 +109,15 @@ class PurchaseServiceOaSubmissionTest {
                 .thenReturn(Optional.of(order));
         lenient().when(orderRepository.save(any(PurchaseOrder.class))).thenAnswer(inv -> inv.getArgument(0));
 
+        // Price comparison checks the recorded kg snapshot against the factory's current base unit.
+        RawMaterialType material = new RawMaterialType();
+        material.setId("material-1");
+        material.setFactoryId("F006");
+        material.setName("原料A");
+        material.setUnit("kg");
+        lenient().when(materialRepository.findByIdAndFactoryId("material-1", "F006"))
+                .thenReturn(Optional.of(material));
+
         PurchaseOrderItem item = new PurchaseOrderItem();
         item.setId(1L);
         item.setPurchaseOrderId("po-1");
