@@ -1,11 +1,13 @@
 package com.cretas.aims.ai.tool.gateway.readperm;
 
 import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.gateway.ToolInvocationEntry;
 import com.cretas.aims.ai.tool.gateway.readperm.ToolReadPermissionRegistry.ToolReadPermission;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.PriceSensitive;
 import com.cretas.aims.security.PriceVisibility;
 import com.cretas.aims.service.PermissionService;
@@ -22,12 +24,12 @@ import jakarta.annotation.PreDestroy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
-import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * 读工具权限闸 (AI-LLM-TOOLS-P01 ②), 挂在统一工具入口上 ({@link ToolInvocationEntry.ReadPermissionHook})。
@@ -118,23 +120,38 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
         if (mode == ReadPermModeResolver.Mode.OFF) {
             return result;
         }
-        JsonNode root;
-        try {
-            root = objectMapper.readTree(result);
-        } catch (Exception notJson) {
-            return result;
-        }
-        if (root == null || !root.isContainerNode()) {
-            return result;
-        }
+        String name = tool.getToolName();
         Set<SensitiveField> declared = ToolReadPermissionRegistry.resolve(tool)
                 .map(ToolReadPermission::fields).orElse(Set.of());
+        boolean purchase = Set.of("purchase_order_list", "purchase_order_detail").contains(name);
+        boolean statement = Set.of("income_statement_query", "balance_sheet_query", "cashflow_statement_query")
+                .contains(name);
         Map<SensitiveField, Boolean> visible = new EnumMap<>(SensitiveField.class);
+        Predicate<SensitiveField> hidden = field -> !visible.computeIfAbsent(field, f -> {
+            if (actor.user() == null) return false;
+            if (statement) return statementAmounts.canView(actor.factoryId(), actor.user().getId());
+            if ("report_shipped_gross_profit".equals(name) && (f == SensitiveField.AMOUNT || f == SensitiveField.COST))
+                return priceVisibility.canView(actor.user(), PriceSensitive.FINANCE);
+            return canView(f, actor);
+        });
+        JsonNode root;
+        try {
+            root = objectMapper.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readTree(result);
+        } catch (java.io.IOException notJson) {
+            root = null;
+        }
+        // Work on a private tree even in shadow. A restricted leaf may follow its summary or export link.
         List<String> stripped = new ArrayList<>();
-        collect(root, "$", declared, actor, visible, stripped, mode == ReadPermModeResolver.Mode.ENFORCE,
-                "report_shipped_gross_profit".equals(tool.getToolName()),
-                Set.of("income_statement_query", "balance_sheet_query", "cashflow_statement_query")
-                        .contains(tool.getToolName()));
+        collect(root, "$", declared, purchase, hidden, stripped);
+        if (!stripped.isEmpty() || declared.stream().anyMatch(hidden)) {
+            if (root == null || !root.isContainerNode()) {
+                stripped.add("$[OPAQUE]");
+                root = objectMapper.createObjectNode();
+            } else {
+                stripOpaque(root, "$", stripped);
+            }
+        }
         if (stripped.isEmpty()) {
             return result;
         }
@@ -160,6 +177,10 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
         }
         if (actor.user() == null) {
             return Optional.of(DenyReason.UNKNOWN_ACTOR);
+        }
+        if (ToolReadPermissionRegistry.ROLE_TOOLS.contains(tool.getToolName())
+                && (!tool.requiresPermission() || !tool.hasPermission(actor.user().getRoleCode()))) {
+            return Optional.of(DenyReason.MISSING_PERMISSION);
         }
         Set<String> required = declaration.get().toolPermissions();
         if (!required.isEmpty() && !hasAny(actor.user(), required)) {
@@ -191,35 +212,72 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
         return canView(field, actor(context));
     }
 
-    private void collect(JsonNode node, String path, Set<SensitiveField> declared, Actor actor,
-                         Map<SensitiveField, Boolean> visible, List<String> stripped, boolean remove,
-                         boolean shippedProfit, boolean statement) {
+    // PurchaseOrder and PurchaseOrderItem also mark these non-amount keys @PriceSensitive(PURCHASE).
+    private static final Set<String> PURCHASE_KEYS = Set.of("pricesource", "purchasepricesourcemode",
+            "referenceprice", "referencepricelistid", "referencepricelistname", "pricedeviationpct", "taxrate");
+
+    private void collect(JsonNode node, String path, Set<SensitiveField> declared, boolean purchase,
+                         Predicate<SensitiveField> hidden, List<String> stripped) {
         if (node instanceof ObjectNode object) {
-            Iterator<Map.Entry<String, JsonNode>> fields = object.fields();
-            List<String> toRemove = new ArrayList<>();
+            var fields = object.fields();
             while (fields.hasNext()) {
-                Map.Entry<String, JsonNode> entry = fields.next();
-                Optional<SensitiveField> field = SensitiveField.classify(entry.getKey());
+                var entry = fields.next();
+                String key = entry.getKey();
+                String child = path + "." + key;
                 JsonNode value = entry.getValue();
-                if (field.isPresent() && (field.get().global() || declared.contains(field.get()))
-                        && value != null && !value.isNull() && value.isValueNode()
-                        && !visible.computeIfAbsent(field.get(), f -> statement
-                                ? actor.user() != null && statementAmounts.canView(actor.factoryId(), actor.user().getId())
-                                : shippedProfit && (f == SensitiveField.AMOUNT || f == SensitiveField.COST)
-                                    ? priceVisibility.canView(actor.user(), PriceSensitive.FINANCE)
-                                    : canView(f, actor))) {
-                    stripped.add(path + "." + entry.getKey() + "[" + field.get() + "]");
-                    toRemove.add(entry.getKey());
-                } else {
-                    collect(value, path + "." + entry.getKey(), declared, actor, visible, stripped, remove, shippedProfit, statement);
+                SensitiveField field = SensitiveField.classify(key).orElse(null);
+                if (purchase && (field == SensitiveField.AMOUNT || PURCHASE_KEYS.contains(normalize(key)))) {
+                    field = SensitiveField.UNIT_PRICE;
                 }
-            }
-            if (remove) {
-                object.remove(toRemove);
+                if (field != null && (field.global() || declared.contains(field)) && !value.isNull()
+                        && hidden.test(field)) {
+                    stripped.add(child + "[" + field + "]");
+                    fields.remove();
+                } else {
+                    collect(value, child, declared, purchase, hidden, stripped);
+                }
             }
         } else if (node instanceof ArrayNode array) {
             for (int i = 0; i < array.size(); i++) {
-                collect(array.get(i), path + "[" + i + "]", declared, actor, visible, stripped, remove, shippedProfit, statement);
+                collect(array.get(i), path + "[" + i + "]", declared, purchase, hidden, stripped);
+            }
+        }
+    }
+
+    private static final Set<String> OPAQUE = Set.of("message", "summary", "text", "formattedtext", "answer",
+            "description", "markdown", "html", "content", "reporttext", "resulttext", "narrative", "insights",
+            "analysis", "csv", "excel", "pdf", "xlsx", "attachment", "attachments", "file", "fileurl", "fileid",
+            "摘要", "汇总说明", "导出", "下载链接");
+
+    private static String normalize(String key) {
+        return key.replace("_", "").replace("-", "").toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private void stripOpaque(JsonNode node, String path, List<String> stripped) {
+        if (node instanceof ObjectNode object) {
+            var fields = object.fields();
+            while (fields.hasNext()) {
+                var entry = fields.next();
+                String child = path + "." + entry.getKey();
+                String key = normalize(entry.getKey());
+                JsonNode value = entry.getValue();
+                if (key.startsWith("export") || key.startsWith("download") || key.endsWith("exporturl")
+                        || key.endsWith("downloadurl") || OPAQUE.contains(key)
+                        || value.isTextual() && (key.endsWith("summary") || key.equals("data") || key.equals("result"))) {
+                    fields.remove();
+                    stripped.add(child + "[OPAQUE]");
+                } else {
+                    stripOpaque(value, child, stripped);
+                }
+            }
+        } else if (node instanceof ArrayNode array) {
+            for (int i = array.size() - 1; i >= 0; i--) {
+                if (array.get(i).isTextual()) {
+                    array.remove(i);
+                    stripped.add(path + "[" + i + "][OPAQUE]");
+                } else {
+                    stripOpaque(array.get(i), path + "[" + i + "]", stripped);
+                }
             }
         }
     }
@@ -249,6 +307,13 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
             } catch (NumberFormatException ignored) {
                 userId = null;
             }
+        }
+        // Platform ids occupy a separate namespace. No read tool has been approved for that namespace yet.
+        AuthenticatedActor subject = context != null && context.get(ToolRbacGuard.SUBJECT_KEY) instanceof AuthenticatedActor a
+                ? a : AuthenticatedActor.fromCurrentExecution().orElse(null);
+        if (subject != null && (subject.isPlatformAdmin() || !subject.id().equals(userId)
+                || !java.util.Objects.equals(subject.factoryId(), factoryId))) {
+            return new Actor(factoryId, userId, role, null);
         }
         User user = null;
         if (userId != null && factoryId != null && users != null) {

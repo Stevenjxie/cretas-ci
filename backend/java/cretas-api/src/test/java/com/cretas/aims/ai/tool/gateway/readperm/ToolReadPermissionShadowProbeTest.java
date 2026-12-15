@@ -119,6 +119,15 @@ class ToolReadPermissionShadowProbeTest {
         int denied = perRole.values().stream().mapToInt(c -> c[0] + c[1]).sum();
         assertThat(allowed).isPositive();
         assertThat(denied).isPositive();
+        // Login-only tools and undeclared tools alone can produce both outcomes even with a broken RBAC backend.
+        for (String factory : FACTORIES) {
+            assertThat(perRole.get(factory + "/viewer")[1]).isPositive();
+            assertThat(perRole.get(factory + "/factory_super_admin")[3])
+                    .isGreaterThan(perRole.get(factory + "/viewer")[3]);
+            assertThat(stripByRoleField.get(factory + "/viewer UNIT_PRICE")).contains("purchase_order_detail");
+            assertThat(stripByRoleField.get(factory + "/procurement_manager AMOUNT"))
+                    .doesNotContain("purchase_order_detail", "purchase_order_list");
+        }
     }
 
     private static ToolReadPermissionGate gate(User user) {
