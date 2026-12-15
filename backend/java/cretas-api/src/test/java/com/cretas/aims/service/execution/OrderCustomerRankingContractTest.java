@@ -217,6 +217,63 @@ class OrderCustomerRankingContractTest {
         assertThat(asMap(response.getResultData())).containsEntry("rankBy", OrderListTool.RANK_BY_COUNT);
     }
 
+    @Test
+    void withoutSalesAmountPermissionTheOrderRowsInTheSameResultCarryNoAmountsEither() throws Exception {
+        modelAnswers("{\"groupBy\":\"customer\"}");
+        orders(order("甲", "4000"), order("乙", "9999"));
+
+        IntentExecuteResponse response = ask("warehouse_manager", ASK);
+
+        // 这个人看得到的那一份 (回复文字和下发数据都从它来): 订单行上也没有金额, 不只是客户汇总没有
+        Object view;
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, idOf.get("warehouse_manager"), F, "warehouse_manager");
+        try (var identity = AuthenticatedActor.trustedAsyncScope(actor);
+             var userId = com.cretas.aims.utils.SecurityUtils.trustedUserIdScope(actor.id())) {
+            view = advice.maskedViewFor(response.getResultData(), actor.id());
+        }
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) asMap(view).get("orders");
+        assertThat(rows).hasSize(2).allSatisfy(row -> {
+            assertThat(row.get("totalAmount")).isNull();
+            assertThat(row.get("discountAmount")).isNull();
+            assertThat(row.get("taxAmount")).isNull();
+        });
+        assertThat(mapper.writeValueAsString(view)).doesNotContain("4000", "9999", OrderListTool.CUSTOMER_AMOUNT);
+    }
+
+    // ------------------------------------------------------------------ 数据范围
+
+    @Test
+    void aCallerLimitedToTheirOwnRecordsRanksOnlyOrdersInTheirScope() throws Exception {
+        modelAnswers("{\"groupBy\":\"customer\"}");
+        long me = idOf.get("sales_manager");
+        var scope = mock(com.cretas.aims.security.BusinessRowScope.class);
+        when(scope.recordAccessForExecution(anyString(), any(), any()))
+                .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(List.of(me), "sales_manager", true));
+        ReflectionTestUtils.setField(tool, "businessRowScope", scope);
+        // 不按人收窄的查询里有别人的客户 (乙, 金额最大); 按人收窄的查询只有自己的 150 单 (甲)
+        orders(order("乙", "99999"));
+        List<SalesOrder> mine = new ArrayList<>();
+        for (int i = 0; i < 150; i++) mine.add(order("甲", "10"));
+        when(sales.getSalesOrdersInExecutionScope(eq(F), any(), any(), any(), anyInt(), anyInt(), eq(me), eq("sales_manager")))
+                .thenAnswer(call -> {
+                    int page = call.getArgument(4);
+                    int size = call.getArgument(5);
+                    int from = Math.min(mine.size(), (page - 1) * size);
+                    return PageResponse.of(mine.subList(from, Math.min(mine.size(), from + size)), page, size, (long) mine.size());
+                });
+
+        IntentExecuteResponse response = ask("sales_manager", ASK);
+        String reply = render(response, "sales_manager");
+
+        assertThat(reply).contains("| 甲 | 150 | ¥1,500").contains("共 1 位客户、150 单").doesNotContain("乙", "99,999", "99999");
+        // 每一页 (含第 2 页) 都走按人收窄的查询; 客户数据范围的门也过了一遍
+        verify(sales).getSalesOrdersInExecutionScope(eq(F), isNull(), any(), any(), eq(2), eq(100), eq(me), eq("sales_manager"));
+        verify(sales, org.mockito.Mockito.never()).getSalesOrdersFiltered(anyString(), any(), any(), any(), anyInt(), anyInt());
+        verify(sales, org.mockito.Mockito.never()).getSalesOrders(anyString(), anyInt(), anyInt());
+        verify(scope).requireActiveCustomerScopeForExecution(F, me, "sales_manager");
+    }
+
     // ------------------------------------------------------------------ 汇总看整个窗口
 
     @Test
