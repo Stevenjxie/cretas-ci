@@ -35,13 +35,13 @@ ALTERNATE = {"产品": "其他表的菜品", "销售收入": 79123, "销量": 83
 
 @pytest.fixture
 async def route(monkeypatch, analysis_cache):
-    state = SimpleNamespace(rows=ROWS, reads=[], prompts=[], plans=[], insight_rows=[], insight_contexts=[])
+    state = SimpleNamespace(upload_id=UPLOAD, rows=ROWS, reads=[], prompts=[], plans=[], insight_rows=[], insight_contexts=[])
 
     class Connection(FakeConn):
         async def fetchrow(self, sql, *args):
             if "WHERE id = $1 AND factory_id = $2" in sql:
-                if args[0] == UPLOAD and args[1] in {"F006", "RESTAURANT-DEFAULT"}:
-                    return {"id": UPLOAD}
+                if args[0] == state.upload_id and args[1] in {"F006", "RESTAURANT-DEFAULT"}:
+                    return {"id": state.upload_id}
                 if args == (5555, "F006"):
                     return {"id": 5555}
                 return None
@@ -59,7 +59,7 @@ async def route(monkeypatch, analysis_cache):
 
     async def pool():
         field_meta = getattr(state, "field_meta", fields(state.rows or ROWS))
-        return _Pool(Connection({UPLOAD: (state.rows, field_meta), 5555: ([ALTERNATE], fields([ALTERNATE]))}, []))
+        return _Pool(Connection({state.upload_id: (state.rows, field_meta), 5555: ([ALTERNATE], fields([ALTERNATE]))}, []))
 
     async def stream(_self, prompt, *args, completion, **kwargs):
         state.prompts.append(prompt)
@@ -520,6 +520,60 @@ def amount(func, col):
 
 DIFFERENCE = {"func": "difference", "name": "毛利额", "left": "销售额(元)", "right": "成本(元)"}
 OCTOBER, SEPTEMBER = (where("月份", f"2026-{month}") for month in ("10", "09"))
+
+
+@pytest.mark.parametrize("question,week", [
+    ("W41 计划完成了多少品项", "2026-W41"),
+    ("W50 计划达成率多少", "2026-W50"),
+])
+async def test_automatic_weekly_plan_entry(route, monkeypatch, question, week):
+    from common import llm_router
+    from smartbi.services.row_level_qa import _PLAN_CACHE
+
+    _PLAN_CACHE.clear()
+    client, state, synthesize, *_ = route
+    state.upload_id = 5335
+    planned, done = "原表计划品项数", "已产出计划品项数"
+    state.rows = [
+        {"周": f"2026-W{idx}", planned: p, done: d, "计划外生产品项数": extra,
+         "计划品项达成率": rate, "实产良品kg": kg}
+        for idx, p, d, extra, rate, kg in [
+            (40, 12, 9, 0, .75, 36126.8), (41, 32, 22, 3, .6875, 77893.6),
+            (42, 0, 0, 0, None, 75153.5), (43, 16, 13, 2, .8125, 68870.6),
+            (44, 15, 11, 4, .7333, 59228.8),
+        ]
+    ]
+    state.plan = {"intent": "compute", "publish": "exact",
+                  "filters": [{"col": "周", "op": "==", "value": week}],
+                  "metrics": [{"name": col, "func": "sum", "col": col} for col in (done, planned)]}
+    monkeypatch.setattr(upload_auto_select, "load_candidates", AsyncMock(return_value=[
+        upload_auto_select.UploadCandidate(5335, "计划品项达成率_按周", field_names=list(state.rows[0])),
+        upload_auto_select.UploadCandidate(5555, "销售", field_names=list(ALTERNATE)),
+    ]))
+
+    async def choose(messages, choices, *, name):
+        assert name == "upload_table"
+        assert json.loads(messages[-1]["content"])["question"] == question
+        return {"table_1": .98, "table_2": .01, "none": .01}
+
+    monkeypatch.setattr(llm_router, "call_decision_choice", choose)
+    response = await client.post("/api/chat/general-analysis-stream",
+                                 json={"query": question, "auto_select_upload": True},
+                                 headers=headers("F006", stream=True))
+    assert response.status_code == 200
+    events = dict(_parse_sse(response.text))
+    assert events["data_source"]["uploadId"] == 5335
+    assert set(state.reads) == {(5335, "F006")}
+    synthesize.assert_not_awaited()
+    answer = events["done"]["answer"]
+    print(question, answer)
+    if week == "2026-W41":
+        assert f"{done} (周 == 2026-W41) = 22.00" in answer
+        assert f"{planned} (周 == 2026-W41) = 32.00" in answer
+        assert "77,893" not in answer and "77893" not in answer
+    else:
+        assert "没有 2026-W50 的数据" in answer and "2026-W40–W44" in answer
+        assert "22" not in answer and "68.75" not in answer
 
 
 @pytest.mark.parametrize("question,automatic,plan,expected", [

@@ -1789,6 +1789,15 @@ async function tryJavaIntentChat(
       return 'handled';
     }
 
+    // Only a confirmed unsupported filter leaves the automatic source unresolved.
+    // Keep slot collection, unavailable checks and denials on the original session.
+    if (responseStatus === 'NEED_MORE_INFO' && res.resultData?.unsupportedReadFilter === true &&
+        res.intentRecognized === true && res.intentCode && res.aiMode === 'READ' &&
+        !res.requiredPermission && !res.permissionDenialSource && !res.writeNotAllowed && !res.kbOutcome &&
+        !pageRequest && !sourceBound && automaticSource && !isOperateTab && activeAiTab.value === 'consult') {
+      return 'fall-through';
+    }
+
     // A choice among several business reports is still unresolved. In automatic
     // READ mode let the existing tenant-scoped upload selector consider the question.
     if (responseStatus === 'NEED_CLARIFICATION' && res.intentRecognized === false && !res.intentCode &&

@@ -568,6 +568,15 @@ public class ToolDispatchService {
         return null;
     }
 
+    // A confirmed schema mismatch can be retried against a different read source.
+    // Ordinary slot questions and failed condition checks must stay on this turn.
+    private static IntentExecuteResponse unsupportedReadFilter(AIIntentConfig intent, List<String> unsupported) {
+        IntentExecuteResponse response = readTurnRefusal(intent, "NEED_MORE_INFO", "暂不支持按「"
+                + String.join("、", unsupported) + "」筛选。可以去掉这些条件后再查询。");
+        response.setResultData(Map.of("unsupportedReadFilter", true));
+        return response;
+    }
+
     private static IntentExecuteResponse readTurnRefusal(AIIntentConfig intent, String status, String message) {
         if ("PAGINATION_REFUSED".equals(status)) message = ReadPaginationSupport.publicRefusalMessage(message);
         return IntentExecuteResponse.builder()
@@ -997,8 +1006,7 @@ public class ToolDispatchService {
                 }
                 if (!unsupported.isEmpty()) {
                     log.info("read_unsupported_condition tool={} conditions={}", tool.getToolName(), unsupported);
-                    return readTurnRefusal(intent, "NEED_MORE_INFO", "暂不支持按「"
-                            + String.join("、", unsupported) + "」筛选。可以去掉这些条件后再查询。");
+                    return unsupportedReadFilter(intent, unsupported);
                 }
             }
             if (priceHistoryVisible) {
@@ -1053,8 +1061,7 @@ public class ToolDispatchService {
                 List<String> unsupported = remainingUnsupportedConditions(extractedUnsupported, parametersSchema, params, factoryNowOrServer(factoryId));
                 if (!unsupported.isEmpty()) {
                     log.info("read_unsupported_condition tool={} conditions={}", tool.getToolName(), unsupported);
-                    return readTurnRefusal(intent, "NEED_MORE_INFO", "暂不支持按「"
-                            + String.join("、", unsupported) + "」筛选。可以去掉这些条件后再查询。");
+                    return unsupportedReadFilter(intent, unsupported);
                 }
             }
 
@@ -1813,8 +1820,7 @@ public class ToolDispatchService {
                     candidate.putAll(llmExtractedParams);
                     List<String> unsupported = remainingUnsupportedConditions(unsupportedValue, tool.getParametersSchema(), candidate, factoryNowOrServer(factoryId));
                     if (!unsupported.isEmpty()) {
-                        return readTurnRefusal(intent, "NEED_MORE_INFO", "暂不支持按「"
-                                + String.join("、", unsupported) + "」筛选。可以去掉这些条件后再查询。");
+                        return unsupportedReadFilter(intent, unsupported);
                     }
                 }
                 if (!llmExtractedParams.isEmpty()) {
