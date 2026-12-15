@@ -28,7 +28,7 @@ final class ReadToolPathCatalog {
 
     static final Map<String, String> FIRST_BATCH;
     static final Map<String, String> SECOND_BATCH;
-    /** 新路径给模型看的全部工具 (首批 + 第二批), 顺序固定。 */
+    /** 新路径给模型看的全部工具 (首批 + 第二批 + 入库期间汇总), 顺序固定。 */
     static final Map<String, String> OFFERED;
 
     static final String MEASURE = "measure";
@@ -54,6 +54,10 @@ final class ReadToolPathCatalog {
     }
 
     static final Map<String, Discriminator> DISCRIMINATORS = Map.of(
+            "inventory_inbound_summary", new Discriminator(MEASURE,
+                    List.of("period_total", "batch_weight"), Set.of("period_total"), true, false,
+                    "必填。按入库日期汇总期间原料或成品的入库总重量、数量、批次数选 period_total；"
+                            + "指定单个批次的称重记录或重量选 batch_weight（本函数不支持）。"),
             "production_batch_count", new Discriminator(MEASURE,
                     List.of(MEASURE_BATCH_COUNT, MEASURE_OUTPUT_QUANTITY), Set.of(MEASURE_BATCH_COUNT), true, false,
                     "必填。用户要的统计量: 批次的个数选 " + MEASURE_BATCH_COUNT + "; 产量、重量、数量 (公斤、吨、件、箱等) 选 "
@@ -69,7 +73,8 @@ final class ReadToolPathCatalog {
      * 新路径上执行前必须核对「用户有没有提本工具表达不了的条件」的第二批工具 (首批沿用统一执行入口原有的那一份名单)。
      * 没判出来 = 不执行。
      */
-    static final Set<String> CONDITION_CHECKED = Set.of("price_history_query", "income_statement_query");
+    static final Set<String> CONDITION_CHECKED = Set.of("price_history_query", "income_statement_query",
+            "inventory_inbound_summary");
 
     static {
         Map<String, String> first = new LinkedHashMap<>();
@@ -85,6 +90,7 @@ final class ReadToolPathCatalog {
         SECOND_BATCH = Collections.unmodifiableMap(second);
         Map<String, String> offered = new LinkedHashMap<>(first);
         offered.putAll(second);
+        offered.put("inventory_inbound_summary", "INVENTORY_INBOUND_PERIOD_SUMMARY");
         OFFERED = Collections.unmodifiableMap(offered);
     }
 

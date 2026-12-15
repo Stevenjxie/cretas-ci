@@ -156,8 +156,10 @@ class ReadToolPathBatch2ContractTest {
                 "material_batch_query", "material_low_stock_alert", "quality_stats_query", "customer_search");
         List<String> offered = new ArrayList<>(ReadToolPathCatalog.FIRST_BATCH.keySet());
         offered.addAll(ReadToolPathCatalog.SECOND_BATCH.keySet());
+        offered.add("inventory_inbound_summary");
         assertThat(ReadToolPathCatalog.OFFERED.keySet()).containsExactlyElementsOf(offered);
-        assertThat(ReadToolPathCatalog.CONDITION_CHECKED).isEqualTo(ReadToolPathCatalog.SECOND_BATCH.keySet());
+        assertThat(ReadToolPathCatalog.CONDITION_CHECKED)
+                .containsExactlyInAnyOrder("price_history_query", "income_statement_query", "inventory_inbound_summary");
 
         JsonNode catalog;
         try (var in = getClass().getResourceAsStream("/ai/factory-intent-catalog.json")) {
@@ -197,8 +199,10 @@ class ReadToolPathBatch2ContractTest {
     @Test
     @DisplayName("判别参数只在选工具时给模型看: 不在工具自己的 schema 里 (旧管线的抽参不变), 不与工具参数重名, 不是身份参数")
     void discriminatorsAreOfferedToTheModelOnlyAndNeverCollideWithToolParameters() {
+        tools.put("inventory_inbound_summary", new com.cretas.aims.ai.tool.impl.material.InventoryInboundSummaryTool(
+                mock(com.cretas.aims.service.inventory.InventoryInboundSummaryService.class), CLOCK));
         assertThat(ReadToolPathCatalog.DISCRIMINATORS.keySet())
-                .containsExactlyInAnyOrder("production_batch_count", "price_history_query");
+                .containsExactlyInAnyOrder("production_batch_count", "price_history_query", "inventory_inbound_summary");
         ReadToolPathCatalog.DISCRIMINATORS.forEach((toolName, discriminator) -> {
             assertThat(ReadToolPathCatalog.contains(toolName)).as(toolName).isTrue();
             Map<String, Object> own = tools.get(toolName).getParametersSchema();

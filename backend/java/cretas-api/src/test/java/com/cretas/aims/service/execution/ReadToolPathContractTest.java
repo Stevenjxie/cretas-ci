@@ -156,6 +156,34 @@ class ReadToolPathContractTest {
         return path.decide(FACTORY, USER, user.getRoleCode(), "stream", input, List.of());
     }
 
+    @Test
+    void inboundPeriodSelectionRequiresPermissionAndExcludesSingleBatchWeighing() {
+        var tool = new com.cretas.aims.ai.tool.impl.material.InventoryInboundSummaryTool(
+                mock(com.cretas.aims.service.inventory.InventoryInboundSummaryService.class), CLOCK);
+        String name = tool.getToolName();
+        String code = "INVENTORY_INBOUND_PERIOD_SUMMARY";
+        tools.put(name, tool);
+        when(intents.getIntentByCode(FACTORY, code)).thenReturn(Optional.of(intent(code, name, null)));
+        String question = "12月5日至12月10日成品入库总重量";
+        String args = """
+                {"measure":"period_total","inboundType":"FINISHED","startDate":"2026-12-05","endDate":"2026-12-10"}
+                """;
+        modelAnswers(call(name, args));
+        user.setRoleCode("sales_manager");
+        assertThat(decide(path("on", ""), question).selected()).isFalse();
+        assertThat(offeredToModel.get(0)).doesNotContain(name);
+        user.setRoleCode("warehouse_worker");
+        var selected = decide(path("on", ""), question);
+        assertThat(selected.selected()).isTrue();
+        assertThat(selected.intent().getIntentCode()).isEqualTo(code);
+        assertThat(selected.arguments()).isEqualTo(Map.of("inboundType", "FINISHED",
+                "startDate", "2026-12-05", "endDate", "2026-12-10"));
+        modelAnswers(call(name, args.replace("FINISHED", "RAW")));
+        assertThat(decide(path("on", ""), "同期原料入库").arguments()).containsEntry("inboundType", "RAW");
+        modelAnswers(call(name, args.replace("period_total", "batch_weight")));
+        assertThat(decide(path("on", ""), "单批称重").selected()).isFalse();
+    }
+
     // ------------------------------------------------------------------ 首批清单
 
     @Test

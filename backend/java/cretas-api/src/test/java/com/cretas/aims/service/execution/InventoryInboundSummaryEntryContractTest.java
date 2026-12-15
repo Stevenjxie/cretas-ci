@@ -183,6 +183,15 @@ class InventoryInboundSummaryEntryContractTest {
     }
 
     @Test
+    void finishedPeriodRespectsLedgerStart() throws Exception {
+        when(ledger.firstOccurredAt(actor.factoryId())).thenReturn(java.sql.Timestamp.valueOf("2026-12-04 01:56:00"));
+        var covered = runTool(Map.of("startDate", "2026-12-05", "endDate", "2026-12-10", "inboundType", "FINISHED"));
+        assertThat(covered.at("/data/message").asText()).contains("130 kg", "2026-12-05", "2026-12-10");
+        var before = runTool(Map.of("startDate", "2026-12-01", "endDate", "2026-12-03", "inboundType", "FINISHED"));
+        assertThat(before.at("/data/message").asText()).contains("不可用").doesNotContain("130 kg", "0 kg");
+    }
+
+    @Test
     void toolExecuteRejectsInvalidExplicitDate() throws Exception {
         JsonNode response = runTool(Map.of("startDate", "not-a-date"));
         assertThat(response.path("success").asBoolean()).isFalse();
