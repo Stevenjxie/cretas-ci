@@ -50,9 +50,15 @@ _SPELLED_NUMBER = (
     r"(?:venti|trenta|quaranta|cinquanta|sessanta|settanta|ottanta|novanta)"
     r"(?:due|tr[eé]|quattro|cinque|sei|sette|nove)?)\b"
 )
+# Only ambiguous Italian words followed by prose (e.g. "USD due next") need
+# a guard. Keep terminal amounts, punctuation, rates and numeric continuations.
+# The scale check below also covers hundred, cento etc. but not standalone mila.
 _SPELLED_CURRENCY_AMOUNT = re.compile(
     rf"{_SPELLED_NUMBER}\s+(?:{_CURRENCY})"
-    rf"|(?<![a-z])(?:{_CURRENCY})\s+{_SPELLED_NUMBER}",
+    rf"|(?<![a-z])(?:{_CURRENCY})\s+"
+    rf"(?!(?:un|una|uno|due|sei|tre)\s+(?!{_SPELLED_NUMBER}"
+    r"|(?:mila|per|al|alla|allo|all|a|ad|each|il|la|x|cad|ciascuno|ciascuna|for|ogni)\b)[^\W\d_])"
+    rf"{_SPELLED_NUMBER}",
     re.IGNORECASE,
 )
 # Uploaded columns may have arbitrary names. Only explicit operational measures
