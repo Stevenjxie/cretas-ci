@@ -588,6 +588,50 @@ class FrontlineLeaveEntryPostgresContractTest {
     }
 
     @Test
+    void omittedNameBlocksBeforePreviewAndConfirmationRechecksBoundText() throws Exception {
+        var req = approved(operator);
+        String text = "帮张三撤回 " + tomorrow + " 的请假";
+        var mvc = entry(EXECUTE, withdraw, WITHDRAW, SUBMIT_PERMISSIONS, text,
+                Map.of("leaveDate", tomorrow.toString(), "applicantScope", "SELF"));
+        var body = Map.<String, Object>of("userInput", text, "mode", "WRITE");
+        assertThat(run(mvc, EXECUTE, operator, FACTORY, body).path("message").asText()).contains("只能撤回本人");
+        assertThat(tokens.count()).isZero();
+        unchanged(req, operator);
+
+        teammate.setIsActive(false);
+        users.saveAndFlush(teammate);
+        otherFactoryUser.setFullName("张三");
+        users.saveAndFlush(otherFactoryUser);
+        var preview = run(mvc, EXECUTE, operator, FACTORY, body);
+        assertThat(preview.at("/confirmableAction/previewData/data/leaveRequestId").asText()).isEqualTo(req.getId());
+        teammate.setIsActive(true);
+        users.saveAndFlush(teammate);
+        assertThat(confirm(mvc, operator, FACTORY, preview).path("status").asText()).isNotEqualTo("SUCCESS");
+        unchanged(req, operator);
+    }
+
+    @Test
+    void uniqueCallerNameIsAllowedButNamesakesAreAmbiguousEvenInSlotsAlone() throws Exception {
+        var req = approved(operator);
+        operator.setFullName("张三");
+        users.saveAndFlush(operator);
+        teammate.setFullName(" 张三 ");
+        users.saveAndFlush(teammate);
+        String text = "帮张三撤回 12 月 29 号的请假";
+        var slots = Map.<String, Object>of("leaveDate", tomorrow.toString(), "applicantScope", "SELF");
+        assertThat(withdraw.resolveChoices(FACTORY, operator.getId(), slots, text).message()).contains("只能撤回本人");
+        assertThat(byDate(tomorrow, Map.of("applicantName", "张三")).path("message").asText()).contains("只能撤回本人");
+        assertThat(tokens.count()).isZero();
+        teammate.setFullName(" 张 ");
+        users.saveAndFlush(teammate);
+        assertThat(users.mentionsOtherActiveUser(FACTORY, operator.getId(), "帮teammate-leave撤回")).isTrue();
+        assertThat(users.mentionsOtherActiveUser(FACTORY, operator.getId(), "帮operator-leave撤回")).isFalse();
+        assertThat(withdraw.resolveChoices(FACTORY, operator.getId(), slots, text).choices())
+                .singleElement().satisfies(choice -> assertThat(choice.value()).isEqualTo(req.getId()));
+        unchanged(req, operator);
+    }
+
+    @Test
     void selfNameAndDecimalIdAreAcceptedButConflictingSubjectsCannotSeeChoices() throws Exception {
         operator.setFullName("李四");
         users.saveAndFlush(operator);
