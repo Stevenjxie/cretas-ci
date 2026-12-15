@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
 import { useI18n } from 'vue-i18n';
-import { computed, onActivated, onMounted, ref, watch } from 'vue';
+import { computed, onActivated, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { Refresh, Search } from '@element-plus/icons-vue';
+import { Refresh } from '@element-plus/icons-vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
-import { get } from '@/api/request';
+import ProductionBatchPicker from '../ProductionBatchPicker.vue';
 import { getBusinessFileUrl } from '@/api/attachment';
 import PrivateFilePreview from '@/components/attachment/PrivateFilePreview.vue';
 import {
@@ -37,13 +37,6 @@ type ScopedDetail = Omit<FactoryRecallDetail, 'shipments' | 'blockers'> & Recall
   blockers: (FactoryRecallDetail['blockers'][number] & { finishedBatchNumber?: string })[];
 };
 
-interface BatchOption {
-  id: number | string;
-  batchNumber?: string | null;
-  productName?: string | null;
-  unit?: string | null;
-}
-
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const route = useRoute();
@@ -51,7 +44,6 @@ const router = useRouter();
 const factoryId = computed(() => authStore.factoryId);
 const canWrite = computed(() => permissionStore.canWrite('quality'));
 
-const batchOptions = ref<BatchOption[]>([]);
 const selectedBatchId = ref('');
 const preview = ref<(RecallBatchContext & RecallScopeFields) | null>(null);
 const startBlockedReason = ref<string | null>(null);
@@ -179,10 +171,6 @@ function validBatchId(value: unknown): string {
   return typeof value === 'string' && /^[1-9]\d*$/.test(value) ? value : '';
 }
 
-function batchLabel(batch: BatchOption): string {
-  return `${batch.batchNumber || `批次 #${batch.id}`}${batch.productName ? ` · ${batch.productName}` : ''}`;
-}
-
 function matchText(trace: RecallTraceMatch | null | undefined): string {
   if (trace?.status === 'MATCHED') return t('quality.recall.matched', { count: trace.finishedBatches.length });
   // B528：PARTIAL 已关联成品批（只是调拨等范围不全），不能说成「没查到成品追溯结果」。
@@ -201,21 +189,6 @@ function holdRecalls(items: FactoryRecallSummary[]): FactoryRecallSummary[] {
 function defaultRecall(items: FactoryRecallSummary[]): FactoryRecallSummary | undefined {
   const activeStatuses = new Set(['OPEN', 'IN_PROGRESS', 'FROZEN', 'PENDING_APPROVAL']);
   return items.find((item) => activeStatuses.has(String(item.status || '').toUpperCase())) || items[0];
-}
-
-async function loadBatchOptions(): Promise<void> {
-  if (!factoryId.value) return;
-  try {
-    const response = await get<{ content?: BatchOption[] } | BatchOption[]>(
-      `/${factoryId.value}/processing/batches`,
-      { params: { size: 200 } },
-    );
-    if (response.success && response.data) {
-      batchOptions.value = Array.isArray(response.data) ? response.data : response.data.content || [];
-    }
-  } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : '生产批次读取失败，请重试';
-  }
 }
 
 async function loadBatchContext(batchId: string): Promise<void> {
@@ -607,7 +580,7 @@ watch(
       followUp.value = null;
       followUpError.value = '';
       selectedRecallId.value = '';
-      await Promise.all([loadBatchOptions(), loadRecalls()]);
+      await loadRecalls();
     }
   },
   { immediate: true },
@@ -657,10 +630,6 @@ watch([localeGeneration, loading, detailLoading, actionLoading], async ([generat
   }
 });
 
-onMounted(() => {
-  if (!route.query.batchId) void loadBatchOptions();
-});
-
 let activationCount = 0;
 onActivated(() => {
   // KeepAlive 组件首次挂载也会触发 onActivated；首次数据由 route watcher 负责，
@@ -693,19 +662,9 @@ onActivated(() => {
 
       <div v-if="!route.query.batchId" data-tour="quality.recalls" class="batch-picker">
         <span class="picker-label">{{ t('quality.recall.selectBatch') }}</span>
-        <el-select
-          data-tour="quality.recall-picker"
-          v-model="selectedBatchId"
-          filterable
-          clearable
-          :disabled="actionLoading"
-          :prefix-icon="Search"
-          :placeholder="t('quality.recall.searchBatch')"
-          class="batch-select"
-          @change="selectBatch"
-        >
-          <el-option v-for="batch in batchOptions" :key="String(batch.id)" :label="batchLabel(batch)" :value="String(batch.id)" />
-        </el-select>
+        <ProductionBatchPicker data-tour="quality.recall-picker" class="batch-select"
+          :factory-id="factoryId" :model-value="selectedBatchId" :disabled="actionLoading"
+          @update:model-value="selectBatch" />
         <span class="picker-hint">{{ t('quality.recall.selectBatchHint') }}</span>
       </div>
 
@@ -774,7 +733,7 @@ onActivated(() => {
               <div>
                 <div v-if="batch.basis === 'SHARED_LINEAGE'">{{ batch.reason }}</div>
                 {{ t('quality.recall.inventory', { value: batch.remainingInventory == null
-                  ? t('quality.recall.unknown') : `${batch.remainingInventory} ${batch.unit || ''}` }) }}
+                  ? '—' : `${batch.remainingInventory} ${batch.unit || '—'}` }) }}
               </div>
               <div>
                 <div v-if="batch.shipmentCoverage === 'INCOMPLETE'" class="trace-candidate">{{ batch.shipmentReason || t('quality.recall.incompleteShipment') }}</div>

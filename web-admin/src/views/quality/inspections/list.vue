@@ -23,6 +23,7 @@ import type { RelativeDateKey, RelativeRange } from '@/utils/listFilters';
 import { useListSummary } from '@/composables/useListSummary';
 import { formatSummaryForAI } from '@/utils/aiSummaryContext';
 import type { ListSummaryRequest } from '@/types/listSummary';
+import ProductionBatchPicker from '../ProductionBatchPicker.vue';
 import UpstreamMissingHint from '@/components/common/UpstreamMissingHint.vue';
 import { useCreateAndReturn } from '@/composables/useCreateAndReturn';
 import DynamicQualityInspectionForm from './DynamicQualityInspectionForm.vue';
@@ -256,11 +257,7 @@ function changeEntryStage(stage: InspectionStage) {
   invalidateObject();
   invalidateDynamicRequest();
   dialogForm.value.batchId = stage === 'IN_PROCESS' ? scopedBatchId.value : '';
-  if (entryIsProduction.value) {
-    if (!hasBatchContext.value) void loadProductionBatches();
-  } else {
-    void loadStandards();
-  }
+  if (!entryIsProduction.value) void loadStandards();
 }
 
 // 已填写的抽样数是总数；编辑合格/不合格只平衡另一结果，不反改抽样数。
@@ -338,21 +335,6 @@ const balanceStatus = computed<{ ok: boolean; msg: string }>(() => {
   return { ok: true, msg: '数字一致' };
 });
 
-// 生产批次列表（用于下拉选择）
-const productionBatches = ref<TableRow[]>([]);
-
-async function loadProductionBatches() {
-  if (!factoryId.value) return;
-  try {
-    const res = await get(`/${factoryId.value}/processing/batches`, { params: { size: 200 } });
-    if (res.success && res.data) {
-      productionBatches.value = res.data.content || res.data || [];
-    }
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : t('quality.inspections_list.message_5c05bb94dc40'));
-  }
-}
-
 // 详情抽屉
 const detailVisible = ref(false);
 const detailData = ref<TableRow | null>(null);
@@ -415,7 +397,6 @@ watch(() => [route.query.batchId, factoryId.value], async () => {
     }
     scopedBatchId.value = id;
     scopedBatch.value = response.data;
-    productionBatches.value = [response.data];
     await loadData();
   } catch (error) {
     if (requestId === contextRequest) contextError.value = error instanceof Error ? error.message : '批次读取失败，请重试';
@@ -751,15 +732,15 @@ function registerDefect(row: TableRow) {
           </CompatSelect>
         </CompatFormItem>
         <CompatFormItem v-if="entryIsProduction" :label="t('quality.inspectionStage.PRODUCTION_BATCH')" required>
-          <CompatSelect v-model="dialogForm.batchId" :placeholder="t('quality.inspectionStage.selectBatch')" filterable :disabled="hasBatchContext || dynamicFormLoading || submitting" style="width: 100%">
-            <CompatOption
-              v-for="b in productionBatches"
-              :key="String(b.id)"
-              :label="`${b.batchNumber || b.id}${b.productName ? ' - ' + b.productName : ''}`"
-              :value="String(b.id)"
-            />
+          <CompatSelect v-if="scopedBatch" v-model="dialogForm.batchId" disabled style="width: 100%">
+            <CompatOption :value="scopedBatchId" :label="[scopedBatch.batchNumber || scopedBatchId, scopedBatch.productName].filter(Boolean).join(' - ')" />
           </CompatSelect>
-          <UpstreamMissingHint v-if="productionBatches.length === 0" :description="t('quality.inspections_list.description_45bebe6ffe37')" target-module="production" require-write action-text="去生产管理" contact-text="请联系生产部门先开工生产批次" @action="goCreate('/production/plans')" />
+          <ProductionBatchPicker v-else-if="!hasBatchContext && dialogVisible" v-model="dialogForm.batchId"
+            class="w-full" :factory-id="factoryId" :disabled="dynamicFormLoading || submitting">
+            <template #empty>
+              <UpstreamMissingHint :description="t('quality.inspections_list.description_45bebe6ffe37')" target-module="production" require-write action-text="去生产管理" contact-text="请联系生产部门先开工生产批次" @action="goCreate('/production/plans')" />
+            </template>
+          </ProductionBatchPicker>
         </CompatFormItem>
         <template v-else>
           <CompatFormItem :label="t('quality.inspectionStage.objectType')" required>
