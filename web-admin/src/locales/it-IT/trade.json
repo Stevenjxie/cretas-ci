@@ -18,7 +18,7 @@
   "trade.amount": "Spesa totale",
   "trade.batches": "Numeri di lotto (separati da virgole, massimo 200)",
   "trade.register": "Registra spesa",
-  "trade.note": "Si usa il peso netto ricevuto e confermato. La differenza di arrotondamento va al lotto più pesante. Il valore delle scorte resta invariato.",
+  "trade.note": "Le spese sono ripartite in base al peso netto ricevuto e confermato. I centesimi residui vanno alle quote con i resti maggiori. Il valore delle scorte resta invariato.",
   "trade.batch": "Numero lotto",
   "trade.weight": "Peso netto (kg)",
   "trade.share": "Spesa assegnata",
