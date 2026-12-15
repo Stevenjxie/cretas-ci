@@ -1,5 +1,6 @@
 package com.cretas.aims.ai.client;
 
+import com.cretas.aims.ai.audit.AiTurnLlmUsage;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
@@ -892,6 +893,7 @@ public class PythonLLMClient implements RoutedLlmClient {
 
         OkHttpClient transport = visionFactory != null ? visionHttpClient
                 : identity == null ? httpClient : analysisHttpClient;
+        long startedNanos = System.nanoTime();
         try (Response response = transport.newCall(builder.build()).execute()) {
             String responseBody = response.body() != null ? response.body().string() : "{}";
             if (media) {
@@ -904,6 +906,13 @@ public class PythonLLMClient implements RoutedLlmClient {
                 T result = objectMapper.readValue(responseBody, responseType);
                 if (result instanceof ChatCompletionResponse ccr) {
                     logLlmUsage(slot, path, ccr, media);
+                    if ("/api/llm/tool-call".equals(path)) {
+                        var usage = ccr.getUsage();
+                        AiTurnLlmUsage.recordCall(response.header("X-LLM-Provider"), ccr.getModel(),
+                                usage == null ? null : usage.getPromptTokens(),
+                                usage == null ? null : usage.getCompletionTokens(),
+                                (System.nanoTime() - startedNanos) / 1_000_000L);
+                    }
                 }
                 return result;
             }
@@ -994,11 +1003,12 @@ public class PythonLLMClient implements RoutedLlmClient {
                 usage != null ? usage.getPromptTokens() : null,
                 usage != null ? usage.getCompletionTokens() : null,
                 usage != null ? usage.getTotalTokens() : null);
-        int promptTokens      = usage != null && usage.getPromptTokens()     != null ? usage.getPromptTokens()     : 0;
-        int completionTokens  = usage != null && usage.getCompletionTokens() != null ? usage.getCompletionTokens() : 0;
-        int totalTokens       = usage != null && usage.getTotalTokens()      != null ? usage.getTotalTokens()
-                                                                                     : promptTokens + completionTokens;
-        // Usage=0 with error response → log at WARN to surface billing gaps
+        Integer promptTokens = usage == null ? null : usage.getPromptTokens();
+        Integer completionTokens = usage == null ? null : usage.getCompletionTokens();
+        Integer totalTokens = usage == null ? null : usage.getTotalTokens();
+        if (totalTokens == null && promptTokens != null && completionTokens != null) {
+            totalTokens = promptTokens + completionTokens;
+        }
         if (resp.hasError() && media) {
             log.warn("[LLM_USAGE] slot={} path={} model={} prompt_tokens={} completion_tokens={} total_tokens={} status=error",
                     slot, path, model, promptTokens, completionTokens, totalTokens);
