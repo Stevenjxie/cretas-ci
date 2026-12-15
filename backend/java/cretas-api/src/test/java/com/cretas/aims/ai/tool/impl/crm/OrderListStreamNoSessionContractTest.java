@@ -50,7 +50,7 @@ class OrderListStreamNoSessionContractTest {
 
         OrderListTool tool = new OrderListTool(salesService);
         var visibility = org.mockito.Mockito.mock(com.cretas.aims.security.PriceFieldResponseAdvice.class);
-        org.mockito.Mockito.when(visibility.showsSpec(42L, "sales:read")).thenReturn(true);
+        org.mockito.Mockito.when(visibility.showsSpec(42L, "sales_amount:view")).thenReturn(true);
         org.springframework.test.util.ReflectionTestUtils.setField(tool, "priceView", visibility);
         org.springframework.test.util.ReflectionTestUtils.setField(tool, "businessRowScope",
                 com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());

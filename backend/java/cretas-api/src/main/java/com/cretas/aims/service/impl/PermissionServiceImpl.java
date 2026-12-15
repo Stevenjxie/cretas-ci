@@ -695,7 +695,11 @@ public class PermissionServiceImpl implements PermissionService {
             Map.entry(SOURCE_INDIVIDUAL_UNLINK_CONSUMED_PERMISSION, new ConfigurablePermission(
                     com.cretas.aims.service.canvas.ThresholdKeys.INVENTORY_PERMISSION_SOURCE_INDIVIDUAL_UNLINK_CONSUMED,
                     "warehouse_manager")),
-            // B382: 采购价可见性以工厂配置为准; 默认名单 = 改动前写死的 PRICE_VIEW_ROLES (同一份, 不另抄)
+            // B765: 两个独立名单只共享未配置时的旧默认岗位。
+            Map.entry(com.cretas.aims.security.PriceSensitive.SALES, new ConfigurablePermission(
+                    com.cretas.aims.service.canvas.ThresholdKeys.SALES_PERMISSION_AMOUNT_VIEW,
+                    PRICE_VIEW_ROLES.stream().map(Enum::name).sorted()
+                            .collect(java.util.stream.Collectors.joining(",")))),
             Map.entry(PRICE_VIEW_PERMISSION, new ConfigurablePermission(
                     com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW,
                     PRICE_VIEW_ROLES.stream().map(Enum::name).sorted()

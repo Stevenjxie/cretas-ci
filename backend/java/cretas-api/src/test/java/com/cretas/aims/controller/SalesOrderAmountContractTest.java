@@ -83,14 +83,14 @@ class SalesOrderAmountContractTest {
         salesFields(com.cretas.aims.dto.sales.SalesPriceAdjustmentRecordDTO.class, "oldUnitPrice newUnitPrice changePct");
         for (String getter : List.of("getLineAmount", "getLineAmountWithTax", "getShippedAmount")) {
             assertThat(SalesOrderItem.class.getMethod(getter).getAnnotation(PriceSensitive.class).permission())
-                    .as(getter).isEqualTo("sales:read");
+                    .as(getter).isEqualTo("sales_amount:view");
         }
     }
 
     private void salesFields(Class<?> type, String fields) throws Exception {
         for (String name : fields.split(" ")) {
             assertThat(type.getDeclaredField(name).getAnnotation(PriceSensitive.class).permission())
-                    .as("%s.%s", type.getSimpleName(), name).isEqualTo("sales:read");
+                    .as("%s.%s", type.getSimpleName(), name).isEqualTo("sales_amount:view");
         }
     }
 
@@ -147,7 +147,7 @@ class SalesOrderAmountContractTest {
         var issuer = new com.cretas.aims.entity.User();
         issuer.setIsActive(true);
         when(users.findByIdAndFactoryId(42L, "F")).thenReturn(Optional.of(issuer));
-        when(visibility.canView(issuer, "sales:read")).thenReturn(sales);
+        when(visibility.canView(issuer, "sales_amount:view")).thenReturn(sales);
         var link = mock(com.cretas.aims.entity.share.ShareLink.class);
         when(link.getEntityType()).thenReturn("SalesOrder");
         when(link.getEntityId()).thenReturn("id");
@@ -177,7 +177,7 @@ class SalesOrderAmountContractTest {
         user.setRoleCode("viewer");
         user.setIsActive(true);
         when(users.findById(9L)).thenReturn(Optional.of(user));
-        when(permissions.hasConfiguredPermission(user, "sales:read", Set.of())).thenReturn(sales);
+        when(permissions.hasPermission(user, "sales_amount:view")).thenReturn(sales);
         when(permissions.hasPermission(user, "procurement:price:view")).thenReturn(!sales);
         var request = new org.springframework.mock.web.MockHttpServletRequest();
         request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE,
@@ -204,7 +204,7 @@ class SalesOrderAmountContractTest {
         when(history.getOrderDate()).thenReturn(java.time.LocalDate.now());
         when(history.getSourceOrderNumber()).thenReturn("SO-A");
         when(memory.getLatest("F", "C", "P")).thenReturn(Optional.of(history));
-        when(advice.showsSpec(42L, "sales:read")).thenReturn(sales);
+        when(advice.showsSpec(42L, "sales_amount:view")).thenReturn(sales);
         org.springframework.test.util.ReflectionTestUtils.setField(tool, "customerService", customers);
         org.springframework.test.util.ReflectionTestUtils.setField(tool, "productTypeRepository", products);
         org.springframework.test.util.ReflectionTestUtils.setField(tool, "priceMemoryService", memory);
@@ -214,5 +214,30 @@ class SalesOrderAmountContractTest {
         assertThat(result.toString()).contains("SO-A");
         assertThat(result.toString().contains("unitPrice=9234.50")).isEqualTo(sales);
         assertThat(result.toString().contains("¥9234.50")).isEqualTo(sales);
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"super_admin,true", "platform_admin,true", "developer,true", "viewer,false"})
+    void platformSnapshotKeepsOldBypassWithoutFactoryUserLookup(String role, boolean visible) {
+        var users = mock(com.cretas.aims.repository.UserRepository.class);
+        var permissions = mock(com.cretas.aims.service.PermissionService.class);
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 9L, null, role));
+        var response = new org.springframework.mock.web.MockHttpServletResponse();
+        var controller = new CurrentPermissionsController(users, permissions);
+        assertThat(controller.priceVisibility("F", request, response).getData()).isEqualTo(visible);
+        assertThat(controller.salesAmountVisibility("F", request, response).getData()).isEqualTo(visible);
+        request.setAttribute(com.cretas.aims.security.PlatformFactoryViewReadPolicy.REQUEST_ATTRIBUTE, true);
+        var previous = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        try {
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                    new org.springframework.web.context.request.ServletRequestAttributes(request));
+            var access = new com.cretas.aims.security.InsightPriceAccess(users, new com.cretas.aims.security.PriceVisibility(permissions));
+            assertThat(access.currentSales("F")).isFalse();
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(previous);
+        }
+        org.mockito.Mockito.verifyNoInteractions(users, permissions);
     }
 }

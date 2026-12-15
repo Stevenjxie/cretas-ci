@@ -210,7 +210,7 @@ class ShippedGrossProfitPostgresContractTest {
         String deliveryId = delivery.getId();
         flush();
         var permissions = mock(PermissionService.class);
-        when(permissions.hasConfiguredPermission(any(User.class), eq("sales:read"), anySet())).thenReturn(true);
+        when(permissions.hasPermission(any(User.class), eq("sales_amount:view"))).thenReturn(true);
         when(permissions.hasConfiguredPermission(any(User.class), eq("finance:read"), anySet())).thenReturn(true);
         when(permissions.hasPermission(any(User.class), eq("finance:read"))).thenReturn(true);
         when(permissions.hasPermission(any(User.class), eq("procurement:price:view"))).thenReturn(true);
@@ -395,7 +395,7 @@ class ShippedGrossProfitPostgresContractTest {
         shipment(own, order, "net-basis", START, item, "2", "25");
         flush();
         var permissions = mock(PermissionService.class);
-        when(permissions.hasConfiguredPermission(any(User.class), eq("sales:read"), anySet())).thenReturn(true);
+        when(permissions.hasPermission(any(User.class), eq("sales_amount:view"))).thenReturn(true);
         when(permissions.hasConfiguredPermission(any(User.class), eq("finance:read"), anySet())).thenReturn(true);
         when(permissions.hasPermission(any(User.class), eq(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION))).thenReturn(true);
         var prices = new InsightPriceAccess(users, new PriceVisibility(permissions));

@@ -54,7 +54,7 @@ public class InsightPriceAccess {
     }
 
     public boolean currentSales(String factoryId) {
-        return !PlatformFactoryViewReadPolicy.isCurrentView() && current(factoryId, PriceSensitive.SALES);
+        return current(factoryId, PriceSensitive.SALES);
     }
 
     public boolean currentPurchase(String factoryId) {
@@ -112,6 +112,7 @@ public class InsightPriceAccess {
     }
 
     private boolean current(String factoryId, String spec) {
+        if (PriceSensitive.SALES.equals(spec) && PlatformFactoryViewReadPolicy.isCurrentView()) return false;
         try {
             var identity = PythonAnalysisIdentity.forFactory(factoryId);
             return identity.userId() != null && check(factoryId, Long.valueOf(identity.userId()), identity.role(), spec);

@@ -65,7 +65,7 @@ class PriceLookupResultMaskingContractTest {
         lenient().when(userRepository.findById(10L)).thenReturn(Optional.of(user));
         lenient().when(permissionService.hasPermission(eq(user), eq(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)))
                 .thenReturn(canViewPrice);
-        lenient().when(permissionService.hasConfiguredPermission(user, PriceSensitive.SALES, java.util.Set.of()))
+        lenient().when(permissionService.hasPermission(user, PriceSensitive.SALES))
                 .thenReturn(salesRead);
     }
 
