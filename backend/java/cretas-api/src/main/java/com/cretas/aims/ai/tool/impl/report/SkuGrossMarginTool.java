@@ -1,5 +1,9 @@
 package com.cretas.aims.ai.tool.impl.report;
 
+import com.cretas.aims.security.PriceSensitive;
+import com.cretas.aims.security.PriceSensitiveContext;
+import com.cretas.aims.service.report.SalesAmountProjection;
+
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.repository.ProductTypeRepository;
@@ -229,9 +233,20 @@ public class SkuGrossMarginTool extends AbstractBusinessTool {
             data.put("charts", List.of(chart));
         }
         data.put("sortOrder", lowestFirst ? "lowest" : "highest");
-        return buildSimpleResult(buildMessage(shown, total, start, end, defaultPeriod, secret,
-                        replyShowsAmounts(context, MARGIN_AMOUNT_KEYS), replyShowsAmount(context, "costCoverage"), lowestFirst),
-                data);
+        boolean sales = replyShowsPriceSpec(context, PriceSensitive.SALES);
+        if (sales) {
+            PriceSensitiveContext.recordVisibleKeys(List.of("totalRevenue", "revenue"));
+        } else {
+            for (var item : shown) {
+                var realized = castMap(item.get("realized"));
+                realized.put("totalRevenue", null);
+                realized.put("revenue", null);
+            }
+            data.put(SalesAmountProjection.NOTICE, SalesAmountProjection.notice());
+        }
+        String message = buildMessage(shown, total, start, end, defaultPeriod, secret,
+                sales && replyShowsAmounts(context, MARGIN_AMOUNT_KEYS), replyShowsAmount(context, "costCoverage"), lowestFirst);
+        return buildSimpleResult(sales ? message : message + "\n" + SalesAmountProjection.notice(), data);
     }
 
     /**

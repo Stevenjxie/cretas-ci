@@ -1,5 +1,8 @@
 package com.cretas.aims.ai.tool.impl.finance;
 
+import com.cretas.aims.security.PriceSensitive;
+import com.cretas.aims.service.report.SalesAmountProjection;
+
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.service.ReportService;
 import lombok.extern.slf4j.Slf4j;
@@ -69,6 +72,11 @@ public class FinanceDupontTool extends AbstractBusinessTool {
         }
 
         Map<String, Object> finance = reportService.getFinanceReport(factoryId, startDate, endDate);
+        boolean salesVisible = replyShowsPriceSpec(context, PriceSensitive.SALES);
+        boolean revenueHidden = !salesVisible && FinanceFigures.figure(finance, "totalRevenue") != null;
+        boolean profitHidden = revenueHidden && !finance.containsKey("totalProfit")
+                && FinanceFigures.figure(finance, "totalCost") != null && FinanceFigures.profitUnavailableReason(finance) == null;
+        finance = SalesAmountProjection.project(finance, salesVisible);
         result.put("financeData", finance);
         FinanceFigures.sameVisibilityForAmounts(FinanceFigures.keys(FinanceFigures.profitInputKeys(finance),
                 List.of("totalRevenue", "totalAssets", "totalEquity",
@@ -88,8 +96,8 @@ public class FinanceDupontTool extends AbstractBusinessTool {
                 ? totalAssets / totalEquity : null;
 
         List<String> missing = new ArrayList<>();
-        if (netProfit == null) missing.add("净利润");
-        if (totalRevenue == null || totalRevenue <= 0) missing.add("营业收入");
+        if (netProfit == null && !profitHidden) missing.add("净利润");
+        if (!revenueHidden && (totalRevenue == null || totalRevenue <= 0)) missing.add("营业收入");
         if (totalAssets == null || totalAssets <= 0) missing.add("总资产");
         if (totalEquity == null || totalEquity <= 0) missing.add("股东权益");
 
@@ -97,14 +105,18 @@ public class FinanceDupontTool extends AbstractBusinessTool {
         if (assetTurnover != null) result.put("assetTurnover", assetTurnover);
         if (equityMultiplier != null) result.put("equityMultiplier", equityMultiplier);
 
+        String unavailable = revenueHidden ? "按权限不显示" : FinanceFigures.INSUFFICIENT;
         StringBuilder sb = new StringBuilder();
         sb.append("杜邦分析\n");
         sb.append("分析周期: ").append(startDate).append(" ~ ").append(endDate).append("\n\n");
         sb.append("杜邦分析三因素分解:\n");
-        sb.append("  销售净利率: ").append(profitMargin != null ? String.format("%.2f%%", profitMargin) : FinanceFigures.INSUFFICIENT).append("\n");
-        sb.append("  资产周转率: ").append(assetTurnover != null ? String.format("%.2f次", assetTurnover) : FinanceFigures.INSUFFICIENT).append("\n");
+        sb.append("  销售净利率: ").append(profitMargin != null ? String.format("%.2f%%", profitMargin) : unavailable).append("\n");
+        sb.append("  资产周转率: ").append(assetTurnover != null ? String.format("%.2f次", assetTurnover) : unavailable).append("\n");
         sb.append("  权益乘数: ").append(equityMultiplier != null ? String.format("%.2f", equityMultiplier) : FinanceFigures.INSUFFICIENT).append("\n");
-        if (missing.isEmpty()) {
+        if (revenueHidden && missing.isEmpty()) {
+            result.put("dataSufficient", false);
+            sb.append("  ROE: 销售金额按权限不显示");
+        } else if (missing.isEmpty()) {
             double dupontRoe = (profitMargin / 100) * assetTurnover * equityMultiplier * 100;
             result.put("dataSufficient", true);
             result.put("dupontROE", dupontRoe);
@@ -120,6 +132,7 @@ public class FinanceDupontTool extends AbstractBusinessTool {
 
         result.put("message", sb.toString());
 
+        if (!revenueHidden) SalesAmountProjection.appendNotice(result, finance);
         return result;
     }
 

@@ -157,7 +157,7 @@ class OperationalCostToolsContractTest {
         // Isolate the cost gate even where analytics access has been granted independently.
         levels.put("viewer", Map.of("analytics", "rw", "finance", "r"));
         long id = 300;
-        for (String role : List.of("finance_manager", "viewer", "warehouse_manager", "procurement_manager")) {
+        for (String role : List.of("finance_manager", "viewer", "sales_manager", "cashier", "warehouse_manager", "procurement_manager")) {
             User u = new User();
             u.setId(++id);
             u.setFactoryId(F);
@@ -287,6 +287,299 @@ class OperationalCostToolsContractTest {
         assertThat(data.path("metric").asText()).isEqualTo("COST");
         assertThat(mapper.writeValueAsString(response)).doesNotContain("83.17", "31.41", "costTrend", "unitCost");
         assertThat(new ResultFormatterServiceImpl().format(response)).contains("当前权限下不显示成本金额");
+    }
+
+    private static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> revenueCases() {
+        return java.util.stream.Stream.of("sales", "finance", "custom", "report_finance", "payment_status",
+                        "report_payment_status", "finance_stats")
+                .flatMap(exit -> java.util.stream.Stream.of("viewer", "sales_manager", "finance_manager",
+                                "warehouse_manager", "cashier")
+                        .map(role -> org.junit.jupiter.params.provider.Arguments.of(exit, role)));
+    }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @org.junit.jupiter.params.provider.MethodSource("revenueCases")
+    void revenueVisibility(String exit, String role) throws Exception {
+        boolean sales = List.of("viewer", "sales_manager", "finance_manager").contains(role);
+        boolean cost = role.equals("finance_manager");
+        // Grant report entry separately so even a caller without sales reaches the field decision.
+        levels.put(role, Map.of("analytics", "r", "finance", cost ? "rw" : "r", "sales", sales ? "r" : "-"));
+        var thresholds = mock(ThresholdResolverService.class);
+        when(thresholds.getString(F, ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW, null))
+                .thenReturn("sales_manager,finance_manager,cashier");
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
+        var orders = new HashMap<>(Map.<String, Object>of("totalOrders", 2, "totalRevenue", 846.52, "averageOrderValue", 423.26));
+        var finance = new HashMap<String, Object>(Map.of("totalRevenue", 846.52, "planCount", 7,
+                "totalCost", 711.22, "totalProfit", 135.30));
+        if (role.equals("cashier")) {
+            finance.put("accountsReceivable", 581.12);
+            finance.put("accountsPayable", 582.13);
+        }
+        if (role.equals("sales_manager")) finance.put("销售额", 846.52);
+        when(reports.getFinanceReport(eq(F), any(), any())).thenReturn(finance);
+        when(reports.getSalesReport(eq(F), any(), any())).thenReturn(orders);
+        when(reports.getCustomReport(eq(F), any())).thenReturn(Map.of("data",
+                Map.of("sales", orders, "finance", finance)));
+        String json;
+        if (List.of("sales", "finance", "custom").contains(exit)) {
+            var controller = new ReportController(reports, resolver, null, null, null);
+            var mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(advice)
+                    .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper)).build();
+            var path = "/api/mobile/" + F + "/reports/" + exit;
+            var req = exit.equals("custom") ? post(path).contentType("application/json").content("{}") : get(path);
+            var response = mvc.perform(req.header("Authorization", "Bearer " + role)
+                    .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                            new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, idOf.get(role), F, role)))
+                    .andExpect(status().isOk()).andReturn().getResponse();
+            var data = mapper.readTree(response.getContentAsByteArray()).required("data");
+            json = data.toString();
+            var order = exit.equals("custom") ? data.at("/data/sales") : data;
+            var ledger = exit.equals("custom") ? data.at("/data/finance") : data;
+            if (!exit.equals("finance")) {
+                assertThat(order.path("totalOrders").asInt()).isEqualTo(2);
+                assertThat(order.path("averageOrderValue").asDouble(-1)).isEqualTo(sales ? 423.26 : -1);
+                assertThat(order.path("totalRevenue").asDouble(-1)).as(json).isEqualTo(sales ? 846.52 : -1);
+            }
+            if (!exit.equals("sales")) {
+                assertThat(ledger.path("planCount").asInt()).isEqualTo(7);
+                if (role.equals("cashier")) assertThat(json).contains("581.12", "582.13");
+                if (role.equals("sales_manager")) assertThat(ledger.path("销售额").asDouble()).isEqualTo(846.52);
+                assertThat(ledger.path("totalRevenue").asDouble(-1)).as(json).isEqualTo(sales ? 846.52 : -1);
+            }
+        } else {
+            ToolExecutor tool = switch (exit) {
+                case "report_finance" -> new ReportFinanceTool();
+                case "payment_status" -> new PaymentStatusTool();
+                case "report_payment_status" -> new com.cretas.aims.ai.tool.impl.report.ReportPaymentStatusTool();
+                default -> new com.cretas.aims.ai.tool.impl.finance.FinanceStatsTool();
+            };
+            ReflectionTestUtils.setField(tool, "reportService", reports);
+            if (!exit.equals("finance_stats")) ReflectionTestUtils.setField(tool, "priceMaskResolver", resolver);
+            bind(role);
+            var reply = call(tool, role, Map.of());
+            assertThat(reply.getStatus()).as(reply.getMessage()).isEqualTo("SUCCESS");
+            var view = advice.maskedViewFor(reply.getResultData(), idOf.get(role));
+            json = mapper.writeValueAsString(view);
+            assertThat(json).contains("planCount");
+            if (sales) assertThat(json).contains("\"totalRevenue\":846.52");
+            else assertThat(mapper.writeValueAsString(reply) + new ResultFormatterServiceImpl().format(reply))
+                    .doesNotContain("846.52").contains("销售金额");
+        }
+        if (!sales) assertThat(json).doesNotContain("846.52", "423.26").contains("销售金额");
+        if (!cost) assertThat(json).doesNotContain("711.22", "135.3");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"roe", "roa", "dupont", "liquidity", "solvency", "ratio"})
+    void ratioRevenue(String key) throws Exception {
+        reportGrants(false);
+        when(reports.getFinanceReport(eq(F), any(), any())).thenReturn(Map.of(
+                "totalRevenue", 846.52, "totalAssets", 2000, "totalProfit", 200,
+                "totalEquity", 1000, "currentAssets", 200, "currentLiabilities", 120, "totalLiabilities", 500));
+        ToolExecutor tool = switch (key) {
+            case "roe" -> new com.cretas.aims.ai.tool.impl.finance.FinanceRoeTool();
+            case "roa" -> new com.cretas.aims.ai.tool.impl.finance.FinanceRoaTool();
+            case "dupont" -> new com.cretas.aims.ai.tool.impl.finance.FinanceDupontTool();
+            case "liquidity" -> new com.cretas.aims.ai.tool.impl.finance.FinanceLiquidityTool();
+            case "solvency" -> new com.cretas.aims.ai.tool.impl.finance.FinanceSolvencyTool();
+            default -> new com.cretas.aims.ai.tool.impl.report.ReportFinanceRatioTool();
+        };
+        ReflectionTestUtils.setField(tool, "reportService", reports);
+        String role = "procurement_manager";
+        bind(role);
+        var reply = call(tool, role, Map.of("ratioType", "DUPONT"));
+        assertThat(reply.getStatus()).as(reply.getMessage()).isEqualTo("SUCCESS");
+        assertThat(mapper.writeValueAsString(reply.getResultData())).contains("financeData", "销售金额")
+                .doesNotContain("846.52", "assetTurnover");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"month,false", "month,true", "year,false", "year,true", "forecast,false", "forecast,true",
+            "salesTwin,false", "salesTwin,true", "workshop,false", "workshop,true"})
+    void nestedRevenue(String shape, boolean visible) throws Exception {
+        String role = visible ? "sales_manager" : "warehouse_manager";
+        levels.put(role, Map.of("analytics", "r", "dashboard", "r", "finance", "r", "sales", visible ? "r" : "-"));
+        bind(role);
+        var finance = Map.of("totalRevenue", 846.52, "totalCost", 711.22, "totalProfit", 135.30);
+        Map<String, Object> report = switch (shape) {
+            case "month" -> Map.of("finance", finance);
+            case "year" -> Map.of("yearFinance", finance, "monthlyTrend", List.of(Map.of("finance", finance)));
+            case "forecast" -> Map.of("avgDailyRevenue", 846.52, "expectedRevenue", 1693.04);
+            default -> Map.of("totalRevenue", 846.52, "revenue", 415.21, "salesAmount", 431.31);
+        };
+        when(reports.getDashboardOverview(eq(F), anyString())).thenReturn(report);
+        ToolExecutor tool = switch (shape) {
+            case "salesTwin" -> new com.cretas.aims.ai.tool.impl.sales.SalesReportTool();
+            case "workshop" -> new com.cretas.aims.ai.tool.impl.report.ReportWorkshopDailyTool();
+            default -> new com.cretas.aims.ai.tool.impl.report.ReportSalesTool();
+        };
+        ReflectionTestUtils.setField(tool, "reportService", reports);
+        var reply = call(tool, role, Map.of("period", shape.equals("year") ? "yearly" : "monthly"));
+        assertThat(reply.getStatus()).as(reply.getMessage()).isEqualTo("SUCCESS");
+        if (!visible) {
+            assertThat(mapper.writeValueAsString(reply)).doesNotContain("846.52", "1693.04", "415.21", "431.31");
+            assertThat(reply.getMessage()).contains("销售金额");
+        }
+        checkRevenue(mapper.writeValueAsString(advice.maskedViewFor(reply.getResultData(), idOf.get(role))), shape, visible);
+        assertThat(report.toString()).contains("846.52");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"month,false", "month,true", "year,false", "year,true", "forecast,false", "forecast,true"})
+    void nestedRestRevenue(String shape, boolean visible) throws Exception {
+        String role = visible ? "sales_manager" : "warehouse_manager";
+        levels.put(role, Map.of("analytics", "r", "finance", "r", "sales", visible ? "r" : "-"));
+        bind(role);
+        var finance = Map.of("totalRevenue", 846.52, "totalCost", 711.22, "totalProfit", 135.30);
+        when(reports.getFinanceReport(eq(F), any(), any())).thenReturn(shape.equals("month")
+                ? Map.of("finance", finance) : Map.of("yearFinance", finance, "monthlyTrend", List.of(Map.of("finance", finance))));
+        when(reports.getForecastReport(F, "production", 2)).thenReturn(Map.of("avgDailyRevenue", 846.52, "expectedRevenue", 1693.04));
+        var mvc = MockMvcBuilders.standaloneSetup(new ReportController(reports, resolver, null, null, null))
+                .setControllerAdvice(advice).setMessageConverters(new MappingJackson2HttpMessageConverter(mapper)).build();
+        var response = mvc.perform(get("/api/mobile/" + F + "/reports/" + (shape.equals("forecast") ? "forecast" : "finance"))
+                .param("type", "production").param("days", "2").header("Authorization", "Bearer " + role)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                        new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, idOf.get(role), F, role)))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        checkRevenue(mapper.readTree(response.getContentAsByteArray()).required("data").toString(), shape, visible);
+    }
+
+    private void checkRevenue(String json, String shape, boolean visible) {
+        assertThat(json).doesNotContain("711.22", "135.3");
+        if (!visible) {
+            assertThat(json).contains("销售金额").doesNotContain("846.52", "1693.04", "415.21", "431.31");
+            return;
+        }
+        assertThat(json).contains("846.52");
+        if (shape.equals("year")) assertThat(json.split("846[.]52", -1)).hasSize(3);
+        if (shape.equals("forecast")) assertThat(json).contains("1693.04");
+        if (shape.equals("salesTwin") || shape.equals("workshop")) assertThat(json).contains("415.21", "431.31");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"dupont,true", "dupont,false", "ratio,true", "ratio,false"})
+    void revenueReason(String key, boolean present) throws Exception {
+        reportGrants(false);
+        var data = new HashMap<String, Object>(Map.of("totalAssets", 2000, "totalProfit", 200, "totalEquity", 1000));
+        if (present) data.put("totalRevenue", 846.52);
+        when(reports.getFinanceReport(eq(F), any(), any())).thenReturn(data);
+        ToolExecutor tool = key.equals("dupont") ? new com.cretas.aims.ai.tool.impl.finance.FinanceDupontTool()
+                : new com.cretas.aims.ai.tool.impl.report.ReportFinanceRatioTool();
+        ReflectionTestUtils.setField(tool, "reportService", reports);
+        bind("procurement_manager");
+        var reply = call(tool, "procurement_manager", Map.of("ratioType", "DUPONT"));
+        assertThat(reply.getStatus()).isEqualTo("SUCCESS");
+        String json = mapper.writeValueAsString(reply.getResultData());
+        if (present) assertThat(json).contains("按权限不显示").doesNotContain("数据不足", "营业收入", "dupontROE");
+        else assertThat(json).contains("数据不足", "营业收入").doesNotContain("按权限不显示");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"report_sales", "report_dashboard_overview", "dashboard/overview", "customer_revenue_trend"})
+    void dashboardAndCustomerSales(String exit) throws Exception {
+        for (String role : List.of("warehouse_manager", "sales_manager")) {
+            boolean visible = role.equals("sales_manager");
+            levels.put(role, Map.of("dashboard", "r", "finance", "r", "sales", visible ? "r" : "-"));
+            when(reports.getDashboardOverview(eq(F), anyString())).thenAnswer(i ->
+                    new HashMap<>(Map.of("totalRevenue", 846.52, "completedBatches", 16)));
+            bind(role);
+            String json;
+            if (exit.equals("dashboard/overview")) {
+                var mvc = MockMvcBuilders.standaloneSetup(new ReportController(reports, resolver, null, null, null))
+                        .setControllerAdvice(advice)
+                        .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper)).build();
+                var response = mvc.perform(get("/api/mobile/" + F + "/reports/" + exit)
+                        .header("Authorization", "Bearer " + role)
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, idOf.get(role), F, role)))
+                        .andExpect(status().isOk()).andReturn().getResponse();
+                json = mapper.readTree(response.getContentAsByteArray()).required("data").toString();
+            } else {
+                ToolExecutor tool;
+                if (exit.equals("customer_revenue_trend")) {
+                    tool = new com.cretas.aims.ai.tool.impl.workdesk.CustomerRevenueTrendTool();
+                    var repo = mock(com.cretas.aims.repository.inventory.SalesOrderRepository.class);
+                    var order = new com.cretas.aims.entity.inventory.SalesOrder();
+                    order.setOrderDate(java.time.LocalDate.now());
+                    order.setTotalAmount(new BigDecimal("846.52"));
+                    when(repo.findByFactoryIdAndDateRange(eq(F), any(), any())).thenReturn(List.of(order));
+                    ReflectionTestUtils.setField(tool, "businessRowScope", mock(com.cretas.aims.security.BusinessRowScope.class));
+                    ReflectionTestUtils.setField(tool, "salesOrderRepository", repo);
+                } else {
+                    tool = exit.equals("report_sales") ? new com.cretas.aims.ai.tool.impl.report.ReportSalesTool()
+                            : new com.cretas.aims.ai.tool.impl.report.ReportDashboardOverviewTool();
+                    ReflectionTestUtils.setField(tool, "reportService", reports);
+                }
+                var reply = call(tool, role, Map.of());
+                assertThat(reply.getStatus()).as(reply.getMessage()).isEqualTo("SUCCESS");
+                json = mapper.writeValueAsString(advice.maskedViewFor(reply.getResultData(), idOf.get(role)));
+                if (!visible) assertThat(mapper.writeValueAsString(reply)).doesNotContain("846.52");
+            }
+            assertThat(json).contains(exit.equals("customer_revenue_trend") ? "orderCount" : "completedBatches");
+            if (visible) assertThat(json).contains("846.52");
+            else assertThat(json).contains("销售金额").doesNotContain("846.52", "changeFromPrevMonth");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"sku", "summary"})
+    void salesMarginRevenue(String mode) throws Exception {
+        var query = mock(com.cretas.aims.service.reports.OperatingReportGrossMarginQuery.class);
+        var row = new HashMap<String, Object>(Map.of("product_type_id", "A", "product_name", "Widget",
+                "total_qty", BigDecimal.TEN, "order_count", 1, "line_count", 2, "costed_line_count", 2,
+                "revenue", new BigDecimal("846.52"), "costed_revenue", new BigDecimal("846.52"),
+                "cost", new BigDecimal("300.82")));
+        when(query.fetch(eq(F), any(), any())).thenAnswer(i ->
+                com.cretas.aims.service.reports.OperatingReportGrossMarginQuery.payload(
+                        new java.util.ArrayList<>(List.of(row)), false));
+        ToolExecutor tool;
+        if (mode.equals("sku")) {
+            tool = new com.cretas.aims.ai.tool.impl.report.SkuGrossMarginTool();
+            ReflectionTestUtils.setField(tool, "productTypeRepository", mock(ProductTypeRepository.class));
+            ReflectionTestUtils.setField(tool, "realizedQuery", query);
+        } else {
+            tool = new com.cretas.aims.ai.tool.impl.report.ReportSalesMarginSummaryTool();
+            ReflectionTestUtils.setField(tool, "marginQuery", query);
+        }
+        ReflectionTestUtils.setField(tool, "llmCostScope", ProcessSecretLlmCostScope.standalone());
+        reportGrants(true);
+        for (String role : List.of("finance_manager", "procurement_manager")) {
+            boolean sales = role.equals("procurement_manager");
+            levels.put(role, Map.of("finance", sales ? "r" : "rw", "sales", sales ? "r" : "-"));
+            bind(role);
+            var reply = call(tool, role, Map.of());
+            assertThat(reply.getStatus()).as(reply.getMessage()).isEqualTo("SUCCESS");
+            String raw = mapper.writeValueAsString(reply);
+            String view = mapper.writeValueAsString(advice.maskedViewFor(reply.getResultData(), idOf.get(role)));
+            if (sales) assertThat(view).contains("846.52").doesNotContain("300.82");
+            else assertThat(raw + view).contains("销售金额").doesNotContain("846.52");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void shippedRevenue(boolean visible) throws Exception {
+        String role = "finance_manager";
+        levels.put(role, Map.of("finance", "rw", "sales", visible ? "r" : "-"));
+        bind(role);
+        var service = mock(com.cretas.aims.service.finance.ShipmentSkuMarginService.class);
+        when(service.summarize(eq(F), any(), any())).thenReturn(
+                com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO.builder().status("OK")
+                        .periodStart(java.time.LocalDate.now()).periodEnd(java.time.LocalDate.now())
+                        .revenue(new BigDecimal("846.52")).cost(new BigDecimal("300.82")).build());
+        var rows = mock(com.cretas.aims.security.BusinessRowScope.class);
+        when(rows.recordCreatorIds(F)).thenReturn(null);
+        var prices = new com.cretas.aims.security.InsightPriceAccess(users,
+                new com.cretas.aims.security.PriceVisibility(permissions));
+        var query = new com.cretas.aims.service.finance.ShippedGrossProfitChatQuery(
+                service, prices, rows, ProcessSecretLlmCostScope.standalone());
+        var tool = new com.cretas.aims.ai.tool.impl.report.ReportShippedGrossProfitTool();
+        ReflectionTestUtils.setField(tool, "query", query);
+        var reply = call(tool, role, Map.of());
+        assertThat(reply.getStatus()).as(reply.getMessage()).isEqualTo("SUCCESS");
+        assertThat(reply.getMessage()).contains("300.82");
+        if (visible) assertThat(reply.getMessage()).contains("846.52");
+        else assertThat(mapper.writeValueAsString(reply)).contains("销售金额").doesNotContain("846.52");
     }
 
     private void reportGrants(boolean both) {

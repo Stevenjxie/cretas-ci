@@ -68,8 +68,9 @@ class GrossMarginVisibilityCrossToolContractTest {
      */
     enum Account {
         VIEWER_FINANCE_READ_NO_PRICE_VIEW(Set.of("finance:read", "production:read"), true, false, false),
-        PRICE_VIEW_FINANCE_READ(Set.of("finance:read", "procurement:price:view", "sales:read"), true, true, false),
-        FINANCE_MANAGER(Set.of("finance:read_write", "procurement:price:view"), true, true, true),
+        // Keep the rate-only control independent of the sales grant tested in OperationalCostToolsContractTest.
+        PRICE_VIEW_FINANCE_READ(Set.of("finance:read", "procurement:price:view"), true, true, false),
+        FINANCE_MANAGER(Set.of("sales:read", "finance:read_write", "procurement:price:view"), true, true, true),
         F006_SALES_MANAGER_NO_FINANCE(Set.of("procurement:price:view", "sales:read", "analytics:read"), false, false, false);
 
         final Set<String> held;

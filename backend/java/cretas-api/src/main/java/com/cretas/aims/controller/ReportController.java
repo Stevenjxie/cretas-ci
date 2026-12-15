@@ -9,6 +9,7 @@ import com.cretas.aims.dto.report.ProductionByProductDTO;
 import com.cretas.aims.dto.report.SalesProductProfitRowDTO;
 import com.cretas.aims.security.PriceMaskResolver;
 import com.cretas.aims.security.PriceSensitive;
+import com.cretas.aims.service.report.SalesAmountProjection;
 import com.cretas.aims.service.report.ArApReportProjection;
 import com.cretas.aims.service.ReportService;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -119,7 +120,8 @@ public class ReportController {
         if (priceMaskResolver.shouldMaskOperationalCost(authorization)) {
             maskOperationalDashboardCosts(overview);
         }
-        return ApiResponse.success(overview);
+        return ApiResponse.success(SalesAmountProjection.project(overview,
+                !priceMaskResolver.shouldMaskPrice(authorization, PriceSensitive.SALES)));
     }
 
     /**
@@ -254,10 +256,18 @@ public class ReportController {
         return ApiResponse.success(report);
     }
 
-    /**
-     * 获取财务报表
-     */
-    @GetMapping("/finance")
+    // Keep the original request contract for calls without a bearer header.
+    @GetMapping(value = "/finance", headers = "!Authorization")
+    @RequirePermission(value = {"finance:read", "finance:read_write", "procurement:price:view"},
+            alsoAny = {"analytics:read", "analytics:read_write"})
+    public ApiResponse<Map<String, Object>> getFinanceReport(
+            @PathVariable String factoryId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
+        return getFinanceReport(factoryId, startDate, endDate, null);
+    }
+
+    @GetMapping(value = "/finance", headers = "Authorization")
     @Operation(summary = "获取财务报表", description = "获取指定日期范围的财务报表，默认近30天")
     // 应收 / 应付 / 客户预收 / 收入 / 成本: App 里只在「经营分析」页 (web 路由 module=analytics, 卡片「往来余额」;
     // RN 只在老板 / 厂长报表与处理看板的时段成本分析) 出现。没有经营分析模块的角色在 App 里看不到它, 接口也不给
@@ -269,7 +279,8 @@ public class ReportController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
             @Parameter(description = "开始日期，默认30天前") LocalDate startDate,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
-            @Parameter(description = "结束日期，默认今天") LocalDate endDate) {
+            @Parameter(description = "结束日期，默认今天") LocalDate endDate,
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
         // 默认值: 近30天
         LocalDate effectiveEndDate = endDate != null ? endDate : LocalDate.now();
         LocalDate effectiveStartDate = startDate != null ? startDate : effectiveEndDate.minusDays(30);
@@ -283,7 +294,10 @@ public class ReportController {
             report.put("accountsPayable", null);
             report.put("customerPrepayments", null);
         }
-        return ApiResponse.success(report);
+        // Without a sales permission decision, keep the report but withhold its sales amounts.
+        boolean salesVisible = priceMaskResolver != null
+                && !priceMaskResolver.shouldMaskPrice(authorization, PriceSensitive.SALES);
+        return ApiResponse.success(SalesAmountProjection.project(report, salesVisible));
     }
 
     // quality 和 equipment 报表已移至 ProcessingController
@@ -321,10 +335,8 @@ public class ReportController {
         log.info("获取销售报表: factoryId={}, startDate={}, endDate={}",
                 factoryId, effectiveStartDate, effectiveEndDate);
         Map<String, Object> report = reportService.getSalesReport(factoryId, effectiveStartDate, effectiveEndDate);
-        if (priceMaskResolver.shouldMaskPrice(authorization, PriceSensitive.SALES)) {
-            report = withoutField(report, "averageOrderValue");
-        }
-        return ApiResponse.success(report);
+        return ApiResponse.success(SalesAmountProjection.project(report,
+                !priceMaskResolver.shouldMaskPrice(authorization, PriceSensitive.SALES)));
     }
 
     // cost-analysis 已移至 AIController (通过 Python AI 服务计算)
@@ -400,7 +412,8 @@ public class ReportController {
         if ("cost".equalsIgnoreCase(type) && maskReportCosts(authorization)) {
             report = withoutForecastAmounts(report);
         }
-        return ApiResponse.success(report);
+        return ApiResponse.success(SalesAmountProjection.project(report,
+                !priceMaskResolver.shouldMaskPrice(authorization, PriceSensitive.SALES)));
     }
 
     /**
@@ -670,7 +683,7 @@ public class ReportController {
             if (maskPrice && ("inventory".equalsIgnoreCase(section) || copy.containsKey("totalBatches"))) {
                 copy.remove("totalValue");
             }
-            if (maskSales) copy.remove("averageOrderValue");
+            SalesAmountProjection.apply(copy, !maskSales);
             return copy;
         }
     }

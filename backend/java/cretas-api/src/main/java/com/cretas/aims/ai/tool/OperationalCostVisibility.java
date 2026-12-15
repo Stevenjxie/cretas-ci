@@ -29,7 +29,7 @@ public final class OperationalCostVisibility {
     /** Keep the upstream ledger projection intact, without forwarding plan costs or derived profits. */
     public static Map<String, Object> publicFinance(Map<String, Object> report) {
         var result = new LinkedHashMap<String, Object>();
-        for (String key : List.of("totalRevenue", "planCount", "processSecretNote",
+        for (String key : List.of("totalRevenue", "totalOrders", "planCount", "processSecretNote",
                 "excludedProtectedProductCount", "arApAmountNotice", "accountsReceivable", "accountsPayable",
                 "customerPrepayments", "arApLedgerEntryCount", "hasArApLedgerEntries", "arApScopeApplied", "arApNote")) {
             if (report.containsKey(key)) result.put(key, report.get(key));

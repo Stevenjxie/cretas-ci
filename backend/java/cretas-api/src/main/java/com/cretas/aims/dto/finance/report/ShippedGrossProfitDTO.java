@@ -34,7 +34,8 @@ public class ShippedGrossProfitDTO {
     private String status;
     /** 期间内已确认发货的明细行数 (不含母单)。 */
     private int shipmentLineCount;
-    @PriceSensitive private BigDecimal revenue;
+    @PriceSensitive(permission = PriceSensitive.SALES) private BigDecimal revenue;
+    @com.fasterxml.jackson.annotation.JsonIgnore private boolean revenueHidden;
     @PriceSensitive private BigDecimal cost;
     @PriceSensitive private BigDecimal grossProfit;
     /** 毛利率 (%), 收入为 0 时没有定义 (null)。 */

@@ -40,7 +40,12 @@ public class ShippedGrossProfitChatQuery {
         if (start == null || end == null || end.isBefore(start) || !end.isBefore(start.plusYears(1))) {
             return ShippedGrossProfitDTO.builder().status(INVALID_PERIOD).build();
         }
-        return shipments.summarize(factoryId, start, end);
+        var report = shipments.summarize(factoryId, start, end);
+        if (report != null && !priceAccess.currentSales(factoryId)) {
+            report.setRevenue(null);
+            report.setRevenueHidden(true);
+        }
+        return report;
     }
 
     public String answer(ShippedGrossProfitDTO result) {
@@ -53,7 +58,8 @@ public class ShippedGrossProfitChatQuery {
         return ChatReadMessages.text("shippedProfit.answer", result.getPeriodStart(), result.getPeriodEnd(),
                 ChatReadMessages.text(result.getBasis() == ShippedRevenueBasis.NET
                         ? "shippedProfit.net" : "shippedProfit.gross"),
-                amount(result.getRevenue()), amount(result.getCost()), amount(result.getGrossProfit()),
+                result.isRevenueHidden() ? com.cretas.aims.service.report.SalesAmountProjection.notice()
+                        : amount(result.getRevenue()), amount(result.getCost()), amount(result.getGrossProfit()),
                 result.getMarginRate() == null ? amount(null) : result.getMarginRate().toPlainString() + "%",
                 ShippedGrossProfitDTO.OK.equals(result.getStatus())
                         ? "" : ChatReadMessages.text("shippedProfit.status." + result.getStatus()));
