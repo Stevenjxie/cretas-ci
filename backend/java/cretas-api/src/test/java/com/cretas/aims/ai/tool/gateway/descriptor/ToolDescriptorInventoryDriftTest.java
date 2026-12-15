@@ -475,6 +475,12 @@ class ToolDescriptorInventoryDriftTest {
         }
 
         private static Set<String> parseStringSet(String body, Path path) {
+            if (body.trim().equals("return com.cretas.aims.controller.finance.PaymentWritePermission.REGISTER;")) {
+                return com.cretas.aims.controller.finance.PaymentWritePermission.REGISTER;
+            }
+            if (body.trim().equals("return com.cretas.aims.controller.finance.PaymentWritePermission.QUICK;")) {
+                return com.cretas.aims.controller.finance.PaymentWritePermission.QUICK;
+            }
             if (body.trim().equals("return ShipmentRecordReadAccess.PERMISSIONS;")) {
                 return com.cretas.aims.security.ShipmentRecordReadAccess.PERMISSIONS;
             }

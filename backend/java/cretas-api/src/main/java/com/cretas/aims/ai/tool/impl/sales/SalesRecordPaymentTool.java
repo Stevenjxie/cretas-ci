@@ -1,6 +1,7 @@
 package com.cretas.aims.ai.tool.impl.sales;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.security.ActorIdentityGuard;
 import com.cretas.aims.entity.enums.PaymentMethod;
 import com.cretas.aims.entity.finance.ArApTransaction;
 import com.cretas.aims.service.finance.ArApService;
@@ -39,6 +40,7 @@ public class SalesRecordPaymentTool extends AbstractBusinessTool {
         counterpartyId.put("type", "string");
         counterpartyId.put("description", "客户ID");
         properties.put("counterpartyId", counterpartyId);
+        properties.put("salesOrderId", Map.of("type", "string", "description", "关联销售订单ID（可选）"));
 
         Map<String, Object> amount = new HashMap<>();
         amount.put("type", "number");
@@ -72,27 +74,19 @@ public class SalesRecordPaymentTool extends AbstractBusinessTool {
         return Arrays.asList("counterpartyId", "amount");
     }
 
+    private PaymentMethod method(Map<String, Object> params) {
+        return PaymentMethod.valueOf(getString(params, "paymentMethod", "BANK_TRANSFER"));
+    }
+
     @Override
-    protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
+    protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) {
+        Long userId = ActorIdentityGuard.requireFactoryToolActor(factoryId, context);
         String counterpartyId = getString(params, "counterpartyId");
         BigDecimal amount = getBigDecimal(params, "amount");
-
-        String methodStr = getString(params, "paymentMethod");
-        PaymentMethod method = PaymentMethod.BANK_TRANSFER;
-        if (methodStr != null) {
-            try {
-                method = PaymentMethod.valueOf(methodStr);
-            } catch (IllegalArgumentException e) {
-                log.warn("Unknown payment method: {}, using BANK_TRANSFER", methodStr);
-            }
-        }
-
+        PaymentMethod method = method(params);
         String paymentReference = getString(params, "paymentReference");
         String remark = getString(params, "remark");
-        // Issue #317 fix: AI tool path doesn't scope by SO; pass null so payment
-        // posts as on-account customer prepayment without SO link.
         String salesOrderId = getString(params, "salesOrderId");
-        Long userId = context.get("userId") != null ? ((Number) context.get("userId")).longValue() : 0L;
 
         ArApTransaction transaction = arApService.recordArPayment(
                 factoryId, counterpartyId, salesOrderId, amount, method,
@@ -138,6 +132,6 @@ public class SalesRecordPaymentTool extends AbstractBusinessTool {
      */
     @Override
     public java.util.Set<String> getRequiredPermissions() {
-        return java.util.Set.of("finance:read_write");
+        return com.cretas.aims.controller.finance.PaymentWritePermission.QUICK;
     }
 }

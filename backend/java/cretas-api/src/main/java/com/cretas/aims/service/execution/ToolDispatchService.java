@@ -12,6 +12,7 @@ import com.cretas.aims.ai.dto.Tool;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolParameterGroups;
 import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.controller.finance.PaymentWritePermission;
 import com.cretas.aims.ai.tool.impl.hr.LeaveRequestWithdrawTool;
 import com.cretas.aims.ai.tool.ToolRbacEnforcer;
 import com.cretas.aims.ai.tool.ToolRegistry;
@@ -84,6 +85,8 @@ public class ToolDispatchService {
     private com.cretas.aims.service.config.aiconfig.FactoryConfigAssistantPreview configurationAssistant;
     @Autowired
     private WriteConversationAdmission writeConversationAdmission;
+    @Autowired
+    private PaymentWritePermission paymentWritePermission;
     @Autowired
     private com.cretas.aims.service.intent.ControlledPurchaseTaskExecutionService controlledPurchase;
 
@@ -250,6 +253,11 @@ public class ToolDispatchService {
 
     // ==================== 公开方法 ====================
 
+    private Optional<IntentExecuteResponse> paymentModuleDenial(ToolExecutor tool, String factoryId, Long userId) {
+        return PaymentWritePermission.moduleFor(tool.getToolName())
+                .flatMap(rule -> paymentWritePermission.moduleDenial(rule, factoryId, userId));
+    }
+
     /**
      * 使用 Tool 执行意图
      */
@@ -271,6 +279,8 @@ public class ToolDispatchService {
             var denied = writeConversationAdmission.check(tool, factoryId, userId, intent);
             if (denied.isPresent()) return IntentExecuteResponse.builder().status("NO_PERMISSION")
                     .message(denied.get()).formattedText(denied.get()).executedAt(LocalDateTime.now()).build();
+            var moduleDenied = paymentModuleDenial(tool, factoryId, userId);
+            if (moduleDenied.isPresent()) return moduleDenied.get();
         }
         // 深层外发 (抽参、纠错、选工具、消歧…) 不带工厂参数: 按本次路径上认定的工厂脱敏 —— 平台账号替某厂
         // 操作时也按那家工厂的保密产品名换代号 (Steve 2026-10-29, LlmEgressGuard.analysing)
@@ -1702,6 +1712,8 @@ public class ToolDispatchService {
             var denied = writeConversationAdmission.check(tool, factoryId, userId, intent);
             if (denied.isPresent()) return IntentExecuteResponse.builder().status("NO_PERMISSION")
                     .message(denied.get()).formattedText(denied.get()).executedAt(LocalDateTime.now()).build();
+            var moduleDenied = paymentModuleDenial(tool, factoryId, userId);
+            if (moduleDenied.isPresent()) return moduleDenied.get();
         }
         // 深层外发 (抽参、纠错、选工具、消歧…) 不带工厂参数: 按本次路径上认定的工厂脱敏 —— 平台账号替某厂
         // 操作时也按那家工厂的保密产品名换代号 (Steve 2026-10-29, LlmEgressGuard.analysing)
@@ -3211,7 +3223,10 @@ public class ToolDispatchService {
                 parametersSchema.put("properties", properties);
             }
             boolean groundRelativeDates = Boolean.TRUE.equals(parametersSchema.get("x-llm-relative-dates"));
-            Collection<String> candidates = (optionalOnly || (groundRelativeDates && extractOptional))
+            // Writes can opt in to filling optional fields even when the order and amount are already bound.
+            boolean fillMissing = Boolean.TRUE.equals(parametersSchema.get("x-llm-extract-missing-optional"));
+            Collection<String> candidates = fillMissing ? properties.keySet()
+                    : (optionalOnly || (groundRelativeDates && extractOptional))
                     ? (extractOptional ? properties.keySet().stream()
                             .filter(name -> !QUERY_SUBJECT.equals(name)).collect(Collectors.toList()) : List.<String>of())
                     : requiredParams;
@@ -3340,6 +3355,7 @@ public class ToolDispatchService {
                                 throw new CustomerParameterExtractionException();
                             }
                             extractedParams.putAll(grounded.accepted());
+                            if (fillMissing) extractedParams.keySet().retainAll(missingParams);
                             if ("customer_search".equals(tool.getToolName())) extractedParams.remove("listAll");
                             if (strictMaterial && factoryEntityResolver != null && factoryId != null
                                     && !given.test("batchNumber") && !given.test("materialName")

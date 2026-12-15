@@ -10,6 +10,24 @@ import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.impl.finance.InvoiceApproveTool;
 import com.cretas.aims.ai.tool.impl.finance.PaymentRecordTool;
+import com.cretas.aims.ai.tool.impl.sales.SalesRecordPaymentTool;
+import com.cretas.aims.annotation.RequirePermission;
+import com.cretas.aims.controller.finance.ArApController;
+import com.cretas.aims.controller.finance.PaymentRecordController;
+import com.cretas.aims.controller.finance.PaymentWritePermission;
+import com.cretas.aims.config.ModuleEnabledInterceptor;
+import com.cretas.aims.security.FactoryModuleAccess;
+import com.cretas.aims.service.UserModuleAccessService;
+import com.cretas.aims.service.config.FactoryConfigService;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.method.HandlerMethod;
+import com.cretas.aims.service.finance.impl.ArApServiceImpl;
+import com.cretas.aims.service.finance.FinancePaymentReferenceLock;
+import com.cretas.aims.service.finance.FinanceRowScopeQuery;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import java.util.Set;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.entity.User;
@@ -35,7 +53,6 @@ import com.cretas.aims.service.calibration.ExternalVerifierService;
 import com.cretas.aims.service.calibration.SelfCorrectionService;
 import com.cretas.aims.service.calibration.ToolCallRedundancyService;
 import com.cretas.aims.service.calibration.ToolResultValidatorService;
-import com.cretas.aims.service.finance.ArApService;
 import com.cretas.aims.service.finance.InvoiceService;
 import com.cretas.aims.service.finance.PaymentRecordService;
 import com.cretas.aims.service.finance.impl.InvoiceServiceImpl;
@@ -99,7 +116,8 @@ class FinancePreviewDispatchPostgresContractTest {
     @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({PaymentRecordServiceImpl.class, InvoiceServiceImpl.class, PaymentRecordTool.class, InvoiceApproveTool.class})
+    @Import({ArApServiceImpl.class, FinancePaymentReferenceLock.class, SalesRecordPaymentTool.class,
+            PaymentRecordServiceImpl.class, InvoiceServiceImpl.class, PaymentRecordTool.class, InvoiceApproveTool.class})
     static class Runtime { }
 
     @DynamicPropertySource
@@ -119,7 +137,8 @@ class FinancePreviewDispatchPostgresContractTest {
     @Autowired InvoiceRecordRepository invoices;
     @SpyBean PaymentRecordService payments;
     @SpyBean InvoiceService approvals;
-    @MockBean ArApService arAp;
+    @Autowired SalesRecordPaymentTool quick;
+    @MockBean FinanceRowScopeQuery rows;
     @MockBean OssService oss;
     @MockBean DataScopeResolver scopes;
     @Autowired PaymentRecordTool payment;
@@ -135,6 +154,9 @@ class FinancePreviewDispatchPostgresContractTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private final DashScopeClient model = mock(DashScopeClient.class);
     private ToolDispatchService dispatch;
+    private final FactoryConfigService config = mock(FactoryConfigService.class);
+    private final UserModuleAccessService access = mock(UserModuleAccessService.class);
+    private final UserRepository users = mock(UserRepository.class);
     private PreviewTokenService previewTokenService;
 
     @BeforeEach
@@ -156,14 +178,16 @@ class FinancePreviewDispatchPostgresContractTest {
         ReflectionTestUtils.setField(dispatch, "writeGuardService", guard);
         when(previewTokenService.createBoundToken(any())).thenReturn(IntentPreviewToken.builder()
                 .token("tok-1").commandDigest("digest-1").expiresAt(LocalDateTime.now().plusMinutes(5)).build());
-        var users = mock(UserRepository.class);
+        when(config.isModuleEnabled(FACTORY, "finance_ar")).thenReturn(true);
+        when(access.canAccessModule(user, "finance_ar")).thenReturn(true);
+        ReflectionTestUtils.setField(dispatch, "paymentWritePermission",
+                new PaymentWritePermission(new FactoryModuleAccess(config, access, users), users));
         user.setId(USER);
         user.setFactoryId(FACTORY);
         when(users.findById(USER)).thenReturn(Optional.of(user));
         var permissions = mock(PermissionService.class);
         when(permissions.hasAnyPermission(any(), any(String[].class))).thenAnswer(call ->
-                Arrays.asList((String[]) call.getRawArguments()[1]).contains(
-                        "finance_manager".equals(user.getRoleCode()) ? "finance:read_write" : "sales:read_write"));
+                Arrays.stream((String[]) call.getRawArguments()[1]).anyMatch(GRANTS.get(user.getRoleCode())::contains));
         var rbac = new ToolRbacGuard();
         ReflectionTestUtils.setField(rbac, "userRepository", users);
         ReflectionTestUtils.setField(rbac, "permissionService", permissions);
@@ -203,13 +227,23 @@ class FinancePreviewDispatchPostgresContractTest {
 
     @Autowired EntityManager em;
 
+    private static final Map<String, Set<String>> GRANTS = Map.of(
+            "finance_manager", Set.of("finance:read_write"),
+            "sales_manager", Set.of("sales:read_write"),
+            "sales_with_finance", Set.of("sales:read_write", "finance:read_write"),
+            "quality_manager", Set.of("quality:read_write"));
+
+    static Set<String> roles() { return GRANTS.keySet(); }
+
     private IntentExecuteResponse call(ToolExecutor tool, boolean preview, String role, Map<String, Object> params) {
         String code = tool.getToolName().toUpperCase(Locale.ROOT);
         user.setRoleCode(role);
-        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, FACTORY, role);
+        var type = "platform_admin".equals(role) ? AuthenticatedActorType.PLATFORM_ADMIN : AuthenticatedActorType.FACTORY_USER;
+        var actor = new AuthenticatedActor(type, USER, FACTORY, role);
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
             var request = IntentExecuteRequest.builder().intentCode(code).previewOnly(preview)
-                    .userInput(preview ? (tool == payment ? "收款 20 元，备注 QA-x" : "审核开票申请") : "确认")
+                    .userInput(preview ? (tool == payment ? "给销售订单 " + orderId + " 登记一笔收款 20 元，备注 QA-x"
+                            : tool == quick ? "客户 C1 快速收款 20 元" : "审核开票申请") : "确认")
                     .context(preview ? new HashMap<>(params) : guard.withServerConfirmation(new HashMap<>(params))).build();
             return dispatch.executeWithTool(tool, FACTORY, request, AIIntentConfig.builder()
                     .intentCode(code).intentName(tool.getDescription()).intentCategory("DATA_OPERATION")
@@ -234,7 +268,7 @@ class FinancePreviewDispatchPostgresContractTest {
                 CREATE TEMP TABLE ai_intent_configs (
                     id int primary key, intent_code text default 'FINANCE_PAYMENT_RECORD',
                     tool_name text default 'finance_payment_record', required_permission text,
-                    deleted_at timestamp, updated_at timestamp
+                    factory_id text, deleted_at timestamp, updated_at timestamp
                 ) ON COMMIT DROP
                 """);
         jdbc.execute("""
@@ -254,13 +288,36 @@ class FinancePreviewDispatchPostgresContractTest {
                 .containsExactly("finance:read_write", "finance:read_write", "custom:read_write", null, null, null);
         assertThat(jdbc.queryForList("select old_required_permission from ai_payment_permission_bak_20261215 order by id",
                 String.class)).containsExactly("finance:read_write,sales:read_write", null);
+        jdbc.update("update ai_intent_configs set factory_id='F006' where id=2");
+        jdbc.update("insert into ai_intent_configs(id, required_permission) values (7,'finance:read_write')");
+        jdbc.update("insert into ai_payment_permission_bak_20261215(id) values (3),(4),(5),(6)");
+        jdbc.update("update ai_intent_configs set required_permission='finance:read_write' where id in (4,5,6)");
+        jdbc.update("update ai_intent_configs set tool_name='sales_record_payment' where id=5");
+        String restore = new org.springframework.core.io.ClassPathResource(
+                "db/flyway/V20261216_6794__restore_payment_page_permission.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        String eligible = "select count(*) from ai_intent_configs c join ai_payment_permission_bak_20261215 b "
+                + "on c.id=b.id where c.factory_id is null and c.deleted_at is null "
+                + "and c.intent_code='FINANCE_PAYMENT_RECORD' and c.tool_name='finance_payment_record' "
+                + "and c.required_permission='finance:read_write'";
+        String live = "select count(*) from ai_intent_configs where deleted_at is null";
+        assertThat(jdbc.queryForObject(live, Integer.class)).isEqualTo(6);
+        assertThat(jdbc.queryForObject(eligible, Integer.class)).isOne();
+        jdbc.execute(restore);
+        assertThat(jdbc.queryForObject(eligible, Integer.class)).isZero();
+        assertThat(jdbc.queryForObject(live, Integer.class)).isEqualTo(6);
+        jdbc.execute(restore);
+        assertThat(jdbc.queryForList("select required_permission from ai_intent_configs order by id", String.class))
+                .containsExactly("finance:read_write,sales:read_write", "finance:read_write", "custom:read_write",
+                        "finance:read_write", "finance:read_write", "finance:read_write", "finance:read_write");
+        assertThat(jdbc.queryForList("select id from ai_payment_permission_bak_20261216", Integer.class))
+                .containsExactly(1);
     }
 
     @Test
-    void salesOnlyCannotPreviewOrConfirm() {
+    void qualityCannotPreviewOrConfirm() {
         var params = Map.<String,Object>of("salesOrderId", orderId, "amount", 20);
         for (boolean preview : List.of(true, false)) {
-            assertThat(call(payment, preview, "sales_manager", params).getStatus()).isEqualTo("NO_PERMISSION");
+            assertThat(call(payment, preview, "quality_manager", params).getStatus()).isEqualTo("NO_PERMISSION");
         }
         verifyNoInteractions(previewTokenService);
         verify(payments, never()).recordPayment(any(), any(), any(), any(), any(), any(), any(), any(), any());
@@ -270,13 +327,142 @@ class FinancePreviewDispatchPostgresContractTest {
     @Test
     void previewChecksBothPermissionsEvenWithoutConversationAdmission() {
         ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", mock(WriteConversationAdmission.class));
-        assertThat(call(payment, true, "sales_manager", Map.of("salesOrderId", orderId, "amount", 20))
+        assertThat(call(payment, true, "quality_manager", Map.of("salesOrderId", orderId, "amount", 20))
                 .getStatus()).isEqualTo("PERMISSION_DENIED");
         assertThat(call(invoice, true, "sales_manager", Map.of("invoiceId", invoiceId))
                 .getStatus()).isEqualTo("PERMISSION_DENIED");
         verifyNoInteractions(previewTokenService);
         verifyNoInteractions(payments, approvals);
         assertThat(paymentCount()).isZero();
+    }
+
+    @Test
+    void platformActorCannotUseFactoryPaymentTools() {
+        var params = Map.<String, Object>of("salesOrderId", orderId, "counterpartyId", "C1", "amount", 20);
+        for (ToolExecutor tool : List.of(payment, quick)) {
+            for (boolean preview : List.of(true, false)) {
+                assertThat(call(tool, preview, "platform_admin", params).getStatus()).isEqualTo("NO_PERMISSION");
+            }
+        }
+        verifyNoInteractions(previewTokenService);
+        assertThat(paymentCount()).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from ar_ap_transactions where sales_order_id=?",
+                Integer.class, orderId)).isZero();
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void paymentModuleMatchesPageEvenWhenDisabledAfterPreview(boolean register) throws Exception {
+        ToolExecutor tool = register ? payment : quick;
+        var controller = register ? PaymentRecordController.class : ArApController.class;
+        String method = register ? "recordPayment" : "recordArPayment";
+        var endpoint = Arrays.stream(controller.getDeclaredMethods()).filter(m -> m.getName().equals(method))
+                .findFirst().orElseThrow();
+        var page = new ModuleEnabledInterceptor(config, access, users, mapper);
+        var handler = new HandlerMethod(mock(controller), endpoint);
+        var request = new MockHttpServletRequest("POST", "/api/mobile/" + FACTORY + "/receivable/payment");
+        request.setAttribute("userId", USER);
+        var params = Map.<String, Object>of("salesOrderId", orderId, "counterpartyId", "C1", "amount", 20);
+        assertThat(page.preHandle(request, new MockHttpServletResponse(), handler)).isTrue();
+        assertThat(call(tool, true, "finance_manager", params).getStatus())
+                .isEqualTo(register ? "PREVIEW" : "PREVIEW_UNSUPPORTED");
+        var bound = register ? boundParameters() : params;
+
+        when(config.isModuleEnabled(FACTORY, "finance_ar")).thenReturn(false);
+        var response = new MockHttpServletResponse();
+        assertThat(page.preHandle(request, response, handler)).isFalse();
+        assertThat(response.getStatus()).isEqualTo(400);
+        var body = mapper.readTree(response.getContentAsString());
+        for (boolean preview : List.of(true, false)) {
+            var denied = call(tool, preview, "finance_manager", preview ? params : bound);
+            assertThat(denied.getStatus()).isEqualTo("NO_PERMISSION");
+            assertThat(denied.getMessage()).isEqualTo(body.get("message").asText());
+            var data = mapper.valueToTree(denied.getResultData());
+            assertThat(data.get("code")).isEqualTo(body.get("code"));
+            assertThat(data.get("actionHint")).isEqualTo(body.get("actionHint"));
+        }
+        when(config.isModuleEnabled(FACTORY, "finance_ar")).thenReturn(true);
+        when(access.canAccessModule(user, "finance_ar")).thenReturn(false);
+        var noAccess = call(tool, true, "finance_manager", params);
+        assertThat(noAccess.getStatus()).isEqualTo("NO_PERMISSION");
+        assertThat(mapper.valueToTree(noAccess.getResultData()).path("code").asInt()).isEqualTo(403);
+        if (register) verify(previewTokenService).createBoundToken(any());
+        else verifyNoInteractions(previewTokenService);
+        assertThat(paymentCount()).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from ar_ap_transactions where factory_id=? and sales_order_id=?",
+                Integer.class, FACTORY, orderId)).isZero();
+    }
+
+    @ParameterizedTest
+    @MethodSource("roles")
+    void registrationMatchesPage(String role) {
+        checkPage(role, payment, PaymentRecordController.class, "recordPayment", "payment_records");
+    }
+
+    @ParameterizedTest
+    @MethodSource("roles")
+    void quickMatchesPage(String role) {
+        // A real AR posting updates the customer and checks its factory and creator foreign keys.
+        var factory = new com.cretas.aims.entity.Factory();
+        factory.setId(FACTORY);
+        factory.setName("测试工厂");
+        em.persist(factory);
+        em.flush();
+        jdbc.update("insert into users(id, factory_id, username, password_hash, is_active, created_at, updated_at) "
+                + "values (42,'F006','QA-payment','!',true,now(),now())");
+        checkPage(role, quick, ArApController.class, "recordArPayment", "ar_ap_transactions");
+    }
+
+    private void checkPage(String role, ToolExecutor tool, Class<?> controller, String method, String table) {
+        var endpoint = Arrays.stream(controller.getDeclaredMethods()).filter(m -> m.getName().equals(method))
+                .findFirst().orElseThrow();
+        var rule = endpoint.getAnnotation(RequirePermission.class);
+        if (rule == null) rule = controller.getAnnotation(RequirePermission.class);
+        assertThat(rule.requireAll()).isFalse();
+        boolean allowed = Arrays.stream(rule.value()).anyMatch(GRANTS.get(role)::contains);
+        assertThat(allowed).isEqualTo(!role.equals("quality_manager") && (tool == payment || !role.equals("sales_manager")));
+        var params = Map.<String, Object>of("salesOrderId", orderId, "counterpartyId", "C1", "amount", 20);
+        String count = "select count(*) from " + table + " where factory_id='F006' and sales_order_id=?";
+        var preview = call(tool, true, role, params);
+        em.flush();
+        assertThat(jdbc.queryForObject(count, Integer.class, orderId)).isZero();
+        if (allowed) {
+            // Quick receipt has no comparable before-state yet. Exercise write admission separately.
+            assertThat(preview.getStatus()).as(preview.getMessage())
+                    .isEqualTo(tool == quick ? "PREVIEW_UNSUPPORTED" : "PREVIEW");
+            if (tool == quick) verifyNoInteractions(previewTokenService);
+            var response = call(tool, false, role, tool == quick ? params : boundParameters());
+            em.flush();
+            assertThat(jdbc.queryForObject(count, Integer.class, orderId)).as(response.getMessage()).isOne();
+        } else {
+            for (var denied : List.of(preview, call(tool, false, role, params))) {
+                assertThat(denied.getStatus()).as(denied.getMessage()).isEqualTo("NO_PERMISSION");
+                assertThat(denied.getMessage()).contains("没有权限");
+            }
+            verifyNoInteractions(previewTokenService);
+            em.flush();
+            assertThat(jdbc.queryForObject(count, Integer.class, orderId)).isZero();
+        }
+    }
+
+    @Test
+    void completeRequiredInputsStillExtractRemark() throws Exception {
+        when(model.chatWithTools(anyString(), anyString(), anyList())).thenReturn(new ChatCompletionResponse());
+        when(model.hasToolCalls(any())).thenReturn(true);
+        when(model.getFirstToolCall(any())).thenReturn(ToolCall.of("pay", "extract_parameters",
+                mapper.writeValueAsString(Map.of("remark", "QA-x", "amount", 99, "salesOrderId", "OTHER"))));
+        var preview = call(payment, true, "sales_manager", Map.of("salesOrderId", orderId, "amount", 20));
+        assertThat(preview.getStatus()).as(preview.getMessage()).isEqualTo("PREVIEW");
+        assertThat(preview.getConfirmableAction().getNewValues()).containsEntry("remark", "QA-x");
+        assertThat(paymentCount()).isZero();
+        var bound = boundParameters();
+        assertThat(bound).containsEntry("salesOrderId", orderId).containsEntry("remark", "QA-x");
+        call(payment, false, "sales_manager", bound);
+        assertThat(paymentCount()).isOne();
+        assertThat(jdbc.queryForMap("select remark, recorded_by from payment_records where factory_id='F006' "
+                + "and sales_order_id=? and amount=20", orderId))
+                .containsEntry("remark", "QA-x").containsEntry("recorded_by", USER);
+        verify(model).chatWithTools(anyString(), anyString(), anyList());
     }
 
     @Test

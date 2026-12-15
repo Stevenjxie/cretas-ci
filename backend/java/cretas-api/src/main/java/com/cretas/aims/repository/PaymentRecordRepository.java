@@ -48,6 +48,11 @@ public interface PaymentRecordRepository extends JpaRepository<PaymentRecord, St
     @Query("SELECT COALESCE(SUM(p.amount), 0) FROM PaymentRecord p WHERE p.salesOrderId = ?1 AND p.status = 'VERIFIED' AND p.deletedAt IS NULL")
     BigDecimal sumVerifiedAmountBySalesOrderId(String salesOrderId);
 
+    @Query("SELECT COALESCE(SUM(p.amount), 0) FROM PaymentRecord p WHERE p.factoryId = :factoryId " +
+            "AND p.salesOrderId = :orderId AND p.status = :status AND p.deletedAt IS NULL")
+    BigDecimal sumForOrder(@Param("factoryId") String factoryId, @Param("orderId") String orderId,
+                           @Param("status") PaymentRecordStatus status);
+
     /**
      * 防呆 R4 (幂等防双击): 5min 窗口内同 工厂/销售单/金额 的待核 (PENDING) 收款 → 视为重复点击。
      * 镜像 TransferServiceImpl.findRecentDuplicates。金额是最高完整性面 (Rule 4 明列收款),
