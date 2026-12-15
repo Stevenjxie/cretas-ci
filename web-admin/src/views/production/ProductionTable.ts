@@ -106,7 +106,11 @@ export default defineComponent({
         }
         return result;
       });
-      return h(CompatTable, { ...attrs, data: visible, rowKey: 'id' }, { default: () => decorated });
+      // UTable applies class to its scroll wrapper. Fixed layout needs an explicit table width.
+      return h(CompatTable, {
+        ...attrs, data: visible, rowKey: 'id',
+        class: [attrs.class, '[&>table]:w-full [&>table]:table-fixed'],
+      }, { default: () => decorated });
     };
   },
 });

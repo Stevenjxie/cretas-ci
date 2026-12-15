@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { mount } from '@vue/test-utils';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
+import ProductionTable from '@/views/production/ProductionTable';
 import { sourceWithChinese } from '@/i18n-pilot/sourceForTests';
 import { useT } from '@/i18n-pilot/useT';
 import {
@@ -46,6 +49,7 @@ describe('sales, procurement and production list integration', () => {
   const salesSource = readSource('../../../views/sales/orders/list.vue');
   const procurementSource = sourceWithChinese(readSource('../../../views/procurement/orders/list.vue'));
   const productionSource = readSource('../../../views/production/plans/list.vue');
+  const batchesSource = readSource('../../../views/production/batches/list.vue');
 
   it('sales list (Nuxt UI UTable) keeps the shared grid class and limited column selector', () => {
     expect(salesSource).toContain('business-list-table');
@@ -59,10 +63,26 @@ describe('sales, procurement and production list integration', () => {
     expect(procurementSource).toContain('<ListColumnSelector');
   });
 
-  it('production list uses the shared fixed-grid and limited column selector', () => {
-    expect(productionSource).toContain('business-list-table');
-    expect(productionSource).toContain('<ListColumnSelector');
-    expect(productionSource).toContain('table-layout="fixed"');
+  it('limits the production plan column selector to six columns', () => {
+    expect(productionSource).toMatch(/<ListColumnSelector\s[^>]*:max="productionColumnMax"/);
+    expect(productionSource).toContain('const productionColumnMax = 6');
+  });
+
+  it.each([
+    ['plans', productionSource, 'business-list-table', false],
+    ['batches', batchesSource, 'resizable-column-table', true],
+  ] as const)('passes the %s grid styling and fixed layout to the Nuxt table wrapper', (_, source, grid, grouped) => {
+    const classes = source.match(/<ProductionTable\s[^>]*\sclass="([^"]+)"/)?.[1];
+    expect(classes?.split(/\s+/)).toContain(grid);
+    const wrapper = mount(ProductionTable, {
+      props: { data: [], grouped },
+      attrs: { class: classes },
+      global: { stubs: nuxtPilotStubs },
+    });
+    expect(wrapper.getComponent(nuxtPilotStubs.UTable).classes()).toEqual(
+      expect.arrayContaining([grid, '[&>table]:w-full', '[&>table]:table-fixed']),
+    );
+    wrapper.unmount();
   });
 
   it('removes unexplained row markers and only shows sales/production selection in batch mode', () => {
@@ -72,6 +92,7 @@ describe('sales, procurement and production list integration', () => {
     // Nuxt UI 版: 勾选列只在 salesBatchMode 下进列定义
     expect(salesSource).toContain("salesBatchMode.value && { id: 'select' }");
     expect(productionSource).toContain('v-if="productionBatchMode" type="selection"');
+    expect(batchesSource).not.toContain('type="selection"');
   });
 
   it('keeps the procurement fixed columns sortable/filterable without adding bulk controls', () => {
