@@ -113,6 +113,8 @@ class ApprovalActionExecuteToolNodePinContractTest {
                 .currentNodeIds(new ArrayList<>(List.of("a1"))).contextJson(new HashMap<>())
                 .initiatedBy(INITIATOR).initiatedAt(LocalDateTime.now()).build();
         when(instances.findById("inst-1")).thenAnswer(call -> Optional.of(instance));
+        when(instances.findByFactoryIdAndIdIn(FACTORY, List.of("inst-1")))
+                .thenAnswer(call -> FACTORY.equals(instance.getFactoryId()) ? List.of(instance) : List.of());
         when(instances.save(any())).thenAnswer(call -> call.getArgument(0));
         when(history.save(any())).thenAnswer(call -> call.getArgument(0));
         WorkflowEngineServiceImpl engine = new WorkflowEngineServiceImpl(instances, history, workflows, null, null);

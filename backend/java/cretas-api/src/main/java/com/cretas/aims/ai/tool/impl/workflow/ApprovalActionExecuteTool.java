@@ -38,13 +38,7 @@ import java.util.Optional;
  * <p><b>下一审批人提示</b> (fool-proof Rule 2): 转换完毕后, 找 currentNodeIds 第一个 approval node
  * 的 approverRoles 作为下一审批人 hint, 加进 message.
  *
- * <p>factoryId 隔离豁免说明: doExecute() 使用 fetch-then-verify pattern —
- * (1) {@code instanceRepository.findById(instanceId)} 后紧跟 {@code factoryId equals 校验}
- * (instance.getFactoryId() != factoryId → 403); UUID 全局唯一不会跨工厂误命中.
- * (2) 操作人按 {@code findByIdAndFactoryId} 取, 非本厂账号 403.
- * (3) 业务服务按 factoryId 取业务单.
- * Audit 脚本 (tool-factory-isolation-audit.mjs) 见 findById() pattern 默认 HIGH, 此 Tool 实际
- * 安全 (fetch-then-verify), 故此处显式标注豁免.
+ * <p>预览和执行均按工厂查询账号与审批实例，业务服务按工厂取单。
  *
  * @since 2026-05-21 (Sprint 10 Loop 4)
  */
@@ -288,13 +282,11 @@ public class ApprovalActionExecuteTool extends AbstractBusinessTool {
                         .withCode("OA_TASK_FORBIDDEN"));
         String actorRole = actor.getRoleCode();
 
-        // 4. 载入实例并校验
-        ApprovalWorkflowInstance instance = instanceRepository.findById(instanceId)
-                .orElseThrow(() -> new BusinessException(404, "工作流实例不存在: " + instanceId));
-
-        if (!factoryId.equals(instance.getFactoryId())) {
-            throw new BusinessException(403, "工作流实例不属于当前工厂");
-        }
+        // 4. 外厂与缺失实例共用同一错误，避免回显实例 ID。
+        ApprovalWorkflowInstance instance = instanceRepository.findByFactoryIdAndIdIn(factoryId, List.of(instanceId))
+                .stream().findFirst()
+                .filter(row -> factoryId.equals(row.getFactoryId()))
+                .orElseThrow(() -> new BusinessException(404, "工作流实例不存在"));
 
         log.info("approval_action_execute - factoryId={}, instanceId={}, actorId={}, actorRole={}, action={}",
                 factoryId, instanceId, actorId, actorRole, action);
