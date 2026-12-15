@@ -138,7 +138,7 @@ public interface SalesDeliveryBatchAllocationService {
 
     /**
      * 各批次（批次 id → 批次单位数量）被<b>别的订单</b>有效发货分配占住、又不在那些订单自己 ACTIVE 预留里的量。
-     * 与 {@link #allocateBatches} 判可分配量是同一套算法；占用无法核算的批次按全部占用返回。
+     * 与 {@link #allocateBatches} 判可分配量是同一套算法；占用无法核算时明确报错，不把未知量当成缺货。
      */
     Map<String, BigDecimal> heldByOtherOrders(
             java.util.Collection<com.cretas.aims.entity.inventory.FinishedGoodsBatch> batches, String salesOrderId);

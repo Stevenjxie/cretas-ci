@@ -2700,6 +2700,27 @@ class SalesOrderFinanceLinkagePostgresContractTest {
     }
 
     @Test
+    void sharedBatchShipsOnlyOwnStockAndReleasesCancelledRemainderAfterCommit() throws Exception {
+        String stock = batchIn("WH-FG", "10");
+        String first = orderOf("6", stockedProduct);
+        String second = orderOf("4", stockedProduct);
+        approveAndLink(first);
+        approveAndLink(second);
+        assertThat(reservedFor(first)).isEqualByComparingTo("6");
+        assertThat(reservedFor(second)).isEqualByComparingTo("4");
+        shipBy("RECOMMENDED", unallocated(first, "6"), first, stock, "6");
+        assertThat(batchReserved(stock)).isEqualByComparingTo("4");
+        assertThat(reservedFor(second)).isEqualByComparingTo("4");
+        cancel(second);
+        assertThat(orderStatus(second)).isEqualTo("CANCELLED");
+        assertThat(batchReserved(stock)).isEqualByComparingTo("4");
+        drain();
+        assertThat(batchReserved(stock)).isZero();
+        assertThat(batchQuantity(stock, "shipped_quantity")).isEqualByComparingTo("6");
+        assertThat(asyncFailureCount()).isZero();
+    }
+
+    @Test
     void directShipmentConsumesOwnReservationBeforeFreeStock() throws Exception {
         String stock = batchIn("WH-FG", "10");
         String owner = orderOf("6", stockedProduct);
@@ -2733,7 +2754,10 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         approveAndLink(owner);
         Long line = jdbc.queryForObject("SELECT id FROM sales_order_items WHERE sales_order_id = ?", Long.class, owner);
         assertThatThrownBy(() -> sales.repairMissingSourceWarehouse(factory, owner, line, "WH-LOG"))
-                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(409));
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(409);
+                    assertThat(ex.getErrorCode()).isEqualTo("SOURCE_WAREHOUSE_RESERVATION_CONFLICT");
+                });
         assertThat(batchReserved(stock)).isEqualByComparingTo("6");
         sales.repairMissingSourceWarehouse(factory, owner, line, "WH-FG");
     }
@@ -2755,6 +2779,8 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         assertThat(reservedFor(second)).isEqualByComparingTo("4");
     }
 
+    @Autowired com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository reservationBatches;
+
     @Test
     void transferAcrossFactoriesPreservesOpenSourceOrder() throws Exception {
         String owner = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
@@ -2771,9 +2797,13 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         jdbc.update("UPDATE sales_orders SET factory_id = ? WHERE id = ?", source, owner);
         jdbc.update("UPDATE finished_goods_batches SET factory_id = ?, source_sales_order_id = ? WHERE id = ?",
                 source, owner, parent);
-        jdbc.update("UPDATE internal_transfers SET source_factory_id = ? WHERE id IN "
-                + "(SELECT transfer_id FROM internal_transfer_items WHERE target_batch_id = ?)", source, child);
         String later = orderOf("6", stockedProduct);
+        // A foreign batch id without a matching source factory on the transfer is not lineage.
+        assertThat(reservationBatches.findBatchIdsProducedForOtherOpenOrders(List.of(child), later)).isEmpty();
+        jdbc.update("UPDATE internal_transfers SET source_factory_id = ?, status = 'CONFIRMED' WHERE id IN "
+                + "(SELECT transfer_id FROM internal_transfer_items WHERE target_batch_id = ?)", source, child);
+        assertThat(reservationBatches.findBatchIdsProducedForOtherOpenOrders(List.of(child), later))
+                .containsExactly(child);
         approveAndLink(later);
         assertThat(batchReserved(child)).isZero();
         assertThat(planned(later)).isEqualByComparingTo("6");
@@ -2793,6 +2823,11 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         assertThat(batchReserved(stock)).isZero();
         assertThat(plans(later)).isEmpty();
         assertThat(failedMethods()).anyMatch(method -> method.contains("SupplyChainOrchestrator"));
+        String number = jdbc.queryForObject("SELECT batch_number FROM finished_goods_batches WHERE id = ?",
+                String.class, stock);
+        assertThat(jdbc.queryForList("SELECT exception_message FROM async_task_failures WHERE factory_id = ? "
+                + "AND method_signature LIKE '%SupplyChainOrchestrator%'", String.class, factory))
+                .anyMatch(message -> message.contains(number));
     }
 
     @Test
@@ -2810,15 +2845,22 @@ class SalesOrderFinanceLinkagePostgresContractTest {
             em.persist(target);
             em.flush();
             jdbc.update("UPDATE sales_orders SET factory_id = ? WHERE id = ?", other, later);
-            assertThat(allocations.heldByOtherOrders(List.of(em.find(FinishedGoodsBatch.class, stock)), later))
-                    .containsKey(stock);
             assertThat(allocations.heldByOtherOrders(List.of(em.find(FinishedGoodsBatch.class, stock)), later)
                     .get(stock)).isEqualByComparingTo("6");
         });
     }
 
     @Test
-    void transferLookupHasLeadingTargetBatchIndex() {
+    void transferLookupHasLeadingTargetBatchIndex() throws Exception {
+        var migration = new org.springframework.core.io.ClassPathResource(
+                "db/flyway/V20261215_461__internal_transfer_target_batch_index.sql");
+        String sql = migration.getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        tx().executeWithoutResult(status -> {
+            jdbc.execute("DROP INDEX IF EXISTS idx_iti_target_batch");
+            jdbc.execute(sql);
+            jdbc.execute(sql);
+            assertThat(jdbc.queryForObject("SHOW lock_timeout", String.class)).isEqualTo("3s");
+        });
         assertThat(jdbc.queryForList("SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() "
                 + "AND tablename = 'internal_transfer_items'", String.class))
                 .anyMatch(def -> def.contains("(target_batch_id)"));
