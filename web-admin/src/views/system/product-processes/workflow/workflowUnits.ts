@@ -6,6 +6,7 @@ import type {
 } from './types';
 import type { UnitCatalogItem, UnitDimension } from '@/api/unitContract';
 import { translateUnitLabel } from '@/i18n/unitLabels';
+import { useT } from '@/i18n-pilot/useT';
 import { toPlainWorkflowValue } from './workflowModel';
 
 export interface WorkflowUnitConversionRef {
@@ -26,6 +27,14 @@ export interface WorkflowUnitContext {
   aliases?: Record<string, string>;
   catalog?: UnitCatalogItem[];
   products: Record<string, WorkflowSkuUnitContract>;
+}
+
+const { t } = useT();
+
+export function workflowMaterialName(material: MaterialNodeData): string {
+  const name = material.name?.trim();
+  return name && name !== material.skuId && !name.includes('RMT_')
+    ? name : t('production.workflow_apply.unknown_material');
 }
 
 export interface WorkflowUnitIssue {
@@ -230,7 +239,9 @@ export function reconcileWorkflowUnits(
     if (!material.skuId || material.bound === false) {
       warnings.push({
         code: 'SKU_UNIT_UNKNOWN',
-        message: `物料「${material.name}」尚未绑定 SKU，单位无法自动校准`,
+        get message() {
+          return t('production.workflow_apply.unbound_unit', { name: workflowMaterialName(material) });
+        },
         nodeId: materialNode.id,
       });
       return;
@@ -240,7 +251,9 @@ export function reconcileWorkflowUnits(
     if (!targetUnit) {
       errors.push({
         code: 'SKU_UNIT_UNKNOWN',
-        message: `SKU ${material.skuId} 缺少规范主单位，请先维护 SKU 单位后再发布`,
+        get message() {
+          return t('production.workflow_apply.missing_unit', { name: workflowMaterialName(material) });
+        },
         nodeId: materialNode.id,
       });
       return;

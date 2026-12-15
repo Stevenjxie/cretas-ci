@@ -54,6 +54,27 @@ afterEach(() => {
 });
 
 describe('shared list controls with localized API responses', () => {
+  it.each([['it-IT', 'Quantità pianificata', 'sacchetto'], ['en-US', 'Planned quantity', 'bag']] as const)(
+    'translates grouped production units in %s', (locale, label, unit) => {
+      setExplicitLocale(locale);
+      const wrapper = mount(TableFooter, {
+        global: { plugins: [ElementPlus] },
+        props: { stats: [
+          ...[650, 0].map(value => ({ label, localizedLabel: `${label} (袋)`, localizedUnit: '袋', value })),
+          { label: 'Rate', localizedLabel: 'Rate (袋)', unit: '%', format: 'percent', value: 0 },
+          { label: 'Custom (QX)', unit: 'QX', value: 3 },
+        ] },
+      });
+      try {
+        expect(wrapper.get('.stats').text()).not.toMatch(/\p{Script=Han}/u);
+        expect(wrapper.findAll('.stat-label').map(node => node.text())).toEqual([
+          `${label} (${unit})`, `${label} (${unit})`, `Rate (${unit})`, 'Custom (QX)',
+        ]);
+        expect(wrapper.findAll('.stat-value').map(node => node.text())).toEqual([`650 ${unit}`, `0 ${unit}`, '0.0%', '3QX']);
+      } finally { wrapper.unmount(); }
+    },
+  );
+
   it('renders every changed label and updates mounted controls when language changes', async () => {
     io.get.mockImplementation(async (url: string) => {
       const module = modules.find(value => url.endsWith('/' + value))!;

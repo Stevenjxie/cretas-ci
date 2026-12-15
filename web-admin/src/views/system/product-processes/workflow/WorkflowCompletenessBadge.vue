@@ -17,14 +17,14 @@
       v-if="open"
       id="workflow-completeness-panel"
       class="completeness-badge__panel"
-      aria-label="工艺检查"
+      :aria-label="t('production.workflow_apply.check_title')"
       data-testid="workflow-completeness-panel"
     >
-      <h3>工艺检查</h3>
+      <h3>{{ t('production.workflow_apply.check_title') }}</h3>
       <p v-if="state === 'checking' || !issues.length">{{ label }}</p>
       <WorkflowCompletenessList v-if="issues.length" :groups="groups" locatable @locate="locate" />
       <button v-if="state === 'failed'" type="button" class="completeness-badge__retry" @click="$emit('retry')">
-        重新检查
+        {{ t('production.workflow_apply.retry_check') }}
       </button>
     </section>
   </div>
@@ -32,6 +32,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { useT } from '@/i18n-pilot/useT';
 import WorkflowCompletenessList from './WorkflowCompletenessList.vue';
 import type { WorkflowCompletenessGroup, WorkflowCompletenessIssue } from './types';
 
@@ -43,11 +44,15 @@ const props = defineProps<{
 const emit = defineEmits<{ locate: [issue: WorkflowCompletenessIssue]; retry: [] }>();
 const open = defineModel<boolean>('open', { required: true });
 const trigger = ref<HTMLButtonElement>();
+const { t } = useT();
 const label = computed(() => {
-  if (props.state === 'failed') return '检查未完成';
+  if (props.state === 'failed') return t('production.workflow_apply.check_failed');
   const count = props.issues.length;
-  if (props.state === 'checking') return count ? `检查中…（上次：${count} 个遗漏）` : '检查中…';
-  return count ? `${count} 个遗漏` : '检查通过';
+  const issues = count === 1 ? t('production.workflow_apply.one_issue') : t('production.workflow_apply.issues', { count });
+  if (props.state === 'checking') return count
+    ? t('production.workflow_apply.checking_previous', { issues })
+    : t('production.workflow_apply.badge_checking');
+  return count ? issues : t('production.workflow_apply.check_passed');
 });
 
 function close() {

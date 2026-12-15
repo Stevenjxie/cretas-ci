@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import zhProduction from '@/locales/zh-CN/production.json';
 
 /**
  * BOM 配置已并入画布(辅料/包材/副产 cell + 冷启动 ensureDraft + 草稿生效横幅),
@@ -99,8 +100,9 @@ describe('BOM 状态就近提示 (2026-08-11)', () => {
   it('成品气泡只说产品级的事 —— 不提辅料/包材', () => {
     const at = EDITOR.indexOf('function bomBubbleText');
     expect(at).toBeGreaterThan(-1);
-    const body = EDITOR.slice(at, at + 400);
-    expect(body).toMatch(/还没建 BOM/);
+    const body = EDITOR.slice(at, EDITOR.indexOf('\n}', at));
+    expect(body).toContain("workflowText('production.workflow_apply.bom_not_created')");
+    expect(zhProduction['production.workflow_apply.bom_not_created']).toBe('还没建 BOM');
     expect(body).toMatch(/草稿 v/);
     expect(body).not.toMatch(/还没配辅料/);
   });
