@@ -335,6 +335,10 @@ public class ProcessSheetRowRequest {
         /** 该端口物料 SKU (半成品/成品 ProductType id)。 */
         private String skuId;
     }
-    public record SemiFeedDeduction(BigDecimal quantity, BigDecimal unitCost) {
+    public record SemiFeedDeduction(BigDecimal quantity, BigDecimal unitCost,
+                                    @JsonInclude(JsonInclude.Include.NON_NULL) String unit) {
+        public SemiFeedDeduction(BigDecimal quantity, BigDecimal unitCost) {
+            this(quantity, unitCost, null);
+        }
     }
 }

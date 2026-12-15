@@ -787,7 +787,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/RawMaterialTy
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/RawMaterialTypeNumericPrefixTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/RawMaterialTypeServiceTaxRateTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/RejectReversesInventoryTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/ReportServiceImplProfitDetailTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/ReporterNameFallbackTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/ResultFormatterMaterialInventoryTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/ResultFormatterToolListEnvelopeTest.java

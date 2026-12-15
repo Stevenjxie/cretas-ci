@@ -1,0 +1,266 @@
+package com.cretas.aims.service.finance;
+
+import com.cretas.aims.entity.workflow.ApprovalWorkflowInstance;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.service.PermissionService;
+import com.cretas.aims.service.workflow.WorkflowEngineService;
+import com.cretas.aims.service.yield.impl.InterimSettleServiceImpl;
+import jakarta.persistence.EntityManager;
+import jakarta.validation.constraints.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.*;
+
+@Service
+@RequiredArgsConstructor
+public class PendingSemiCostService {
+    private final com.cretas.aims.service.unit.UnitContractService units;
+    private final JdbcTemplate jdbc;
+    private final EntityManager em;
+    private final UserRepository users;
+    private final PermissionService permissions;
+    private final WorkflowEngineService workflow;
+    private final InterimSettleServiceImpl settlement;
+    private final ProductionCostConsistency consistency;
+
+    public record Pool(long stockId, String planId, String batch, String product, BigDecimal quantity,
+                       String unit, long version, long outputs, long shipments) {}
+    public record Entry(@NotNull @DecimalMin(value="0", inclusive=false) @Digits(integer=10, fraction=4) BigDecimal unitCost,
+                        @NotBlank @Size(max=200) String documentRef, @Size(max=500) String attachmentRef,
+                        @NotNull @PositiveOrZero Long version, @NotBlank @Size(max=100) String idempotencyKey,
+                        @NotBlank @Size(max=16) String unit) {}
+    public record Result(String entryId, long effectiveVersion, int updatedBatches, String workflowId) {}
+    private record Output(String id, String plan, String product, LocalDateTime posted, BigDecimal quantity) {}
+
+    private static final String POOL = """
+            SELECT i.id, p.id plan, i.intermediate_batch_no anchor, i.product_type_id, i.produced_quantity,
+                   i.unit, i.version,
+                   (SELECT count(DISTINCT o.batch_id) FROM pending_semi_outputs o
+                    WHERE o.factory_id=i.factory_id AND o.anchor=i.intermediate_batch_no) outputs,
+                   (SELECT count(DISTINCT m.line_id) FROM pending_semi_outputs o
+                    JOIN semi_cost_shipments m ON m.factory_id=o.factory_id AND m.batch_id=o.batch_id
+                    WHERE o.factory_id=i.factory_id AND o.anchor=i.intermediate_batch_no) shipments
+            FROM semi_finished_inventory i
+            JOIN production_interim_settlement s ON s.factory_id=i.factory_id AND s.deleted_at IS NULL
+                AND s.summary->>'stopCostPending'='true'
+                AND jsonb_exists(s.summary->'stopCostPendingSemiAnchors',i.intermediate_batch_no)
+            JOIN production_plans p ON p.id=s.production_plan_id AND p.factory_id=i.factory_id
+                AND p.status='COMPLETED' AND p.deleted_at IS NULL
+            WHERE i.factory_id=? AND i.deleted_at IS NULL AND i.unit_cost IS NULL
+                AND NOT EXISTS (SELECT 1 FROM pending_semi_cost_entries a
+                                WHERE a.factory_id=i.factory_id AND a.stock_id=i.id)
+            """;
+
+    private long actor(String factory) {
+        var actor = AuthenticatedActor.fromCurrentExecution()
+                .filter(a -> !a.isPlatformAdmin() && factory.equals(a.factoryId())).orElseThrow(this::denied);
+        var user = users.findByIdAndFactoryId(actor.id(), factory)
+                .filter(u -> Boolean.TRUE.equals(u.getIsActive())).orElseThrow(this::denied);
+        if (!permissions.hasPermission(user, "finance:read_write")) throw denied();
+        return actor.id();
+    }
+
+    private BusinessException denied() {
+        return new BusinessException(403, ErrorMessages.text("semiCost.denied")).withCode("SEMI_COST_DENIED");
+    }
+
+    private BusinessException conflict(String reason) {
+        String key = "semiCost." + reason;
+        return new BusinessException(409, ErrorMessages.text(key))
+                .withCode("SEMI_COST_" + reason)
+                .withHint(ErrorMessages.text(key + ".hint"));
+    }
+
+    private void requireEquivalent(String factory, String valuation, String submitted) {
+        if (submitted == null || !units.areEquivalent(factory, valuation, submitted)) {
+            throw conflict("UNIT");
+        }
+    }
+
+    private List<Pool> pools(String factory, Long id) {
+        return jdbc.query(POOL + (id == null ? " ORDER BY i.id" : " AND i.id=? FOR UPDATE OF i,s,p"),
+                (rs, n) -> new Pool(rs.getLong("id"), rs.getString("plan"), rs.getString("anchor"),
+                        rs.getString("product_type_id"), rs.getBigDecimal("produced_quantity"), rs.getString("unit"),
+                        rs.getLong("version"), rs.getLong("outputs"), rs.getLong("shipments")),
+                id == null ? new Object[]{factory} : new Object[]{factory,id});
+    }
+
+    // Neither response includes prices, documents or historical financial amounts.
+    @Transactional(readOnly = true)
+    public List<Pool> list(String factory) {
+        actor(factory);
+        return pools(factory, null);
+    }
+
+    @Transactional
+    public Result enter(String factory, long stock, Entry input) {
+        long author = actor(factory);
+        ProductionCostConsistency.lockFactory(em, factory);
+        if (Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM pending_semi_cost_entries
+                    WHERE factory_id=? AND stock_id=? AND idempotency_key=?)
+                """, Boolean.class, factory, stock, input.idempotencyKey().trim()))) throw conflict("DUPLICATE");
+        var candidates = pools(factory, stock);
+        if (candidates.size()!=1 || candidates.getFirst().version()!=input.version()) throw conflict("STALE");
+        Pool pool = candidates.getFirst();
+        if (pool.unit()==null || pool.unit().isBlank() || pool.quantity()==null || pool.quantity().signum()<=0)
+            throw conflict("INCOMPLETE");
+        if (input.unitCost().signum() <= 0)
+            throw new BusinessException(400, ErrorMessages.text("semiCost.positive")).withCode("SEMI_COST_POSITIVE");
+        requireEquivalent(factory, pool.unit(), input.unit());
+        // Check even closed and shared outputs before recording an entry. Legacy snapshots
+        // have no unit field. Only accept their historical kg default for kg stock.
+        for (String unit : jdbc.queryForList("""
+                SELECT DISTINCT snapshot_unit FROM pending_semi_feeds
+                WHERE factory_id=? AND anchor=? AND needs_price
+                """, String.class, factory, pool.batch())) {
+            requireEquivalent(factory, pool.unit(), unit == null ? "kg" : unit);
+        }
+        String entry = "SC-" + UUID.randomUUID();
+        long version = pool.version()+1;
+        jdbc.update("""
+                INSERT INTO pending_semi_cost_entries(id,factory_id,stock_id,plan_id,anchor,unit,quantity,
+                    old_unit_cost,unit_cost,document_ref,attachment_ref,effective_version,idempotency_key,entered_by)
+                VALUES(?,?,?,?,?,?,?,NULL,?,?,?,?,?,?)
+                """, entry,factory,stock,pool.planId(),pool.batch(),pool.unit(),pool.quantity(),input.unitCost(),
+                input.documentRef().trim(),input.attachmentRef(),version,input.idempotencyKey().trim(),author);
+
+        List<String> frozen = new ArrayList<>();
+        boolean sourceClosed = closed(factory,pool.planId());
+        if (sourceClosed) frozen.add(pool.planId());
+        else if (jdbc.update("""
+                UPDATE semi_finished_inventory SET unit_cost=?, accumulated_cost=round(produced_quantity*?,2),
+                    updated_at=now(), version=version+1 WHERE factory_id=? AND id=? AND version=? AND unit_cost IS NULL
+                """, input.unitCost(),input.unitCost(),factory,stock,pool.version())!=1) throw conflict("STALE");
+
+        var outputs = jdbc.query("""
+                SELECT o.* FROM pending_semi_outputs o JOIN finished_goods_batches f
+                    ON f.id=o.batch_id AND f.factory_id=o.factory_id
+                WHERE o.factory_id=? AND o.anchor=? AND f.unit_cost IS NULL ORDER BY f.id FOR UPDATE OF f
+                """, (rs,n) -> new Output(rs.getString("batch_id"), rs.getString("production_plan_id"),
+                rs.getString("product_type_id"),rs.getTimestamp("posted_at").toLocalDateTime(),
+                rs.getBigDecimal("produced_quantity")),factory,pool.batch());
+        record Price(String unit, BigDecimal amount) {}
+        var prices = new HashMap<String,Price>();
+        jdbc.query("""
+                SELECT a.anchor,a.unit,a.unit_cost,a.valuation_unit FROM effective_semi_costs a
+                WHERE a.factory_id=? AND EXISTS (
+                    SELECT 1 FROM pending_semi_outputs o JOIN pending_semi_outputs shared
+                      ON shared.factory_id=o.factory_id AND shared.batch_id=o.batch_id
+                    WHERE o.factory_id=a.factory_id AND o.anchor=? AND shared.anchor=a.anchor)
+                """, rs -> {
+                    requireEquivalent(factory, rs.getString(4), rs.getString(2));
+                    prices.put(rs.getString(1), new Price(rs.getString(2),rs.getBigDecimal(3)));
+                },factory,pool.batch());
+        int updated = 0;
+        // Several pending pools may feed one output. Only the last price completes it.
+        for (Output out : outputs) {
+            if (closed(factory,out.plan())) {
+                frozen.add(out.id());
+                continue;
+            }
+            BigDecimal cost = settlement.replayFinishedCost(factory,out.plan(),out.posted(),out.product(),
+                    out.quantity(), (anchor, snapshotUnit) -> {
+                        Price price = prices.get(anchor);
+                        if (price == null) return null;
+                        requireEquivalent(factory, price.unit(), snapshotUnit == null ? "kg" : snapshotUnit);
+                        return price.amount();
+                    });
+            if (cost == null) {
+                if (!Boolean.TRUE.equals(jdbc.queryForObject("""
+                        SELECT EXISTS(SELECT 1 FROM pending_semi_outputs o
+                          JOIN production_interim_settlement s ON s.factory_id=o.factory_id AND s.deleted_at IS NULL
+                            AND s.summary->>'stopCostPending'='true'
+                            AND jsonb_exists(s.summary->'stopCostPendingSemiAnchors',o.anchor)
+                          WHERE o.factory_id=? AND o.batch_id=? AND NOT EXISTS (
+                            SELECT 1 FROM effective_semi_costs a WHERE a.factory_id=o.factory_id AND a.anchor=o.anchor))
+                        """,Boolean.class,factory,out.id()))) throw conflict("INCOMPLETE");
+                continue;
+            }
+            if (jdbc.update("""
+                    UPDATE finished_goods_batches SET unit_cost=?,version=version+1,updated_at=now()
+                    WHERE factory_id=? AND id=? AND unit_cost IS NULL AND deleted_at IS NULL
+                    """,cost,factory,out.id())!=1) throw conflict("STALE");
+            jdbc.update("INSERT INTO pending_semi_cost_effects VALUES(?,'FINISHED',?,NULL,?)",entry,out.id(),cost);
+            updated++;
+        }
+        if (updated>0) refreshOrderItems(factory,entry);
+        String workflowId = null;
+        if (!frozen.isEmpty()) {
+            var instance = workflow.startWorkflowIfConfigured(factory,"INVENTORY_ADJUSTMENT",entry,
+                    Map.of("requestType","SEMI_COST_ADJUSTMENT","batch",pool.batch(),"planId",pool.planId(),
+                            "frozenTargets",frozen,"unit",pool.unit(),"quantity",pool.quantity()),author)
+                    .filter(w -> w.getStatus()==ApprovalWorkflowInstance.InstanceStatus.RUNNING && w.getId()!=null)
+                    .orElseThrow(() -> conflict("APPROVAL"));
+            workflowId = instance.getId();
+            jdbc.update("UPDATE pending_semi_cost_entries SET workflow_id=? WHERE factory_id=? AND id=?",
+                    workflowId,factory,entry);
+        }
+        if (frozen.isEmpty()) {
+            jdbc.update("""
+                    UPDATE production_interim_settlement SET summary=jsonb_set(
+                        jsonb_set(summary,'{stopCostPendingSemiAnchors}',(summary->'stopCostPendingSemiAnchors')-CAST(? AS text)),
+                        '{stopCostPending}',to_jsonb(jsonb_array_length(summary->'stopCostPendingSemiAnchors')>1))
+                    WHERE factory_id=? AND production_plan_id=? AND deleted_at IS NULL
+                      AND jsonb_exists(summary->'stopCostPendingSemiAnchors',?)
+                    """,pool.batch(),factory,pool.planId(),pool.batch());
+        }
+        if (!sourceClosed || updated>0) consistency.invalidateCostIndicators(factory);
+        return new Result(entry,version,updated,workflowId);
+    }
+
+    private boolean closed(String factory, String plan) {
+        try {
+            consistency.assertAffectedPeriodsOpen(factory,plan);
+        } catch (BusinessException ex) {
+            if ("COST_PERIOD_NOT_OPEN".equals(ex.getErrorCode())) return true;
+            throw ex;
+        }
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                WITH dates(d) AS (
+                    SELECT end_time FROM production_plans WHERE factory_id=? AND id=?
+                    UNION SELECT posted_at FROM production_interim_settlement
+                        WHERE factory_id=? AND production_plan_id=? AND deleted_at IS NULL
+                    UNION SELECT m.order_date FROM semi_cost_shipments m JOIN finished_goods_batches f
+                      ON f.factory_id=m.factory_id AND f.id=m.batch_id WHERE m.factory_id=? AND f.production_plan_id=?
+                )
+                SELECT EXISTS(SELECT 1 FROM dates JOIN accounting_periods period
+                  ON period.year=extract(year FROM d) AND period.month=extract(month FROM d)
+                  WHERE period.factory_id=? AND period.deleted_at IS NULL AND period.status<>'OPEN')
+                """,Boolean.class,factory,plan,factory,plan,factory,plan,factory));
+    }
+
+    private void refreshOrderItems(String factory,String entry) {
+        // A split delivery has one sales quantity but several physical cost movements.
+        jdbc.update("""
+                WITH lines AS (
+                    SELECT item_id,line_id,delivered_quantity,sum(quantity_used*unit_cost) amount,
+                           bool_and(unit_cost IS NOT NULL AND quantity_used IS NOT NULL AND quantity_used>0
+                               AND order_unit IS NOT NULL AND unit IS NOT NULL AND order_unit=unit) complete
+                    FROM semi_cost_shipments WHERE factory_id=? AND item_id IN (
+                      SELECT m.item_id FROM semi_cost_shipments m JOIN pending_semi_cost_effects e
+                        ON e.target_id=m.batch_id AND e.kind='FINISHED' AND e.entry_id=? WHERE m.factory_id=?)
+                    GROUP BY item_id,line_id,delivered_quantity
+                ), prices AS (
+                    SELECT item_id,CASE WHEN bool_and(complete) THEN round(sum(amount)/sum(delivered_quantity),4) END price
+                    FROM lines GROUP BY item_id
+                ), audit AS (
+                    INSERT INTO pending_semi_cost_effects
+                    SELECT ?,'ORDER_ITEM',CAST(i.id AS text),i.cost_unit_price,p.price
+                    FROM prices p JOIN sales_order_items i ON i.id=p.item_id
+                    JOIN sales_orders so ON so.id=i.sales_order_id AND so.factory_id=?
+                    RETURNING target_id,new_price
+                )
+                UPDATE sales_order_items i SET cost_unit_price=a.new_price,updated_at=now()
+                FROM audit a WHERE i.id=CAST(a.target_id AS bigint)
+                """,factory,entry,factory,entry,factory);
+    }
+}
