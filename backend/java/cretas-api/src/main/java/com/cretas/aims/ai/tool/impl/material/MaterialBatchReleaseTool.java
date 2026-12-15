@@ -137,4 +137,22 @@ public class MaterialBatchReleaseTool extends AbstractBusinessTool {
     public AccessMode getAccessMode() {
         return AccessMode.WRITE;
     }
+
+    @Override
+    public boolean supportsPreview() {
+        return true;
+    }
+
+    @Override
+    public boolean requiresPermissionForPreview() {
+        return true;
+    }
+
+    @Override
+    protected Map<String, Object> doPreview(String factoryId, Map<String, Object> params, Map<String, Object> context) {
+        Long actor = com.cretas.aims.security.ActorIdentityGuard.requireFactoryToolActor(factoryId, context);
+        return materialBatchService.previewChange(factoryId, getString(params, "batchId"),
+                MaterialBatchService.PreviewOperation.RELEASE, getBigDecimal(params, "quantity"), getString(params, "productionPlanId"),
+                actor, null, null);
+    }
 }
