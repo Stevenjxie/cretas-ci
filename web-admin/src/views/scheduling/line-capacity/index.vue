@@ -5,6 +5,8 @@
  * 人数配置: 最少人数 = 插单时比较当天排班人数, 不够只提示、不拦; 不填就不比较。最多人数 / 技能等级目前只保存。
  */
 import { ref, computed, onMounted } from 'vue';
+import { i18n } from '@/i18n';
+import { handleCatchError } from '@/utils/errorToast';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Plus, Refresh } from '@element-plus/icons-vue';
 import { useAuthStore } from '@/store/modules/auth';
@@ -33,16 +35,14 @@ const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId || '');
 const canWrite = computed(() => permissionStore.canWrite('scheduling'));
 
-const UNIT_OPTIONS: { value: CapacityUnit; label: string }[] = [
-  { value: 'PIECE', label: '件' },
-  { value: 'KG', label: '千克 (kg)' },
-  { value: 'BATCH', label: '批' },
-  { value: 'PACKAGE', label: '本厂单位 (袋/盒…)' },
-];
-/** PACKAGE 行显示本厂自己的单位名 (袋 / 盒); 没有单位名时如实写「本厂单位」。 */
+const t = i18n.global.t;
+const UNIT_OPTIONS = ['PIECE', 'KG', 'BATCH', 'PACKAGE'] as const;
 const unitLabel = (u: CapacityUnit, packageUnit?: string | null) =>
-  u === 'PACKAGE' ? (packageUnit || '本厂单位') : ({ PIECE: '件', KG: 'kg', BATCH: '批' }[u]);
-const sourceLabel = (s: string) => (s === 'CONVERSATIONAL_BUILD' ? '对话建厂' : '工厂配置');
+  u === 'PACKAGE' ? (packageUnit || t('common.lineCapacity.pack'))
+    : ({ PIECE: t('common.lineCapacity.piece'), KG: 'kg', BATCH: t('common.lineCapacity.batch') }[u]);
+const sourceLabel = (s: string) => s === 'CONVERSATIONAL_BUILD'
+  ? t('common.lineCapacity.build') : t('common.lineCapacity.manual');
+const displayTime = (value: string) => value.replace('T', ' ').split('.')[0];
 
 const loading = ref(false);
 const lines = ref<ProductionLine[]>([]);
@@ -53,7 +53,7 @@ const requirementRows = ref<ProductEquipmentRequirement[]>([]);
 
 const lineName = (id: string) => lines.value.find(l => l.id === id)?.name || `已删除的产线 (${id})`;
 const productName = (id: string | null) =>
-  id == null ? '该线所有产品 (通用)' : products.value.find(p => p.id === id)?.name || id;
+  id == null ? t('common.lineCapacity.generic') : products.value.find(p => p.id === id)?.name || id;
 const equipmentName = (id: number) => {
   const e = equipmentList.value.find(x => x.id === id);
   return e ? `${e.name}${e.equipmentCode ? ` (${e.equipmentCode})` : ''}` : `#${id}`;
@@ -186,6 +186,7 @@ async function saveStaffing() {
 
 // ---------------------------------------------------------------- 设定产能
 
+const effectiveFrom = ref<string | null>(null);
 const capacityDialog = ref(false);
 const capacityForm = ref<{ productionLineId: string; productTypeId: string | null; capacityPerHour: number | undefined; capacityUnit: CapacityUnit | ''; packageUnit: string }>({
   productionLineId: '',
@@ -199,7 +200,7 @@ const savingCapacity = ref(false);
 /** 同线同产品已有的在用配置: 保存会替换它, 打开对话框就告诉用户 (防呆 Rule 1)。 */
 const existingCapacity = computed(() =>
   capacityRows.value.find(
-    r => r.productionLineId === capacityForm.value.productionLineId
+    r => !r.upcoming && r.productionLineId === capacityForm.value.productionLineId
       && (r.productTypeId ?? null) === (capacityForm.value.productTypeId || null),
   ),
 );
@@ -211,6 +212,7 @@ const capacityValid = computed(() =>
 );
 
 function openCapacityDialog(row?: LineCapacityConfig) {
+  effectiveFrom.value = null;
   capacityForm.value = row
     ? { productionLineId: row.productionLineId, productTypeId: row.productTypeId, capacityPerHour: row.capacityPerHour, capacityUnit: row.capacityUnit, packageUnit: row.packageUnit || '' }
     : { productionLineId: lines.value[0]?.id || '', productTypeId: null, capacityPerHour: undefined, capacityUnit: '', packageUnit: '' };
@@ -225,17 +227,24 @@ async function saveCapacity() {
     const res = await setLineCapacity(factoryId.value, {
       productionLineId: f.productionLineId,
       productTypeId: f.productTypeId || null,
+      effectiveFrom: effectiveFrom.value || undefined,
       capacityPerHour: f.capacityPerHour as number,
       // 本厂单位直接送单位名 (如「袋」); 后端按本厂开关决定收不收, 没开会说去哪里开
       capacityUnit: f.capacityUnit === 'PACKAGE' ? f.packageUnit.trim() : (f.capacityUnit as CapacityUnit),
     });
     if (!res.success) {
-      ElMessage.error(res.message || '保存失败');
+      ElMessage.error(res.message || t('common.lineCapacity.failed'));
       return;
     }
-    ElMessage.success(`已保存：${lineName(f.productionLineId)} · ${productName(f.productTypeId || null)} 每小时 ${f.capacityPerHour} ${unitLabel(f.capacityUnit as CapacityUnit, f.packageUnit.trim())}`);
+    ElMessage.success(t('common.lineCapacity.saved', {
+      line: lineName(f.productionLineId), product: productName(f.productTypeId || null),
+      rate: `${f.capacityPerHour} ${unitLabel(f.capacityUnit as CapacityUnit, f.packageUnit.trim())}`,
+      time: effectiveFrom.value ? displayTime(effectiveFrom.value) : t('common.lineCapacity.current'),
+    }));
     capacityDialog.value = false;
     await loadAll();
+  } catch (error) {
+    handleCatchError(error, t('common.lineCapacity.failed'));
   } finally {
     savingCapacity.value = false;
   }
@@ -244,19 +253,21 @@ async function saveCapacity() {
 async function removeCapacity(row: LineCapacityConfig) {
   try {
     await ElMessageBox.confirm(
-      `删除后，${lineName(row.productionLineId)} 做「${productName(row.productTypeId)}」的产能将变为「缺配置」，插单无法核对产能。`,
-      `删除产能配置 — ${lineName(row.productionLineId)}`,
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+      t('common.lineCapacity.confirm', {
+        line: lineName(row.productionLineId), product: productName(row.productTypeId), time: displayTime(row.effectiveFrom),
+      }),
+      t('common.lineCapacity.remove'),
+      { type: 'warning', confirmButtonText: t('common.lineCapacity.remove'), cancelButtonText: t('common.lineCapacity.cancel') },
     );
   } catch {
     return;
   }
   const res = await deleteLineCapacity(factoryId.value, row.id);
   if (!res.success) {
-    ElMessage.error(res.message || '删除失败');
+    ElMessage.error(res.message || t('common.lineCapacity.deleteFailed'));
     return;
   }
-  ElMessage.success('已删除');
+  ElMessage.success(t('common.lineCapacity.removed'));
   await loadAll();
 }
 
@@ -337,7 +348,10 @@ async function saveEquipment() {
         <el-table-column label="已配产能" min-width="200">
           <template #default="{ row }">
             <span v-if="!capacityRows.some(c => c.productionLineId === row.id)" class="missing">缺配置</span>
-            <span v-else>{{ capacityRows.filter(c => c.productionLineId === row.id).length }} 条</span>
+            <span v-else>
+              {{ t('common.lineCapacity.current') }} {{ capacityRows.filter(c => c.productionLineId === row.id && !c.upcoming).length }}
+              · {{ t('common.lineCapacity.future') }} {{ capacityRows.filter(c => c.productionLineId === row.id && c.upcoming).length }}
+            </span>
           </template>
         </el-table-column>
         <el-table-column label="人数配置" min-width="260">
@@ -357,29 +371,38 @@ async function saveEquipment() {
     <el-card shadow="never" class="section">
       <template #header>
         <div class="card-header">
-          <span>每小时产能</span>
-          <el-button v-if="canWrite" type="primary" :icon="Plus" :disabled="!lines.length" @click="openCapacityDialog()">设定产能</el-button>
+          <span>{{ t('common.lineCapacity.rate') }}</span>
+          <el-button v-if="canWrite" type="primary" :icon="Plus" :disabled="!lines.length" @click="openCapacityDialog()">{{ t('common.lineCapacity.title') }}</el-button>
         </div>
       </template>
-      <el-empty v-if="!capacityRows.length" description="还没有配置产能，插单的产能会显示「缺配置」。" />
+      <el-empty v-if="!capacityRows.length" :description="t('common.lineCapacity.empty')" />
       <el-table v-else :data="capacityRows" size="small">
-        <el-table-column label="产线" min-width="140">
+        <el-table-column :label="t('common.lineCapacity.line')" min-width="140">
           <template #default="{ row }">{{ lineName(row.productionLineId) }}</template>
         </el-table-column>
-        <el-table-column label="适用产品" min-width="180">
+        <el-table-column :label="t('common.lineCapacity.product')" min-width="180">
           <template #default="{ row }">{{ productName(row.productTypeId) }}</template>
         </el-table-column>
-        <el-table-column label="每小时产能" width="160">
+        <el-table-column :label="t('common.lineCapacity.rate')" width="160">
           <template #default="{ row }">{{ row.capacityPerHour }} {{ unitLabel(row.capacityUnit, row.packageUnit) }}</template>
         </el-table-column>
-        <el-table-column label="来源" width="100">
+        <el-table-column :label="t('common.lineCapacity.source')" min-width="120">
           <template #default="{ row }">{{ sourceLabel(row.source) }}</template>
         </el-table-column>
-        <el-table-column prop="effectiveFrom" label="生效时间" width="170" />
-        <el-table-column v-if="canWrite" label="操作" width="140" fixed="right">
+        <el-table-column :label="t('common.lineCapacity.time')" width="175">
+          <template #default="{ row }">{{ displayTime(row.effectiveFrom) }}</template>
+        </el-table-column>
+        <el-table-column :label="t('common.lineCapacity.state')" width="130">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openCapacityDialog(row)">修改</el-button>
-            <el-button link type="danger" @click="removeCapacity(row)">删除</el-button>
+            <el-tag :type="row.upcoming ? 'warning' : 'success'">
+              {{ row.upcoming ? t('common.lineCapacity.future') : t('common.lineCapacity.current') }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="canWrite" :label="t('common.lineCapacity.actions')" width="165" fixed="right">
+          <template #default="{ row }">
+            <el-button v-if="!row.upcoming" link type="primary" @click="openCapacityDialog(row)">{{ t('common.lineCapacity.edit') }}</el-button>
+            <el-button link type="danger" @click="removeCapacity(row)">{{ t('common.lineCapacity.remove') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -489,32 +512,36 @@ async function saveEquipment() {
     <!-- 设定产能 -->
     <el-dialog
       v-model="capacityDialog"
-      :title="`设定产能 — ${capacityForm.productionLineId ? lineName(capacityForm.productionLineId) : '选择产线'}`"
-      width="520px"
+      :title="`${t('common.lineCapacity.title')} — ${capacityForm.productionLineId ? lineName(capacityForm.productionLineId) : t('common.lineCapacity.line')}`"
+      width="min(600px, 96vw)"
     >
-      <el-form label-width="100px">
-        <el-form-item label="产线" required>
+      <el-form label-width="135px">
+        <el-form-item :label="t('common.lineCapacity.line')" required>
           <el-select v-model="capacityForm.productionLineId" style="width: 100%">
             <el-option v-for="l in lines" :key="l.id" :label="l.name" :value="l.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="适用产品">
-          <el-select v-model="capacityForm.productTypeId" clearable filterable placeholder="不选 = 该线所有产品通用" style="width: 100%">
+        <el-form-item :label="t('common.lineCapacity.product')">
+          <el-select v-model="capacityForm.productTypeId" clearable filterable :placeholder="t('common.lineCapacity.generic')" style="width: 100%">
             <el-option v-for="p in products" :key="p.id" :label="p.name" :value="p.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="产能单位" required>
+        <el-form-item :label="t('common.lineCapacity.unit')" required>
           <el-radio-group v-model="capacityForm.capacityUnit">
-            <el-radio-button v-for="u in UNIT_OPTIONS" :key="u.value" :value="u.value">{{ u.label }}</el-radio-button>
+            <el-radio-button v-for="u in UNIT_OPTIONS" :key="u" :value="u">{{ unitLabel(u) }}</el-radio-button>
           </el-radio-group>
         </el-form-item>
-        <el-form-item v-if="capacityForm.capacityUnit === 'PACKAGE'" label="本厂单位" required>
-          <el-input v-model="capacityForm.packageUnit" maxlength="20" placeholder="与下单用的单位一致，如：袋" style="width: 200px" />
-          <div class="unit-hint">本厂还没开启按「袋/盒」配产能，保存会被拒绝。请先到「业务阈值配置」页的「生产」分类，找到描述以「按「袋」「盒」等包装单位下单的计划」开头的那一项，把取值改为 FACTORY_UNIT 后再保存</div>
+        <el-form-item v-if="capacityForm.capacityUnit === 'PACKAGE'" :label="t('common.lineCapacity.pack')" required>
+          <el-input v-model="capacityForm.packageUnit" maxlength="20" :placeholder="t('common.lineCapacity.example')" style="width: 200px" />
+          <div class="unit-hint">{{ t('common.lineCapacity.hint') }}</div>
         </el-form-item>
-        <el-form-item label="每小时产能" required>
+        <el-form-item :label="t('common.lineCapacity.rate')" required>
           <el-input-number v-model="capacityForm.capacityPerHour" :min="0.001" :precision="3" :step="10" controls-position="right" />
-          <span class="unit-suffix">{{ capacityForm.capacityUnit ? `${unitLabel(capacityForm.capacityUnit, capacityForm.packageUnit.trim())}/小时` : '先选单位' }}</span>
+          <span class="unit-suffix">{{ capacityForm.capacityUnit ? `${unitLabel(capacityForm.capacityUnit, capacityForm.packageUnit.trim())}/${t('common.lineCapacity.hour')}` : t('common.lineCapacity.select') }}</span>
+        </el-form-item>
+        <el-form-item :label="t('common.lineCapacity.time')">
+          <el-date-picker v-model="effectiveFrom" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss"
+            :placeholder="t('common.lineCapacity.now')" style="width: 100%" />
         </el-form-item>
       </el-form>
       <el-alert
@@ -522,11 +549,11 @@ async function saveEquipment() {
         type="warning"
         :closable="false"
         show-icon
-        :title="`当前已配：每小时 ${existingCapacity.capacityPerHour} ${unitLabel(existingCapacity.capacityUnit, existingCapacity.packageUnit)}（${sourceLabel(existingCapacity.source)}）。保存后用新值替换，旧值留在记录里。`"
+        :title="t('common.lineCapacity.until', { rate: `${existingCapacity.capacityPerHour} ${unitLabel(existingCapacity.capacityUnit, existingCapacity.packageUnit)}` })"
       />
       <template #footer>
-        <el-button @click="capacityDialog = false">取消</el-button>
-        <el-button type="primary" :loading="savingCapacity" :disabled="!capacityValid" @click="saveCapacity">保存</el-button>
+        <el-button @click="capacityDialog = false">{{ t('common.lineCapacity.cancel') }}</el-button>
+        <el-button type="primary" :loading="savingCapacity" :disabled="!capacityValid" @click="saveCapacity">{{ t('common.lineCapacity.save') }}</el-button>
       </template>
     </el-dialog>
   </div>

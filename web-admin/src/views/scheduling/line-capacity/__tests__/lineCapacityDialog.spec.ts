@@ -6,9 +6,9 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import ElementPlus from 'element-plus';
+import ElementPlus, { ElDatePicker } from 'element-plus';
 
-const harness = vi.hoisted(() => ({ get: vi.fn() }));
+const harness = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), save: vi.fn() }));
 
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F006' }) }));
 vi.mock('@/store/modules/permission', () => ({
@@ -21,8 +21,8 @@ vi.mock('@/api/scheduling', () => ({
     data: [{ id: 'L1', name: 'QA-卤制一线' }, { id: 'L2', name: 'QA-卤制二线' }],
   }),
   createProductionLine: vi.fn(),
-  getLineCapacityConfigs: vi.fn().mockResolvedValue({ success: true, data: [] }),
-  setLineCapacity: vi.fn(),
+  getLineCapacityConfigs: harness.list.mockResolvedValue({ success: true, data: [] }),
+  setLineCapacity: harness.save,
   deleteLineCapacity: vi.fn(),
   getProductEquipmentRequirements: vi.fn().mockResolvedValue({ success: true, data: [] }),
   setProductEquipment: vi.fn(),
@@ -54,6 +54,34 @@ const dialogVisible = () => {
 
 describe('产线产能 — 设定产能弹窗', () => {
   beforeEach(() => { document.body.innerHTML = ''; });
+
+  it('shows both versions and sends a scheduled local time only when selected', async () => {
+    const row = { id: 1, productionLineId: 'L1', productTypeId: 'P1', capacityUnit: 'KG',
+      capacityPerHour: 80, source: 'FACTORY_CONFIG', effectiveFrom: '2026-01-01T10:00:00', upcoming: false };
+    harness.list.mockResolvedValueOnce({ success: true, data: [row,
+      { ...row, id: 2, effectiveFrom: '2030-04-02T08:15:00', upcoming: true, capacityPerHour: 30 }] });
+    harness.save.mockResolvedValue({ success: true });
+    const wrapper = await mountPage();
+    expect(wrapper.text()).toContain('当前生效');
+    expect(wrapper.text()).toContain('待生效');
+    expect(wrapper.text()).toContain('2030-04-02 08:15:00');
+    await wrapper.findAll('button').find(b => b.text() === '修改')!.trigger('click');
+    await flushPromises();
+    const picker = wrapper.findComponent(ElDatePicker);
+    expect(picker.props('valueFormat')).toBe('YYYY-MM-DDTHH:mm:ss');
+    picker.vm.$emit('update:modelValue', '2031-01-02T08:15:00');
+    await flushPromises();
+    const save = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.el-dialog button'))
+      .find(b => b.textContent?.trim() === '保存')!.click();
+    save();
+    await flushPromises();
+    expect(harness.save).toHaveBeenCalledWith('F006', expect.objectContaining({
+      productionLineId: 'L1', productTypeId: 'P1', effectiveFrom: '2031-01-02T08:15:00',
+    }));
+    await openDialog(wrapper);
+    expect(wrapper.findComponent(ElDatePicker).props('modelValue')).toBeNull();
+    wrapper.unmount();
+  });
 
   it('选「本厂单位」后的提示是中文, 不露出英文配置 key', async () => {
     const wrapper = await mountPage();

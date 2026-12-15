@@ -54,7 +54,12 @@ public class LineCapacityConfigService {
 
     @Transactional(readOnly = true)
     public List<ProductionLineCapacityConfig> listCapacity(String factoryId) {
-        return capacityConfigs.findCurrentAndUpcoming(factoryId, LocalDateTime.now());
+        return listCapacity(factoryId, LocalDateTime.now());
+    }
+
+    @Transactional(readOnly = true)
+    public List<ProductionLineCapacityConfig> listCapacity(String factoryId, LocalDateTime at) {
+        return capacityConfigs.findCurrentAndUpcoming(factoryId, at);
     }
 
     /**
