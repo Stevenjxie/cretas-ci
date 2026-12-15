@@ -898,7 +898,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/Pur
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/PurchaseServiceImplReceiveVarianceNotifyTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/PurchaseServiceImplSuggestionMultiTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/PurchaseServiceImplSuggestionTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/PurchaseServiceOaSubmissionTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/PurchaseServicePriceHintTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/PurchaseServiceWorkflowIntegrationTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/ReturnOrderPurchaseReturnDefectiveTest.java
