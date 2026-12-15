@@ -275,7 +275,10 @@ class ToolReadPermissionGateTest {
     @Test
     void sharedNumeralsDriveTheGate() throws Exception {
         String chars = com.cretas.aims.util.ChineseNumerals.CHARACTERS;
-        assertThat(chars).contains("壹贰叁肆伍陆柒捌玖拾佰仟", "萬億兩貳參陸", "廿卅卌半俩仨");
+        assertThat(chars).contains(com.cretas.aims.service.consent.TrainingValueRules.CN);
+        for (char c : "壹贰叁肆伍陆柒捌玖拾佰仟萬億兩貳參陸廿卅卌半俩仨".toCharArray()) {
+            assertThat(chars).contains(String.valueOf(c));
+        }
         env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");
         for (char c : chars.toCharArray()) {
             assertThat(run(readTool("supplier_price_alert", Set.of(), "金额" + c))).as("字符 %s", c).isEqualTo("{}");
