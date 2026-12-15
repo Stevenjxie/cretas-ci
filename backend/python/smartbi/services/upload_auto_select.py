@@ -437,6 +437,8 @@ async def decide_upload(question: str, candidates: Sequence[UploadCandidate], *,
         return UploadSelection(reason="upload_catalog_too_large", candidate_count=len(tables))
     instruction = (
         "选择有字段可以回答完整问题的上传表。必须能支持所问的指标、计数对象和分组粒度。"
+        "合计要有原度量及所需日期或筛选列；统计明细行需要对应粒度的明细表，不要求专门的计数列。"
+        "订单数、汇总行和明细行不能互代；问题中指定的渠道等条件也必须有依据。"
         "上传表是历史快照，并不代表系统当前的订单、库存、采购或生产记录。"
         "每张表给出表名、列名、行数，以及各列的数值范围、日期范围或枚举取值，用来判断该表是否含有所问的内容。"
         "plan_item_count_pair 表示同表具备计划品项数、计划内已产出品项数两列。"
