@@ -122,7 +122,7 @@ public class ToolRouterServiceImpl implements ToolRouterService {
 
     @Override
     public boolean requiresDynamicSelection(IntentMatchResult intentResult) {
-        if (!enabled || !dynamicSelectionEnabled) {
+        if (!enabled || !dynamicSelectionEnabled || intentResult == null || intentResult.asksForClarification()) {
             return false;
         }
 
@@ -209,6 +209,10 @@ public class ToolRouterServiceImpl implements ToolRouterService {
     @Override
     public SelectedTools selectTools(String query, IntentMatchResult intentResult,
                                      List<ToolCandidate> candidates) {
+        if (intentResult != null && intentResult.asksForClarification()) {
+            return SelectedTools.builder().tools(Collections.emptyList())
+                    .executionOrder(SelectedTools.ExecutionOrder.SEQUENTIAL).build();
+        }
         if (candidates == null || candidates.isEmpty()) {
             log.warn("No candidates provided for tool selection");
             return SelectedTools.builder()

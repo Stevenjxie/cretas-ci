@@ -76,6 +76,21 @@ class SseStreamingServiceFactoryPackRouteTest {
         verify(harness.businessTypeGate, never()).check(any(), any());
     }
 
+    static void assertQuestionStopsAllowlistedPackRead() throws Exception {
+        Harness h = new Harness(true, FactoryType.FACTORY);
+        AIIntentConfig intent = intent("PROCESSING_BATCH_DETAIL", "processing_batch_detail", "批次详情");
+        var held = match(intent, IntentKnowledgeBase.QuestionType.OPERATIONAL_COMMAND);
+        held.setClarificationQuestion("Which batch?");
+        when(h.aiIntentService.recognizeIntentWithConfidence(
+                "查看批次进度", "F001", 3, 7L, "operator", null, null, null, List.of())).thenReturn(held);
+        when(h.aiIntentService.hasPermission(intent.getIntentCode(), "operator")).thenReturn(true);
+        when(h.toolRegistry.getExecutor(intent.getToolName())).thenReturn(Optional.of(mock(ToolExecutor.class)));
+        var result = h.execute("F001", IntentExecuteRequest.builder().userInput("查看批次进度").build(), "operator");
+        assertThat(result.getStatus()).isEqualTo("FACTORY_PACK_NO_MATCH");
+        assertThat(result.getMetadata()).containsEntry("reason", "intent-not-allowed");
+        verifyNoInteractions(h.toolDispatchService, h.dynamicToolSelectionService, h.dashScopeClient, h.analysisRouterService);
+    }
+
     @Test
     void allowlistedReadUsesExistingToolPathWithoutCacheSkillOrGeneralLlm() throws Exception {
         Harness harness = new Harness(true, FactoryType.FACTORY);
