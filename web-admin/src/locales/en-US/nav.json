@@ -259,5 +259,13 @@
   "nav.search.placeholder": "Enter a menu name or its initials",
   "nav.search.results": "Menu search results",
   "nav.search.shortcut": "Search menu (Ctrl+K)",
-  "nav.menu.qc_sample_consumption": "Sample consumption"
+  "nav.menu.qc_sample_consumption": "Sample consumption",
+  "nav.reference.region": "Read-only side panel",
+  "nav.reference.heading": "Reference · {title}",
+  "nav.reference.hint": "Read-only view. Your current task stays open.",
+  "nav.reference.sync": "Scroll together",
+  "nav.reference.independent": "Scroll independently",
+  "nav.reference.close": "Close reference panel",
+  "nav.reference.frame": "Read-only reference: {title}",
+  "nav.reference.scroll": "Use the arrow or page keys to scroll the reference panel"
 }

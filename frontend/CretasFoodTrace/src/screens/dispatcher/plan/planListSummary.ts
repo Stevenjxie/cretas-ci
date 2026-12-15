@@ -9,6 +9,7 @@
  * 口径与后端 ListSummaryServiceImpl#computeProductionPlanSummary 一致: 共 N 条; 按标准单位分组
  * (盒/箱/公斤… 不跨单位相加), 每组 计划数量 / 完成数量 / 完成率 (一位小数); 多个单位时标签带单位。
  */
+import zh from '../../../i18n/locales/zh-CN/dispatcher.json';
 import type { SummaryStat } from '../../../types/listSummary';
 import { canonicalUnit, displayUnit } from '../../../utils/packagingUnitConversion';
 
@@ -29,25 +30,32 @@ function tidy(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
 
-export function summarizePlans(plans: SummarizablePlan[]): SummaryStat[] {
-  const groups = new Map<string, { label: string; planned: number; actual: number }>();
+type SummaryLabels = Pick<typeof zh.planList.listUi,
+  'countLabel' | 'countUnit' | 'unknownUnit' | 'plannedLabel' | 'actualLabel' | 'rateLabel' | 'unknownProgress'>;
+
+export function summarizePlans(plans: SummarizablePlan[], labels: SummaryLabels = zh.planList.listUi): SummaryStat[] {
+  const groups = new Map<string, { label: string; planned: number; actual: number; missingPlan: boolean; missingActual: boolean }>();
   for (const p of plans) {
     const raw = p.plannedUnit ?? p.productUnit ?? '';
     const key = canonicalUnit(raw) || 'unknown';
-    const g = groups.get(key) ?? { label: displayUnit(raw) || '未登记单位', planned: 0, actual: 0 };
+    const g = groups.get(key) ?? { label: displayUnit(raw) || labels.unknownUnit, planned: 0, actual: 0, missingPlan: false, missingActual: false };
+    g.missingPlan ||= p.plannedQuantity == null || !Number.isFinite(Number(p.plannedQuantity));
+    g.missingActual ||= p.actualQuantity == null || !Number.isFinite(Number(p.actualQuantity));
     g.planned += num(p.plannedQuantity);
     g.actual += num(p.actualQuantity);
     groups.set(key, g);
   }
-  const stats: SummaryStat[] = [{ label: '共', value: plans.length, format: 'number', unit: '条' }];
+  const stats: SummaryStat[] = [{ label: labels.countLabel, value: plans.length, format: 'number', unit: labels.countUnit }];
   const multiple = groups.size > 1;
   [...groups.keys()].sort().forEach((key) => {
     const g = groups.get(key)!;
     const suffix = multiple ? `（${g.label}）` : '';
     const rate = g.planned > 0 ? Math.round((g.actual * 1000) / g.planned) / 10 : 0;
-    stats.push({ label: `计划数量${suffix}`, value: tidy(g.planned), format: 'number', unit: g.label });
-    stats.push({ label: `完成数量${suffix}`, value: tidy(g.actual), format: 'number', unit: g.label });
-    stats.push({ label: `完成率${suffix}`, value: rate, format: 'percent', unit: '%' });
+    if (!g.missingPlan) stats.push({ label: `${labels.plannedLabel}${suffix}`, value: tidy(g.planned), format: 'number', unit: g.label });
+    if (!g.missingActual) stats.push({ label: `${labels.actualLabel}${suffix}`, value: tidy(g.actual), format: 'number', unit: g.label });
+    if (g.missingPlan || g.missingActual) {
+      stats.push({ label: `${labels.rateLabel}${suffix}`, value: labels.unknownProgress, format: 'plain' });
+    } else stats.push({ label: `${labels.rateLabel}${suffix}`, value: rate, format: 'percent', unit: '%' });
   });
   return stats;
 }

@@ -117,7 +117,8 @@ export default function PlanListScreen() {
   const [serverTotal, setServerTotal] = useState<number | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ page: number; message?: string } | null>(null);
+  const loadError = failure && (failure.message || t('planList.listUi.loadFailed'));
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState('all');
@@ -148,10 +149,10 @@ export default function PlanListScreen() {
       const plan = plans.find(p => p.id === e.id);
       if (plan) navigation.navigate('PlanDetail', { planId: e.id, planData: plan });
     },
-    cancel: (e: RowContext) => Alert.alert('取消', `取消计划 ${e.id} (待接 cancel API)`),
+    cancel: (e: RowContext) => Alert.alert(t('planList.listUi.cancelTitle'), t('planList.listUi.cancelNotice', { id: e.id })),
     'print-pdf': (e: RowContext) => { void safePrint('production-work-order', e.id); },
-    copy: (e: RowContext) => Alert.alert('复制', `复制计划 ${e.id} (待接 API)`),
-  }), [navigation, plans]);
+    copy: (e: RowContext) => Alert.alert(t('planList.listUi.copyTitle'), t('planList.listUi.copyNotice', { id: e.id })),
+  }), [navigation, plans, t]);
 
   const sheetCtx: RowContext = selectedPlan
     ? { status: (selectedPlan.status || '').toUpperCase(), id: selectedPlan.id }
@@ -164,10 +165,11 @@ export default function PlanListScreen() {
   const fetchPage = useCallback(async (p: number): Promise<boolean> => {
     const res = await productionPlanApiClient.getProductionPlans({ page: p, size: PLAN_PAGE_SIZE } as any);
     const dataObj = (res?.data || res) as any;
-    if (res?.success === false || !dataObj) throw new Error((res as any)?.message || '生产计划读取失败');
-    const list = dataObj.content || (Array.isArray(dataObj) ? dataObj : []);
-    const items: PlanItem[] = Array.isArray(list) ? list : [];
-    const totalRaw = Number(dataObj.totalElements);
+    if (res?.success === false || !dataObj) throw new Error(res?.message);
+    const list = Array.isArray(dataObj) ? dataObj : dataObj.content;
+    if (!Array.isArray(list)) throw new Error();
+    const items: PlanItem[] = list;
+    const totalRaw = dataObj.totalElements == null ? NaN : Number(dataObj.totalElements);
     const total = Number.isFinite(totalRaw) && totalRaw >= 0 ? totalRaw : null;
     // 用 ref 算合并结果: setState 的更新函数不一定当场执行, 不能靠它拿「已加载多少」来判断还有没有下一页
     const next = mergePlanPage(loadedRef.current, items, p);
@@ -185,9 +187,9 @@ export default function PlanListScreen() {
       if (p === 1 && !isRefresh) setLoading(true);
       if (p > 1) setLoadingMore(true);
       await fetchPage(p);
-      setLoadError(null);
+      setFailure(null);
     } catch (e) {
-      setLoadError(e instanceof Error ? e.message : '生产计划读取失败');
+      setFailure({ page: p, message: e instanceof Error ? e.message : undefined });
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -198,16 +200,16 @@ export default function PlanListScreen() {
   /** 「加载剩余」: 按页 (每页 100) 往下读到底, 不是一次拉一万条。 */
   const loadAllRemaining = useCallback(async () => {
     setLoadingMore(true);
+    let p = page;
     try {
-      let p = page;
       let more = hasMore;
       while (more) {
         p += 1;
         more = await fetchPage(p);
       }
-      setLoadError(null);
+      setFailure(null);
     } catch (e) {
-      setLoadError(e instanceof Error ? e.message : '生产计划读取失败');
+      setFailure({ page: p, message: e instanceof Error ? e.message : undefined });
     } finally {
       setLoadingMore(false);
     }
@@ -224,14 +226,24 @@ export default function PlanListScreen() {
     [plans],
   );
 
+  const displayStats = useMemo(() => summarizePlans(plans, {
+    countLabel: t('planList.listUi.countLabel'),
+    countUnit: t('planList.listUi.countUnit'),
+    unknownUnit: t('planList.listUi.unknownUnit'),
+    plannedLabel: t('planList.listUi.plannedLabel'),
+    actualLabel: t('planList.listUi.actualLabel'),
+    rateLabel: t('planList.listUi.rateLabel'),
+    unknownProgress: t('planList.listUi.unknownProgress'),
+  }), [plans, t]);
+
   const onRefresh = () => { setRefreshing(true); loadPlans(1, true); };
   const onEndReached = () => { if (hasMore && !loadingMore && !loading) void loadPlans(page + 1); };
 
   const renderPlanCard = useCallback(({ item }: { item: PlanItem }) => {
     const s = getStatusStyle(t, item.status);
-    const planned = item.plannedQuantity ?? 0;
-    const actual = item.actualQuantity ?? 0;
-    const progress = planned > 0 ? Math.min((actual / planned) * 100, 100) : 0;
+    const planned = item.plannedQuantity;
+    const actual = item.actualQuantity;
+    const progress = planned != null && planned > 0 && actual != null ? Math.min((actual / planned) * 100, 100) : null;
 
     return (
       <TouchableOpacity
@@ -260,10 +272,10 @@ export default function PlanListScreen() {
 
         {/* Info row */}
         <View style={styles.cardInfo}>
-          {planned > 0 && (
+          {planned != null && planned > 0 && (
             <View style={styles.infoItem}>
               <MaterialCommunityIcons name="package-variant" size={16} color="#999" />
-              <Text style={styles.infoText}>{planned} kg</Text>
+              <Text style={styles.infoText}>{planned} {item.plannedUnit || t('planList.listUi.unknownUnit')}</Text>
             </View>
           )}
           {(item.processName || (item as any).totalBatches != null) ? (
@@ -280,6 +292,7 @@ export default function PlanListScreen() {
 
         {/* Progress */}
         {item.status?.toUpperCase() === 'IN_PROGRESS' && (
+          progress == null ? <Text style={styles.infoText}>{t('planList.listUi.unknownProgress')}</Text> :
           <View style={styles.progressRow}>
             <View style={styles.progressTrack}>
               <View style={[styles.progressFill, { width: `${progress}%` }]} />
@@ -402,9 +415,9 @@ export default function PlanListScreen() {
           ))}
         </View>
         {/* 没加载完时只写已显示多少, 原因与「加载剩余」在列表下方的黄条里 */}
-        <Text style={styles.totalText} testID="plan-list-count">
+        {!(failure && !loadedPlans.length) && <Text style={styles.totalText} testID="plan-list-count">
           {t(hasMore ? 'planList.listUi.shown' : 'planList.listUi.total', { total: plans.length })}
-        </Text>
+        </Text>}
       </View>
 
       {/* Plan List wrapped so sticky footer can sit below */}
@@ -423,8 +436,8 @@ export default function PlanListScreen() {
           ListFooterComponent={
             loadingMore ? (
               <ActivityIndicator style={{ marginVertical: 16 }} color={DISPATCHER_THEME.primary} testID="plan-list-loading-more" />
-            ) : loadError && loadedPlans.length > 0 ? (
-              <TouchableOpacity style={styles.moreBtn} onPress={() => { void loadPlans(page + 1); }} testID="plan-list-retry-more">
+            ) : failure && loadedPlans.length > 0 ? (
+              <TouchableOpacity style={styles.moreBtn} onPress={() => { void loadPlans(failure.page); }} testID="plan-list-retry-more">
                 <Text style={styles.moreBtnText}>{t('planList.listUi.retryMore', { error: loadError })}</Text>
               </TouchableOpacity>
             ) : hasMore ? (
@@ -434,7 +447,14 @@ export default function PlanListScreen() {
             ) : null
           }
           ListEmptyComponent={
-            <View style={styles.empty}>
+            failure && !loadedPlans.length ? (
+              <View style={styles.empty}>
+                <Text style={styles.emptyText}>{loadError}</Text>
+                <TouchableOpacity style={styles.emptyBtn} onPress={() => { void loadPlans(1); }}>
+                  <Text style={styles.emptyBtnText}>{t('planList.listUi.retry')}</Text>
+                </TouchableOpacity>
+              </View>
+            ) : <View style={styles.empty}>
               <MaterialCommunityIcons name="clipboard-text-outline" size={56} color="#ddd" />
               <Text style={styles.emptyText}>{t('planList.listUi.empty')}</Text>
               <TouchableOpacity
@@ -464,8 +484,8 @@ export default function PlanListScreen() {
         </View>
       ) : null}
 
-      <StickyFooterSummary
-        stats={summary.stats}
+      {!(failure && !loadedPlans.length) && <StickyFooterSummary
+        stats={displayStats}
         loading={loading && plans.length === 0}
         onAIAnalyze={() =>
           navigation.dispatch(CommonActions.navigate('FAAITab', {
@@ -476,7 +496,7 @@ export default function PlanListScreen() {
             },
           }))
         }
-      />
+      />}
 
       <RowActionBottomSheet
         visible={actionSheetVisible}

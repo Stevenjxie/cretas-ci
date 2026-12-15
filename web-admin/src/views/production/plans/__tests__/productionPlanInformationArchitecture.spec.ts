@@ -7,8 +7,8 @@ import { useT } from '@/i18n-pilot/useT';
 const source = sourceWithChinese(readFileSync(resolve(__dirname, '../list.vue'), 'utf8'));
 const mainTableStart = source.indexOf('class="wide-table business-list-table"');
 const operationLabel = source.indexOf('label="操作"', mainTableStart);
-const operationStart = source.lastIndexOf('<el-table-column', operationLabel);
-const operationEnd = source.indexOf('</el-table>', operationStart);
+const operationStart = source.lastIndexOf('<CompatTableColumn', operationLabel);
+const operationEnd = source.indexOf('</ProductionTable>', operationStart);
 const operations = source.slice(operationStart, operationEnd);
 
 describe('production plan list information architecture', () => {

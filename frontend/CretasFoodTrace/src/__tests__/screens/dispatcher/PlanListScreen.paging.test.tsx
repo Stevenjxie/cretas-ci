@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { Alert, StyleSheet } from 'react-native';
 import { createInstance } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import PlanListScreen from '../../../screens/dispatcher/plan/PlanListScreen';
@@ -31,7 +31,13 @@ jest.mock('../../../services/api/productionPlanApiClient', () => ({
   productionPlanApiClient: { getProductionPlans: jest.fn() },
 }));
 jest.mock('../../../services/api/printApiClient', () => ({ safePrint: jest.fn() }));
-jest.mock('../../../hooks/useRowActions', () => ({ useRowActions: () => [] }));
+let mockHandlers: Record<string, (row: { id: string }) => void>;
+jest.mock('../../../hooks/useRowActions', () => ({
+  useRowActions: (_entity: string, _row: unknown, options: { handlers: typeof mockHandlers }) => {
+    mockHandlers = options.handlers;
+    return [];
+  },
+}));
 jest.mock('../../../components/list', () => ({
   RowActionBottomSheet: () => null,
   // 只把汇总数字摆出来, 方便断言 (真实组件的格式化另有测试)
@@ -136,4 +142,55 @@ it('shows all five Italian filters with wrapping and keeps selection through an 
   fireEvent.press(screen.getByTestId('plan-tool-UrgentInsert'));
   expect(screen.getByTestId('plan-filter-CANCELLED').props.accessibilityState.selected).toBe(true);
   expect(mockedGet).toHaveBeenCalledTimes(1);
+});
+
+describe.each([['zh-CN', zh], ['en-US', en], ['it-IT', italian]] as const)('%s plan list', (language, catalog) => {
+  const ui = catalog.planList.listUi;
+  it('distinguishes a failed first page from an empty result and retries page one', async () => {
+    mockedGet.mockResolvedValueOnce({ success: false }).mockResolvedValueOnce({ success: true, data: { content: [] } });
+    await renderPlanList(language);
+    expect(screen.getByText(ui.loadFailed)).toBeTruthy();
+    expect(screen.queryByText(ui.empty)).toBeNull();
+    expect(screen.queryByTestId('footer-stats')).toBeNull();
+    expect(screen.queryByTestId('plan-list-count')).toBeNull();
+    fireEvent.press(screen.getByText(ui.retry));
+    expect(await screen.findByText(ui.empty)).toBeTruthy();
+    expect(mockedGet).toHaveBeenLastCalledWith({ page: 1, size: 100 });
+  });
+
+  it('localizes the summary and distinguishes missing output from zero progress', async () => {
+    mockedGet.mockResolvedValueOnce({ success: true, data: { content: [{ ...ALL[0], status: 'IN_PROGRESS', actualQuantity: null }] } });
+    await renderPlanList(language);
+    expect(screen.getByText(ui.unknownProgress)).toBeTruthy();
+    expect(screen.getByTestId('footer-stats')).toHaveTextContent(new RegExp(esc(ui.plannedLabel)));
+    expect(screen.getByTestId('footer-stats')).toHaveTextContent(new RegExp(esc(ui.unknownProgress)));
+  });
+
+  it('keeps identifiers in both unavailable action messages', async () => {
+    mockedGet.mockResolvedValueOnce({ success: true, data: { content: ALL.slice(0, 1), totalElements: 1 } });
+    await renderPlanList(language);
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    try {
+      mockHandlers.cancel!({ id: 'QA-12' });
+      mockHandlers.copy!({ id: 'QA-12' });
+      expect(alert.mock.calls).toEqual([
+        [ui.cancelTitle, ui.cancelNotice.replace('{{id}}', 'QA-12')],
+        [ui.copyTitle, ui.copyNotice.replace('{{id}}', 'QA-12')],
+      ]);
+    } finally { alert.mockRestore(); }
+  });
+
+  it('retains the first page when loading the rest fails', async () => {
+    mockedGet.mockResolvedValueOnce({ success: true, data: { content: ALL.slice(0, 100), totalElements: TOTAL } })
+      .mockRejectedValueOnce(null);
+    await renderPlanList(language);
+    fireEvent.press(screen.getByTestId('plan-list-load-all'));
+    expect(await screen.findByTestId('plan-list-retry-more')).toHaveTextContent(new RegExp(esc(ui.loadFailed)));
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('plan-list-retry-more'));
+    });
+    expect(mockedGet).toHaveBeenLastCalledWith({ page: 2, size: 100 });
+    expect(screen.queryByTestId('plan-list-coverage')).toBeNull();
+    expect(screen.getByTestId('footer-stats')).toHaveTextContent(/150/);
+  });
 });

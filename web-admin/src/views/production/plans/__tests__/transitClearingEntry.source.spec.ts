@@ -82,8 +82,8 @@ describe('production plan list — 中转挂账清账入口', () => {
         // 操作列里要有同名按钮
         const tableStart = c.indexOf('class="wide-table business-list-table"');
         const opLabel = c.indexOf('label="操作"', tableStart);
-        const opStart = c.lastIndexOf('<el-table-column', opLabel);
-        const operations = c.slice(opStart, c.indexOf('</el-table>', opStart));
+        const opStart = c.lastIndexOf('<CompatTableColumn', opLabel);
+        const operations = c.slice(opStart, c.indexOf('</ProductionTable>', opStart));
         expect(operations, '没切到操作列, 断言无效').not.toBe('');
         expect(operations).toMatch(/>中转挂账清账<\/(el-button|UButton|CompatButton)>/);
     });
