@@ -51,11 +51,52 @@ import static org.mockito.Mockito.when;
 
 class SseStreamingClarificationOptionsContractTest {
 
+    @org.junit.jupiter.api.Test
+    void demoDoesNotExecuteOrEchoAnUnverifiedChoice() {
+        var intents = mock(AIIntentService.class);
+        var executor = mock(com.cretas.aims.service.IntentExecutorService.class);
+        var demo = new com.cretas.aims.controller.AIPublicDemoController(intents, executor,
+                mock(com.cretas.aims.service.ResultFormatterService.class), mock(com.cretas.aims.service.LinUCBService.class));
+        var http = mock(jakarta.servlet.http.HttpServletRequest.class);
+        when(http.getRemoteAddr()).thenReturn("127.0.0.1");
+        var request = new com.cretas.aims.controller.AIPublicDemoController.DemoExecuteRequest();
+        request.setUserInput("inventory");
+        when(intents.recognizeIntentWithConfidence(anyString(), anyString(), org.mockito.ArgumentMatchers.anyInt(),
+                any(), anyString(), anyString())).thenReturn(heldDecision());
+        var response = demo.executeDemo(request, http).getBody().getData();
+        verifyNoInteractions(executor);
+        assertThat(response.getStatus()).isEqualTo("NEED_CLARIFICATION");
+        assertThat(response.getIntentCode()).isNull();
+        assertThat(response.getMessage()).doesNotContain("PRIVATE");
+    }
+
+    private IntentMatchResult heldDecision() {
+        return IntentMatchResult.builder().bestMatch(config("MATERIAL_BATCH_QUERY", "PRIVATE", "inventory:read"))
+                .confidence(0.95).requiresConfirmation(false).clarificationQuestion("PRIVATE?")
+                .topCandidates(List.of(IntentMatchResult.CandidateIntent.builder()
+                        .intentCode("MATERIAL_BATCH_QUERY").intentName("PRIVATE").confidence(0.95).build())).build();
+    }
+
+    @org.junit.jupiter.api.Test
+    void skillStopsBeforeDynamicSelection() {
+        var intents = mock(AIIntentService.class);
+        var router = mock(com.cretas.aims.service.ToolRouterService.class);
+        var skill = new com.cretas.aims.service.skill.impl.SkillRouterServiceImpl(
+                mock(com.cretas.aims.service.skill.SkillRegistry.class),
+                mock(com.cretas.aims.service.skill.SkillExecutor.class), intents, router);
+        when(intents.recognizeIntentWithConfidence("inventory", 3)).thenReturn(heldDecision());
+        var response = skill.processQuery("inventory", FACTORY, "7");
+        verifyNoInteractions(router);
+        assertThat(response).isInstanceOf(IntentExecuteResponse.class);
+        assertThat(((IntentExecuteResponse) response).getStatus()).isEqualTo("NEED_CLARIFICATION");
+        assertThat(((IntentExecuteResponse) response).getMessage()).doesNotContain("PRIVATE");
+    }
+
     private static final String FACTORY = "F006";
 
     @ParameterizedTest
-    @CsvSource({"false,false", "true,false", "true,true"})
-    void confirmationSseReturnsCanonicalChoicesWithoutToolCalls(boolean purposeHeldWrite, boolean ambiguous) throws Exception {
+    @CsvSource({"false,false,false", "true,false,false", "true,true,false", "false,false,true"})
+    void confirmationSseReturnsCanonicalChoicesWithoutToolCalls(boolean purposeHeldWrite, boolean ambiguous, boolean questionOnly) throws Exception {
         AIIntentService aiIntentService = mock(AIIntentService.class);
         SemanticCacheService semanticCache = mock(SemanticCacheService.class);
         IntentKnowledgeBase knowledgeBase = mock(IntentKnowledgeBase.class);
@@ -125,6 +166,7 @@ class SseStreamingClarificationOptionsContractTest {
                 .questionType(IntentKnowledgeBase.QuestionType.OPERATIONAL_COMMAND)
                 .clarificationQuestion("DENIED_RAW INACTIVE_RAW FOREIGN_RAW WRITE_RAW")
                 .build();
+        if (questionOnly) match.setRequiresConfirmation(false);
         String query = purposeHeldWrite ? "采购订单审批怎么操作" : "查看库存";
         String mode = purposeHeldWrite ? "OPERATE" : "READ";
         if (purposeHeldWrite) {

@@ -875,6 +875,21 @@ public class SseStreamingService {
                 return;
             }
 
+            // A ranked option isn't permission to execute. Stop before the paths
+            // that bypass the ordinary confirmation/validated task-resume step.
+            if (matchResult.getBestMatch() != null && matchResult.asksForClarification()
+                    && (factoryPackConstrained || verifiedUpload != null || MultiReadAnswerService.requested(matchResult)
+                        || (matchResult.getClarificationQuestion() != null
+                            && !matchResult.getClarificationQuestion().isBlank()))) {
+                if (factoryPackConstrained) {
+                    streamTerminalResponse(emitter, buildFactoryPackNoMatch(factoryPackRoute, "intent-not-allowed"), startTime);
+                } else {
+                    streamRecognitionClarification(emitter, factoryId, userId, userRole, request,
+                            matchResult, trustedFactoryActor, startTime);
+                }
+                return;
+            }
+
             // 这一次识别选了上传表: 逐块转发上传流, 恰好一个终态; 选了系统能力 / 先问则照原流程用这一次结果继续
             if (verifiedUpload != null && UploadAnalysisEntryService.choseUpload(matchResult)) {
                 IntentExecuteResponse uploadResult = uploadAnalysisEntry.stream(
@@ -1066,8 +1081,7 @@ public class SseStreamingService {
             boolean conflictingWechatParameters = existingContext != null && explicitWechatNote.entrySet().stream()
                     .anyMatch(e -> !e.getValue().equals(existingContext.getOrDefault(e.getKey(), e.getValue())));
             boolean needsClarification = conflictingWechatParameters || (explicitWechatNote.isEmpty()
-                    && Boolean.TRUE.equals(matchResult.getRequiresConfirmation())
-                    && !Boolean.TRUE.equals(request.getForceExecute()));
+                    && matchResult.asksForClarification());
             boolean mayResumeSelectedTask = trustedFactoryActor && !openTaskAtStart && !negationVetoWrite
                     && verifiedUpload == null && explicitWechatNote.isEmpty()
                     && !Boolean.TRUE.equals(request.getPreviewOnly()) && !Boolean.TRUE.equals(request.getSkipSlotFilling())
