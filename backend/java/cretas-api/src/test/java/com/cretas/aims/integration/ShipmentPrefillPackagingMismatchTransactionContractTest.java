@@ -103,7 +103,7 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
     // Bind the entity listener to this fixture's mapping context in a shared test JVM.
     @EnableJpaAuditing
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({SalesServiceImpl.class, SalesDeliveryBatchAllocationServiceImpl.class, WarehouseResolver.class,
+    @Import({SalesServiceImpl.class, com.cretas.aims.service.production.PendingProductionCost.class, SalesDeliveryBatchAllocationServiceImpl.class, WarehouseResolver.class,
             ThresholdResolverServiceImpl.class, com.cretas.aims.service.quality.release.QcReleaseService.class,
             com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class,
             com.cretas.aims.service.foodsafety.ccp.CcpOpenDeviationLookup.class,
