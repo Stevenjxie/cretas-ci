@@ -3,7 +3,20 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from catalog import HERE, READBACK, ROW_KEY_QUERIES, SOURCES, compare_catalog, migration_sources
+from catalog import (HERE, READBACK, ROW_KEY_QUERIES, SOURCES, CatalogError,
+                     check_cluster, compare_catalog, migration_sources)
+
+
+class ClusterIdentityTest(unittest.TestCase):
+    def test_rejects_unrelated_cluster(self):
+        for local in (False, True):
+            with self.subTest(local=local), self.assertRaises(CatalogError):
+                check_cluster(HERE / "unrelated", local)
+
+    def test_default_still_requires_original_directory(self):
+        check_cluster("C:/Users/Steve/cretas-stage-control/pgdata", False)
+        with self.assertRaises(CatalogError):
+            check_cluster(HERE.parents[1] / "tmp/stage/control/pgdata", False)
 
 
 class CatalogComparisonTest(unittest.TestCase):
