@@ -67,7 +67,7 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
                     .resultData(priceView.maskedViewFor(response.getResultData(), viewerUserId))
                     .build();
         }
-        // Shipment amounts must survive the field mask AND the sales amount permission.
+        // showsSpec(SALES) gates shipment unitPrice and totalAmount in text, even when the caller view retains them.
         boolean showShipmentPrices = "SHIPMENT".equals(view.getIntentCategory()) && priceView != null
                 && priceView.showsSpec(viewerUserId, com.cretas.aims.security.PriceSensitive.SALES);
         String formatted = format(view, showShipmentPrices);

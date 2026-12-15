@@ -13,6 +13,7 @@ import com.cretas.aims.repository.config.FactoryModuleConfigRepository;
 import com.cretas.aims.repository.permission.PlatformRolePermissionRepository;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.cretas.aims.security.PriceSensitiveContext;
+import com.cretas.aims.security.ToolResultPriceMask;
 import com.cretas.aims.service.impl.PermissionServiceImpl;
 import com.cretas.aims.service.impl.ResultFormatterServiceImpl;
 import com.cretas.aims.utils.SecurityUtils;
@@ -133,7 +134,7 @@ class ChatReplyPriceTextContractTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"finance_manager,true", "finance_manager,false", "warehouse_manager,false",
+    @CsvSource({"finance_manager,true", "sales_manager,true", "finance_manager,false", "warehouse_manager,false",
             "procurement_manager,false", "production_manager,false"})
     void shipmentPrices(String role, boolean salesRead) throws Exception {
         override.put("finance_manager", Map.of("sales", salesRead ? "r" : "-", "finance", "rw"));
@@ -142,12 +143,14 @@ class ChatReplyPriceTextContractTest {
                 "quantity", 645, "unit", "袋", "unitPrice", new BigDecimal("19.80"),
                 "totalAmount", new BigDecimal("12771.00"));
         List<Map<String, Object>> page = new ArrayList<>();
-        for (int i = 1; i <= 5; i++) page.add(Map.of("shipmentNumber", "DLV-" + i, "quantity", 1));
+        // Two priced rows meet the minimum for a total, but the intervening rows lack amounts.
+        page.add(Map.of("shipmentNumber", "DLV-1", "quantity", 1, "totalAmount", new BigDecimal("8.25")));
+        for (int i = 2; i <= 5; i++) page.add(Map.of("shipmentNumber", "DLV-" + i, "quantity", 1));
         page.add(row);
         for (var data : List.of(Map.of("content", page, "totalElements", 24),
                 Map.of("found", true, "shipment", row))) {
-            var response = shipmentReply(data);
-            var stream = shipmentReply(data);
+            var response = shipmentReply(data, id);
+            var stream = shipmentReply(data, id);
             try (var ignored = AuthenticatedActor.trustedAsyncScope(
                     new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, id, F, null))) {
                 boolean masked = IntentTurnSharedSteps.applyCallerPriceView(advice, response, id);
@@ -158,8 +161,15 @@ class ChatReplyPriceTextContractTest {
             assertThat(text).contains("DEMO-20261105-DLV-024", "645袋");
             if (salesRead) {
                 assertThat(text).contains("单价 ¥19.80", "金额 ¥12,771.00");
+                if (data.containsKey("content")) {
+                    var rows = text.lines().filter(line -> line.contains("DLV-")).toList();
+                    assertThat(rows).hasSize(6);
+                    assertThat(rows.get(0)).contains("DLV-1 ", "金额 ¥8.25").doesNotContain("单价");
+                    assertThat(rows.subList(1, 5)).allSatisfy(line -> assertThat(line).doesNotContain("金额", "¥"));
+                    assertThat(rows.get(5)).contains("DEMO-20261105-DLV-024", "单价 ¥19.80", "金额 ¥12,771.00");
+                }
             } else {
-                assertThat(text).doesNotContain("19.8", "12,771", "12771", "¥");
+                assertThat(text).doesNotContain("19.8", "12,771", "12771", "8.25", "¥");
             }
             assertThat(text).doesNotContain("合计金额", "¥0.00");
             if (data.containsKey("content")) assertThat(text).containsOnlyOnce("共 24 条");
@@ -170,9 +180,25 @@ class ChatReplyPriceTextContractTest {
         }
     }
 
-    private static IntentExecuteResponse shipmentReply(Map<String, ?> data) {
+    private IntentExecuteResponse shipmentReply(Map<String, ?> data, long id) throws Exception {
+        // Mirror ToolDispatchService: bind only the keys the tool serializer actually released.
+        // Without this metadata the generic finance mask strips numeric prices for sales_manager.
+        String payload;
+        java.util.Set<String> visible;
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, id, F, null))) {
+            PriceSensitiveContext.startRecordingVisible();
+            try {
+                payload = ToolResultPriceMask.writeSuccess(json, "shipment_query", data,
+                        advice.toolPriceVisibility(id, "shipment_query"));
+            } finally {
+                visible = PriceSensitiveContext.stopRecordingVisible();
+            }
+        }
+        Object projected = json.readValue(payload, Map.class).get("data");
+        PriceSensitiveContext.approveKeys(projected, visible);
         var builder = IntentExecuteResponse.builder().intentCategory("SHIPMENT").intentCode("SHIPMENT_QUERY")
-                .status("SUCCESS").resultData(data);
+                .status("SUCCESS").resultData(projected);
         if (data.containsKey("content")) {
             String notice = "共 24 条，这里是第 1–6 条";
             builder.metadata(Map.of("readNotices", List.of(Map.of("text", notice))))
