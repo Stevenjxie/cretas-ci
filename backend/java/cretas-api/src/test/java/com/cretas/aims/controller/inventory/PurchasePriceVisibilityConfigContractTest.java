@@ -142,6 +142,7 @@ class PurchasePriceVisibilityConfigContractTest {
     // null 使用服务端采购价默认名单：采购经理。
     private static final String DEFAULT_PURCHASE_PRICE_ROLES = null;
     private String priceRoles;
+    private String salesAmountRoles = "sales_manager";
     private String arApRoles;
     private MockMvc mvc;
 
@@ -153,6 +154,8 @@ class PurchasePriceVisibilityConfigContractTest {
         var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
         ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
         priceRoles = null;
+        when(thresholds.getString(F, com.cretas.aims.service.canvas.ThresholdKeys.SALES_PERMISSION_AMOUNT_VIEW, null))
+                .thenAnswer(inv -> salesAmountRoles);
         when(thresholds.getString(eq(F), eq(com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW), org.mockito.ArgumentMatchers.isNull()))
                 .thenAnswer(inv -> priceRoles);
         when(thresholds.getString(eq(F), eq(com.cretas.aims.service.canvas.ThresholdKeys.FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW), org.mockito.ArgumentMatchers.isNull()))
@@ -826,9 +829,9 @@ class PurchasePriceVisibilityConfigContractTest {
         });
         priceRoles = "procurement_manager";
         assertPrice(body(DEPT_ADMIN, quote, 200).at("/data/0/unitPrice"), false, "17.00");
-        // Price-list admission also permits configured sales read; use it to exercise a
+        // Price-list admission also permits a sales amount grant; use it to exercise a
         // caller who can enter the shared catalog but cannot view purchase prices.
-        grant("department_admin", "sales", "r");
+        salesAmountRoles = "department_admin";
         assertThat(body(DEPT_ADMIN, list, 200).at("/data/items/0/standardPrice").isNull()).isTrue();
         JsonNode visibleList = body(PROCUREMENT, list, 200);
         assertThat(visibleList.at("/data/items/0/standardPrice").decimalValue()).as(visibleList.toString()).isEqualByComparingTo("19.00");
@@ -973,13 +976,13 @@ class PurchasePriceVisibilityConfigContractTest {
     }
 
     @Test
-    void customerPriceOverviewUsesConfiguredSalesRead() throws Exception {
+    void customerPriceOverviewUsesConfiguredSalesAmount() throws Exception {
         String url = "/api/mobile/" + F + "/customer-prices";
-        // The fallback module matrix still allows this role to enter the route.
-        grant("sales_manager", "sales", null);
+        // Keep menu access unchanged while toggling the independent amount grant.
+        salesAmountRoles = "";
         assertTradeAmounts(body(SALES, url, 200).at("/data/content/0"), "customerId", "C1",
                 Map.of("standardPrice", "10", "latestTradedPrice", "11", "averageTradedPrice", "12"), false);
-        grant("sales_manager", "sales", "r");
+        salesAmountRoles = "sales_manager";
         assertTradeAmounts(body(SALES, url, 200).at("/data/content/0"), "customerId", "C1",
                 Map.of("standardPrice", "10", "latestTradedPrice", "11", "averageTradedPrice", "12"), true);
     }
@@ -990,7 +993,7 @@ class PurchasePriceVisibilityConfigContractTest {
         var amounts = Map.of("contractAmount", "60", "totalSales", "60", "averageOrderValue", "30");
         grant("sales_manager", "sales", "r");
         assertTradeAmounts(body(SALES, url, 200).path("data"), "customerId", "C1", amounts, true);
-        grant("sales_manager", "sales", null);
+        salesAmountRoles = "";
         JsonNode hidden = body(SALES, url, 200).path("data");
         assertTradeAmounts(hidden, "customerId", "C1", amounts, false);
         assertThat(hidden.path("totalOrders").asInt()).isEqualTo(2);

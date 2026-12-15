@@ -108,7 +108,7 @@ class PriceListControllerUpdateRepositoryQueryValidationTest extends TradeJpaQue
         storeSellingPrice();
         em.clear();
 
-        var mvc = priceMvc(role, Map.of("procurement", "r", "sales", "-", "finance", "rw", "purchasePriceRoles", role));
+        var mvc = priceMvc(role, Map.of("procurement", "r", "sales", "-", "salesAmountRoles", "", "finance", "rw", "purchasePriceRoles", role));
         var page = mvc.perform(get("/api/mobile/{factoryId}/price-lists", F))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(2))
                 .andReturn().getResponse().getContentAsString();
@@ -135,13 +135,13 @@ class PriceListControllerUpdateRepositoryQueryValidationTest extends TradeJpaQue
         storeSellingPrice();
         em.clear();
 
-        var denied = priceMvc("procurement_manager", Map.of("procurement", "-", "sales", "-", "purchasePriceRoles", ""));
+        var denied = priceMvc("procurement_manager", Map.of("procurement", "-", "sales", "-", "salesAmountRoles", "", "purchasePriceRoles", ""));
         denied.perform(get("/api/mobile/{factoryId}/price-lists/{id}", F, listId))
                 .andExpect(status().isForbidden());
         denied.perform(get("/api/mobile/{factoryId}/price-lists/lookup", F).param("productTypeId", "QA-Product"))
                 .andExpect(status().isForbidden());
 
-        var allowed = priceMvc("viewer", Map.of("procurement", "-", "sales", "r"));
+        var allowed = priceMvc("viewer", Map.of("procurement", "-", "sales", "r", "salesAmountRoles", "viewer"));
         allowed.perform(get("/api/mobile/{factoryId}/price-lists/lookup", F).param("productTypeId", "QA-Product"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.found").value(true))
                 .andExpect(jsonPath("$.data.price").value(34.5));
@@ -151,7 +151,7 @@ class PriceListControllerUpdateRepositoryQueryValidationTest extends TradeJpaQue
                 .andExpect(jsonPath("$.data[?(@.priceType == 'SELLING_PRICE')].items[0].standardPrice")
                         .value(org.hamcrest.Matchers.hasItem(34.5)));
 
-        var purchaseOnly = priceMvc("procurement_manager", Map.of("procurement", "r", "sales", "-"));
+        var purchaseOnly = priceMvc("procurement_manager", Map.of("procurement", "r", "sales", "-", "salesAmountRoles", ""));
         purchaseOnly.perform(get("/api/mobile/{factoryId}/price-lists/lookup", F).param("productTypeId", "QA-Product"))
                 .andExpect(status().isForbidden());
     }
@@ -172,10 +172,10 @@ class PriceListControllerUpdateRepositoryQueryValidationTest extends TradeJpaQue
         var customerController = new CustomerPriceListController(
                 customerPrices, null, mock(FactoryAccessValidator.class));
 
-        priceMvc("viewer", Map.of("procurement", "-", "sales", "r"), customerController)
+        priceMvc("viewer", Map.of("procurement", "-", "sales", "r", "salesAmountRoles", "viewer"), customerController)
                 .perform(get("/api/mobile/{factoryId}/customers/QA-Customer/price-list", F))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].standardPrice").value(34.5));
-        priceMvc("procurement_manager", Map.of("procurement", "r", "sales", "-"), customerController)
+        priceMvc("procurement_manager", Map.of("procurement", "r", "sales", "-", "salesAmountRoles", ""), customerController)
                 .perform(get("/api/mobile/{factoryId}/customers/QA-Customer/price-list", F))
                 .andExpect(status().isForbidden());
     }
@@ -215,6 +215,8 @@ class PriceListControllerUpdateRepositoryQueryValidationTest extends TradeJpaQue
         var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
         when(thresholds.getString(F, com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW, null))
                 .thenReturn(levels.get("purchasePriceRoles"));
+        when(thresholds.getString(F, com.cretas.aims.service.canvas.ThresholdKeys.SALES_PERMISSION_AMOUNT_VIEW, null))
+                .thenReturn(levels.get("salesAmountRoles"));
         ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
         var users = mock(UserRepository.class);
         var user = new User();
