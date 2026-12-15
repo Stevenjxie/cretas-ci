@@ -1,6 +1,11 @@
 package com.cretas.aims.service.execution;
 
 import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.dto.ToolCall;
+import com.cretas.aims.ai.tool.impl.alert.AlertListTool;
+import com.cretas.aims.dto.common.PageResponse;
+import com.cretas.aims.dto.equipment.EquipmentAlertDTO;
+import com.cretas.aims.service.EquipmentAlertsService;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.AuthenticatedActor;
@@ -40,6 +45,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -115,14 +121,14 @@ class ChatReplyPriceTextContractTest {
             "CRM,SUPPLIER_LIST,name,暂无供应商,个供应商",
             "ALERT,ALERT_LIST,message,没有未处理,条告警"
     })
-    void listTotals(String category, String intent, String field, String empty, String unit) {
+    void listTotals(String category, String intent, String field, String empty, String unit) throws Exception {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (int count : List.of(0, 1, 7)) {
             while (rows.size() < count) rows.add(Map.of(field, "条目" + (rows.size() + 1)));
             int total = count == 7 ? 11 : count;
-            String key = category.equals("ALERT") || category.equals("CRM") ? "total" : "totalElements";
+            var data = category.equals("ALERT") ? alertPage(rows, total) : Map.of("content", rows, "totalElements", total);
             var response = IntentExecuteResponse.builder().intentCategory(category).intentCode(intent)
-                    .status("SUCCESS").message("查询成功").resultData(Map.of("content", rows, key, total)).build();
+                    .status("SUCCESS").message("查询成功").resultData(data).build();
             formatAs(response, USERS.get("finance_manager"));
             String text = response.getFormattedText();
             if (count == 0) assertThat(text).contains(empty);
@@ -131,6 +137,24 @@ class ChatReplyPriceTextContractTest {
             if (count < total) assertThat(text).contains("另有 4 ", "未列出");
             else assertThat(text).doesNotContain("另有");
         }
+    }
+
+    private Map<String, Object> alertPage(List<Map<String, Object>> rows, int total) throws Exception {
+        var alerts = rows.stream().map(row -> EquipmentAlertDTO.builder().message((String) row.get("message")).build()).toList();
+        var service = mock(EquipmentAlertsService.class);
+        when(service.getAlertList(anyString(), any(), any(), any(), any()))
+                .thenReturn(PageResponse.of(alerts, 1, 7, (long) total));
+        var tool = new AlertListTool();
+        ReflectionTestUtils.setField(tool, "equipmentAlertsService", service);
+        ReflectionTestUtils.setField(tool, "objectMapper", json);
+        ReflectionTestUtils.setField(tool, "priceView", advice);
+        String result = tool.execute(ToolCall.of("alerts", tool.getToolName(), "{\"size\":7}"),
+                Map.of("factoryId", F, "userId", USERS.get("finance_manager")));
+        JsonNode data = json.readTree(result).path("data");
+        assertThat(data.path("totalElements").asLong(-1)).isEqualTo(total);
+        assertThat(data.has("total")).isFalse();
+        assertThat(data.path("content").size()).isEqualTo(rows.size());
+        return json.convertValue(data, new com.fasterxml.jackson.core.type.TypeReference<>() {});
     }
 
     @ParameterizedTest

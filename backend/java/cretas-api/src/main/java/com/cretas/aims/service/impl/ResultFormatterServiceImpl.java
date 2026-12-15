@@ -1990,10 +1990,9 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         if (alerts == null) alerts = getList(data, "alerts");
         if (alerts == null) alerts = getList(data, "activeAlerts");
 
-        Integer total = getInteger(data, "total");
-        Integer totalActive = getInteger(data, "totalActive");
-
-        Integer listTotal = total != null ? total : (data.containsKey("activeAlerts") ? totalActive : null);
+        Integer listTotal = getInteger(data, "total");
+        if (listTotal == null) listTotal = getInteger(data, "totalElements");
+        if (listTotal == null && data.containsKey("activeAlerts")) listTotal = getInteger(data, "totalActive");
         if (alerts == null || alerts.isEmpty()) {
             if (listTotal != null && listTotal > 0) {
                 return String.format("另有 %d 条未列出，请加条件缩小或到告警页面查看", listTotal);
