@@ -49,6 +49,33 @@ class SummaryRows:
         return frame.iloc[keep]
 
 
+_COMMENT_PREFIXES = (
+    "注：", "注:", "注 :", "说明：", "说明:", "备注：", "备注:", "note:", "note ：", "remark:",
+)
+
+
+def import_details(frame: pd.DataFrame) -> pd.DataFrame:
+    """Remove comments before verifying totals. Preserve indices for the original JSON payload."""
+    if frame.empty:
+        return frame
+
+    def is_comment(row):
+        for value in row:
+            if isinstance(value, str):
+                if value.strip():
+                    return value.strip().casefold().startswith(_COMMENT_PREFIXES)
+                continue
+            if pd.notna(value):
+                return False
+        return False
+
+    comments = np.fromiter((is_comment(row) for row in frame.itertuples(index=False, name=None)),
+                           dtype=bool, count=len(frame))
+    if comments.any():
+        frame = frame.iloc[~comments]
+    return summary_rows(frame).details(frame)
+
+
 def summary_rows(frame: pd.DataFrame, field_meta=()) -> SummaryRows:
     """A dated subtotal can cover its day's rows even when they are interleaved.
 

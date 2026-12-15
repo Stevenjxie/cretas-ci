@@ -20,16 +20,16 @@ import pandas as pd
 import numpy as np
 import openpyxl
 
-from ..data.feature_analyzer import (
+from ..data_feature_analyzer import (
     DataFeatureAnalyzer,
     DataFeatureResult,
     DataType,
     count_time_pattern_headers
 )
-from ..field.mapping import (
+from ..field_mapping import (
     FieldMappingService
 )
-from ..structure.table_classifier import TableClassifier, TableType
+from ..table_classifier import TableClassifier, TableType
 
 logger = logging.getLogger(__name__)
 
@@ -662,24 +662,9 @@ class ExcelParser:
         return DataDirection.ROW_ORIENTED
 
     def _clean_dataframe(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Clean dataframe by handling NaN and converting types.
+        """Normalize scalars and remove comments and verified totals."""
+        from smartbi.services.upload_summary_rows import import_details
 
-        Apr 28 2026 (F2-v3): drop pseudo-rows that pollute downstream
-        AI context — 总计/合计/小计 summary rows + 注:/Note: comment rows.
-        Bug #37 root cause: AI saw row "总计 328 1 1587 73761 0.412"
-        and treated 73,761 as a single store's max value (real max was
-        39,617). Filter at parse layer so all downstream consumers (AI
-        Query, template materializer, capability detector) see clean
-        rows.
-
-        Patterns detected (first non-null cell of the row):
-          - "总计" / "合计" / "小计" / "Total" / "Sum" / "汇总" — summary rows
-          - "注：" / "注:" / "Note:" / "说明：" / "备注：" — comment rows
-
-        Conservative — only matches if the FIRST non-null cell starts
-        with one of these prefixes (case-insensitive). Won't drop a
-        legit row whose middle column happens to contain "总计".
-        """
         # Replace NaN with None for JSON serialization
         df = df.replace({np.nan: None})
 
@@ -690,36 +675,7 @@ class ExcelParser:
                     lambda x: x.isoformat() if pd.notna(x) else None
                 )
 
-        # F2-v3 pseudo-row filter
-        if len(df) > 0:
-            _PSEUDO_PREFIXES = (
-                '总计', '合计', '小计', '汇总',
-                'total', 'sum', 'subtotal', 'grand total',
-                '注：', '注:', '注 :', '说明：', '说明:', '备注：', '备注:',
-                'note:', 'note ：', 'remark:',
-            )
-
-            def _is_pseudo_row(row) -> bool:
-                # Find first non-null cell
-                for v in row:
-                    if v is None:
-                        continue
-                    if isinstance(v, str) and not v.strip():
-                        continue
-                    s = str(v).strip().lower()
-                    return s.startswith(tuple(p.lower() for p in _PSEUDO_PREFIXES))
-                return False  # all-null row — let other logic handle
-
-            mask = df.apply(_is_pseudo_row, axis=1)
-            n_dropped = int(mask.sum())
-            if n_dropped > 0:
-                df = df[~mask].reset_index(drop=True)
-                logger.info(
-                    f"[F2-v3] dropped {n_dropped} pseudo-rows "
-                    f"(总计/合计/注：/etc) from {n_dropped + len(df)} total"
-                )
-
-        return df
+        return import_details(df).reset_index(drop=True)
 
     def parse_with_analysis(
         self,
