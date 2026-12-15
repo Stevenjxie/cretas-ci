@@ -416,6 +416,52 @@ async def test_spelled_amounts_in_notes(upload, amount, visible):
     assert result["rows"] == [["QA-A", None], ["QA-B", visible]]
 
 
+CURRENCY_NUMBER_WORD_NOTES = [
+    "EUR sei cadauno",
+    "euro due l'uno",
+    "EUR tre IVA inclusa",
+    "euro sei più IVA",
+    "euro tre circa",
+    "EUR due kg",
+    "euro uno e cinquanta",
+    "EUR due per pezzo",
+    "euro sei al kg",
+    "€ tre/kg",
+    "USD two each",
+    "EUR sei a pezzo",
+    "USD due next week",
+    "EUR una tantum",
+    "quanti euro sei disposto",
+    "l'euro un tempo",
+    "EUR uno dei",
+    "euro due",
+    "EUR sei",
+]
+
+
+@pytest.mark.parametrize("note", CURRENCY_NUMBER_WORD_NOTES)
+def test_restricted_chat_masks_currency_number_words(note):
+    from smartbi.api import chat
+
+    assert chat._restricted_operating_rows([{"product": note, "region": "Roma"}]) == [{"region": "Roma"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("note", CURRENCY_NUMBER_WORD_NOTES)
+async def test_restricted_preview_masks_currency_number_words(upload, note):
+    result = await upload("preview", False, [["单号", "nota"], ["QA-A", note]])
+    assert result["maskedColumns"] == ["nota"]
+    assert result["rows"] == [["QA-A", None]]
+
+
+@pytest.mark.asyncio
+async def test_authorized_preview_keeps_currency_number_words(upload):
+    note = "USD due next week"
+    result = await upload("preview", True, [["单号", "nota"], ["QA-A", note]])
+    assert result.get("maskedColumns", []) == []
+    assert result["rows"] == [["QA-A", note]]
+
+
 def test_finance_vocabulary_matches_java():
     import json
     import re
