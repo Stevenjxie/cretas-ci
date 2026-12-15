@@ -6,6 +6,7 @@ import { useAuthStore } from '@/store/modules/auth';
 import SourceBlock from './SourceBlock.vue';
 import CrewInboxList from '@/views/crew/CrewInboxList.vue';
 import { useToday } from './useToday';
+import TradeDocuments from './TradeDocuments.vue';
 import { tabBadge, TODO_TABS, type TodoTabId } from './todoTabs';
 
 const auth = useAuthStore();
@@ -45,6 +46,8 @@ const blocks = computed(() => tab.value.sources.map((id) => T.s[id]));
       <CrewInboxList v-if="tab.id === 'confirm'" @changed="reload" />
       <SourceBlock v-for="b in blocks" v-else :key="b.id" :s="b" :max="10" />
     </UCard>
+    <TradeDocuments v-if="auth.factoryId && auth.user"
+      :key="auth.factoryId + '-' + auth.user.id" :factory="auth.factoryId" mode="tasks" />
   </div>
 </template>
 
