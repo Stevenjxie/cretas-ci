@@ -307,10 +307,7 @@ it.each([true, false])('keeps an unbound Java clarification on the page, includi
     // B643: 服务端在知识库无依据时不再附业务候选 (桩跟着线上形状走); 没认出的普通澄清仍带候选并续接。
     message: cannotConfirm ? `${notice}，无法确认。请核对名称或编号后重新提问，或查阅官方原文。` : '请补充要查询的内容。',
     formattedText: '',
-    suggestedActions: cannotConfirm ? [] : [
-      { actionCode: 'SELECT_INTENT', actionName: '查询当前库存' },
-      { actionCode: 'SELECT_INTENT', actionName: '查询生产批次' },
-    ],
+    suggestedActions: cannotConfirm ? [] : [{ actionCode: 'SELECT_INTENT', actionName: '查询当前库存' }],
     ...outcome,
   });
   const wrapper = mount(AIQuery, { global: { stubs: globalStubs }, attachTo: document.body });

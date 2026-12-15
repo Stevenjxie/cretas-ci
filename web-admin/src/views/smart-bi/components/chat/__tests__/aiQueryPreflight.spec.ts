@@ -32,8 +32,10 @@ describe('AIQuery automatic upload selection', () => {
     expect(canContinueAfterMiss({ ...miss, aiMode: 'WRITE' })).toBe(false);
     expect(canContinueAfterMiss({ ...miss, suggestedActions })).toBe(false);
     const handler = page.slice(page.indexOf('async function tryJavaIntentChat('), page.indexOf('function precedingChartContext'));
-    expect(handler.match(/return 'fall-through'/g)).toHaveLength(2);
+    // 3 exits: PREFLIGHT refusal, B230 multi-report READ clarification on 全部数据, genuine miss.
+    expect(handler.match(/return 'fall-through'/g)).toHaveLength(3);
     expect(handler).toContain('!canContinueAfterMiss(res)');
+    expect(handler).toContain("selectedUploadId.value === ALL_DATA_SOURCE_ID && dataSources.value.length > 0");
   });
 
   it('falls through before the operation card consumes the denial', () => {

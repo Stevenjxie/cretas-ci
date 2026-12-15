@@ -1796,6 +1796,18 @@ async function tryJavaIntentChat(
       return 'handled';
     }
 
+    // B230 (e0b83e23be): a choice among several business reports is still unresolved. In
+    // automatic READ mode on 全部数据 let the existing tenant-scoped upload selector consider
+    // the question. Narrow on purpose: any refusal, write, permission or knowledge-base signal,
+    // a bound source, the operate tab or fewer than two report choices keeps the clarification.
+    if (responseStatus === 'NEED_CLARIFICATION' && res.intentRecognized === false && !res.intentCode &&
+        !sourceBound && !isOperateTab && activeAiTab.value === 'consult' &&
+        selectedUploadId.value === ALL_DATA_SOURCE_ID && dataSources.value.length > 0 &&
+        res.aiMode !== 'WRITE' && !res.writeNotAllowed && !res.requiredPermission && !res.kbOutcome &&
+        (res.suggestedActions?.filter(a => a?.actionCode === 'SELECT_INTENT').length ?? 0) >= 2) {
+      return 'fall-through';
+    }
+
     if (responseStatus === 'NEED_MORE_INFO' || responseStatus === 'NEED_CLARIFICATION' ||
         responseStatus === 'CONVERSATION_CONTINUE') {
       // Clarifications are first-class conversational responses too. In
