@@ -183,14 +183,14 @@
           </span>
           <template v-if="previewingVersion === null">
             <span v-for="line in bomVersionLines" :key="line.productId" class="version-chip">
-              {{ line.productName }}：<template v-if="line.activeVersion == null">未建 BOM</template>
-              <template v-else>BOM v{{ line.activeVersion }}<template v-if="line.draftVersion != null"> → BOM 草稿 v{{ line.draftVersion }}</template></template>
+              {{ line.productName }}：<template v-if="line.activeVersion == null">{{ workflowText('production.workflow_apply.no_bom') }}</template>
+              <template v-else>BOM v{{ line.activeVersion }}<template v-if="line.draftVersion != null"> → {{ workflowText('production.workflow_apply.bom_draft', { version: line.draftVersion }) }}</template></template>
             </span>
           </template>
           <span v-if="pendingAnchorMove" class="version-chip version-chip--move">
             建议存放在「{{ pendingAnchorMove.name }}」
           </span>
-          <span class="version-status-more">{{ bomVersionPanelOpen ? '收起' : '详情' }}</span>
+          <span class="version-status-more">{{ bomVersionPanelOpen ? workflowText('production.workflow_apply.collapse') : workflowText('production.workflow_apply.details') }}</span>
         </button>
 
         <div v-if="bomVersionPanelOpen" class="version-status-detail">
@@ -1823,7 +1823,7 @@ function bomBubbleText(line: BomVersionLine): string {
   const suffix = unpriced > 0 ? ` · ${unpriced} 项辅料缺价` : '';
   // 预览历史工艺版本时不显示今天的 BOM 状态 (D-S2-11): 那是现在的配方, 不是这个版本当时的。
   if (previewingVersion.value !== null) return '';
-  if (line.activeVersion == null) return '还没建 BOM';
+  if (line.activeVersion == null) return workflowText('production.workflow_apply.bom_not_created');
   if (line.draftVersion != null) return `BOM 草稿 v${line.draftVersion} 未生效${suffix}`;
   return `BOM 生效 v${line.activeVersion}${suffix}`;
 }

@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n, loadLocaleModule } from '@/i18n';
 import { setExplicitLocale } from '@/i18n/preferences';
 import ProductProcessWorkflowEditor from '../ProductProcessWorkflowEditor.vue';
+import { reconcileWorkflowUnits } from '../workflowUnits';
+import WorkflowMaterialNode from '../WorkflowMaterialNode.vue';
 import type {
   ProductProcessWorkflowActivation,
   ProductProcessWorkflowDefinition,
@@ -59,6 +61,8 @@ vi.mock('@vue-flow/core', async () => {
   const { defineComponent } = await import('vue');
   return {
     MarkerType: { ArrowClosed: 'arrow-closed' },
+    Position: { Right: 'right', Left: 'left' },
+    Handle: defineComponent({ template: '<span />' }),
     SelectionMode: { Partial: 'partial' },
     VueFlow: defineComponent({ name: 'VueFlow', template: '<div />' }),
     useVueFlow: () => ({
@@ -160,6 +164,56 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
     code: 'PROCESS_CATEGORY_REQUIRED', nodeId: 'process', portId: null,
     messageKey: 'process_category', actionKey: 'process_category_action', parameters: { node: 'Cut' },
   };
+
+  it('renders missing BOM and completeness status in Italian', async () => {
+    setExplicitLocale('it-IT');
+    vi.useFakeTimers();
+    const get = apiMocks.get.getMockImplementation()!;
+    apiMocks.get.mockImplementation((url: string) => url.includes('/bom/recipes/by-product/')
+      ? Promise.resolve({ success: true, data: null }) : get(url));
+    apiMocks.checkProductProcessWorkflowCompleteness.mockResolvedValue({
+      success: true, data: [missingCategory, { ...missingCategory, nodeId: 'raw' }],
+    });
+    const wrapper = mountEditor();
+    try {
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(500);
+      const toggle = wrapper.get('[data-testid="workflow-version-status-toggle"]');
+      const badge = wrapper.get('[data-testid="workflow-completeness-badge"]');
+      expect(toggle.text() + badge.text()).not.toMatch(/\p{Script=Han}|RMT_/u);
+      expect(toggle.text()).toContain('Distinta base assente');
+      expect(toggle.get('.version-status-more').text()).toBe('Dettagli');
+      expect(badge.text()).toBe('2 problemi');
+    } finally {
+      wrapper.unmount();
+      vi.useRealTimers();
+      setExplicitLocale();
+    }
+  });
+
+  it.each([['Farina', 'Farina'], ['RMT_internal', 'Materiale sconosciuto'], ['', 'Materiale sconosciuto']])(
+    'renders the Italian unit warning without internal identifiers for "%s"', (name, display) => {
+      setExplicitLocale('it-IT');
+      const graph = definition('PT-A', 'DRAFT', 1, 43);
+      const data = { name, skuId: 'RMT_internal', bound: true };
+      graph.nodes[0].data = data;
+      const issue = reconcileWorkflowUnits(graph, { products: {} }).errors.find(error => error.nodeId === 'raw')!;
+      const wrapper = shallowMount(WorkflowMaterialNode, {
+        props: { data, kind: 'RAW_MATERIAL', unitError: issue.message, canWrite: false,
+          rawMaterialOptions: [], semiOptions: [], finishedOptions: [] },
+      });
+      try {
+        const warning = wrapper.get('[data-testid="unit-error"]').text();
+        expect(warning + wrapper.get('.identity-row').text() + wrapper.get('.material-name').text())
+          .not.toMatch(/\p{Script=Han}|RMT_/u);
+        expect(warning).toContain(`Manca l’unità principale per ${display}`);
+        expect(wrapper.get('.identity-row strong').text()).toBe(display);
+      } finally {
+        wrapper.unmount();
+        setExplicitLocale();
+      }
+    },
+  );
 
   it('rechecks after an edit and locates the issue from the grouped canvas panel', async () => {
     vi.useFakeTimers();

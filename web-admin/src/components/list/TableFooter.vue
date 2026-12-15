@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useT } from '@/i18n-pilot/useT';
+import { translateUnitLabel } from '@/i18n/unitLabels'
 /**
  * Sprint 2 Track I — U-FOOTER-1 TableFooter.
  * Web-admin counterpart to RN frontend/CretasFoodTrace/src/components/list/StickyFooterSummary.tsx.
@@ -53,9 +54,17 @@ const visibleStats = computed(() =>
   props.stats.filter((s) => !s.canViewPrice || canViewPrice.value),
 )
 
+// The group unit lives in the label even when the value itself is a percentage.
+function formatLabel(stat: SummaryStat): string {
+  return (stat.localizedLabel ?? stat.label).replace(/ \(([^()]+)\)$/, (_, unit: string) =>
+    ` (${translateUnitLabel(unit)})`)
+}
+
 function formatValue(stat: SummaryStat): string {
   const { value, format } = stat
-  const unit = stat.localizedUnit ?? stat.unit
+  const rawUnit = stat.localizedUnit ?? stat.unit
+  const translated = rawUnit && translateUnitLabel(rawUnit)
+  const unit = translated === rawUnit ? rawUnit : ` ${translated}`
   if (value == null || value === '') return '—'
   const isNum = typeof value === 'number' || (typeof value === 'string' && !Number.isNaN(Number(value)))
   if (!isNum && format !== 'currency' && format !== 'percent' && format !== 'number') {
@@ -89,7 +98,7 @@ function formatValue(stat: SummaryStat): string {
       </template>
       <template v-else>
         <span v-for="(stat, i) in visibleStats" :key="`${stat.label}-${i}`" class="stat-item">
-          <span class="stat-label">{{ stat.localizedLabel ?? stat.label }}</span>
+          <span class="stat-label">{{ formatLabel(stat) }}</span>
           <span class="stat-value">
             {{ formatValue(stat) }}
             <span v-if="stat.trend" :class="['trend', stat.trend]">
