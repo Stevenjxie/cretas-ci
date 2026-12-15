@@ -254,15 +254,14 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
         noBusinessWrite();
     }
 
-    /** ② 去处按工具所属模块: 文员名下的收付款登记 (finance 为首) 指财务主管工作台, 不再落到销售老板工作台。 */
+    /** 收款已有只读预览，交办本身仍不能产生业务写入。 */
     @Test
-    void clerkPaymentRecordPointsToTheFinanceWorkdeskNotTheSalesOwner() throws Exception {
-        assertThat(previewSupported("FINANCE_PAYMENT_RECORD")).as("仪器: 收付款登记没有安全预览").isFalse();
+    void clerkPaymentRecordCanBeDelegatedForPreview() throws Exception {
+        assertThat(previewSupported("FINANCE_PAYMENT_RECORD")).isTrue();
         ask("clerk", "登记客户张三付款 5000")
-                .andExpect(jsonPath("$.data.kind").value("REFUSED"))
-                .andExpect(jsonPath("$.data.text", containsString("「财务主管工作台」")))
-                .andExpect(jsonPath("$.data.text", not(containsString("销售老板工作台"))));
-        assertThat(saved).isEmpty();
+                .andExpect(jsonPath("$.data.kind").value("DELEGATED"))
+                .andExpect(jsonPath("$.data.item.status").value("DELEGATED"));
+        assertThat(saved).hasSize(1);
         noBusinessWrite();
     }
 
