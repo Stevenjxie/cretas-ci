@@ -110,8 +110,10 @@ def commentary(text: str, facts: str) -> str:
     return "\n".join(lines)
 
 
-def batch_conclusion(text: str) -> str:
-    """Read AIAnalysisService's enhanced/basic cost blocks, excluding period totals."""
+def batch_conclusion(text: str, *, batch_cost: bool = False) -> str:
+    """Only format a batch explicitly marked by AIAnalysisService."""
+    if batch_cost is not True:
+        return ""
     block = text.partition("【用户问题】")[0]
     match = re.search(
         r"(?m)^(?:【成本汇总】\s*总成本|成本): ¥(\d+(?:,\d{3})*(?:\.\d+)?)\s*\n[• ]*原料[: ]", block
