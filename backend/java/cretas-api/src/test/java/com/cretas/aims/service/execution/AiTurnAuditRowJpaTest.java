@@ -134,6 +134,25 @@ class AiTurnAuditRowJpaTest {
     // ---------------------------------------------------------------- /execute
 
     @Test
+    void paymentTurnAuditsLoggedInSalesUserInsteadOfCallerSuppliedId() throws Exception {
+        IntentExecutionOrchestrator orchestrator = mock(IntentExecutionOrchestrator.class);
+        IntentExecuteRequest payment = request("登记收款");
+        payment.setIntentCode("FINANCE_PAYMENT_RECORD");
+        payment.getContext().put("userId", 999L);
+        when(orchestrator.execute(factoryId, payment, USER_ID, "sales_manager"))
+                .thenReturn(IntentExecuteResponse.builder().intentCode("FINANCE_PAYMENT_RECORD")
+                        .status("PREVIEW").build());
+        IntentExecutorServiceImpl service = facade(orchestrator);
+        httpRequest("/api/mobile/" + factoryId + "/ai-intents/execute",
+                (req, res) -> service.execute(factoryId, payment, USER_ID, "sales_manager"));
+        verify(orchestrator).execute(factoryId, payment, USER_ID, "sales_manager");
+        assertThat(turnRows()).singleElement().satisfies(row -> {
+            assertThat(row.getIntentCode()).isEqualTo("FINANCE_PAYMENT_RECORD");
+            assertThat(row.getUserId()).isEqualTo(USER_ID);
+        });
+    }
+
+    @Test
     void executeTurnWritesExactlyOneRowWithIntentCodeAndTools() throws Exception {
         IntentExecutionOrchestrator orchestrator = mock(IntentExecutionOrchestrator.class);
         when(orchestrator.execute(eq(factoryId), any(), eq(USER_ID), eq(ROLE))).thenAnswer(inv -> {

@@ -390,7 +390,7 @@ public class InvoiceServiceImpl implements InvoiceService {
     @Override
     @Transactional
     public InvoiceRecord approveInvoice(String factoryId, String invoiceId, Long reviewedBy, String notes) {
-        InvoiceRecord record = getInvoice(factoryId, invoiceId);
+        InvoiceRecord record = loadInvoice(factoryId, invoiceId, true);
         if (record.getStatus() != InvoiceStatus.REQUESTED) {
             throw new IllegalStateException("只能审核状态为REQUESTED的开票申请, 当前: " + record.getStatus());
         }
@@ -404,7 +404,7 @@ public class InvoiceServiceImpl implements InvoiceService {
     @Override
     @Transactional
     public InvoiceRecord rejectInvoice(String factoryId, String invoiceId, Long reviewedBy, String notes) {
-        InvoiceRecord record = getInvoice(factoryId, invoiceId);
+        InvoiceRecord record = loadInvoice(factoryId, invoiceId, true);
         if (record.getStatus() != InvoiceStatus.REQUESTED) {
             throw new IllegalStateException("只能驳回状态为REQUESTED的开票申请");
         }
@@ -418,7 +418,7 @@ public class InvoiceServiceImpl implements InvoiceService {
     @Override
     @Transactional
     public InvoiceRecord issueInvoice(String factoryId, String invoiceId, MultipartFile pdfFile, Long issuedBy) {
-        InvoiceRecord record = getInvoice(factoryId, invoiceId);
+        InvoiceRecord record = loadInvoice(factoryId, invoiceId, true);
         if (record.getStatus() != InvoiceStatus.APPROVED) {
             throw new IllegalStateException("只能对已审核的申请开具发票, 当前: " + record.getStatus());
         }
@@ -477,7 +477,14 @@ public class InvoiceServiceImpl implements InvoiceService {
 
     @Override
     public InvoiceRecord getInvoice(String factoryId, String invoiceId) {
-        InvoiceRecord record = invoiceRecordRepository.findByIdAndFactoryIdAndDeletedAtIsNull(invoiceId, factoryId)
+        return loadInvoice(factoryId, invoiceId, false);
+    }
+
+    private InvoiceRecord loadInvoice(String factoryId, String invoiceId, boolean forUpdate) {
+        var invoice = forUpdate
+                ? invoiceRecordRepository.findByIdAndFactoryIdForUpdate(invoiceId, factoryId)
+                : invoiceRecordRepository.findByIdAndFactoryIdAndDeletedAtIsNull(invoiceId, factoryId);
+        InvoiceRecord record = invoice
                 .orElseThrow(() -> new IllegalArgumentException("开票记录不存在或无权访问: " + invoiceId));
         if (financeRowScopeQuery != null) {
             if (record.getSalesOrderId() == null || record.getSalesOrderId().isBlank()) {

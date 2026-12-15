@@ -125,7 +125,7 @@ class FactoryIsolationTest {
     @Test
     @DisplayName("approveInvoice: F001 用户尝试审批 F002 的开票申请 → 抛异常")
     void approveInvoice_crossFactory_throws() {
-        when(invoiceRecordRepository.findByIdAndFactoryIdAndDeletedAtIsNull(eq("inv-123"), eq(FACTORY_A)))
+        when(invoiceRecordRepository.findByIdAndFactoryIdForUpdate(eq("inv-123"), eq(FACTORY_A)))
                 .thenReturn(Optional.empty());
 
         assertThrows(IllegalArgumentException.class,
@@ -136,7 +136,7 @@ class FactoryIsolationTest {
     @Test
     @DisplayName("rejectInvoice: F001 用户尝试驳回 F002 的开票申请 → 抛异常")
     void rejectInvoice_crossFactory_throws() {
-        when(invoiceRecordRepository.findByIdAndFactoryIdAndDeletedAtIsNull(eq("inv-456"), eq(FACTORY_A)))
+        when(invoiceRecordRepository.findByIdAndFactoryIdForUpdate(eq("inv-456"), eq(FACTORY_A)))
                 .thenReturn(Optional.empty());
 
         assertThrows(IllegalArgumentException.class,

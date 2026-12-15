@@ -28,8 +28,11 @@ import com.cretas.aims.config.WebMvcConfig;
 import com.cretas.aims.controller.AIIntentConfigController;
 import com.cretas.aims.controller.FactoryConfigAssistantController;
 import com.cretas.aims.controller.FactorySettingsController;
+import com.cretas.aims.controller.finance.PaymentWritePermission;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
+import com.cretas.aims.engine.DDLExecutor;
+import com.cretas.aims.engine.DynamicFieldService;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.FactoryFeatureConfig;
 import com.cretas.aims.entity.FactorySettings;
@@ -46,6 +49,7 @@ import com.cretas.aims.repository.FactorySettingsRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.config.FactoryModuleConfigRepository;
 import com.cretas.aims.security.DataScopeRouteInterceptor;
+import com.cretas.aims.security.FactoryModuleAccess;
 import com.cretas.aims.security.ProcessSecretGuardInterceptor;
 import com.cretas.aims.service.AIIntentService;
 import com.cretas.aims.service.FactoryAIService;
@@ -64,6 +68,7 @@ import com.cretas.aims.service.config.aiconfig.FactoryTradeCaliberConfigStore;
 import com.cretas.aims.service.config.aiconfig.FactoryTradeCaliberRecognizer;
 import com.cretas.aims.service.config.aiconfig.ImportReconToleranceConfig;
 import com.cretas.aims.service.config.aiconfig.WipOverflowConfig;
+import com.cretas.aims.service.config.impl.FactoryConfigServiceImpl;
 import com.cretas.aims.service.consent.LlmEgressGuard;
 import com.cretas.aims.service.execution.BusinessTypeGate;
 import com.cretas.aims.service.execution.IntentExecutionOrchestrator;
@@ -75,6 +80,7 @@ import com.cretas.aims.service.impl.FactorySettingsServiceImpl;
 import com.cretas.aims.service.impl.IntentExecutorServiceImpl;
 import com.cretas.aims.service.impl.PermissionServiceImpl;
 import com.cretas.aims.service.impl.PreviewTokenServiceImpl;
+import com.cretas.aims.service.impl.UserModuleAccessServiceImpl;
 import com.cretas.aims.service.intent.ControlledPurchaseTaskExecutionService;
 import com.cretas.aims.service.intent.FrontlineAiWriteGrantService;
 import com.cretas.aims.service.intent.IntentConfigManagementService;
@@ -226,10 +232,14 @@ class FactoryConfigAssistantEntryPostgresContractTest {
     @EnableJpaRepositories(basePackages = "com.cretas.aims.repository", includeFilters = @Filter(
             type = FilterType.REGEX, pattern = ".*\\.(FactoryRepository|UserRepository|FactorySettingsRepository"
             + "|FactoryFeatureConfigRepository|FactoryToolConfigRepository|FactoryModuleConfigRepository"
+            + "|UserModuleAccessRepository|ModuleSchemaRepository|FactoryConfigurationRepository"
+            + "|ConfigChangeLogRepository|CanvasDynamicFieldRepository|CanvasDDLLogRepository"
             + "|PlatformRolePermissionRepository|IntentPreviewTokenRepository|ToolExecutionIdempotencyRepository"
             + "|ToolExecutionAuditEventRepository|OperationLogRepository)"))
     @Import({FactoryConfigAssistantController.class, AIIntentConfigController.class, ToolDispatchService.class,
             IntentPermissionGate.class, ToolRbacGuard.class,
+            PaymentWritePermission.class, FactoryModuleAccess.class, UserModuleAccessServiceImpl.class,
+            FactoryConfigServiceImpl.class, DDLExecutor.class, DynamicFieldService.class,
             com.cretas.aims.security.PriceFieldResponseAdvice.class,
             FactoryConfigAgentTool.class, WriteGuardService.class,
             FactoryConfigAssistantPilot.class, FactoryConfigAssistantPreview.class,

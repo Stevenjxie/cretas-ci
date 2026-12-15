@@ -4,6 +4,7 @@ import com.cretas.aims.entity.finance.PaymentRecord;
 import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.entity.enums.PaymentMethod;
 import com.cretas.aims.entity.enums.PaymentRecordStatus;
+import com.cretas.aims.repository.finance.ArApTransactionRepository;
 import com.cretas.aims.event.SalesOrderSettledEvent;
 import com.cretas.aims.repository.CustomerRepository;
 import com.cretas.aims.repository.PaymentRecordRepository;
@@ -29,6 +30,7 @@ import java.time.format.DateTimeFormatter;
 @RequiredArgsConstructor
 public class PaymentRecordServiceImpl implements PaymentRecordService {
 
+    private final ArApTransactionRepository ledgerRepository;
     private final PaymentRecordRepository paymentRecordRepository;
     private final SalesOrderRepository salesOrderRepository;
     private final CustomerRepository customerRepository;
@@ -129,15 +131,17 @@ public class PaymentRecordServiceImpl implements PaymentRecordService {
             throw new com.cretas.aims.exception.BusinessException(400, "收款金额必须大于 0");
         }
 
-        // Bug 5 fix (defense-in-depth, 2026-07): 超额收款此前只有前端 computedRemainingAmount()
-        // 拦截 —— 非 UI 客户端 (直接调 API) 可绕过。镜像前端 paymentOverLimit 的上限逻辑,
-        // 服务端也拒绝 amount > 待收余额 (totalAmount - paidAmount), 与 400/409 loud-fail 一致。
-        BigDecimal totalAmount = so.getPayableAmount() != null ? so.getPayableAmount() : BigDecimal.ZERO;
-        BigDecimal paidAmount = so.getPaidAmount() != null ? so.getPaidAmount() : BigDecimal.ZERO;
-        BigDecimal remaining = totalAmount.subtract(paidAmount).max(BigDecimal.ZERO);
+        // 核实会同时写台账和缓存，快速收款没有登记行。三种已收口径取最大值，待核单独占用。
+        BigDecimal payable = so.getPayableAmount() != null ? so.getPayableAmount() : BigDecimal.ZERO;
+        BigDecimal cached = so.getPaidAmount() != null ? so.getPaidAmount() : BigDecimal.ZERO;
+        BigDecimal ledger = ledgerRepository.sumArPaymentsBySalesOrderId(factoryId, salesOrderId);
+        BigDecimal verified = paymentRecordRepository.sumForOrder(factoryId, salesOrderId, PaymentRecordStatus.VERIFIED);
+        BigDecimal pending = paymentRecordRepository.sumForOrder(factoryId, salesOrderId, PaymentRecordStatus.PENDING);
+        BigDecimal paid = cached.max(ledger).max(verified);
+        BigDecimal remaining = payable.subtract(paid).subtract(pending).max(BigDecimal.ZERO);
         if (amount.compareTo(remaining) > 0) {
             throw new com.cretas.aims.exception.BusinessException(409, "收款金额超过该订单待收余额，请调低")
-                    .withHint("待收余额 = 含税应收总额（扣除折扣）- 已收金额, 请核实收款金额后重试")
+                    .withHint("待收余额 = 含税应收总额（扣除折扣）- 已收金额 - 待核金额， 请核实收款金额后重试")
                     .withHintTarget(salesOrderId);
         }
 
