@@ -38,6 +38,7 @@ type DialogState = {
   title: string;
   message?: string;
   buttons: AppDialogButton[];
+  onDismiss?: () => void;
   prompt?: PromptState;
   choose?: ChooseState;
 };
@@ -58,7 +59,7 @@ let _seq = 0;
  * 本仓已经因为「同一段工时报了两遍」踩过账 (见 YieldStepReportScreen handleSubmitSegment)。
  */
 function isDedupable(s: DialogState): boolean {
-  return s.prompt == null && s.choose == null;
+  return s.prompt == null && s.choose == null && !s.onDismiss;
 }
 function dialogSignature(s: DialogState): string {
   // JSON.stringify 而不是裸拼接: 拼接会让 ("a b", "") 和 ("a", "b") 撞成同一个签名。
@@ -82,11 +83,11 @@ export function registeredDialogHostCount(): number {
   return _hosts.length;
 }
 
-export function appAlert(title: string, message?: string, buttons?: AppDialogButton[]): void {
+export function appAlert(title: string, message?: string, buttons?: AppDialogButton[], options?: { onDismiss: () => void }): void {
   const btns: AppDialogButton[] = buttons && buttons.length ? buttons : [{ text: '知道了' }];
   const show = currentShow();
   if (show) {
-    show({ title, message, buttons: btns });
+    show({ title, message, buttons: btns, onDismiss: options?.onDismiss });
     return;
   }
   // host 未挂载兜底: 真机上退回原生 Alert (它在 Android/iOS 是好的, 只在 web 是 no-op),
@@ -94,7 +95,9 @@ export function appAlert(title: string, message?: string, buttons?: AppDialogBut
   if (Platform.OS !== 'web') {
     // 保持与调用方相同的参数个数 (Alert.alert('x') / ('x','y') / ('x','y',[...])) —— 既有屏测试按参数逐个断言
     if (buttons && buttons.length) {
-      Alert.alert(title, message, buttons.map((b) => ({ text: b.text, style: b.style, onPress: b.onPress })));
+      const nativeButtons = buttons.map((b) => ({ text: b.text, style: b.style, onPress: b.onPress }));
+      const extra = options ? [{ cancelable: true, onDismiss: options.onDismiss }] as const : [] as const;
+      Alert.alert(title, message, nativeButtons, ...extra);
     } else if (message !== undefined) {
       Alert.alert(title, message);
     } else {
@@ -325,7 +328,10 @@ export const AppDialogHost: React.FC = () => {
     );
   }
   return (
-    <Modal transparent animationType="fade" visible onRequestClose={close}>
+    <Modal transparent animationType="fade" visible onRequestClose={() => {
+      close();
+      state.onDismiss?.();
+    }}>
       <View style={styles.overlay}>
         <View style={styles.card}>
           <Text style={styles.title}>{state.title}</Text>

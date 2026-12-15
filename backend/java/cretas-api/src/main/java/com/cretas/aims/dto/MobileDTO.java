@@ -566,6 +566,14 @@ public class MobileDTO {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class AICostAnalysisResponse {
+        // Same clarification fields as /ai-intents/execute. No analysis on this turn.
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        private String status;
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        private String message;
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        private List<com.cretas.aims.dto.ai.IntentExecuteResponse.SuggestedAction> suggestedActions;
+
         /**
          * 是否成功
          */

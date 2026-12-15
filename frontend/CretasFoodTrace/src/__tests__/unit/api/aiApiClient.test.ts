@@ -1,4 +1,6 @@
 // @ts-nocheck
+import * as dialog from '../../../components/ui/AppDialog';
+import i18n from 'i18next';
 import MockAdapter from 'axios-mock-adapter';
 import { createApiMock, resetApiMock } from '../../utils/mockApiClient';
 import { aiApiClient } from '../../../services/api/aiApiClient';
@@ -22,6 +24,49 @@ describe('aiApiClient', () => {
   // ---- Cost Analysis ----
 
   describe('analyzeBatchCost', () => {
+    it('shows authorized options and resends the same request with the selected reportType', async () => {
+      const path = `${AI_BASE}/analysis/cost/batch`;
+      const request = { batchId: 1, question: 'query', sessionId: 's1' };
+      mock.onPost(path).replyOnce(200, { success: true, data: {
+        success: true, status: 'NEED_CLARIFICATION', message: 'Which report?',
+        suggestedActions: [
+          { actionCode: 'SELECT_INTENT', actionName: 'Finance', parameters: { intentCode: 'REPORT_FINANCE' } },
+          { actionCode: 'SELECT_INTENT', actionName: 'Cost', parameters: { intentCode: 'COST_QUERY' } },
+          { actionCode: 'REPHRASE', actionName: 'Rephrase' },
+        ],
+      } }).onPost(path).reply(200, { success: true, data: { success: true, analysis: 'chosen' } });
+      const alert = jest.spyOn(dialog, 'appAlert').mockImplementation((title, message, buttons) => {
+        expect(title).toBe('Which report?');
+        expect(buttons.map(b => b.text)).toEqual(['Finance', 'Cost', i18n.t('common:cancel')]);
+        buttons[1].onPress();
+      });
+      try {
+        expect((await aiApiClient.analyzeBatchCost(request)).analysis).toBe('chosen');
+        expect(mock.history.post.map(p => JSON.parse(p.data))).toEqual([request, { ...request, reportType: 'COST_QUERY' }]);
+      } finally {
+        alert.mockRestore();
+      }
+    });
+
+    it.each(['cancel', 'dismiss'])('keeps the question without resending on %s', async (action) => {
+      mock.onPost(`${AI_BASE}/analysis/cost/batch`).reply(200, { success: true, data: {
+        success: true, status: 'NEED_CLARIFICATION', message: 'Which report?',
+        suggestedActions: [{ actionCode: 'SELECT_INTENT', actionName: 'Cost', parameters: { intentCode: 'COST_QUERY' } }],
+      } });
+      const alert = jest.spyOn(dialog, 'appAlert').mockImplementation((title, message, buttons, options) => {
+        expect(buttons[1]).toMatchObject({ text: i18n.t('common:cancel'), style: 'cancel' });
+        if (action === 'cancel') buttons[1].onPress();
+        else options.onDismiss();
+      });
+      try {
+        expect((await aiApiClient.continueConversation({ message: 'query', sessionId: 's1' })).analysis).toBe('Which report?');
+        expect(alert).toHaveBeenCalledTimes(1);
+        expect(mock.history.post).toHaveLength(1);
+      } finally {
+        alert.mockRestore();
+      }
+    });
+
     it('should POST to /ai/analysis/cost/batch and return transformed response', async () => {
       const request = { batchId: 1, includeDetails: true };
       mock.onPost(`${AI_BASE}/analysis/cost/batch`).reply(200, {
