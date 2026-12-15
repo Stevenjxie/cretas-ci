@@ -1244,6 +1244,7 @@ export interface LineCapacityConfig {
   /** 只在工厂用户配置时有值 */
   configuredBy: number | null;
   effectiveFrom: string;
+  upcoming: boolean;
 }
 
 export interface ProductEquipmentRequirement {
@@ -1260,6 +1261,7 @@ export function getLineCapacityConfigs(factoryId: string) {
 }
 
 export function setLineCapacity(factoryId: string, data: {
+  effectiveFrom?: string;
   productionLineId: string;
   productTypeId?: string | null;
   capacityPerHour: number;

@@ -42,9 +42,7 @@ import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.when;
 
 /**
- * S4 切片 2 写入路径走真实 Hibernate: 替换 = 软删旧行 + 插新行, 旧行留作审计, 在用行只剩一条。
- * PostgreSQL 上额外装上迁移里的部分唯一索引, 证明替换顺序过得了它 (先插后删会撞索引),
- * 并且不经替换直接再插一条确实被索引挡住 (索引在, 不是恒绿)。
+ * Real Hibernate write path with the original constraints and the versioned index migration.
  * H2 默认; 设 CRETAS_WORKFLOW_PG_URL 在 PostgreSQL 上跑。
  */
 @DataJpaTest(showSql = false)
@@ -55,7 +53,7 @@ import static org.mockito.Mockito.when;
         type = FilterType.ASSIGNABLE_TYPE,
         classes = {FactoryRepository.class, ProductionLineCapacityConfigRepository.class, ProductEquipmentRequirementRepository.class}))
 @Import({LineCapacityConfigService.class, SchedulingResourceWriteLock.class})
-class LineCapacityConfigWriteRepositoryQueryValidationTest {
+abstract class LineCapacityWriteFixture {
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
@@ -72,16 +70,16 @@ class LineCapacityConfigWriteRepositoryQueryValidationTest {
         }
     }
 
-    private static boolean onPostgres() {
+    static boolean onPostgres() {
         String url = System.getenv("CRETAS_WORKFLOW_PG_URL");
         return url != null && !url.isBlank();
     }
 
-    private static final String F = "F-S4W";
-    private static final ActorRef USER7 = new ActorRef(AuthenticatedActorType.FACTORY_USER, 7L);
-    private static final ActorRef USER8 = new ActorRef(AuthenticatedActorType.FACTORY_USER, 8L);
+    static final String F = "F-S4W";
+    static final ActorRef USER7 = new ActorRef(AuthenticatedActorType.FACTORY_USER, 7L);
+    static final ActorRef USER8 = new ActorRef(AuthenticatedActorType.FACTORY_USER, 8L);
     /** 平台管理员走对话建厂: 同样的数字 id, 另一个命名空间 —— 不得进 configured_by。 */
-    private static final ActorRef PLATFORM7 = new ActorRef(AuthenticatedActorType.PLATFORM_ADMIN, 7L);
+    static final ActorRef PLATFORM7 = new ActorRef(AuthenticatedActorType.PLATFORM_ADMIN, 7L);
 
     @Autowired TestEntityManager entityManager;
     @Autowired FactoryRepository factories;
@@ -116,10 +114,17 @@ class LineCapacityConfigWriteRepositoryQueryValidationTest {
             for (String u : uniques) {
                 em.createNativeQuery(u.replace("CREATE UNIQUE INDEX", "CREATE UNIQUE INDEX IF NOT EXISTS")).executeUpdate();
             }
+            String migration = new ClassPathResource("db/flyway/V20261215_6792__line_capacity_versions.sql")
+                    .getContentAsString(StandardCharsets.UTF_8);
+            for (String statement : migration.split(";")) {
+                if (!statement.isBlank()) em.createNativeQuery(statement).executeUpdate();
+            }
         }
         ProductionLine line = new ProductionLine();
         line.setId("L1");
         line.setFactoryId(F);
+        line.setStatus(ProductionLine.LineStatus.active);
+        when(lines.findByFactoryIdAndDeletedAtIsNull(F)).thenReturn(List.of(line));
         line.setName("包装线");
         // 其余 (他厂产线 / 产品) 走 Mockito 默认: Optional.empty()
         when(lines.findByIdAndFactoryIdAndDeletedAtIsNull("L1", F)).thenReturn(Optional.of(line));
@@ -138,6 +143,10 @@ class LineCapacityConfigWriteRepositoryQueryValidationTest {
         });
     }
 
+}
+
+class LineCapacityConfigWriteRepositoryQueryValidationTest extends LineCapacityWriteFixture {
+
     private long activeRows() {
         return ((Number) entityManager.getEntityManager().createNativeQuery(
                 "select count(*) from production_line_capacity_configs where factory_id = 'F-S4W' and deleted_at is null")
@@ -151,7 +160,7 @@ class LineCapacityConfigWriteRepositoryQueryValidationTest {
     }
 
     @Test
-    void replacingACapacityRetiresTheOldRowAndKeepsItForAudit() {
+    void replacingACapacityKeepsHistoryAndExposesOnlyCurrentRates() {
         ProductionLineCapacityConfig first = service.setCapacity(F, "L1", "PT-1", new BigDecimal("100"), "kg",
                 Source.FACTORY_CONFIG, USER7);
         ProductionLineCapacityConfig second = service.setCapacity(F, "L1", "PT-1", new BigDecimal("80"), "PIECE",
@@ -160,7 +169,8 @@ class LineCapacityConfigWriteRepositoryQueryValidationTest {
         entityManager.clear();
 
         System.out.println("CAPACITY_WRITE active=" + activeRows() + " all=" + allRows() + " pg=" + onPostgres());
-        assertThat(activeRows()).isEqualTo(2);   // PT-1 专用行 + 通用行
+        assertThat(activeRows()).isEqualTo(3);
+        assertThat(service.listCapacity(F)).hasSize(2);   // PT-1 专用行 + 通用行
         assertThat(allRows()).isEqualTo(3);      // 被替换的那条留作审计
         ProductionLineCapacityConfig current = capacity.findByFactoryIdAndProductionLineIdAndProductTypeId(F, "L1", "PT-1")
                 .orElseThrow();
@@ -179,7 +189,7 @@ class LineCapacityConfigWriteRepositoryQueryValidationTest {
     @Test
     void theActiveIndexIsRealOnPostgres() {
         org.junit.jupiter.api.Assumptions.assumeTrue(onPostgres(), "partial unique index exists only on PostgreSQL");
-        service.setCapacity(F, "L1", "PT-1", new BigDecimal("100"), "KG", Source.FACTORY_CONFIG, USER7);
+        var first = service.setCapacity(F, "L1", "PT-1", new BigDecimal("100"), "KG", Source.FACTORY_CONFIG, USER7);
         ProductionLineCapacityConfig dup = new ProductionLineCapacityConfig();
         dup.setFactoryId(F);
         dup.setProductionLineId("L1");
@@ -188,8 +198,8 @@ class LineCapacityConfigWriteRepositoryQueryValidationTest {
         dup.setCapacityUnit(CapacityUnit.KG);
         dup.setSource(Source.FACTORY_CONFIG);
         dup.setActor(USER7);
-        dup.setEffectiveFrom(java.time.LocalDateTime.now());
-        assertThatThrownBy(() -> capacity.saveAndFlush(dup)).isInstanceOf(Exception.class);
+        dup.setEffectiveFrom(first.getEffectiveFrom());
+        assertThatThrownBy(() -> capacity.saveAndFlush(dup)).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
     }
 
     @Test

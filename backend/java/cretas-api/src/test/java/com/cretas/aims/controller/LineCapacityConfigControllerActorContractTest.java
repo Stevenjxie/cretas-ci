@@ -50,7 +50,7 @@ class LineCapacityConfigControllerActorContractTest {
     void setUp() {
         service = mock(LineCapacityConfigService.class);
         when(service.replaceEquipment(any(), any(), anyList(), any(), any())).thenReturn(List.of());
-        when(service.setCapacity(any(), any(), any(), any(), any(), any(), any())).thenAnswer(inv -> {
+        when(service.setCapacity(any(), any(), any(), any(), any(), any(), any(), any())).thenAnswer(inv -> {
             ProductionLineCapacityConfig c = new ProductionLineCapacityConfig();
             c.setFactoryId("F006");
             c.setProductionLineId("LINE-1");
@@ -64,6 +64,16 @@ class LineCapacityConfigControllerActorContractTest {
         mvc = MockMvcBuilders.standaloneSetup(new LineCapacityConfigController(service))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
+    }
+
+    @Test
+    void forwardsScheduledTime() throws Exception {
+        mvc.perform(as(put(CAPACITY), new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 8L, "F006", "dispatcher"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(CAPACITY_BODY.replace("}", ",\"effectiveFrom\":\"2030-01-01T08:15:00\"}")))
+                .andExpect(status().isOk());
+        verify(service).setCapacity(eq("F006"), eq("LINE-1"), any(), any(), eq("KG"), eq(Source.FACTORY_CONFIG),
+                any(), eq(LocalDateTime.of(2030, 1, 1, 8, 15)));
     }
 
     @Test
@@ -105,7 +115,7 @@ class LineCapacityConfigControllerActorContractTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"equipmentIds\":[]}"))
                 .andExpect(status().isForbidden());
 
-        verify(service, never()).setCapacity(any(), any(), any(), any(), any(), any(), any());
+        verify(service, never()).setCapacity(any(), any(), any(), any(), any(), any(), any(), any());
         verify(service, never()).replaceEquipment(any(), any(), anyList(), any(), any());
     }
 
@@ -115,7 +125,7 @@ class LineCapacityConfigControllerActorContractTest {
                         .contentType(MediaType.APPLICATION_JSON).content(CAPACITY_BODY))
                 .andExpect(status().isForbidden());
 
-        verify(service, never()).setCapacity(any(), any(), any(), any(), any(), any(), any());
+        verify(service, never()).setCapacity(any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -125,7 +135,7 @@ class LineCapacityConfigControllerActorContractTest {
                         .contentType(MediaType.APPLICATION_JSON).content(CAPACITY_BODY))
                 .andExpect(status().isUnauthorized());
 
-        verify(service, never()).setCapacity(any(), any(), any(), any(), any(), any(), any());
+        verify(service, never()).setCapacity(any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     private static MockHttpServletRequestBuilder as(MockHttpServletRequestBuilder b, AuthenticatedActor actor) {
@@ -134,7 +144,7 @@ class LineCapacityConfigControllerActorContractTest {
 
     private ActorRef capturedCapacityActor() {
         ArgumentCaptor<ActorRef> actor = ArgumentCaptor.forClass(ActorRef.class);
-        verify(service).setCapacity(eq("F006"), eq("LINE-1"), any(), any(), eq("KG"), eq(Source.FACTORY_CONFIG), actor.capture());
+        verify(service).setCapacity(eq("F006"), eq("LINE-1"), any(), any(), eq("KG"), eq(Source.FACTORY_CONFIG), actor.capture(), any());
         return actor.getValue();
     }
 }
