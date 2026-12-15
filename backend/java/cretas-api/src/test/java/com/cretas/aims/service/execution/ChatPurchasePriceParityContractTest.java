@@ -194,7 +194,7 @@ class ChatPurchasePriceParityContractTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"department_admin", "procurement_manager"})
+    @ValueSource(strings = {"department_admin", "procurement_manager", "cashier"})
     void purchaseDetailToolAndRestAgreeOnUnitPrice(String role) throws Exception {
         var detail = new com.cretas.aims.ai.tool.impl.purchase.PurchaseOrderDetailTool();
         ReflectionTestUtils.setField(detail, "purchaseService", purchases);
@@ -212,14 +212,21 @@ class ChatPurchasePriceParityContractTest {
             response = ToolReadPriceGuard.beforeSend(response, value -> {});
             JsonNode chat = writeThroughAdvice(ApiResponse.success(response), role).at("/data/resultData/order/items/0/unitPrice");
             JsonNode rest = restPo(role).at("/items/0/unitPrice");
-            boolean expectedVisible = role.equals("procurement_manager");
+            boolean expectedVisible = !role.equals("cashier");
             assertThat(!rest.isMissingNode() && !rest.isNull()).isEqualTo(expectedVisible);
             assertThat(!chat.isMissingNode() && !chat.isNull()).isEqualTo(expectedVisible);
         }
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"cashier", "finance_manager", "sales_manager", "dispatcher", "production_manager"})
+    @ValueSource(strings = {"finance_manager", "sales_manager", "dispatcher", "production_manager", "department_admin"})
+    void restoredDefaultsShowPurchasePricesOnBothEntrances(String role) throws Exception {
+        assertThat(restSeesTotalAmount(role)).as("REST %s", role).isTrue();
+        assertThat(chatSeesTotalAmount(role)).as("tool %s", role).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"cashier", "warehouse_manager", "viewer"})
     void defaultPurchasePriceHiddenOnBothEntrances(String role) throws Exception {
         assertThat(restSeesTotalAmount(role)).as("REST %s", role).isFalse();
         assertThat(chatSeesTotalAmount(role)).as("tool %s", role).isFalse();
@@ -333,9 +340,13 @@ class ChatPurchasePriceParityContractTest {
         assertThat(chat.decimalValue()).as("role=%s", role).isEqualByComparingTo("2");
     }
 
-    /** 阴性对照: 没有采购价权限 (配置里 procurement「-」) 的角色在对话里仍拿不到。 */
+    /** A factory can revoke the sales manager's default purchase-price grant. */
     @Test
     void aRoleWithoutThePurchasePricePermissionStillGetsNull() throws Exception {
+        var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+        when(thresholds.getString(F, com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW, null))
+                .thenReturn("procurement_manager");
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
         assertThat(chatSeesTotalAmount("sales_manager")).isFalse();
         assertThat(restSeesTotalAmount("sales_manager")).isFalse();
     }
