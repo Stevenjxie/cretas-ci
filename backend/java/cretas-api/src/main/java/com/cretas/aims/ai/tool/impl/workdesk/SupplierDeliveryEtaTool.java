@@ -2,6 +2,7 @@ package com.cretas.aims.ai.tool.impl.workdesk;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.entity.Supplier;
+import com.cretas.aims.entity.enums.PurchaseReceiveStatus;
 import com.cretas.aims.entity.inventory.PurchaseOrder;
 import com.cretas.aims.entity.inventory.PurchaseOrderItem;
 import com.cretas.aims.entity.inventory.PurchaseReceiveRecord;
@@ -200,7 +201,7 @@ public class SupplierDeliveryEtaTool extends AbstractBusinessTool {
                     .findByPurchaseOrderId(po.getId());
             LocalDate firstReceiveDate = null;
             for (PurchaseReceiveRecord r : records) {
-                if (r.getReceiveDate() == null) continue;
+                if (r.getStatus() == PurchaseReceiveStatus.CANCELLED || r.getReceiveDate() == null) continue;
                 if (firstReceiveDate == null || r.getReceiveDate().isBefore(firstReceiveDate)) {
                     firstReceiveDate = r.getReceiveDate();
                 }
