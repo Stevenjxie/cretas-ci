@@ -662,6 +662,18 @@ public class SupplyChainOrchestrator {
         plan.setSourceType(PlanSourceType.CUSTOMER_ORDER);
         plan.setSourceOrderId(salesOrderId);
         plan.setSourceOrderItemId(sourceOrderItemId);
+        // Remaining-to-plan is measured in order units. Matching expands packaging before reserving.
+        for (var line : sourceOrder.getItems()) {
+            if (!String.valueOf(line.getId()).equals(sourceOrderItemId)) continue;
+            boolean packaged = line.getUnit() != null && line.getUnit().equals(line.getPackagingUnit())
+                    && line.getPackagingBaseUnit() != null && line.getPackagingFactor() != null
+                    && line.getPackagingFactor().signum() > 0;
+            plan.setSourceDisplayQuantity(packaged
+                    ? shortfallQuantity.divide(line.getPackagingFactor(), 6, RoundingMode.HALF_UP)
+                    : shortfallQuantity);
+            plan.setSourceDisplayUnit(line.getUnit());
+            break;
+        }
         plan.setCustomerId(sourceOrder.getCustomerId());
         plan.setProcessingMode(sourceOrder.getProcessingMode());
         plan.setMaterialSupplyMode(sourceOrder.getMaterialSupplyMode());
