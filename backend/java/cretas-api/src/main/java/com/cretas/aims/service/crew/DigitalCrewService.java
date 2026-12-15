@@ -319,6 +319,17 @@ public class DigitalCrewService {
         String requiredPermission = intent == null ? null : intent.getRequiredPermission();
         // 逗号 = 任一即可 (与意图权限门 IntentPermissionGate 同一拆法); 模块取这位员工管得着的那一个
         String module = DigitalCrewCatalog.moduleOf(requiredPermission, member);
+        if (intent != null && module != null) {
+            Optional<String> disabled = executionGate.disabledPaymentReason(factoryId, intent);
+            if (disabled.isPresent()) {
+                return new AskView("REFUSED", memberKey, "NO_PERMISSION", disabled.get(),
+                        resp.getIntentCode(), resp.getIntentName(), pack, null, null, List.of(), resp.getSessionId());
+            }
+            // 真人可凭销售或财务权限登记，但数字班组的收款登记只归成本会计。
+            if ("FINANCE_PAYMENT_RECORD".equals(resp.getIntentCode())) {
+                module = "finance";
+            }
+        }
         if (module != null && !member.modules().contains(module)) {
             String owner = DigitalCrewCatalog.ownerOf(module).map(Member::key).orElse(null);
             String ownerName = owner == null ? "其他岗位" : DigitalCrewCatalog.member(owner).map(Member::name).orElse(owner);
@@ -364,11 +375,6 @@ public class DigitalCrewService {
                                 "member", localizedMemberName(member.key(), member.name()),
                                 "destination", ErrorMessages.text(DigitalCrewCatalog.destinationKey(
                                         resp.getIntentCode(), requiredPermission, module, member.key()))),
-                        resp.getIntentCode(), resp.getIntentName(), pack, null, null, List.of(), resp.getSessionId());
-            }
-            Optional<String> disabled = executionGate.disabledPaymentReason(factoryId, intent);
-            if (disabled.isPresent()) {
-                return new AskView("REFUSED", memberKey, "NO_PERMISSION", disabled.get(),
                         resp.getIntentCode(), resp.getIntentName(), pack, null, null, List.of(), resp.getSessionId());
             }
             ItemView item = delegate(factoryId, actor, member, input, intent, requiredPermission, module);

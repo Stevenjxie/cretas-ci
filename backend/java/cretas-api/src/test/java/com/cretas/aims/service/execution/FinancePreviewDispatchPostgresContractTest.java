@@ -294,7 +294,7 @@ class FinancePreviewDispatchPostgresContractTest {
         jdbc.update("update ai_intent_configs set required_permission='finance:read_write' where id in (4,5,6)");
         jdbc.update("update ai_intent_configs set tool_name='sales_record_payment' where id=5");
         String restore = new org.springframework.core.io.ClassPathResource(
-                "db/flyway/V20261216_6793__restore_payment_page_permission.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+                "db/flyway/V20261216_6794__restore_payment_page_permission.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         String eligible = "select count(*) from ai_intent_configs c join ai_payment_permission_bak_20261215 b "
                 + "on c.id=b.id where c.factory_id is null and c.deleted_at is null "
                 + "and c.intent_code='FINANCE_PAYMENT_RECORD' and c.tool_name='finance_payment_record' "
@@ -459,8 +459,9 @@ class FinancePreviewDispatchPostgresContractTest {
         assertThat(bound).containsEntry("salesOrderId", orderId).containsEntry("remark", "QA-x");
         call(payment, false, "sales_manager", bound);
         assertThat(paymentCount()).isOne();
-        assertThat(jdbc.queryForObject("select remark from payment_records where factory_id='F006' "
-                + "and sales_order_id=? and amount=20", String.class, orderId)).isEqualTo("QA-x");
+        assertThat(jdbc.queryForMap("select remark, recorded_by from payment_records where factory_id='F006' "
+                + "and sales_order_id=? and amount=20", orderId))
+                .containsEntry("remark", "QA-x").containsEntry("recorded_by", USER);
         verify(model).chatWithTools(anyString(), anyString(), anyList());
     }
 
