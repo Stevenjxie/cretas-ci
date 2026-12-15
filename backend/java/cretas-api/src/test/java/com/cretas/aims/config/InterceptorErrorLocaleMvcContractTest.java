@@ -129,6 +129,51 @@ class InterceptorErrorLocaleMvcContractTest {
 
     @ParameterizedTest
     @EnumSource(Language.class)
+    void anonymousCurrentUserReturnsLocalizedUnauthorized(Language language) throws Exception {
+        expectSignIn(get("/api/mobile/auth/me"), language);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Language.class)
+    void anonymousValidateReturnsLocalizedUnauthorized(Language language) throws Exception {
+        expectSignIn(get("/api/mobile/auth/validate"), language);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Language.class)
+    void anonymousChangePasswordReturnsLocalizedUnauthorized(Language language) throws Exception {
+        expectSignIn(post("/api/mobile/auth/change-password")
+                .param("oldPassword", "fixture-old")
+                .param("newPassword", "fixture-new"), language);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Language.class)
+    void emptyAuthorizationReturnsLocalizedUnauthorized(Language language) throws Exception {
+        expectSignIn(get("/api/mobile/auth/me").header(HttpHeaders.AUTHORIZATION, ""), language)
+                .andExpect(result -> assertThat(result.getRequest().getHeader(HttpHeaders.AUTHORIZATION)).isEmpty());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Language.class)
+    void validBearerReturnsCurrentUser(Language language) throws Exception {
+        when(jwt.getUserIdFromTokenAsString("fixture-access")).thenReturn("7");
+        mvc.perform(withLanguage(bearer(get("/api/mobile/auth/me")), language))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.id").value(7))
+                .andExpect(jsonPath("$.data.username").value("fixture"));
+    }
+
+    private ResultActions expectSignIn(MockHttpServletRequestBuilder request, Language language) throws Exception {
+        return reply(request, language, 401,
+                "未授权，请先登录", "Unauthorized. Please sign in.", "Accesso non autorizzato. Accedi per continuare.")
+                .andExpect(jsonPath("$.code").value(401))
+                .andExpect(header().string(HttpHeaders.CONTENT_LANGUAGE, language.responseLanguage()));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Language.class)
     void jwt401And403KeepRichResponseAndUseTheBodyLanguage(Language language) throws Exception {
         ResultActions unauthorized = reply(get(PLATFORM), language, 401,
                 "未授权，请先登录", "Unauthorized. Please sign in.", "Accesso non autorizzato. Accedi per continuare.");
@@ -571,7 +616,7 @@ class InterceptorErrorLocaleMvcContractTest {
             var devices = mock(MobileDeviceService.class);
             var auth = new MobileAuthServiceImpl(users, mock(SessionRepository.class),
                     mock(PlatformAdminRepository.class), mock(WhitelistRepository.class), encoder, jwt,
-                    mock(UserMapper.class), mock(TempTokenService.class), blacklist, devices, permissions);
+                    new UserMapper(), mock(TempTokenService.class), blacklist, devices, permissions);
             return new MobileServiceImpl(auth, devices, null, null);
         }
         @Bean FactoryConfigService config() { return mock(FactoryConfigService.class); }
