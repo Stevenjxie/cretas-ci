@@ -693,7 +693,7 @@ def presets(monkeypatch):
 async def test_product_rank_checks_configured_price(entry, presets, role, grant):
     client, policy, _ = entry
     policy.identity["role"] = role
-    policy.allowed = True
+    policy.allowed = grant is not True  # opposite dashboard grant must not decide sales prices
     policy.generic_price = grant
     route = ("GET", f"/api/smartbi/{FACTORY}/sales-preset/product-rank", {"limit": 20})
     data = (await call(client, route, **headers(role=role))).json()["data"]
@@ -702,17 +702,22 @@ async def test_product_rank_checks_configured_price(entry, presets, role, grant)
                              "totalQty": 8, "unit": "袋", "orderCount": 4,
                              **(expected if grant is True else dict.fromkeys(expected))}]
     assert data.get("amountsHidden", False) is (grant is not True)
-    assert policy.calls == policy.generic_calls == 1
+    assert policy.generic_calls == 1
+    assert policy.calls == 0  # no second SALES_OR_FINANCE check
 
 
 async def test_sales_report_keeps_order_count_only(entry, presets):
     client, policy, _ = entry
+    policy.generic_price = False
+    policy.allowed = True
     route = ("GET", f"/api/smartbi/{FACTORY}/sales-preset/daily-report", {"date": "2026-11-05"})
     hidden = await call(client, route)
     assert_clean(hidden.text)
     assert hidden.json()["data"]["orderCount"] == 4 and hidden.json()["data"]["date"] == "2026-11-05"
-    policy.allowed = True
+    policy.allowed = False
+    policy.generic_price = True
     assert (await call(client, route)).json()["data"]["paid"] == 55555
+    assert policy.generic_calls == 2 and policy.calls == 0
 
 
 SERVICE = {"X-Internal-Secret": INTERNAL, "X-Factory-Id": FACTORY, "X-User-Role": ROLE}
@@ -742,6 +747,8 @@ async def test_java_dashboard_sources_are_whole_for_its_service_call_only(entry)
 async def test_operating_report_source_is_complete_for_the_scheduler_and_cut_for_people(entry, presets, name):
     """The report build reads with the internal key and no user; Java cuts the saved report per reader."""
     client, policy, monkeypatch = entry
+    policy.generic_price = False
+    policy.allowed = True
 
     async def read(headers_):
         return await client.get(f"/api/smartbi/{FACTORY}/sales-preset/{name}", params=DATES, headers=headers_)
@@ -750,6 +757,7 @@ async def test_operating_report_source_is_complete_for_the_scheduler_and_cut_for
     assert full.status_code == 200, full.text
     assert full.json()["data"]["summary"]["totalAmountWithTax"] == 98765 and "amountsHidden" not in full.text
     assert policy.calls == 0
+    assert policy.generic_calls == 0
 
     person = headers(role=ROLE)
     for attempt in (
@@ -772,7 +780,8 @@ async def test_operating_report_source_is_complete_for_the_scheduler_and_cut_for
                     {"X-Factory-Id": FACTORY, "X-User-Role": "finance_manager"}):
         assert (await read(attempt)).status_code == 401, attempt
 
-    policy.allowed = True
+    policy.allowed = False
+    policy.generic_price = True
     for attempt in (person, {**SERVICE, "X-User-Id": "42"}):
         priced = await read(attempt)
         assert priced.json()["data"]["summary"]["totalAmountWithTax"] == 98765
