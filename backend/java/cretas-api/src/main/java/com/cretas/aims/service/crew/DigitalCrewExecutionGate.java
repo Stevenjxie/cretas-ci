@@ -3,6 +3,9 @@ package com.cretas.aims.service.crew;
 import com.cretas.aims.ai.tool.PreviewParameterBinder;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRegistry;
+import com.cretas.aims.controller.finance.PaymentWritePermission;
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.service.config.FactoryConfigService;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.service.AIIntentService;
@@ -31,6 +34,17 @@ public class DigitalCrewExecutionGate {
     private final AIIntentService intentConfigs;
     private final ToolRegistry toolRegistry;
     private final ToolPermissionChain chain;
+    @Autowired
+    private FactoryConfigService factoryConfig;
+
+    /** 交办人可以没有写权限，但全厂停用的模块无人能确认。 */
+    Optional<String> disabledPaymentReason(String factoryId, AIIntentConfig intent) {
+        return PaymentWritePermission.moduleFor(intent.getToolName())
+                .map(rule -> rule.value())
+                .filter(module -> !factoryConfig.isModuleEnabled(factoryId, module))
+                .map(module -> ErrorMessages.text("guard.moduleDisabled", "module", module)
+                        + "。" + ErrorMessages.text("guard.moduleDisabledHint", "module", module));
+    }
 
     @Autowired
     public DigitalCrewExecutionGate(@Lazy AIIntentService intentConfigs, @Lazy ToolRegistry toolRegistry,

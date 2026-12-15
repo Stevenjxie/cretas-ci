@@ -366,6 +366,11 @@ public class DigitalCrewService {
                                         resp.getIntentCode(), requiredPermission, module, member.key()))),
                         resp.getIntentCode(), resp.getIntentName(), pack, null, null, List.of(), resp.getSessionId());
             }
+            Optional<String> disabled = executionGate.disabledPaymentReason(factoryId, intent);
+            if (disabled.isPresent()) {
+                return new AskView("REFUSED", memberKey, "NO_PERMISSION", disabled.get(),
+                        resp.getIntentCode(), resp.getIntentName(), pack, null, null, List.of(), resp.getSessionId());
+            }
             ItemView item = delegate(factoryId, actor, member, input, intent, requiredPermission, module);
             String who = deniedWrite ? "你没有这项写权限，" : "";
             return new AskView("DELEGATED", memberKey, resp.getStatus(),

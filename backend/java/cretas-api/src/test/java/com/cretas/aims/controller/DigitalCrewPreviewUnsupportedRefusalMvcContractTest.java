@@ -8,6 +8,8 @@ import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.config.PermissionInterceptor;
+import com.cretas.aims.controller.finance.PaymentWritePermission;
+import com.cretas.aims.service.config.FactoryConfigService;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.entity.User;
@@ -96,6 +98,9 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
     }
 
     private final UserRepository users = mock(UserRepository.class);
+    private final FactoryConfigService config = mock(FactoryConfigService.class);
+    private final PermissionServiceImpl permissions = new PermissionServiceImpl();
+    private final User user = new User();
     private final DigitalCrewWorkItemRepository items = mock(DigitalCrewWorkItemRepository.class);
     private final DigitalCrewDelegationLockRepository locks = mock(DigitalCrewDelegationLockRepository.class);
     private final IntentExecutorService intents = mock(IntentExecutorService.class);
@@ -107,7 +112,6 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
 
     @BeforeEach
     void setUp() {
-        PermissionServiceImpl permissions = new PermissionServiceImpl();
         ReflectionTestUtils.setField(permissions, "factoryConfigRepo", mock(FactoryModuleConfigRepository.class));
         ReflectionTestUtils.setField(permissions, "platformRepo", mock(PlatformRolePermissionRepository.class));
         ToolRbacGuard rbac = new ToolRbacGuard();
@@ -173,6 +177,8 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
         ToolRegistry registry = mock(ToolRegistry.class);
         when(registry.getExecutor(anyString())).thenAnswer(inv -> Optional.ofNullable(tools.get(inv.<String>getArgument(0))));
         executionGate = new DigitalCrewExecutionGate(intentConfigs, registry, chain);
+        ReflectionTestUtils.setField(executionGate, "factoryConfig", config);
+        when(config.isModuleEnabled(F, "finance_ar")).thenReturn(true);
 
         DigitalCrewService service = new DigitalCrewService(items, mock(DigitalCrewMemberSettingRepository.class),
                 mock(DigitalCrewRoleMappingRepository.class), mock(DigitalCrewSettingLogRepository.class), locks, users,
@@ -184,7 +190,7 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 
-        User u = new User();
+        User u = user;
         u.setId(USER);
         u.setFactoryId(F);
         u.setUsername("u" + USER);
@@ -215,7 +221,7 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
                 .content(new ObjectMapper().writeValueAsString(Map.of("text", text)))
                 .requestAttr("userId", USER)
                 .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
-                        new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, F, ROLE)));
+                        new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, F, user.getRoleCode())));
     }
 
     private ResultActions inbox() throws Exception {
@@ -254,20 +260,51 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
         noBusinessWrite();
     }
 
-    /** 财务单码收款不归销售文员办理。财务岗位可交办，仍无业务写入。 */
-    @Test
-    void clerkRedirectsPaymentToAccountantForPreview() throws Exception {
+    /** Steve「A: same as the page」：PaymentRecordController.java:58–61 要求 finance_ar 和财务或销售写权限。
+     * 文员管销售，会计管财务，均可接单。交办本身不执行收款。 */
+    @ParameterizedTest
+    @CsvSource({"clerk,sales_manager,sales", "accountant,finance_manager,finance"})
+    void paymentDelegationMatchesPage(String member, String role, String module) throws Exception {
+        user.setRoleCode(role);
+        assertThat(permissions.hasAnyPermission(user, PaymentWritePermission.REGISTER.toArray(String[]::new))).isTrue();
         assertThat(previewSupported("FINANCE_PAYMENT_RECORD")).isTrue();
-        ask("clerk", "登记客户张三付款 5000")
-                .andExpect(jsonPath("$.data.kind").value("OUT_OF_SCOPE"))
-                .andExpect(jsonPath("$.data.ownerKey").value("accountant"))
-                .andExpect(jsonPath("$.data.text", containsString("数字成本会计")));
-        assertThat(saved).isEmpty();
-        noBusinessWrite();
-        ask("accountant", "登记客户张三付款 5000")
+        ask(member, "登记客户张三付款 5000")
                 .andExpect(jsonPath("$.data.kind").value("DELEGATED"))
-                .andExpect(jsonPath("$.data.item.status").value("DELEGATED"));
+                .andExpect(jsonPath("$.data.status").value("READ_MODE_WRITE_BLOCKED"))
+                .andExpect(jsonPath("$.data.item.module").value(module))
+                .andExpect(jsonPath("$.data.item.status").value("DELEGATED"))
+                .andExpect(jsonPath("$.data.item.canConfirm").value(true));
         assertThat(saved).hasSize(1);
+        noBusinessWrite();
+    }
+
+    @Test
+    void warehouseManagerCanDelegateButCannotPreviewPayment() throws Exception {
+        assertThat(permissions.hasAnyPermission(user, PaymentWritePermission.REGISTER.toArray(String[]::new))).isFalse();
+        ask("clerk", "登记客户张三付款 5000")
+                .andExpect(jsonPath("$.data.kind").value("DELEGATED"))
+                .andExpect(jsonPath("$.data.status").value("NO_PERMISSION"))
+                .andExpect(jsonPath("$.data.item.canConfirm").value(false));
+        assertThat(saved).hasSize(1);
+        mvc.perform(post("/api/mobile/" + F + "/digital-crew/items/{id}/preview", saved.get(0).getId())
+                .requestAttr("userId", USER)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                        new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, F, ROLE)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message", containsString("登记收付款")));
+        noBusinessWrite();
+    }
+
+    @Test
+    void clerkRefusesPaymentWhenReceivablesDisabled() throws Exception {
+        user.setRoleCode("sales_manager");
+        when(config.isModuleEnabled(F, "finance_ar")).thenReturn(false);
+        ask("clerk", "登记客户张三付款 5000")
+                .andExpect(jsonPath("$.data.kind").value("REFUSED"))
+                .andExpect(jsonPath("$.data.status").value("NO_PERMISSION"))
+                .andExpect(jsonPath("$.data.text", containsString("模块 finance_ar 未启用")))
+                .andExpect(jsonPath("$.data.item").doesNotExist());
+        assertThat(saved).isEmpty();
         noBusinessWrite();
     }
 
