@@ -845,6 +845,7 @@ public class MobileController {
         if (cookieToken != null && !cookieToken.isEmpty()) {
             return cookieToken;
         }
-        throw new com.cretas.aims.exception.BusinessException("未提供认证信息");
+        throw new com.cretas.aims.exception.BusinessException(401,
+                com.cretas.aims.i18n.ErrorMessages.text("auth.signIn"));
     }
 }

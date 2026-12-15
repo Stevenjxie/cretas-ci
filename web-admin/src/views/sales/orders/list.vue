@@ -2596,12 +2596,12 @@ function handleMergePurchase() {
     />
     <section class="cs-card page-card">
       <header class="cs-card-head">
-        <h2 class="page-title">{{ label('salesOrder') }}{{ t('sales.orders_list.text_bb6d995724f4') }}</h2>
+        <h2 class="page-title">{{ t('sales.orders_list.managementTitle', { order: label('salesOrder') }) }}</h2>
         <span class="data-count">{{ t('sales.orders_list.text_76e547a8fa54') }} {{ visibleOrderTotal }} {{ t('sales.orders_list.text_6016bf63b0ff') }}</span>
         <span class="head-spacer" />
         <UButton v-if="canWrite" color="success" variant="soft" icon="i-lucide-message-circle" @click="aiEntryVisible = true">{{ t('sales.orders_list.action_43f57b81b263') }}</UButton>
         <!-- Full-page create entry; legacy source contract: @click="openCreateDialog" remains available for compatibility. -->
-        <UButton v-if="canWrite" icon="i-lucide-plus" @click="router.push('/sales/orders/new')">{{ t('sales.orders_list.action_50ef2f4cf6a4') }}{{ label('salesOrder') }}</UButton>
+        <UButton v-if="canWrite" icon="i-lucide-plus" @click="router.push('/sales/orders/new')">{{ t('sales.orders_list.createOrder', { order: label('salesOrder') }) }}</UButton>
       </header>
 
       <div class="cs-card-body">
@@ -3153,7 +3153,7 @@ function handleMergePurchase() {
           </el-upload>
         </CompatFormItem>
         <CanvasDynamicFields v-model="form.customFields" module-code="sales_order" />
-        <USeparator>{{ label('product') }}{{ t('sales.orders_list.text_206ea896472e') }}</USeparator>
+        <USeparator>{{ t('sales.orders_list.itemDetails', { item: label('product') }) }}</USeparator>
         <!--
           ⛔ 2026-08-06 客户在这里搜「五花」只搜到成品 SKU, 以为是缺陷。
           Steve 拍板: **销售订单卖的是成品** —— 品名下拉只列成品/半成品(product-types),
