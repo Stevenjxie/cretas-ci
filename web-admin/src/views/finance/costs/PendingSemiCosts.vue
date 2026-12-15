@@ -52,12 +52,12 @@ function edit(row: Pool) {
 
 async function save() {
   const row = selected.value;
-  if (!row || busy.value || !documentRef.value.trim() || !cost.value) return;
+  if (!row || busy.value || !documentRef.value.trim() || !(Number(cost.value) > 0)) return;
   busy.value = true;
   notice.value = '';
   try {
     const result = await post<{ workflowId?: string; updatedBatches: number }>(`${endpoint}/${row.stockId}`, {
-      version: row.version, idempotencyKey: key, unitCost: cost.value,
+      unit: row.unit, version: row.version, idempotencyKey: key, unitCost: cost.value,
       documentRef: documentRef.value.trim(), attachmentRef: attachmentRef.value.trim() || null,
     });
     if (!result.success || !result.data) throw new Error(result.message);
@@ -112,7 +112,7 @@ onMounted(load);
           <input v-model.trim="attachmentRef" maxlength="500" :disabled="busy">
         </label>
         <UButton color="neutral" variant="outline" type="button" :disabled="busy" @click="selected = undefined">{{ t('common.semiCost.cancel') }}</UButton>
-        <UButton type="submit" :loading="busy" :disabled="!documentRef || !cost">{{ t('common.semiCost.submit') }}</UButton>
+        <UButton type="submit" :loading="busy" :disabled="!documentRef || !(Number(cost) > 0)">{{ t('common.semiCost.submit') }}</UButton>
       </div>
     </form>
   </section>

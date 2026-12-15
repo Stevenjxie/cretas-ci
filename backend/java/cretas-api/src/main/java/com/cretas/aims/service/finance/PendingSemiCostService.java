@@ -22,6 +22,7 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class PendingSemiCostService {
+    private final com.cretas.aims.service.unit.UnitContractService units;
     private final JdbcTemplate jdbc;
     private final EntityManager em;
     private final UserRepository users;
@@ -32,9 +33,10 @@ public class PendingSemiCostService {
 
     public record Pool(long stockId, String planId, String batch, String product, BigDecimal quantity,
                        String unit, long version, long outputs, long shipments) {}
-    public record Entry(@NotNull @DecimalMin("0") @Digits(integer=10, fraction=4) BigDecimal unitCost,
+    public record Entry(@NotNull @DecimalMin(value="0", inclusive=false) @Digits(integer=10, fraction=4) BigDecimal unitCost,
                         @NotBlank @Size(max=200) String documentRef, @Size(max=500) String attachmentRef,
-                        @NotNull @PositiveOrZero Long version, @NotBlank @Size(max=100) String idempotencyKey) {}
+                        @NotNull @PositiveOrZero Long version, @NotBlank @Size(max=100) String idempotencyKey,
+                        @NotBlank @Size(max=16) String unit) {}
     public record Result(String entryId, long effectiveVersion, int updatedBatches, String workflowId) {}
     private record Output(String id, String plan, String product, LocalDateTime posted, BigDecimal quantity) {}
 
@@ -74,6 +76,12 @@ public class PendingSemiCostService {
         return new BusinessException(409, ErrorMessages.text("semiCost." + reason)).withCode("SEMI_COST_" + reason);
     }
 
+    private void requireEquivalent(String factory, String valuation, String submitted) {
+        if (submitted == null || !units.areEquivalent(factory, valuation, submitted)) {
+            throw conflict("UNIT").withHint(ErrorMessages.text("semiCost.unitHint"));
+        }
+    }
+
     private List<Pool> pools(String factory, Long id) {
         return jdbc.query(POOL + (id == null ? " ORDER BY i.id" : " AND i.id=? FOR UPDATE OF i,s,p"),
                 (rs, n) -> new Pool(rs.getLong("id"), rs.getString("plan"), rs.getString("anchor"),
@@ -102,6 +110,17 @@ public class PendingSemiCostService {
         Pool pool = candidates.getFirst();
         if (pool.unit()==null || pool.unit().isBlank() || pool.quantity()==null || pool.quantity().signum()<=0)
             throw conflict("INCOMPLETE");
+        if (input.unitCost().signum() <= 0)
+            throw new BusinessException(400, ErrorMessages.text("semiCost.positive")).withCode("SEMI_COST_POSITIVE");
+        requireEquivalent(factory, pool.unit(), input.unit());
+        // Check even closed and shared outputs before recording an entry. Legacy snapshots
+        // have no unit field. Only accept their historical kg default for kg stock.
+        for (String unit : jdbc.queryForList("""
+                SELECT DISTINCT snapshot_unit FROM pending_semi_feeds
+                WHERE factory_id=? AND anchor=? AND needs_price
+                """, String.class, factory, pool.batch())) {
+            requireEquivalent(factory, pool.unit(), unit == null ? "kg" : unit);
+        }
         String entry = "SC-" + UUID.randomUUID();
         long version = pool.version()+1;
         jdbc.update("""
@@ -111,9 +130,6 @@ public class PendingSemiCostService {
                 """, entry,factory,stock,pool.planId(),pool.batch(),pool.unit(),pool.quantity(),input.unitCost(),
                 input.documentRef().trim(),input.attachmentRef(),version,input.idempotencyKey().trim(),author);
 
-        var prices = new HashMap<String,BigDecimal>();
-        jdbc.query("SELECT anchor,unit_cost FROM pending_semi_cost_entries WHERE factory_id=?",
-                rs -> { prices.put(rs.getString(1),rs.getBigDecimal(2)); },factory);
         List<String> frozen = new ArrayList<>();
         boolean sourceClosed = closed(factory,pool.planId());
         if (sourceClosed) frozen.add(pool.planId());
@@ -129,6 +145,18 @@ public class PendingSemiCostService {
                 """, (rs,n) -> new Output(rs.getString("batch_id"), rs.getString("production_plan_id"),
                 rs.getString("product_type_id"),rs.getTimestamp("posted_at").toLocalDateTime(),
                 rs.getBigDecimal("produced_quantity")),factory,pool.batch());
+        record Price(String unit, BigDecimal amount) {}
+        var prices = new HashMap<String,Price>();
+        jdbc.query("""
+                SELECT a.anchor,a.unit,a.unit_cost,a.valuation_unit FROM effective_semi_costs a
+                WHERE a.factory_id=? AND EXISTS (
+                    SELECT 1 FROM pending_semi_outputs o JOIN pending_semi_outputs shared
+                      ON shared.factory_id=o.factory_id AND shared.batch_id=o.batch_id
+                    WHERE o.factory_id=a.factory_id AND o.anchor=? AND shared.anchor=a.anchor)
+                """, rs -> {
+                    requireEquivalent(factory, rs.getString(4), rs.getString(2));
+                    prices.put(rs.getString(1), new Price(rs.getString(2),rs.getBigDecimal(3)));
+                },factory,pool.batch());
         int updated = 0;
         // Several pending pools may feed one output. Only the last price completes it.
         for (Output out : outputs) {
@@ -137,7 +165,12 @@ public class PendingSemiCostService {
                 continue;
             }
             BigDecimal cost = settlement.replayFinishedCost(factory,out.plan(),out.posted(),out.product(),
-                    out.quantity(),prices);
+                    out.quantity(), (anchor, snapshotUnit) -> {
+                        Price price = prices.get(anchor);
+                        if (price == null) return null;
+                        requireEquivalent(factory, price.unit(), snapshotUnit == null ? "kg" : snapshotUnit);
+                        return price.amount();
+                    });
             if (cost == null) {
                 if (!Boolean.TRUE.equals(jdbc.queryForObject("""
                         SELECT EXISTS(SELECT 1 FROM pending_semi_outputs o
@@ -145,7 +178,7 @@ public class PendingSemiCostService {
                             AND s.summary->>'stopCostPending'='true'
                             AND jsonb_exists(s.summary->'stopCostPendingSemiAnchors',o.anchor)
                           WHERE o.factory_id=? AND o.batch_id=? AND NOT EXISTS (
-                            SELECT 1 FROM pending_semi_cost_entries a WHERE a.factory_id=o.factory_id AND a.anchor=o.anchor))
+                            SELECT 1 FROM effective_semi_costs a WHERE a.factory_id=o.factory_id AND a.anchor=o.anchor))
                         """,Boolean.class,factory,out.id()))) throw conflict("INCOMPLETE");
                 continue;
             }

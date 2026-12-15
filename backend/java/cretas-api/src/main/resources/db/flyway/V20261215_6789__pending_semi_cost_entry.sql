@@ -7,7 +7,7 @@ CREATE TABLE pending_semi_cost_entries (
     unit varchar(16) NOT NULL,
     quantity numeric NOT NULL,
     old_unit_cost numeric(14,4),
-    unit_cost numeric(14,4) NOT NULL CHECK (unit_cost >= 0),
+    unit_cost numeric(14,4) NOT NULL CHECK (unit_cost > 0),
     document_ref varchar(200) NOT NULL CHECK (btrim(document_ref) <> ''),
     attachment_ref varchar(500),
     effective_version bigint NOT NULL,
@@ -28,9 +28,21 @@ CREATE TABLE pending_semi_cost_effects (
     PRIMARY KEY(entry_id,kind,target_id)
 );
 
-CREATE VIEW pending_semi_outputs AS
+-- Only an actual stock posting makes a price effective. An approval decision
+-- alone never posts the price, even after the accounting period is reopened.
+CREATE VIEW effective_semi_costs AS
+SELECT a.*, i.unit AS valuation_unit
+FROM pending_semi_cost_entries a
+JOIN semi_finished_inventory i ON i.factory_id=a.factory_id AND i.id=a.stock_id
+    AND i.intermediate_batch_no=a.anchor AND i.deleted_at IS NULL
+    AND i.version>=a.effective_version AND i.unit_cost=a.unit_cost
+WHERE a.workflow_id IS NULL;
+
+CREATE VIEW pending_semi_feeds AS
 SELECT DISTINCT ps.factory_id, src.value ->> 'sourceBatchNumber' AS anchor,
-       f.id AS batch_id, f.product_type_id, f.production_plan_id, s.posted_at, f.produced_quantity
+       f.id AS batch_id, f.product_type_id, f.production_plan_id, s.posted_at, f.produced_quantity,
+       src.value#>>'{semiFeedDeduction,unit}' AS snapshot_unit,
+       (src.value#>>'{semiFeedDeduction,unitCost}') IS NULL AS needs_price
 FROM process_sheet_rows ps
 JOIN production_interim_settlement s ON s.factory_id=ps.factory_id AND s.production_plan_id=ps.plan_id
     AND s.posted_at=ps.interim_settled_at AND s.deleted_at IS NULL
@@ -44,6 +56,10 @@ WHERE ps.deleted_at IS NULL AND ps.row_payload->>'finished'='true' AND src.value
         AND COALESCE(jsonb_typeof(ps.row_payload->'sampleRetainQuantity'),'null') IN ('number','null')
         THEN (ps.row_payload->>'outputQuantity')::numeric > COALESCE((ps.row_payload->>'sampleRetainQuantity')::numeric,0)
         ELSE FALSE END;
+
+CREATE VIEW pending_semi_outputs AS
+SELECT DISTINCT factory_id, anchor, batch_id, product_type_id, production_plan_id, posted_at, produced_quantity
+FROM pending_semi_feeds;
 
 CREATE VIEW semi_cost_shipments AS
 SELECT r.factory_id, i.id AS line_id, f.id AS batch_id, e.quantity_used, f.unit_cost, i.delivered_quantity,

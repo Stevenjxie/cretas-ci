@@ -550,7 +550,11 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
         var controller = new com.cretas.aims.controller.finance.PendingSemiCostController(costEntry);
         var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,7L,F,"finance_manager");
         try (var scope = AuthenticatedActor.trustedAsyncScope(actor)) {
-            var entry = new PendingSemiCostService.Entry(BigDecimal.TEN,"DOC-345",null,0L,"key-345");
+            var entry = new PendingSemiCostService.Entry(BigDecimal.TEN,"DOC-345",null,0L,"key-345","公斤");
+            var contract = new com.cretas.aims.service.unit.impl.UnitContractServiceImpl(
+                    mock(com.cretas.aims.repository.config.UnitOfMeasurementRepository.class),null,null,null);
+            when(unitContractService.areEquivalent(anyString(),anyString(),anyString()))
+                    .thenAnswer(c -> contract.areEquivalent(c.getArgument(0),c.getArgument(1),c.getArgument(2)));
             assertRejected(() -> controller.list(F),403);
             assertRejected(() -> controller.enter(F,1,entry),403);
             when(permissions.hasPermission(account,"finance:read_write")).thenReturn(true);
@@ -572,8 +576,24 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
                 assertThat(controller.list("OTHER").getData()).isEmpty();
                 assertRejected(() -> controller.enter("OTHER",stock,entry),409);
             }
+            assertCostConflict(() -> controller.enter(F,stock,new PendingSemiCostService.Entry(
+                    BigDecimal.ONE,"stale",null,pool.version()+1,"other","kg")), "SEMI_COST_STALE");
             assertRejected(() -> controller.enter(F,stock,new PendingSemiCostService.Entry(
-                    BigDecimal.ONE,"stale",null,pool.version()+1,"other")),409);
+                    BigDecimal.ZERO,"zero",null,pool.version(),"zero","kg")),400);
+            var boxes = new PendingSemiCostService.Entry(BigDecimal.TEN,"box",null,pool.version(),"boxes","box");
+            assertCostConflict(() -> controller.enter(F,stock,boxes), "SEMI_COST_UNIT");
+            assertCostConflict(() -> tx.executeWithoutResult(status -> {
+                jdbc.update("UPDATE semi_finished_inventory SET unit='盒' WHERE factory_id=? AND id=?",F,stock);
+                setFeedUnit(anchor, "g");
+                controller.enter(F,stock,boxes);
+            }), "SEMI_COST_UNIT");
+            tx.executeWithoutResult(status -> {
+                jdbc.update("UPDATE semi_finished_inventory SET unit='盒' WHERE factory_id=? AND id=?",F,stock);
+                setFeedUnit(anchor, "盒");
+                assertThat(controller.enter(F,stock,boxes).getData().updatedBatches()).isOne();
+                assertThat(shipmentMargin.generate(F,day,day).getGrossProfit()).isEqualByComparingTo("106");
+                status.setRollbackOnly();
+            });
             assertThat(pythonMargin(day).get("pending_count").toString()).isEqualTo("1");
             when(workflows.startWorkflowIfConfigured(anyString(),anyString(),anyString(),any(),any()))
                     .thenAnswer(call -> {
@@ -604,10 +624,46 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
                         BigDecimal.class,orderId)).isEqualByComparingTo("3");
                 status.setRollbackOnly();
             });
+            tx.executeWithoutResult(status -> {
+                jdbc.update("""
+                        UPDATE production_plans SET end_time='2020-03-01'
+                        WHERE factory_id=? AND id IN (SELECT production_plan_id FROM pending_semi_outputs
+                            WHERE factory_id=? AND anchor=?)
+                        """,F,F,anchor);
+                jdbc.update("""
+                        INSERT INTO accounting_periods(id,factory_id,year,month,status,created_at,updated_at)
+                        VALUES ('target-345',?,2020,3,'CLOSED',now(),now())
+                        """, F);
+                var frozen = controller.enter(F,stock,entry).getData();
+                assertThat(frozen.updatedBatches()).isZero();
+                assertThat(frozen.workflowId()).isNotBlank();
+                assertThat(jdbc.queryForObject("SELECT unit_cost FROM semi_finished_inventory WHERE factory_id=? AND id=?",
+                        BigDecimal.class,F,stock)).isEqualByComparingTo("10");
+                status.setRollbackOnly();
+            });
+            tx.executeWithoutResult(status -> {
+                // Close only the source. Both the shipment and its settlement remain open.
+                jdbc.update("UPDATE production_plans SET end_time='2020-02-01' WHERE factory_id=? AND id=?",F,pool.planId());
+                jdbc.update("""
+                        INSERT INTO accounting_periods(id,factory_id,year,month,status,created_at,updated_at)
+                        VALUES ('source-345',?,2020,2,'CLOSED',now(),now())
+                        """, F);
+                var pending = controller.enter(F,stock,entry).getData();
+                assertThat(pending.workflowId()).isNotBlank();
+                assertThat(pending.updatedBatches()).isZero();
+                assertThat(jdbc.queryForObject("""
+                        SELECT count(*) FROM pending_semi_outputs o JOIN finished_goods_batches f
+                        ON f.factory_id=o.factory_id AND f.id=o.batch_id
+                        WHERE o.factory_id=? AND o.anchor=? AND f.unit_cost IS NULL
+                        """,Integer.class,F,anchor)).isOne();
+                assertThat(shipmentMargin.generate(F,day,day).getGrossProfit()).isNull();
+                assertThat(pythonMargin(day).get("pending_count").toString()).isEqualTo("1");
+                status.setRollbackOnly();
+            });
             var posted = controller.enter(F,stock,entry).getData();
             assertThat(posted.workflowId()).isNull();
             assertThat(posted.updatedBatches()).isOne();
-            assertRejected(() -> controller.enter(F,stock,entry),409);
+            assertCostConflict(() -> controller.enter(F,stock,entry), "SEMI_COST_DUPLICATE");
             assertThat(jdbc.queryForObject("""
                     SELECT count(*) FROM pending_semi_cost_entries WHERE factory_id=? AND stock_id=?
                     AND old_unit_cost IS NULL AND unit_cost=10 AND document_ref='DOC-345'
@@ -624,6 +680,22 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
             assertThat((BigDecimal) smart.get("cost")).isEqualByComparingTo(margin.getTotalCost());
             assertThat((BigDecimal) smart.get("revenue")).isEqualByComparingTo(margin.getTotalRevenue());
         }
+    }
+
+    private void setFeedUnit(String anchor, String unit) {
+        assertThat(jdbc.update("""
+                UPDATE process_sheet_rows SET row_payload=jsonb_set(row_payload,
+                    '{upstreamSources,0,semiFeedDeduction,unit}',to_jsonb(CAST(? AS text)))
+                WHERE factory_id=? AND row_payload#>>'{upstreamSources,0,sourceBatchNumber}'=?
+                """,unit,F,anchor)).isOne();
+    }
+
+    private static void assertCostConflict(Runnable call, String code) {
+        assertThatThrownBy(call::run).isInstanceOfSatisfying(BusinessException.class, ex -> {
+            assertThat(ex.getCode()).isEqualTo(409);
+            assertThat(ex.getErrorCode()).isEqualTo(code);
+            if ("SEMI_COST_UNIT".equals(code)) assertThat(ex.getActionHint()).isNotBlank();
+        });
     }
 
     private static void assertRejected(Runnable call,int code) {

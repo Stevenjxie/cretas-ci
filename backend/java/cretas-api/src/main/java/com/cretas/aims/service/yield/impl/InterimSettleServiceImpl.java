@@ -401,7 +401,10 @@ public class InterimSettleServiceImpl implements InterimSettleService {
                                 .consumeClerkSemiStrict(factoryId, IntermediateOwnershipGuard.ofPlan(plan),
                                         srcBatchNo, feed);
                         ref.setSemiFeedDeduction(new ProcessSheetRowRequest.SemiFeedDeduction(
-                                drawn, wipInventoryService.getSemiUnitCost(factoryId, srcBatchNo)));
+                                drawn, wipInventoryService.getSemiUnitCost(factoryId, srcBatchNo),
+                                sfiAnchorRepository == null ? null : sfiAnchorRepository
+                                        .findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(factoryId, srcBatchNo)
+                                        .map(stock -> stock.getUnit()).orElse(null)));
                         semiOutQuantity = semiOutQuantity.add(nz(drawn)); // 实际出库量, 非 pre-clamp feed
                         sfiOutStrictDetail.add(qtyDetail("batchNo", srcBatchNo, nz(drawn)));
                         recordSemiFeedLineage(factoryId, planId, sessionSeq, ur, srcBatchNo, drawn, userId);
@@ -1085,7 +1088,7 @@ public class InterimSettleServiceImpl implements InterimSettleService {
 
     /** Replay the original FG weighting with approved prices on detached payloads only. */
     public BigDecimal replayFinishedCost(String factory, String plan, LocalDateTime posted, String product,
-                                         BigDecimal expected, Map<String, BigDecimal> prices) {
+                                         BigDecimal expected, java.util.function.BiFunction<String, String, BigDecimal> prices) {
         BigDecimal weighted = BigDecimal.ZERO;
         BigDecimal quantity = BigDecimal.ZERO;
         for (var row : rowRepository.findByFactoryIdAndPlanIdAndInterimSettledAt(factory, plan, posted)) {
@@ -1104,9 +1107,9 @@ public class InterimSettleServiceImpl implements InterimSettleService {
                     var snapshot = com.cretas.aims.service.wip.SemiFeedSnapshots.require(ref);
                     if (nz(ref.getFeedQuantityKg()).signum() <= 0) return null;
                     if (snapshot.unitCost() == null) {
-                        var price = prices.get(ref.getSourceBatchNumber());
+                        var price = prices.apply(ref.getSourceBatchNumber(), snapshot.unit());
                         if (price == null) return null;
-                        ref.setSemiFeedDeduction(new ProcessSheetRowRequest.SemiFeedDeduction(snapshot.quantity(), price));
+                        ref.setSemiFeedDeduction(new ProcessSheetRowRequest.SemiFeedDeduction(snapshot.quantity(), price, snapshot.unit()));
                     }
                 }
             }
