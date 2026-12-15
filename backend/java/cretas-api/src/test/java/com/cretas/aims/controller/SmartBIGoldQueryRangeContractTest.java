@@ -318,6 +318,41 @@ class SmartBIGoldQueryRangeContractTest {
         }
     }
 
+    @Test
+    void modelOutageIsDistinctFromAnEmptyDecision() throws Exception {
+        for (String code : List.of("LOCAL_MODEL_BUSY", "MODEL_TIMEOUT", "LOCAL_MODEL_UNAVAILABLE", "NONE")) {
+            var calls = new java.util.concurrent.atomic.AtomicInteger();
+            var http = new okhttp3.OkHttpClient.Builder().addInterceptor(chain -> {
+                calls.incrementAndGet();
+                assertThat(chain.request().url().encodedPath()).isEqualTo("/api/ai/intent/classify");
+                if ("MODEL_TIMEOUT".equals(code)) throw new java.net.SocketTimeoutException();
+                String body = switch (code) {
+                    case "LOCAL_MODEL_BUSY" -> "{\"data\":{\"reason\":\"local_busy\"}}";
+                    case "NONE" -> "{\"success\":true,\"data\":{\"intent\":\"UNKNOWN\",\"confidence\":0}}";
+                    default -> "{\"success\":false,\"message\":\"private\"}";
+                };
+                return new okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code("LOCAL_MODEL_BUSY".equals(code) ? 503 : 200).message("fixture")
+                        .body(okhttp3.ResponseBody.create(body, okhttp3.MediaType.get("application/json"))).build();
+            }).build();
+            var client = new com.cretas.aims.service.impl.LlmIntentFallbackClientImpl(
+                    http, null, null, null, null, null, null, null, null, null, null, null, null);
+            ReflectionTestUtils.setField(client, "aiServiceUrl", "http://localhost");
+            ReflectionTestUtils.setField(service, "llmFallbackClient", client);
+            if ("NONE".equals(code)) {
+                var result = client.classifyIntent(SALES_QUESTION, List.of(), FACTORY, null, null);
+                assertThat(result.hasMatch()).isFalse();
+                assertThat(result.getDecisionTrace()).isNullOrEmpty();
+            } else {
+                ask(SALES_QUESTION).andExpect(jsonPath("$.data.parameters.failureCode").value(code))
+                        .andExpect(jsonPath("$.data.responseText").isNotEmpty())
+                        .andExpect(jsonPath("$.data.data").doesNotExist());
+            }
+            assertThat(calls.get()).isOne();
+        }
+        verifyNoInteractions(finance, shipments);
+    }
+
     private ResultActions ask(String question) throws Exception {
         var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, FACTORY, "finance_manager");
         return mvc.perform(post("/api/mobile/{factoryId}/smart-bi/query", FACTORY)

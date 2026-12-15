@@ -402,6 +402,52 @@ def build_cacheable_system_prompt(tier: str, scenario: str) -> str:
 # User prompt builder (data-only, no static parts)
 # ---------------------------------------------------------------------------
 
+def _compact_summary(summary: str) -> str:
+    """Share identical monthly axes from data_summarizer; keep other lines verbatim."""
+    import re
+    from datetime import date
+
+    lines = summary.split("\n")
+    axes = {}
+    for i, line in enumerate(lines):
+        # Only the exact, machine-formatted date preview. Do not infer missing dates.
+        label, sep, preview = line.partition("个, 这里只列前20个): ")
+        if sep and label.startswith("- 数据项目("):
+            dates = preview.split(", ")
+            if len(dates) == 20 and all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", v) for v in dates):
+                try:
+                    days = [date.fromisoformat(v).toordinal() for v in dates]
+                except ValueError:
+                    continue
+                if days == list(range(days[0], days[0] + 20)):
+                    lines[i] = label + sep + dates[0] + " 至 " + dates[-1] + "（逐日连续）"
+            continue
+        field, sep, body = line.partition("按月合计: ")
+        if not sep or not field.startswith("- "):
+            continue
+        cells, delim, extrema = body.partition("; ")
+        matches = [re.fullmatch(r"(\d{4}-\d{2})=(-?[\d,]+\.\d{2})\((\d+)行\)", v)
+                   for v in cells.split(", ")]
+        if not all(matches):
+            continue
+        months, values, counts = zip(*(m.groups() for m in matches))
+        values = tuple(v if n != "0" else "缺失" for v, n in zip(values, counts))
+        axes.setdefault((months, counts), []).append((i, field, values, delim + extrema))
+        lines[i] = field + sep + ", ".join(f"{m}={v}({n}行)" for m, v, n in zip(months, values, counts)) + delim + extrema
+
+    for (months, counts), rows in axes.items():
+        if len(rows) < 2:
+            continue
+        # Group adjacent lines only, so a different axis can never govern these values.
+        if rows[-1][0] - rows[0][0] + 1 != len(rows):
+            continue
+        for i, field, values, suffix in rows:
+            lines[i] = field + ": " + " | ".join(values) + suffix
+        lines[rows[0][0]] = (f"按月合计（月份顺序 {'、'.join(months)}，每月有效行数 {'、'.join(counts)}）\n"
+                             + lines[rows[0][0]])
+    return "\n".join(lines)
+
+
 def build_tiered_prompt(
     *,
     tier: str,
@@ -423,14 +469,14 @@ def build_tiered_prompt(
     DATA portion.
     """
     data_block = (
-        f"## 数据概览\n{data_summary}\n\n"
+        f"{query_block}\n"
+        f"## 数据概览\n{_compact_summary(data_summary)}\n\n"
         f"{financial_metrics}\n\n"
         f"{production_metrics}\n\n"
         f"{stat_digest}\n\n"
         f"{f'## 已计算指标{chr(10)}{metrics_summary}' if metrics_summary else ''}\n"
         f"{excel_context}\n"
-        f"{kb_context}\n"
-        f"{query_block}"
+        f"{kb_context}"
     )
 
     return f"请分析以下数据并输出JSON：\n\n{data_block}"

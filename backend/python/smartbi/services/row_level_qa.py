@@ -166,13 +166,15 @@ def build_plan_prompt(question: str, df: pd.DataFrame, *, daily: bool = False, b
 只输出 JSON。无分组无筛选的例子:
 {{"intent":"compute","daily":{{"metric":"原字段名","stat":["mean"],"bucket":"none","filters":[]}}}}
 
-问日均、每天/每日最高最低、哪天最高等，必须用 daily。一天可能多行，先对同日明细
+日级统计优先用下方 operation.calendar（日期列、起止日可靠且明确时），否则用 daily。
+前者把时间条件放 window，后者由服务端绑定日期。两者互斥，不要把连接词或统计粒度当作产品筛选值。
+一天可能多行，先对同日明细
 合计，再对有记录的日期求统计量。不要用单行 sort_by + limit，也不要用普通 metrics。
 stat 使用 mean、max、min 或 total，例如 ["mean"] 或 ["max","min"]。
 "最高的日合计"只写 ["max"]；只问列出日合计时写 ["total"]。
 没要求分组用 none；按月或周用 month 或 week；按产品等源字段分组用 field。
 只有 field 带 group_col。按产品但未指定字段，优先用产品名称列。不要把指定月份当分组。
-服务端从原话读取明确的月份、日期或连续日期区间。不要输出日期筛选、不要推断日期和年份。
+使用 daily 时，服务端从原话读取明确的月份、日期或连续日期区间。不要输出日期筛选、不要推断日期和年份。
 例如「只看九月的日均产量」与 “daily average production from 2026-02-01 to 2026-02-06”
 都使用 "bucket":"none","filters":[]；filters 这里只放产品等维度条件。
 单个产品编码或名称筛选用 {{"col":"原字段名","op":"==","value":"原话明确指定的值"}}，
@@ -215,7 +217,7 @@ stat 使用 mean、max、min 或 total，例如 ["mean"] 或 ["max","min"]。
  "missing": "intent=no_metric 时写缺的指标名",
  "filters": [{{"col": "字段名", "op": "==|!=|>|>=|<|<=|outside|contains|present|is_null", "value": 值}}],
  "group_by": ["字段名"],
- "metrics": [{{"name": "结果列名", "func": "sum|mean|count|min|max|nunique|ratio|difference", "col": "字段名", "num": ["分子字段"], "den": ["分母字段(可多个, 求和)"], "left": "被减数列", "right": "减数列"}}],
+ "metrics": [{{"name": "结果列名", "func": "sum|mean|count|count_rows|min|max|nunique|ratio|difference", "col": "字段名", "num": ["分子字段"], "den": ["分母字段(可多个, 求和)"], "left": "被减数列", "right": "减数列"}}],
  "sort_by": "结果列名或字段名", "descending": true, "limit": 10, "include_ties": false,
  "columns": ["需要展示的原始列名，仅用于明细查询"],
  "include_total": false,
@@ -235,7 +237,7 @@ stat 使用 mean、max、min 或 total，例如 ["mean"] 或 ["max","min"]。
    相关业务指标在表里没有相应字段时，选 intent=no_metric。用户明确要求概括当前整表时，选 intent=overview，由服务端按整表事实生成概述，不要自己写数值。具体的比较、比值或图表无法用上述运算表达时，选 intent=none。
    对当前表所涉业务的原因、建议、安排或关系，设 judgement=true，并选 intent=overview（概述整表），或在上述运算能给出可核实的相关数据时选 intent=compute；服务端会说明判断边界并给出可核实的数据，不要自己写结论。
 6. 全部筛选/聚合都针对整张表, 不要自己估算数值。
-7. 问「一共/总共/合计/总计」: 要的是求和 (sum), 不是最大值; 不要只取排名第一的一项。
+7. 可加指标合计用 sum，不取最大值。数明细行用 count_rows 且不传 col，不数非空值、不对订单去重。
 8. is_null 匹配空白、空串和 null；present 匹配有值（零也有值）。两者都不带 value。明细可以选择源表的文字列。
 9. 同时询问排名和覆盖范围的整体合计时，设置 include_total=true。只问每组的合计时不要设置。
 10. 超限筛选只能用问题中给的界限或绑定源表阈值列：范围外用 outside 且 value={{"lower": 下限, "upper": 上限}}；逐行阈值比较用 >、< 等且 value={{"column":"源表阈值列名"}}。要列超限行和计数时用明细计划，服务端给出命中数。无依据的判定只给所测量的主数据。
@@ -255,6 +257,9 @@ _OPERATION_PROMPT = """
 - 所问的数量本身就是记录条数（有几条、几行、几笔、几车没填或填了这个字段）时，加 "counts":"rows"；问的是字段里存的数量时不要加，也不要用 missing_count。
 - 同时有前提和缺值判定时，前提放 filters（例如已完成的数量 > 0），目标字段及 is_null 放在 operation，不要因目标缺值删除该行。
 - calendar: col 为度量字段，aggregate 为 sum、count、nunique、min 或 max，bucket 为 none、iso_week 或 month。min/max 用日期列时返回日期。
+- 时间窗口内的指标合计用 calendar 的 sum 和原度量列。数上传明细行用 count_rows，col 必须与 window.col 相同；
+  这会数窗口内所有明细，包含度量值空白的行。不同于 count（非空字段）、nunique（去重）或汇总数量列的 sum。
+- 单行最高/最低用 max/min，不能用它代替按日汇总后的极值。连接词不表示维度条件；明确的产品、班次等必须保留。
 - 日合计的平均、最高、最低、同时取最高和最低分别用 mean_day_total、max_day_total、min_day_total、extremes_day_total。bucket 用 none。程序先按日期合计再运算；分母是有效记录日数，极值保留并列日期。即使提问使用自然语言而没有说「日均」或「日极值」，也按所需粒度选择运算。
 - 跨月分别合计用一个 calendar 计划：bucket=month，window 用原日期字段覆盖完整所问月份，不能 group_by 一个不存在的月份列。年份需由原话或已绑定的源表日期范围唯一确定。
 - unsupported_calendar: 请求需要调休工作日历才可计算。
@@ -905,6 +910,9 @@ def validate_plan(plan: dict, df: pd.DataFrame) -> dict:
         if not isinstance(m, dict):
             raise PlanError("聚合项必须是对象")
         func = m.get("func", "sum")
+        if func == "count_rows":
+            _shape(m, "func name")
+            func = "count"  # Existing detail-row reducer: no column, no non-null or distinct count.
         if func not in ("sum", "mean", "count", "min", "max", "nunique", "ratio", "difference"):
             raise PlanError(f"不支持的聚合: {func}")
         spec: Dict[str, Any] = {"func": func}
@@ -1431,6 +1439,8 @@ def _validate_operation(raw, frame):
         scope = _scope(raw, frame)
         agg, bucket = raw.get("aggregate"), raw.get("bucket", "none")
         permitted = {"sum", "count", "nunique", "min", "max"}
+        if scope.window and scope.col == scope.window.col:
+            permitted.add("count_rows")
         if bucket == "none":
             permitted.update(("mean_day_total", "max_day_total", "min_day_total", "extremes_day_total"))
         if not scope.window or not isinstance(agg, str) or agg not in permitted or bucket not in ("none", "iso_week", "month"):
@@ -3322,6 +3332,7 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
             return RowLevelOutcome("uncomputed", UNCOMPUTED_NOTE.format(reason="查询规划不可用"))
 
     attempt = 1
+    retry_scope = None
     while True:
         plan = parse_plan(raw)
         if plan is None:
@@ -3339,6 +3350,10 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
             # Any non-empty marker refuses, whatever its JSON type (str / list / dict / true).
             return RowLevelOutcome("refuse", UNRESOLVED_CONDITION_NOTE.format(condition=condition_name),
                                    plan=plan, missing=condition_name)
+        if retry_scope:
+            operation = plan.get("operation", plan.get("daily"))
+            if not isinstance(operation, dict) or any(operation.get(k) != v for k, v in retry_scope.items()):
+                return RowLevelOutcome("uncomputed", plan=plan)
         if intent == "overview":
             # Only an explicit planner choice; intent=none stays "no usable plan" for bound answers.
             return RowLevelOutcome("none", plan=plan, overview=True)
@@ -3382,6 +3397,10 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
             with execution_timer():
                 res = execute_plan(df, vplan, question, field_meta, strict_values=(attempt == 1))
         except PlanError as e:
+            operation = plan.get("operation", plan.get("daily"))
+            if isinstance(operation, dict) and (operation.get("kind") == "calendar" or "daily" in plan):
+                # Preserve explicit restrictions even when the planner changes daily to calendar.
+                retry_scope = {k: operation[k] for k in ("filters", "window") if operation.get(k)}
             if from_cache:
                 # 同上传的数据也可能变更：严格检查失败时，丢掉缓存并重新规划。
                 logger.info("[row-level-qa] cached plan invalid for this upload (%s), re-planning", e)
