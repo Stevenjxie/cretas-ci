@@ -154,6 +154,19 @@ class ToolDispatchServiceGatewayMigrationTest {
     }
 
     @Test
+    void missingActorRefusesBeforeGatewayOrLegacyExecution() throws Exception {
+        ReflectionTestUtils.setField(dispatch, "intentDispatchGatewayMigrationEnabled", true);
+        try (var empty = AuthenticatedActor.trustedAsyncScope(null)) {
+            IntentExecuteResponse response = execute();
+            assertThat(response.getStatus()).isEqualTo("FAILED");
+            assertThat(response.getMessage()).isEqualTo("没有可确认的执行人，未执行「restaurant_dish_list」。");
+            assertThat(response.getFormattedText()).isEqualTo(response.getMessage());
+            verifyNoInteractions(gateway, principalFactory, redundancyService);
+            verify(tool, never()).execute(any(ToolCall.class), anyMap());
+        }
+    }
+
+    @Test
     void gatewayDenialNeverFallsBackToDirectExecution() throws Exception {
         ReflectionTestUtils.setField(dispatch, "intentDispatchGatewayMigrationEnabled", true);
         when(gateway.execute(any())).thenAnswer(invocation -> {

@@ -1,5 +1,14 @@
 package com.cretas.aims.ai.workflow.inventory;
 
+import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.tool.ToolRegistry;
+import com.cretas.aims.dto.skill.SkillContext;
+import com.cretas.aims.dto.skill.SkillDefinition;
+import com.cretas.aims.service.skill.contract.SkillRunStore;
+import com.cretas.aims.service.skill.impl.SkillExecutorImpl;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.test.util.ReflectionTestUtils;
+import static org.mockito.Mockito.verifyNoInteractions;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.ai.capability.FactoryCapabilityPackRegistry;
@@ -41,6 +50,32 @@ class InventoryAnalysisWorkflowTest {
                 new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, "F006", "skill_workflow"));
     }
 
+
+    @Test
+    void missingActorRecordsDeniedFirstStepWithoutCallingGateway() {
+        var gateway = mock(ToolExecutionGateway.class);
+        var factory = mock(AuthenticatedToolPrincipalFactory.class);
+        var workflow = new InventoryAnalysisWorkflow(gateway, factory,
+                new FactoryCapabilityPackRegistry(), mock(InventoryAnalysisPresenter.class));
+        var store = mock(SkillRunStore.class);
+        var executor = new SkillExecutorImpl(mock(ToolRegistry.class), mock(DashScopeClient.class), new ObjectMapper());
+        ReflectionTestUtils.setField(executor, "inventoryAnalysisWorkflow", workflow);
+        ReflectionTestUtils.setField(executor, "runStore", store);
+        var skill = SkillDefinition.builder().name("inventory-analysis").enabled(true).build();
+        var context = SkillContext.builder().factoryId("F006").userId("42")
+                .sessionId("inventory-test").userQuery("分析库存").build();
+        try (var empty = AuthenticatedActor.trustedAsyncScope(null)) {
+            var result = executor.execute(skill, context, 30_000);
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.isPermissionDenied()).isTrue();
+            assertThat(result.getMessage()).isEqualTo("没有可确认的执行人，未执行「库存分析」。");
+            assertThat(result.getExecutedTools()).isEmpty();
+            verify(store).recordRun("F006", 42L, "inventory-analysis", null, "DENIED",
+                    List.of(new SkillRunStore.Step("material_stock_summary", "1.0.0",
+                            JsonNodeFactory.instance.objectNode(), "DENIED", null)));
+            verifyNoInteractions(gateway, factory);
+        }
+    }
 
     @Test
     void executesExactlyThreePackApprovedGatewayCallsInFixedOrder() {

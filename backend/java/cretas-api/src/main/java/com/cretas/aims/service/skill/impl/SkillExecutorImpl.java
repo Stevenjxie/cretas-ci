@@ -390,13 +390,17 @@ public class SkillExecutorImpl implements SkillExecutor {
                     System.currentTimeMillis() - startTime);
         }
 
-        InventoryAnalysisWorkflowResult result = inventoryAnalysisWorkflow.execute(
-                new InventoryAnalysisWorkflowInput(
-                        context.getFactoryId(),
-                        userId,
-                        context.getSessionId(),
-                        context.getUserQuery(),
-                        timeoutMs));
+        InventoryAnalysisWorkflowResult result;
+        try {
+            result = inventoryAnalysisWorkflow.execute(new InventoryAnalysisWorkflowInput(
+                    context.getFactoryId(), userId, context.getSessionId(), context.getUserQuery(), timeoutMs));
+        } catch (InventoryAnalysisWorkflow.MissingActorException noIdentity) {
+            // Identity is required before the first planned call. No gateway audit event exists yet.
+            recordStep(context, InventoryAnalysisWorkflow.APPROVED_TOOLS.get(0),
+                    InventoryAnalysisWorkflow.DESCRIPTOR_VERSION, Map.of(), "DENIED", null);
+            return SkillResult.error(InventoryAnalysisWorkflow.CANONICAL_SKILL_NAME,
+                    noIdentity.getMessage(), List.of(), System.currentTimeMillis() - startTime);
+        }
         long executionTime = System.currentTimeMillis() - startTime;
         if (!result.success()) {
             return SkillResult.error(
@@ -1638,6 +1642,11 @@ public class SkillExecutorImpl implements SkillExecutor {
 
     private void recordStep(SkillContext context, String toolName, ToolExecutor executor, Map<String, Object> params,
                             String status, String auditEventId) {
+        recordStep(context, toolName, executor.getVersion(), params, status, auditEventId);
+    }
+
+    private void recordStep(SkillContext context, String toolName, String version, Map<String, Object> params,
+                            String status, String auditEventId) {
         if (context == null) {
             return;
         }
@@ -1654,7 +1663,7 @@ public class SkillExecutorImpl implements SkillExecutor {
             node = objectMapper.createObjectNode().put("_unrecordable", true);
         }
         steps.add(new com.cretas.aims.service.skill.contract.SkillRunStore.Step(
-                toolName, executor.getVersion(), node, status, auditEventId));
+                toolName, version, node, status, auditEventId));
     }
 
     /**
