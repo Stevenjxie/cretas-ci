@@ -286,7 +286,7 @@ async def chat_stream(req: LLMRequest) -> Union[StreamingResponse, JSONResponse]
 
 
 @router.post("/tool-call", response_model=None)
-async def tool_call(req: LLMRequest, response: Response) -> Union[Dict[str, Any], JSONResponse]:
+async def tool_call(req: LLMRequest, response: Response = None) -> Union[Dict[str, Any], JSONResponse]:
     """Function-calling passthrough — transparently forwards tools / tool_choice.
 
     Every provider failing/being rejected answers **503** with the project's
@@ -314,7 +314,7 @@ async def tool_call(req: LLMRequest, response: Response) -> Union[Dict[str, Any]
             served = begin_served_capture()
             body = await call_chain(slot, payload)
             provider, separator, _ = served.get("served_by", "").partition("/")
-            if separator and provider:
+            if response is not None and separator and provider:
                 response.headers["X-LLM-Provider"] = provider
             return body
         except (AliyunDisabledError, LocalModelBusy) as exc:
