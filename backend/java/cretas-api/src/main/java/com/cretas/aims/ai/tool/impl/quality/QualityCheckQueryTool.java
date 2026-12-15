@@ -183,9 +183,10 @@ public class QualityCheckQueryTool extends AbstractBusinessTool {
 
         // Sprint 12 Task 4: enrich message to ≥20 CJK chars + include domain keywords (批次 / 质检 / 待审批 / 合格率)
         // for audit DOMAIN_KEYWORDS_RE compatibility and content_len ≥80 baseline.
-        long totalElements = pageResponse.getTotalElements() != null ? pageResponse.getTotalElements() : 0L;
+        long totalElements = pageResponse.getTotalElements() != null ? pageResponse.getTotalElements() : inspectionList.size();
+        int preview = Math.min(3, inspectionList.size());
         StringBuilder msg = new StringBuilder();
-        if (inspectionList.isEmpty()) {
+        if (inspectionList.isEmpty() && totalElements == 0) {
             msg.append(String.format("当前没有匹配的质检记录 (第 %d 页, 查询条件: ", page));
             if (batchIdStr != null) msg.append("已按指定批次筛选, ");
             if (status != null) msg.append("状态=").append(getResultDisplayName(status)).append(", ");
@@ -193,9 +194,8 @@ public class QualityCheckQueryTool extends AbstractBusinessTool {
             msg.append("总计 ").append(totalElements).append(" 条记录)。");
             msg.append("建议: 1. 调整查询条件 (批次号 / 状态 / 类型); 2. 进入质检管理模块查看待审批批次; 3. 检查 HACCP 监控数据。");
         } else {
-            msg.append(String.format("查询到 %d 条质检记录 (第 %d 页, 总计 %d 条)。",
-                    inspectionList.size(), page, totalElements));
-            int preview = Math.min(3, inspectionList.size());
+            msg.append(String.format("质检记录总计 %d 条（第 %d 页，本次列出 %d 条）。",
+                    totalElements, page, preview));
             for (int i = 0; i < preview; i++) {
                 Map<String, Object> item = inspectionList.get(i);
                 msg.append("\n").append(i + 1).append(". 批次: ").append(item.get("batchNumber"))
@@ -205,8 +205,9 @@ public class QualityCheckQueryTool extends AbstractBusinessTool {
                         .append(", 合格率: ").append(item.get("passRate") == null
                                 ? "未记录合格率" : item.get("passRate") + "%");
             }
-            if (inspectionList.size() > preview) {
-                msg.append("\n其余 ").append(inspectionList.size() - preview).append(" 条记录请在质检详情页查看。");
+            long omitted = inspectionList.size() - preview;
+            if (omitted > 0) {
+                msg.append("\n另有 ").append(omitted).append(" 条未列出，请加条件缩小或到质检管理页查看");
             }
         }
         result.put("message", msg.toString());
