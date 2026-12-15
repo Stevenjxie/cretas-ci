@@ -112,6 +112,9 @@ onMounted(load);
           <template #default="{ row }">
             <span v-if="amountsHidden">{{ pct(row.marginRate) }}</span>
             <el-tag v-else-if="row.marginRate !== null" :type="marginTagType(row.marginRate)" size="small">{{ pct(row.marginRate) }}</el-tag>
+            <span v-else-if="row.costStatus === 'COST_PENDING'" class="muted">
+              {{ t('smartbi.salesMargin.pending', { count: row.pendingProductionCostCount }) }}
+            </span>
             <el-tooltip v-else content="这个产品的订单明细还没有回填成本" placement="top">
               <span class="muted">无成本</span>
             </el-tooltip>
