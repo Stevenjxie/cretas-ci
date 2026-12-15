@@ -4939,6 +4939,8 @@ public class SalesServiceImpl implements SalesService {
                     || FinishedGoodsBatch.Status.DEPLETED.equals(batch.getStatus()))
                 && finishedGoodsRecallGuard.staysDefectiveOnRestore(batch)) {
             batch.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
+        } else {
+            batch.reconcileQuantityStatus(request.adjustmentQuantity());
         }
         batch = finishedGoodsBatchRepository.save(batch);
 
@@ -5819,9 +5821,7 @@ public class SalesServiceImpl implements SalesService {
             // 防御性 max(0): 释放量已被 min(reserved, ...) 约束, 不应为负, 但守住不变式 reserved >= 0。
             batch.setReservedQuantity(reserved.subtract(releaseReserved).max(BigDecimal.ZERO));
         }
-        if (batch.isDepleted()) {
-            batch.setStatus("DEPLETED");
-        }
+        batch.reconcileQuantityStatus(shipQty.negate());
         finishedGoodsBatchRepository.save(batch);
     }
 

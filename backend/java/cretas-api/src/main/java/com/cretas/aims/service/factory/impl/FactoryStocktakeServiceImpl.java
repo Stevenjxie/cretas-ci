@@ -1069,12 +1069,11 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
                     .reason("成品盘点生效 [" + stocktake.getStocktakeNo() + "] 差异: " + item.getDifferenceType())
                     .referenceType("STOCKTAKE").operatorId(userId).build());
             batch.setProducedQuantity(after);
-            BigDecimal physicalAfter = finishedGoodsPhysicalQty(batch);
-            if (physicalAfter.signum() == 0 && FinishedGoodsBatch.Status.AVAILABLE.equals(batch.getStatus())) {
-                batch.setStatus(FinishedGoodsBatch.Status.DEPLETED);
-            } else if (physicalAfter.signum() > 0 && FinishedGoodsBatch.Status.DEPLETED.equals(batch.getStatus())) {
-                batch.setStatus(finishedGoodsRecallGuard.staysDefectiveOnRestore(batch)
-                        ? FinishedGoodsBatch.Status.DEFECTIVE : FinishedGoodsBatch.Status.AVAILABLE);
+            if (realized.signum() > 0 && FinishedGoodsBatch.Status.DEPLETED.equals(batch.getStatus())
+                    && finishedGoodsRecallGuard.staysDefectiveOnRestore(batch)) {
+                batch.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
+            } else {
+                batch.reconcileQuantityStatus(realized);
             }
             finishedGoodsBatchRepo.save(batch);
         }

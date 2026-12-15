@@ -216,9 +216,7 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
         finishedGoodsAdjustmentLogRepository.save(logEntry);
 
         fg.setProducedQuantity(afterProduced);
-        if (fg.isDepleted()) {
-            fg.setStatus(FinishedGoodsBatch.Status.DEPLETED);
-        }
+        fg.reconcileQuantityStatus(deductQty.negate());
         finishedGoodsBatchRepository.save(fg);
         // 返回<b>实际扣减量</b> (成品原生单位: kg 源=qty; 盒源=盒数) — 撤销小结据此 restoreForFeed 精确还回 (口径一致)。
         log.info("[fg-feed] consumeForFeedStrict FG OUT (减produced): factory={}, batchNo={}, feed={} {}, deducted={}{}, "
@@ -468,11 +466,10 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
                     .operatorId(operatorId)
                     .build());
             child.setProducedQuantity(cAfter);
-            BigDecimal cAvail = child.getAvailableQuantity();
-            if (cAvail.signum() <= 0) {
-                child.setStatus(cAfter.signum() <= 0
-                        ? FinishedGoodsBatch.Status.REVERSED
-                        : FinishedGoodsBatch.Status.DEPLETED);
+            if (cAfter.signum() <= 0) {
+                child.setStatus(FinishedGoodsBatch.Status.REVERSED);
+            } else {
+                child.reconcileQuantityStatus(take.negate());
             }
             finishedGoodsBatchRepository.save(child);
             log.info("[interim-reverse] reverseInterimCreate 连带退子批: factory={}, childBatchNo={}, take={}, "
@@ -515,12 +512,10 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
         finishedGoodsAdjustmentLogRepository.save(logEntry);
 
         fg.setProducedQuantity(after);
-        BigDecimal availableAfter = fg.getAvailableQuantity();
-        if (availableAfter.signum() <= 0) {
-            // 冲销至可用 0: 批次作废置 REVERSED (小结创建的批次被整撤); 其它耗尽走 DEPLETED。
-            fg.setStatus(after.signum() <= 0
-                    ? FinishedGoodsBatch.Status.REVERSED
-                    : FinishedGoodsBatch.Status.DEPLETED);
+        if (after.signum() <= 0) {
+            fg.setStatus(FinishedGoodsBatch.Status.REVERSED);
+        } else {
+            fg.reconcileQuantityStatus(remaining.negate());
         }
         finishedGoodsBatchRepository.save(fg);
         log.info("[interim-reverse] reverseInterimCreate FG 入库冲销: factory={}, batchNo={}, qty={}, "
@@ -624,8 +619,13 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
         boolean revivable = FinishedGoodsBatch.Status.DEPLETED.equals(fg.getStatus())
                 || (mayReviveReversed && FinishedGoodsBatch.Status.REVERSED.equals(fg.getStatus()));
         if (!fg.isDepleted() && revivable) {
-            fg.setStatus(finishedGoodsRecallGuard.staysDefectiveOnRestore(fg)
-                    ? FinishedGoodsBatch.Status.DEFECTIVE : FinishedGoodsBatch.Status.AVAILABLE);
+            if (finishedGoodsRecallGuard.staysDefectiveOnRestore(fg)) {
+                fg.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
+            } else if (FinishedGoodsBatch.Status.REVERSED.equals(fg.getStatus())) {
+                fg.setStatus(FinishedGoodsBatch.Status.AVAILABLE);
+            } else {
+                fg.reconcileQuantityStatus(qty);
+            }
         }
         finishedGoodsBatchRepository.save(fg);
         log.info("[fg-feed-restore] {} FG 投料还回: factory={}, batchNo={}, qty={}, before={}, after={}, status={}",
