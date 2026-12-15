@@ -40,6 +40,7 @@ import java.util.List;
 @NoArgsConstructor
 @AllArgsConstructor
 public class FinanceCostBreakdown {
+    private int pendingProductionCostCount;
 
     /**
      * 订单总额 — 未税净额 (SalesOrder.totalAmount).

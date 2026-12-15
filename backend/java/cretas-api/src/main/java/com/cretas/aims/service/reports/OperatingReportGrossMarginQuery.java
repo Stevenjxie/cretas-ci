@@ -22,6 +22,7 @@ public class OperatingReportGrossMarginQuery {
                    SUM(COALESCE(soi.quantity, 0)) AS total_qty,
                    COUNT(DISTINCT soi.sales_order_id) AS order_count,
                    COUNT(*) AS line_count,
+                   %6$s AS pending_count,
                    COUNT(*) FILTER (WHERE soi.unit_price IS NULL) AS missing_price_line_count,
                    COUNT(*) FILTER (WHERE soi.unit_price IS NOT NULL
                                       AND soi.cost_unit_price IS NOT NULL%1$s) AS costed_line_count,
@@ -37,7 +38,7 @@ public class OperatingReportGrossMarginQuery {
                    SUM(COALESCE(soi.quantity, 0) * soi.cost_unit_price)
                      FILTER (WHERE soi.unit_price IS NOT NULL
                                AND soi.cost_unit_price IS NOT NULL%1$s) AS cost
-            FROM sales_order_items soi
+            FROM sales_order_items soi%7$s
             JOIN sales_orders so ON so.id = soi.sales_order_id
             WHERE so.factory_id = %2$s AND so.order_date BETWEEN %3$s AND %4$s
               AND so.status NOT IN ('DRAFT', 'CANCELLED')
@@ -62,10 +63,20 @@ public class OperatingReportGrossMarginQuery {
                          AND jsonb_extract_path_text(cdf.config, 'smartbiSemantic') = 'sales_channel.v1') = 1
               )
             """;
-    private static final String EXCLUDE_PENDING = " AND soi.id NOT IN (:pendingOrderItems)";
-    public static final String SQL = SQL_TEMPLATE.formatted("", "?", "?", "?", "");
-    private static final String SQL_WITH_PENDING = SQL_TEMPLATE.formatted(
-            EXCLUDE_PENDING, ":factoryId", ":startDate", ":endDate", "");
+    // Collapse multiple pending shipments per item before joining, so revenue is counted once.
+    private static final String PENDING_JOIN = """
+             LEFT JOIN (
+                 SELECT item_id, COUNT(*) AS pending_count
+                 FROM unnest(ARRAY[ :pendingOrderItems ]::bigint[]) AS lines(item_id)
+                 GROUP BY item_id
+             ) pending ON pending.item_id = soi.id
+            """;
+    public static final String SQL = SQL_TEMPLATE.formatted("", "?", "?", "?", "", "0", "");
+    private static String scopedSql(boolean pending, String channelWhere) {
+        return SQL_TEMPLATE.formatted(pending ? " AND pending.item_id IS NULL" : "",
+                ":factoryId", ":startDate", ":endDate", channelWhere,
+                pending ? "COALESCE(SUM(pending.pending_count), 0)" : "0", pending ? PENDING_JOIN : "");
+    }
     private final JdbcTemplate jdbc;
     private final PendingProductionCost pendingProductionCost;
     public OperatingReportGrossMarginQuery(JdbcTemplate jdbc, PendingProductionCost pendingProductionCost) {
@@ -76,11 +87,11 @@ public class OperatingReportGrossMarginQuery {
         List<Long> pendingOrderItems = pendingOrderItems(factoryId, start, end);
         List<Map<String,Object>> rows = pendingOrderItems.isEmpty()
                 ? jdbc.queryForList(SQL, factoryId, Date.valueOf(start), Date.valueOf(end))
-                : new NamedParameterJdbcTemplate(jdbc).queryForList(SQL_WITH_PENDING,
+                : new NamedParameterJdbcTemplate(jdbc).queryForList(scopedSql(true, ""),
                         Map.of("factoryId", factoryId, "startDate", start, "endDate", end,
                                 "pendingOrderItems", pendingOrderItems));
         var result = new LinkedHashMap<>(payload(rows, false));
-        int pendingCount = pendingProductionCost.countStoppedPlans(factoryId, start, end) + pendingOrderItems.size();
+        int pendingCount = pendingProductionCost.countStoppedPlans(factoryId, start, end) + pendingCount(result);
         result.put("pendingProductionCostCount", pendingCount);
         if (pendingCount > 0) result.put("pendingProductionCostMessage", PendingProductionCost.message(pendingCount));
         return result;
@@ -97,15 +108,22 @@ public class OperatingReportGrossMarginQuery {
         if (!pendingOrderItems.isEmpty()) {
             parameters.addValue("pendingOrderItems", pendingOrderItems);
         }
-        String sql = SQL_TEMPLATE.formatted(pendingOrderItems.isEmpty() ? "" : EXCLUDE_PENDING,
-                ":factoryId", ":startDate", ":endDate", CHANNEL_WHERE);
+        String sql = scopedSql(!pendingOrderItems.isEmpty(), CHANNEL_WHERE);
         return payload(new NamedParameterJdbcTemplate(jdbc).queryForList(sql, parameters), false);
     }
 
     private List<Long> pendingOrderItems(String factoryId, LocalDate start, LocalDate end) {
         return pendingProductionCost.findPendingShipmentLinesByOrderDate(factoryId, start, end)
                 .stream().map(PendingProductionCost.PendingShipmentLine::salesOrderItemId)
-                .filter(Objects::nonNull).distinct().toList();
+                .filter(Objects::nonNull).toList();
+    }
+
+    public static int pendingCount(Map<String, Object> row) {
+        return row.get("pendingProductionCostCount") instanceof Number count ? count.intValue() : 0;
+    }
+
+    public static String pendingReason(int count) {
+        return PendingProductionCost.message(count) + "，毛利和毛利率未知";
     }
 
     public static Map<String,Object> payload(List<Map<String,Object>> rows,boolean ascending){
@@ -116,7 +134,9 @@ public class OperatingReportGrossMarginQuery {
             BigDecimal rowCostedRevenue=zero(number(row.get("costed_revenue")));
             BigDecimal rowCost=number(row.get("cost"));
             BigDecimal costedLines=number(row.get("costed_line_count"));
-            if(costedLines==null||costedLines.signum()==0) rowCost=null;
+            int pending = row.get("pending_count") instanceof Number n ? n.intValue() : 0;
+            product.put("pendingProductionCostCount", pending);
+            if(pending > 0 || costedLines==null||costedLines.signum()==0) rowCost=null;
             BigDecimal profit=rowCost==null?null:rowCostedRevenue.subtract(rowCost);
             BigDecimal margin=ratio(profit,rowCostedRevenue);
             product.put("productTypeId",row.get("product_type_id"));product.put("productName",row.get("product_name"));
@@ -135,19 +155,26 @@ public class OperatingReportGrossMarginQuery {
     public static Map<String,Object> summarize(List<Map<String,Object>> rows,boolean ascending){
         List<Map<String,Object>> products=new ArrayList<>(rows);
         BigDecimal revenue=BigDecimal.ZERO,costedRevenue=BigDecimal.ZERO,cost=BigDecimal.ZERO;
-        int costedProducts=0,costsPresent=0;
+        int costedProducts=0,costsPresent=0,pending=0;
         for(Map<String,Object> product:products){
+            pending += pendingCount(product);
             BigDecimal rowCost=number(product.get("cost"));
             revenue=revenue.add(zero(number(product.get("revenue"))));costedRevenue=costedRevenue.add(zero(number(product.get("costedRevenue"))));
             if(rowCost!=null){cost=cost.add(rowCost);costsPresent++;} if(number(product.get("marginRate"))!=null)costedProducts++;
         }
         products.sort(Comparator.comparing((Map<String,Object> p)->number(p.get("marginRate")),Comparator.nullsLast(ascending?Comparator.<BigDecimal>naturalOrder():Comparator.<BigDecimal>reverseOrder())));
         Map<String,Object> summary=new LinkedHashMap<>();
-        BigDecimal totalCost=costsPresent==0?null:cost,profit=totalCost==null?null:costedRevenue.subtract(totalCost);
+        summary.put("pendingProductionCostCount", pending);
+        BigDecimal totalCost=pending > 0 || costsPresent==0?null:cost,profit=totalCost==null?null:costedRevenue.subtract(totalCost);
         summary.put("productCount",products.size());summary.put("costedProductCount",costedProducts);summary.put("revenue",revenue);
         summary.put("costedRevenue",costedRevenue);summary.put("cost",totalCost);summary.put("grossProfit",profit);
         summary.put("marginRate",ratio(profit,costedRevenue));summary.put("costCoverage",ratio(costedRevenue,revenue));
-        return Map.of("rank",products,"summary",summary);
+        Map<String,Object> result = new LinkedHashMap<>();
+        result.put("rank", products);
+        result.put("summary", summary);
+        result.put("pendingProductionCostCount", pending);
+        if (pending > 0) result.put("pendingProductionCostMessage", pendingReason(pending));
+        return result;
     }
     /**
      * 给大模型的版本: 去掉保密产品的行 (本厂有保密产品而行认不出产品时同样去掉), 汇总在剩下的行上重算。

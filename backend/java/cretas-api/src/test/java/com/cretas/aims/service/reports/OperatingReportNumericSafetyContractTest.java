@@ -43,10 +43,33 @@ class OperatingReportNumericSafetyContractTest {
         String canonical=source.substring(start,end).replace("$1","?").replace("$2","?").replace("$3","?");
         String expected = OperatingReportGrossMarginQuery.SQL
                 .replace("FROM sales_order_items soi", "FROM margin_items soi")
-                .replace("COUNT(*) AS line_count,", "COUNT(*) AS line_count, COALESCE(SUM(soi.pending_count), 0) AS pending_count,");
+                .replace("0 AS pending_count", "COALESCE(SUM(soi.pending_count), 0) AS pending_count");
         assertEquals(normalize(canonical),normalize(expected));
         assertFalse(OperatingReportGrossMarginQuery.SQL.toLowerCase().contains("limit"));
     }
+    @Test void pendingCostsSurviveVisibleScopeRecalculationAndSignalMissingCost() {
+        var mixed = row("mixed", "119", "6");
+        mixed.put("pending_count", 2);
+        mixed.put("costed_revenue", new BigDecimal("20"));
+        var payload = OperatingReportGrossMarginQuery.payload(List.of(mixed, row("known","20","6")), false);
+        var visible = OperatingReportGrossMarginQuery.withoutProducts(payload, Set.of("known"), Set.of("known"), true);
+        assertEquals(2, visible.get("pendingProductionCostCount"));
+        var day = java.time.LocalDate.of(2026,12,15);
+        var snapshot = new OperatingReportAssembler().assemble(new OperatingReportAssembler.Input(
+                "daily",day,day,day.toString(),List.of(),Map.of(),Map.of(),Map.of(),Map.of(),
+                visible,visible,List.of(),Map.of(),List.of(),Map.of()));
+        Map<String,Metric> metrics = new HashMap<>();
+        snapshot.sections().forEach(s -> s.metrics().forEach(v -> metrics.put(v.id(), v)));
+        for (String key : List.of("margin.profit","margin.rate","marginHigh.mixed.rate","profitLow.mixed.profit")) {
+            assertNull(metrics.get(key).value());
+            assertTrue(metrics.get(key).missingReason().contains("成本待补"));
+        }
+        assertFalse(OperatingReportCodec.signalGaps(metrics).isEmpty());
+        var known = OperatingReportGrossMarginQuery.withoutProducts(payload, Set.of("mixed"), Set.of("mixed"), false);
+        assertEquals(0, known.get("pendingProductionCostCount"));
+        assertEquals(new BigDecimal("14"), ((Map<?,?>) known.get("summary")).get("grossProfit"));
+    }
+
     private Map<String,Object> row(String id,String revenue,String cost){Map<String,Object> row=new HashMap<>();row.put("product_type_id",id);row.put("product_name",id);row.put("revenue",new BigDecimal(revenue));row.put("costed_revenue",new BigDecimal(revenue));row.put("cost",new BigDecimal(cost));row.put("costed_line_count",1);return row;}
     private String normalize(String text){return text.strip().replaceAll("\\s+"," ");}
 }
