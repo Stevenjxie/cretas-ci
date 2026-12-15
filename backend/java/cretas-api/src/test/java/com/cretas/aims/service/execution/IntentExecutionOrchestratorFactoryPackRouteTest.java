@@ -110,7 +110,7 @@ class IntentExecutionOrchestratorFactoryPackRouteTest {
     }
 
     // PR-3: 「能力包受限时短语快捷仍过包」守的是编排器的短语快捷 (随识别分支删了); 流式管线在能力包受限时根本不走短语快捷,
-    // 由识别 + 包白名单决定 (SseStreamingServiceFactoryPackRouteTest)。
+    // 由识别 + 包白名单决定 (SseStreamingServiceFactoryPackRouteContractTest)。
 
     @Test
     void recognizerSelectedPackExternalToolReturnsControlledNoMatch() {

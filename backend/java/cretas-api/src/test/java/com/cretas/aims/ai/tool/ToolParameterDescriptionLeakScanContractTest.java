@@ -39,7 +39,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * </ol>
  */
 @DisplayName("工具参数描述不漏类型名 / UUID / 驼峰字段名")
-class ToolParameterDescriptionLeakScanTest {
+class ToolParameterDescriptionLeakScanContractTest {
 
     private static final Pattern TYPE_ANNOTATION = Pattern.compile(
             "\\((?:Long|Integer|String|Boolean|BigDecimal|Double|Float|Short|int|long|boolean|double)\\)");
@@ -213,7 +213,7 @@ class ToolParameterDescriptionLeakScanTest {
         // This scanner's origin is the test output. Keep production tools from every other
         // module/JAR, but exclude test fixtures even when they extend a real business tool.
         var testOrigin = java.util.Objects.requireNonNull(
-                ToolParameterDescriptionLeakScanTest.class.getProtectionDomain().getCodeSource(),
+                ToolParameterDescriptionLeakScanContractTest.class.getProtectionDomain().getCodeSource(),
                 "INSTRUMENT DEAD: cannot identify the test output");
         var origin = candidate.getProtectionDomain().getCodeSource();
         // Unknown origins stay in the scan: they must not become a silent coverage exemption.

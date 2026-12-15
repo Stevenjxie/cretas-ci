@@ -168,7 +168,7 @@ class SseStreamingClarificationOptionsContractTest {
 
     @Test
     void questionStopsEvenAllowlistedPackRead() throws Exception {
-        SseStreamingServiceFactoryPackRouteTest.assertQuestionStopsAllowlistedPackRead();
+        SseStreamingServiceFactoryPackRouteContractTest.assertQuestionStopsAllowlistedPackRead();
     }
 
     @Test
