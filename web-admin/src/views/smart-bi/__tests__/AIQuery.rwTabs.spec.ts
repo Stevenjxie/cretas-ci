@@ -154,6 +154,43 @@ describe('AIQuery AI read/write tabs (P2)', () => {
     wrapper.unmount();
   });
 
+  it.each([
+    ['W41 计划完成了多少品项', 'REPORT_PRODUCTION'],
+    ['W50 计划达成率多少', 'PRODUCTION_PROGRESS_DASHBOARD'],
+  ])('offers an unsupported business filter to automatic uploads: %s', async (question, intentCode) => {
+    getUploadHistoryMock.mockResolvedValue({ success: true, data: [
+      { id: 5335, fileName: '计划品项达成率_按周.xlsx', status: 'COMPLETED', rowCount: 5 },
+    ] });
+    executeIntentMock.mockResolvedValue({
+      status: 'NEED_MORE_INFO', intentRecognized: true, intentCode, aiMode: 'READ',
+      resultData: { unsupportedReadFilter: true },
+    });
+    const wrapper = await mountWithRole('department_admin');
+    await send(wrapper, question);
+    expect(executeIntentMock).toHaveBeenCalledWith('F001', question, expect.objectContaining({ mode: 'READ' }));
+    expect(chatAnalysisStreamMock).toHaveBeenCalledOnce();
+    expect((chatAnalysisStreamMock.mock.calls[0] as unknown[])[0]).toMatchObject({
+      query: question, autoSelectUpload: true, data: undefined, uploadId: undefined,
+    });
+    wrapper.unmount();
+  });
+
+  it.each([successResponse, {
+    status: 'NEED_MORE_INFO', aiMode: 'READ', intentRecognized: true, intentCode: 'REPORT_PRODUCTION',
+    resultData: { unsupportedReadFilter: true }, requiredPermission: 'production:read',
+  }, { status: 'NEED_MORE_INFO', aiMode: 'READ', intentRecognized: true,
+    intentCode: 'REPORT_PRODUCTION', message: '请选择查询日期' }])('keeps factory answers and slot prompts', async res => {
+    getUploadHistoryMock.mockResolvedValue({ success: true, data: [
+      { id: 5335, fileName: '周表.xlsx', status: 'COMPLETED', rowCount: 5 },
+    ] });
+    executeIntentMock.mockResolvedValue(res);
+    const wrapper = await mountWithRole('department_admin');
+    await send(wrapper, '昨天的生产进度');
+    expect(executeIntentMock).toHaveBeenCalledOnce();
+    expect(chatAnalysisStreamMock).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
   it('passes the selected upload ID to dataset analysis without requiring inline rows', async () => {
     const wrapper = await mountWithRole('factory_super_admin');
     (wrapper.vm as unknown as AIQueryVm).selectedUploadId = 77;

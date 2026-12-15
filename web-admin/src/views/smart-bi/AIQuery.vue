@@ -1541,7 +1541,14 @@ async function tryJavaIntentChat(
       return 'handled';
     }
     // A denied alternative must not consume an unbound automatic upload question.
-    if (!isOperateTab && canContinueAfterPreflight(res, { tab: activeAiTab.value, sourceBound, automaticSource })) {
+    // A schema mismatch leaves the automatic source unresolved. Keep slot and permission prompts here.
+    const unsupportedFilter = responseStatus === 'NEED_MORE_INFO' && res.resultData?.unsupportedReadFilter === true &&
+      res.intentRecognized === true && res.intentCode && res.aiMode === 'READ' &&
+      !res.requiredPermission && !res.permissionDenialSource && !res.writeNotAllowed && !res.kbOutcome &&
+      !res.confirmableAction && !res.clarificationQuestions?.length && !res.suggestedActions?.length &&
+      !pageRequest && !sourceBound && automaticSource && activeAiTab.value === 'consult';
+    if (!isOperateTab && (unsupportedFilter ||
+        canContinueAfterPreflight(res, { tab: activeAiTab.value, sourceBound, automaticSource }))) {
       return 'fall-through';
     }
 
