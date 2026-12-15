@@ -198,9 +198,10 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
     private AuthenticatedActor.ActorScope caller;
 
     private void bindCaller(Long id) {
+        if (caller != null) caller.close();
         caller = AuthenticatedActor.trustedAsyncScope(new AuthenticatedActor(
                 AuthenticatedActorType.FACTORY_USER, id, "F-SK",
-                id.equals(warehouseUser) ? "warehouse_manager" : "sales_manager"));
+                "warehouse_manager"));
     }
 
     @org.junit.jupiter.api.AfterEach
@@ -381,7 +382,7 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
     }
 
     @Test void theRegisteredSkillEntryEnforcesTheSkillsOwnRequiredPermission() {
-        bindCaller(warehouseUser);
+        bindCaller(salesUser);
         SkillDefinition guarded = SkillDefinition.builder().name("guarded-materials").displayName("受限原料")
                 .tools(List.of(TOOL)).enabled(true).requiredPermission("inventory:read, warehouse:read").build();
         when(skillRegistry.getSkill("guarded-materials")).thenReturn(java.util.Optional.of(guarded));
@@ -412,6 +413,7 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
         assertThat(count("tool_execution_audit_events")).isZero();
 
         // Positive control: the permitted user runs it.
+        bindCaller(warehouseUser);
         assertThat(savedSkills.runRegistered("F-SK", warehouseUser, "warehouse_manager", "guarded-materials",
                 Map.of(), null, "guard-2").isSuccess()).isTrue();
         assertThat(seenAsUser).containsExactly(warehouseUser);

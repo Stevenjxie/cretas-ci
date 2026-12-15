@@ -1120,15 +1120,18 @@ class CanvasConfigPlanBindingPostgresContractTest {
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
+            AuthenticatedActor captured = AuthenticatedActor.fromCurrentExecution().orElseThrow();
             Future<?> ai = pool.submit(() -> {
                 aiThread.set(Thread.currentThread());
-                return new TransactionTemplate(transactionManager).execute(status -> {
-                    try {
-                        return aiWriter.call();
-                    } catch (Exception failure) {
-                        throw new IllegalStateException("AI writer failed", failure);
-                    }
-                });
+                try (var ignored = AuthenticatedActor.trustedAsyncScope(captured)) {
+                    return new TransactionTemplate(transactionManager).execute(status -> {
+                        try {
+                            return aiWriter.call();
+                        } catch (Exception failure) {
+                            throw new IllegalStateException("AI writer failed", failure);
+                        }
+                    });
+                }
             });
             assertThat(aiLocked.await(10, TimeUnit.SECONDS)).isTrue();
 
