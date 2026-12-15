@@ -7,6 +7,7 @@ import com.cretas.aims.entity.ProductionLineCapacityConfig;
 import com.cretas.aims.entity.ProductionLineCapacityConfig.CapacityUnit;
 import com.cretas.aims.entity.ProductionLineCapacityConfig.Source;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.repository.EquipmentRepository;
 import com.cretas.aims.repository.ProductEquipmentRequirementRepository;
 import com.cretas.aims.repository.ProductTypeRepository;
@@ -119,7 +120,8 @@ public class LineCapacityConfigService {
         }
         if (capacityConfigs.existsByFactoryIdAndProductionLineIdAndProductTypeIdAndEffectiveFrom(
                 factoryId, line.getId(), product, at)) {
-            throw new BusinessException(409, "该产线和产品在此时间已有产能配置，请选择其他生效时间");
+            throw new BusinessException(409, "该产线和产品在此时间已有产能配置，请选择其他生效时间")
+                    .withHint(ErrorMessages.text("lineCapacity.duplicateEffectiveTimeHint"));
         }
 
         ProductionLineCapacityConfig row = new ProductionLineCapacityConfig();
@@ -149,7 +151,8 @@ public class LineCapacityConfigService {
             var history = capacityConfigs.findByFactoryIdAndProductionLineIdAndProductTypeIdAndEffectiveFromLessThanEqual(
                     factoryId, row.getProductionLineId(), row.getProductTypeId(), now);
             if (history.stream().anyMatch(c -> c.getEffectiveFrom().isAfter(row.getEffectiveFrom()))) {
-                throw new BusinessException(409, "该配置已被替换，请刷新后再操作");
+                throw new BusinessException(409, "该配置已被替换，请刷新后再操作")
+                        .withHint(ErrorMessages.text("lineCapacity.replacedHint"));
             }
             history.forEach(c -> c.setDeletedAt(now));
         }
