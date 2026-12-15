@@ -106,16 +106,19 @@ class ShipmentSkuMarginRecoveryContractTest {
         movements(m(1,"A","a","1","7"));var result=service.generate(F,START,END);
         money("15",result.getTotalRevenue());money("1",result.getRows().get(0).getQuantity());
     }
-    @Test void missingCostLocalizesBothTheErrorAndTheRecoveryHint() {
+    @Test void missingCostLocalizesTheSourceReasonAndPreservesStrictSummary() {
         record("s", F, "SHIPMENT", "SHIPPED");
         line(1, "s", "A", "盒", "1", "15");
         movements(m(1, "A", "a", "1", null));
         for (String language : List.of("zh-CN", "en-US", "it-IT")) {
             try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind(language)) {
-                var error = assertThrows(BusinessException.class, () -> service.generate(F, START, END));
-                assertEquals("SHIPMENT_MARGIN_SOURCE_INCOMPLETE", error.getErrorCode());
-                assertEquals(com.cretas.aims.i18n.InterfaceMessages.text("shipment.cost"), error.getMessage());
-                assertEquals(com.cretas.aims.i18n.InterfaceMessages.text("shipment.hint"), error.getActionHint());
+                var result = service.generate(F, START, END);
+                assertEquals("COST_PENDING", result.getReconciliationStatus());
+                assertEquals(com.cretas.aims.i18n.InterfaceMessages.text("shipment.cost"),
+                        result.getRows().get(0).getSources().get(0).getUnavailableReason());
+                assertEquals(FinanceReportText.say("shipped.unavailable.costPending", 1),
+                        result.getRows().get(0).getUnavailableReason());
+                assertEquals("COST_INCOMPLETE", service.summarize(F, START, END).getStatus());
             }
         }
     }
@@ -124,7 +127,28 @@ class ShipmentSkuMarginRecoveryContractTest {
         record("s",F,"SHIPMENT","SHIPPED");line(1,"s","A","盒","1",null);movements(m(1,"A","a","1","7"));
         assertTrue(assertThrows(BusinessException.class,()->service.generate(F,START,END)).getMessage().contains("售价"));
         jdbc.update("UPDATE sales_delivery_items SET unit_price=15 WHERE id=1");movements(m(1,"A","a","1",null));
-        assertTrue(assertThrows(BusinessException.class,()->service.generate(F,START,END)).getMessage().contains("成本"));
+        var result = service.generate(F,START,END);
+        assertNull(result.getTotalCost());
+        assertNull(result.getGrossProfit());
+        assertNull(result.getMarginRate());
+        assertNull(result.getRows().get(0).getSources().get(0).getCost());
+        verifyNoInteractions(financial, salesReturnCosts);
+    }
+    @Test void splitLineIsPendingOnceRegardlessOfWhichBatchIsMissingCost() {
+        record("s",F,"SHIPMENT","SHIPPED");
+        line(1,"s","A","盒","3","10");
+        line(2,"s","A","盒","1","10");
+        movements(m(1,"A","a","1",null),m(1,"A","b","1","7"),m(1,"A","c","1",null),
+                m(2,"A","b","1","7"));
+        var result = service.generate(F,START,END);
+        assertEquals(1, result.getPendingShipmentLineCount());
+        var row = result.getRows().get(0);
+        assertEquals(1, row.getPendingProductionCostCount());
+        assertEquals(3, row.getBatchCount());
+        money("40", row.getRevenue());
+        assertNull(row.getCost());
+        assertNull(row.getSources().get(0).getRawCost());
+        money("7", row.getSources().get(1).getCost());
     }
     @Test void incompletePhysicalSourceAndMismatchedProductAreRejected() {
         record("s",F,"SHIPMENT","SHIPPED");line(1,"s","A","盒","1","15");movements();

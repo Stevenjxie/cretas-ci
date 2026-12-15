@@ -36,6 +36,7 @@ public class ShipmentSkuMarginDTO {
         private BigDecimal quantity;
         private int shipmentLineCount;
         private int pendingProductionCostCount;
+        private String unavailableReason;
         private int batchCount;
         @PriceSensitive private List<SourceLine> sources;
         @PriceSensitive private BigDecimal revenue;
@@ -48,6 +49,7 @@ public class ShipmentSkuMarginDTO {
     @Data @Builder @NoArgsConstructor @AllArgsConstructor
     public static class SourceLine {
         private Long shipmentLineId;
+        private String unavailableReason;
         private String deliveryNumber;
         private String deliveryDate;
         private BigDecimal quantity;
