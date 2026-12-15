@@ -34,6 +34,8 @@ public class ShippedGrossProfitDTO {
     private String status;
     /** 期间内已确认发货的明细行数 (不含母单)。 */
     private int shipmentLineCount;
+    private int pendingProductionCostCount;
+    public static final String COST_PENDING = "COST_PENDING";
     @PriceSensitive private BigDecimal revenue;
     @PriceSensitive private BigDecimal cost;
     @PriceSensitive private BigDecimal grossProfit;
