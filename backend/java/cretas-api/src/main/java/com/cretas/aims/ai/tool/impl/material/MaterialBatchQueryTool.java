@@ -302,7 +302,13 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
         // 批次列表照旧按窗口筛; 合计不看入库日期, 其余条件 (本厂 / 原料 / 状态) 与列表同一个查询。
         if (named != null && named.status() == FactoryEntityResolver.Status.UNIQUE
                 && materialTypeId != null && !materialTypeId.isBlank()) {
-            result.put(CURRENT_REMAINING, currentRemaining(factoryId, materialTypeId.trim(), status));
+            // 列表这一次查询本身就是「这种原料、不限日期、没有别的关键字、一页装完」时, 合计直接用它, 不再查第二次。
+            boolean sameScope = startDate == null && endDate == null && pageRequest.getKeyword() == null
+                    && (batchNumber == null || batchNumber.isBlank()) && page == 1
+                    && content != null && pageResponse.getTotalElements() != null
+                    && pageResponse.getTotalElements() <= content.size();
+            result.put(CURRENT_REMAINING, currentRemaining(factoryId, materialTypeId.trim(), status,
+                    sameScope ? pageResponse : null));
         }
 
         log.info("原料批次查询完成 - 总记录数: {}, 当前页: {}",
@@ -320,7 +326,8 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
      * 逐页读完这一种原料的全部批次 (与列表同一个服务方法, 只是不带入库日期), 按单位分别合计账面数量。
      * 有批次没有账面数量、或页数超过上限 ⇒ complete=false (回复如实说算不出), ⛔ 不给半个合计。
      */
-    private Map<String, Object> currentRemaining(String factoryId, String materialTypeId, String status) {
+    private Map<String, Object> currentRemaining(String factoryId, String materialTypeId, String status,
+                                                 PageResponse<MaterialBatchDTO> alreadyRead) {
         Map<String, java.math.BigDecimal> byUnit = new LinkedHashMap<>();
         long batchCount = 0;
         boolean complete = true;
@@ -333,8 +340,9 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
             request.setPage(page);
             request.setSize(REMAINING_PAGE_SIZE);
             if (status != null && !status.trim().isEmpty()) request.setStatus(status);
-            PageResponse<MaterialBatchDTO> response = materialBatchService.getMaterialBatchList(
-                    factoryId, request, new MaterialBatchListFilter(materialTypeId, null, null));
+            PageResponse<MaterialBatchDTO> response = alreadyRead != null ? alreadyRead
+                    : materialBatchService.getMaterialBatchList(
+                            factoryId, request, new MaterialBatchListFilter(materialTypeId, null, null));
             if (response == null) {
                 throw new IllegalStateException("原料批次查询没有返回分页结果 (factoryId=" + factoryId + ")");
             }
@@ -350,7 +358,7 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
                 byUnit.merge(unit, row.getCurrentQuantity(), java.math.BigDecimal::add);
             }
             Integer totalPages = response.getTotalPages();
-            if (rows.isEmpty() || totalPages == null || page >= totalPages) break;
+            if (alreadyRead != null || rows.isEmpty() || totalPages == null || page >= totalPages) break;
         }
         List<Map<String, Object>> totals = new ArrayList<>();
         byUnit.forEach((unit, quantity) -> totals.add(Map.of("unit", unit, "quantity", quantity)));

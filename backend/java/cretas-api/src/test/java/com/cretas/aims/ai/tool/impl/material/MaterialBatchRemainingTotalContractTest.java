@@ -125,6 +125,23 @@ class MaterialBatchRemainingTotalContractTest {
     }
 
     @Test
+    @DisplayName("没说入库日期且一页装得完: 合计直接用列表那一次查询, 不多查")
+    void anUndatedQuestionThatFitsOnePageReadsOnce() throws Exception {
+        all = List.of(batch("B-1101", "30", "kg"), batch("B-1120", "12.5", "kg"));
+        assertThat(reply(Map.of("materialName", "牛肉"))).contains("B-1101").containsOnlyOnce(LABEL + "42.5kg（共 2 批）");
+        assertThat(requests).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("没说入库日期但列表一页装不完: 合计不能只算这一页")
+    void anUndatedQuestionBeyondOnePageStillTotalsEverything() throws Exception {
+        List<MaterialBatchDTO> many = new ArrayList<>();
+        for (int i = 0; i < 130; i++) many.add(batch("B-" + i, "1", "kg"));
+        all = many;
+        assertThat(reply(Map.of("materialName", "牛肉"))).contains(LABEL + "130kg（共 130 批）");
+    }
+
+    @Test
     @DisplayName("批次多于一页: 合计读完所有页, 不是第一页的和")
     void theTotalReadsEveryPage() throws Exception {
         List<MaterialBatchDTO> many = new ArrayList<>();

@@ -102,6 +102,11 @@ class NamedReadParameterPrecedenceEntryContractTest {
             verify(batches).getMaterialBatchList(eq(actor.factoryId()), argThat(req ->
                             req.getKeyword() == null && java.util.Objects.equals(req.getStatus(), question.status())),
                     eq(new MaterialBatchListFilter(question.materialId(), date, date)));
+            if (date != null && question.materialId() != null) {
+                // 点名原料 + 入库日期窗口: 另读一次不限入库日期的当前剩余合计 (STOCK-REMAINING-TOTAL-1215); 没有日期时不多查
+                verify(batches).getMaterialBatchList(eq(actor.factoryId()), any(PageRequest.class),
+                        eq(new MaterialBatchListFilter(question.materialId(), null, null)));
+            }
             verifyNoMoreInteractions(batches);
         });
     }
