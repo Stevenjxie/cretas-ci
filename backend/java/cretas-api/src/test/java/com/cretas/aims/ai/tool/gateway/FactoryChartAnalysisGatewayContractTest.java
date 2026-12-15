@@ -122,6 +122,76 @@ class FactoryChartAnalysisGatewayContractTest {
         }
     }
 
+
+    private static Stream<Arguments> correlationHeaders() {
+        return Stream.of(Arguments.of("corr-fa-42", false), Arguments.of("", true),
+                Arguments.of("x".repeat(65), true), Arguments.of("bad\r\nvalue", true));
+    }
+
+    @ParameterizedTest
+    @MethodSource("correlationHeaders")
+    void correlatesPythonClarification(String correlation, boolean internal) throws Exception {
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(FactoryChartAnalysisController.class);
+        var events = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>() {
+            @Override
+            protected void append(ch.qos.logback.classic.spi.ILoggingEvent event) {
+                // Snapshot lazy MDC before the controller restores the caller's userId.
+                event.prepareForDeferredProcessing();
+                super.append(event);
+            }
+        };
+        String previousUser = org.slf4j.MDC.get("userId");
+        events.start();
+        logger.addAppender(events);
+        try (var server = new MockWebServer()) {
+            server.start();
+            server.enqueue(new MockResponse().setHeader("Content-Type", "application/json")
+                    .setBody("{\"success\":true,\"data\":{\"status\":\"clarification\",\"reasonCode\":\"FA_SUBJECT_UNKNOWN\"}}"));
+            var config = new PythonSmartBIConfig();
+            config.setEnabled(true);
+            config.setUrl(server.url("/").newBuilder().host("127.0.0.1").build().toString());
+            var client = new PythonSmartBIClient(config, new OkHttpClient(), new ObjectMapper(),
+                    new PythonServiceCircuitBreaker(), "test-secret");
+            var relay = new FactoryChartAnalysisFailureRelay();
+            var realTool = new FactoryChartAnalysisTool(client, relay);
+            ReflectionTestUtils.setField(realTool, "objectMapper", new ObjectMapper());
+            lenient().when(toolRegistry.getExecutor("smartbi_factory_analysis")).thenReturn(Optional.of(realTool));
+
+            var body = new ObjectMapper().createObjectNode().put("question", "private-question").put("source", "business");
+            var post = factoryAnalysisPost(body);
+            if (!correlation.isEmpty()) post.header("X-Correlation-ID", correlation);
+            org.slf4j.MDC.put("userId", "private-user");
+            mockMvc(relay).perform(post).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.reasonCode").value("FA_SUBJECT_UNKNOWN"));
+            assertThat(org.slf4j.MDC.get("userId")).isEqualTo("private-user");
+            var outgoing = server.takeRequest(2, TimeUnit.SECONDS);
+            assertThat(outgoing).isNotNull();
+            String trace = outgoing.getHeader("X-Correlation-ID");
+            assertThat(outgoing.getHeaders().values("X-Correlation-ID")).containsExactly(trace);
+            if (internal) {
+                assertThat(trace).matches("factory-analysis-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-trace");
+            } else {
+                assertThat(trace).isEqualTo(correlation);
+            }
+            assertThat(events.list).singleElement().satisfies(event -> {
+                assertThat(event.getMDCPropertyMap()).containsEntry("correlationId", trace)
+                        .doesNotContainKey("userId").doesNotContainValue("private-user");
+                assertThat(event.getFormattedMessage()).isEqualTo(
+                        "smartbi_factory_analysis finish factoryId=F006 traceId=" + trace + " reasonCode=FA_SUBJECT_UNKNOWN")
+                        .doesNotContain("private-question", "private-user");
+                if (internal && !correlation.isEmpty()) {
+                    assertThat(outgoing.getHeaders().toString()).doesNotContain(correlation);
+                    assertThat(event.getFormattedMessage()).doesNotContain(correlation);
+                }
+            });
+        } finally {
+            if (previousUser == null) org.slf4j.MDC.remove("userId");
+            else org.slf4j.MDC.put("userId", previousUser);
+            logger.detachAppender(events);
+            events.stop();
+        }
+    }
+
     private static Stream<Arguments> pointFocusRequests() {
         return Stream.of(
                 Arguments.of("成品入库良品", "只看「成品入库良品」在 2026-10-28 这一点（2,682.13 KG）：这个数是怎么来的？和其他日期相比是否异常？可能原因是什么？\n"
