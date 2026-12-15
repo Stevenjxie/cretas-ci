@@ -41,6 +41,14 @@ class SummaryRows:
     # dimension cell of the row is unique in its column (降本40 round 4, review3 F1: a hint must not loop).
     hints: tuple = ()
 
+    # Keep the detector's unverified positions for column-level chart warnings.
+    unverified: tuple[int, ...] = ()
+
+    def retained_index(self, frame):
+        """Carry source row identity through filters and grouping."""
+        positions = self.unverified + tuple(row for row, _, _ in self.ambiguous)
+        return frame.index.take(list(positions))
+
     def details(self, frame):
         if not self.positions:
             return frame
@@ -143,7 +151,8 @@ def summary_rows(frame: pd.DataFrame, field_meta=()) -> SummaryRows:
 
     positions = np.flatnonzero(candidate)
     if not len(positions) or candidate.all():
-        return SummaryRows(uncertain=bool(len(positions)), ambiguous=ambiguous, hints=hints)
+        return SummaryRows(uncertain=bool(len(positions)), ambiguous=ambiguous, hints=hints,
+                           unverified=tuple(positions.tolist()))
 
     closes_block = local[positions] | ((positions > 0) & (positions < size - 1))
     blocks = positions[closes_block]
@@ -202,7 +211,7 @@ def summary_rows(frame: pd.DataFrame, field_meta=()) -> SummaryRows:
         block_veto |= veto
 
     if not checked:
-        return SummaryRows(uncertain=True)
+        return SummaryRows(uncertain=True, unverified=tuple(positions.tolist()))
     block_ok &= block_sum & ~block_veto
     verified = blocks[block_ok]
     # A grand total that is not the first or last row (a maker / note row follows it) closes no block of its
@@ -229,7 +238,21 @@ def summary_rows(frame: pd.DataFrame, field_meta=()) -> SummaryRows:
     removed_mask[verified] = True
     removed_mask[edges[edge_ok]] = True
     removed = tuple(np.flatnonzero(removed_mask).tolist())
-    return SummaryRows(removed, len(removed) != len(positions), ambiguous, hints)
+    return SummaryRows(removed, len(removed) != len(positions), ambiguous, hints,
+                       tuple(positions[~removed_mask[positions]].tolist()))
+
+
+def affected_total_columns(frame, columns, *, retained=None):
+    """Identify measures which actually include a number from a retained row."""
+    if retained is None:
+        retained = summary_rows(frame).retained_index(frame)
+    if not len(retained):
+        return set()
+    kept = frame.loc[frame.index.isin(retained)]
+    if kept.empty:
+        return set()
+    return {name for name in columns if name in kept and np.isfinite(
+        _readings(kept[name], pd.api.types.is_numeric_dtype(kept[name]))[0]).any()}
 
 
 def _reading_kind(actual, expected, covered, invalid, low, high, additive):

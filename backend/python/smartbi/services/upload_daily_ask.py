@@ -24,7 +24,7 @@ from smartbi.services.row_level_qa import (
     strip_code_hash,
     validate_plan, _FACT_UNAVAILABLE, _measure_values, _numeric_literal, _validate_plan_comparisons,
 )
-from smartbi.services.upload_summary_rows import ambiguous_total_note, summary_rows, summary_warning, total_label
+from smartbi.services.upload_summary_rows import affected_total_columns, ambiguous_total_note, summary_rows, summary_warning, total_label
 
 
 _WORDS = {
@@ -577,7 +577,7 @@ async def cached_upload_aggregate(question, frame, field_meta, locale, scope, up
     record, cache_fields = await cached_upload_answer(
         scope, question, upload_id, data_version, field_meta,
         rollup if rollup else lambda: answer_upload_aggregate(question, frame, field_meta, locale),
-        version=_ROLLUP_CACHE_VERSION if rollup else "deterministic-v7-unit-check" if unit_check else None,
+        version=_ROLLUP_CACHE_VERSION if rollup else "deterministic-v8-unit-check" if unit_check else None,
     )
     return RowLevelOutcome(**record) if record is not None else None, cache_fields
 
@@ -1180,6 +1180,7 @@ def answer_daily_plan(plan, question, frame, field_meta, locale, *, infer_scope=
         parsed["group"] = parsed["date_col"]
     return _answer_parsed_aggregate(locale=locale, kind="daily", daily_mean="mean" in parsed["signals"],
                                     bare=question, quoted=set(), planned=True, summary_uncertain=summary.uncertain,
+                                    retained=summary.retained_index(frame),
                                     ambiguous=_ambiguous_rows(frame, summary, locale), **parsed)
 
 
@@ -1276,7 +1277,7 @@ _ROLLUP_FILTER_PREFIX = re.compile(r"^(?:per la|per il|for|only for)\s+(?P<condi
 _PRODUCT_WORDS = ("产品", "product", "products", "prodotto", "prodotti")
 _PRODUCT_ID_WORDS = ("产品id", "产品编码", "产品代码", "product id", "product ids", "codice prodotto", "id prodotto", "sku")
 _PRODUCTION_WORDS = ("产量", "生产量", "production", "production quantity", "output", "produzione", "quantità prodotta")
-_ROLLUP_CACHE_VERSION = "upload-rollup-r11-review-v3"
+_ROLLUP_CACHE_VERSION = "upload-rollup-r11-review-v4"
 
 
 def upload_rollup_refusal(question, locale):
@@ -1429,6 +1430,7 @@ def _prepare_upload_rollup(question, frame, field_meta, locale) -> Callable[[], 
         filters.append((field, condition[len(field):].strip(), prefix[0]))
     summary = summary_rows(frame, field_meta)
     ambiguous = _ambiguous_rows(frame, summary, locale)
+    retained = summary.retained_index(frame)
     if not any(total_label(value) for _, value, _ in filters):
         frame = summary.details(frame)
         if dates is not None:
@@ -1462,7 +1464,8 @@ def _prepare_upload_rollup(question, frame, field_meta, locale) -> Callable[[], 
             frame, locale, roles=roles, metric=metric, group=group, date_col=date_col, signals=signals,
             kind="daily" if intent == "ties" else intent, bucket=None, calendar=None, year=None, month=None,
             day=None, daily_mean=False, bare=q, quoted=set(), form="", filter_labels=filter_labels,
-            planned=True, rollup=intent, monthly=monthly, summary_uncertain=summary.uncertain, ambiguous=ambiguous,
+            planned=True, rollup=intent, monthly=monthly, retained=retained,
+            summary_uncertain=summary.uncertain, ambiguous=ambiguous,
         ) or refuse()
 
     return calculate
@@ -1559,14 +1562,15 @@ def answer_upload_aggregate(question, frame, field_meta, locale) -> RowLevelOutc
         summary.details(frame), locale, roles=roles, metric=metric, group=group, date_col=date_col,
         signals=signals, kind=kind, bucket=bucket, calendar=calendar[0] if calendar else None,
         year=year, month=month, day=day, daily_mean=daily_mean, bare=bare, quoted=quoted, form=form,
-        summary_uncertain=summary.uncertain, ambiguous=_ambiguous_rows(frame, summary, locale),
+        retained=summary.retained_index(frame), summary_uncertain=summary.uncertain,
+        ambiguous=_ambiguous_rows(frame, summary, locale),
     )
 
 
 def _answer_parsed_aggregate(frame, locale, *, roles, metric, group, date_col, signals, kind, bucket,
                              calendar, year, month, day, daily_mean, bare, quoted, form,
                              filter_labels=(), months=(), bounds=None, planned=False, rollup=None, monthly=False,
-                             summary_uncertain=False, ambiguous=None):
+                             summary_uncertain=False, ambiguous=None, retained=()):
     daily = kind == "daily"
     rate = is_rate_column(metric)
     total = "total" in signals
@@ -1681,7 +1685,14 @@ def _answer_parsed_aggregate(frame, locale, *, roles, metric, group, date_col, s
 
     blocks = AnswerBlocks(locale, formatted, unit)
 
+    def flag_charts(charts):
+        measures = [metric, *(field for fields in (formula or ()) for field in fields)]
+        if charts and affected_total_columns(source, measures, retained=retained):
+            for chart in charts:
+                chart["option"]["possibleTotalRow"] = True
+
     def answered(lines, charts, heading, items, operation, days=None, *, kind="computed"):
+        flag_charts(charts)
         date_range = (min(days), max(days)) if days is not None and len(days) else None
         if date_range:
             distinct = len(set(days))
@@ -1889,6 +1900,7 @@ def _answer_parsed_aggregate(frame, locale, *, roles, metric, group, date_col, s
         chart_values = {day: value * 100 for day, value in by_day.items()} if rate else by_day
         charts.append(_chart("line", message("day_chart"), label, unit, chart_values))
     if not metrics:
+        flag_charts(charts)
         if summary_uncertain:
             lines.append(summary_warning(locale))
         return RowLevelOutcome("computed", answer="\n".join(lines), charts=charts, direct_computed=True)

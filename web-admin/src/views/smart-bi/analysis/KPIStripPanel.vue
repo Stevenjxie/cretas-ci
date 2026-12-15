@@ -7,6 +7,7 @@
       <KPICard
         v-for="kpi in kpis"
         :key="kpi.title"
+        :possible-total-row="kpi.possibleTotalRow"
         :title="kpi.title"
         :value="kpi.value"
         :unit="kpi.unit"

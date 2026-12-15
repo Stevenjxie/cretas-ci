@@ -454,7 +454,7 @@ def _masked_column(name: str) -> Dict[str, Any]:
             "aggStrategy": None, "trend": None, "trendPercent": None}
 
 
-def _rate_summary(df, name):
+def _rate_summary(df, name, retained=()):
     """Use source operands only. Rounded row percentages cannot provide weights."""
     import math
     import pandas as pd
@@ -486,6 +486,8 @@ def _rate_summary(df, name):
     ratio = float(numerator.sum() / weight)
     if not math.isfinite(ratio):
         return dict(result, ratioReason="比率超出有效数值范围")
+    if df.index[valid].isin(retained).any():
+        result["possibleTotalRow"] = True
     return dict(result, ratio=ratio)
 
 
@@ -517,8 +519,11 @@ def compute_quick_summary(
             df[name] = df[name].map(parse_operating_quantity)
     df = coerce_numeric_columns(df)
     from smartbi.services.question_chart import is_rate_column
+    from smartbi.services.upload_summary_rows import affected_total_columns, summary_rows
 
     agg_by_name = agg_by_name or {}
+    retained = summary_rows(df).retained_index(df)
+    affected = affected_total_columns(df, df.columns, retained=retained)
 
     summary: Dict[str, Any] = {
         "success": True,
@@ -539,11 +544,13 @@ def compute_quick_summary(
         strategy = agg_by_name.get(col, "sum")
         if strategy != "none" and (strategy == "ratio" or (
                 is_rate_column(str(col)) and (numeric or df[col].isna().all()))):
-            col_info.update(_rate_summary(df, col))
+            col_info.update(_rate_summary(df, col, retained))
             summary["columns"].append(col_info)
             continue
 
         if numeric:
+            if strategy != "none" and col in affected:
+                col_info["possibleTotalRow"] = True
             col_min = df[col].min()
             col_max = df[col].max()
             col_mean = df[col].mean()

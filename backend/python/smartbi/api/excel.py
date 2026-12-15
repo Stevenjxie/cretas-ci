@@ -4217,6 +4217,20 @@ async def _analyze_workbook(content, filename, factory_id, skip_empty, skip_inde
                                             "format": "number"
                                         })
 
+                # Workbook statistics were computed before the 100-row preview cut.
+                affected = set(getattr(sheet, "possible_total_columns", ()))
+                for metric in metrics:
+                    if metric.get("label") in affected and isinstance(metric.get("value"), (int, float)):
+                        metric["possibleTotalRow"] = True
+                for chart in charts:
+                    config = chart.get("config") or {}
+                    if chart.get("id") == f"chart_{sheet.index}_auto":
+                        labels = config.get("xAxis", {}).get("data", [])
+                        values = config["series"][0]["data"]
+                        if any(name in affected and isinstance(value, (int, float))
+                               for name, value in zip(labels, values)):
+                            config["possibleTotalRow"] = True
+
                 # Build scenario info with context from index metadata
                 scenario_info = {
                     "scenarioType": sheet.table_type or "unknown",

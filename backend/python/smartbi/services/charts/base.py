@@ -168,6 +168,11 @@ class ChartBuilder:
                 options=options,
             )
 
+            from smartbi.services.upload_summary_rows import affected_total_columns
+
+            if affected_total_columns(df, y_fields or [s.get("name") for s in config.get("series", [])]):
+                config["possibleTotalRow"] = True
+
             # Mark annotations
             config = self._add_mark_annotations(config, df, y_fields, chart_type_enum.value)
 

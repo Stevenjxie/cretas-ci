@@ -657,12 +657,19 @@ export function getSmartKPIs(
   const ratioKPIs: SmartKPI[] = [];
 
   if (financialMetrics) {
+    const affected = new Set(numericCols.filter(c => c.possibleTotalRow).map(c => c.name));
+    const { revenue, netProfit, cost, grossProfit, expenses } = financialMetrics;
+    const includesTotal = (...rows: FinancialMetrics['revenue'][]) =>
+      rows.some(row => row && (affected.has(row.label)
+        || Object.keys(row.values || {}).some(name => affected.has(name))));
+
     if (financialMetrics.revenue) {
       const rev = financialMetrics.revenue.total;
       const { displayValue, unit } = formatLargeNumber(rev);
       const lastMom = financialMetrics.mom?.filter(m => m.change !== null).slice(-1)[0];
       ratioKPIs.push({
         title: '营业收入',
+        possibleTotalRow: includesTotal(revenue),
         value: displayValue,
         unit,
         trend: lastMom?.change != null ? (lastMom.change > 0 ? 'up' : lastMom.change < 0 ? 'down' : 'flat') : undefined,
@@ -679,6 +686,7 @@ export function getSmartKPIs(
       const isHealthy = gap >= 0;
       ratioKPIs.push({
         title: '毛利率',
+        possibleTotalRow: includesTotal(revenue, grossProfit, cost),
         value: (financialMetrics.grossMargin * 100).toFixed(1),
         unit: '%',
         trendValue: `行业${(financialMetrics.industryBenchmark.grossMargin * 100).toFixed(0)}%`,
@@ -695,6 +703,7 @@ export function getSmartKPIs(
       const isHealthy = gap >= 0;
       ratioKPIs.push({
         title: '净利率',
+        possibleTotalRow: includesTotal(revenue, netProfit),
         value: (financialMetrics.netMargin * 100).toFixed(1),
         unit: '%',
         trendValue: `行业${(financialMetrics.industryBenchmark.netMargin * 100).toFixed(0)}%`,
@@ -711,6 +720,7 @@ export function getSmartKPIs(
       const { displayValue, unit } = formatLargeNumber(np);
       ratioKPIs.push({
         title: '净利润',
+        possibleTotalRow: includesTotal(netProfit),
         value: displayValue,
         unit,
         status: np >= 0 ? 'success' : 'danger',
@@ -722,6 +732,7 @@ export function getSmartKPIs(
     if (financialMetrics.expenseRatio != null && ratioKPIs.length < 4) {
       ratioKPIs.push({
         title: '费用率',
+        possibleTotalRow: includesTotal(revenue, ...(expenses || [])),
         value: (financialMetrics.expenseRatio * 100).toFixed(1),
         unit: '%',
         trendValue: `基准${(financialMetrics.industryBenchmark.expenseRatio * 100).toFixed(0)}%`,
@@ -731,6 +742,7 @@ export function getSmartKPIs(
       });
     }
   }
+
 
   if (ratioKPIs.length >= 3) {
     return ratioKPIs.slice(0, 4);
@@ -810,6 +822,7 @@ export function getSmartKPIs(
     if (isRateKpi(col)) {
       const available = typeof col.ratio === 'number' && Number.isFinite(col.ratio);
       return {
+        possibleTotalRow: col.possibleTotalRow,
         title: col.name, value: available ? (col.ratio! * 100).toFixed(2) : `无法计算（${col.ratioReason || '缺少分子或分母'}）`,
         unit: available ? '%' : '', precision: 2, status: 'info', displayMode: 'default', sparklineData: [],
       };
@@ -860,6 +873,7 @@ export function getSmartKPIs(
     const finalTitle = isRating ? `平均${baseTitle}` : baseTitle;
 
     return {
+      possibleTotalRow: col.possibleTotalRow,
       title: finalTitle,
       value: displayValue,
       unit,
@@ -1506,12 +1520,19 @@ async function _doEnrichSheetAnalysis(
       if (mayPublish && !mayPublish()) return { success: false, error: '分析已取消' };
       if (cached && cached.success) {
         // Old cached row-rate sums cannot be reweighted without the full source.
-        const summary = cached.kpiSummary as EnrichResult['kpiSummary'];
-        if (summary?.columns?.some(c => !c.masked && c.aggStrategy !== 'none' &&
+        const summary = cached.kpiSummary as (EnrichResult['kpiSummary'] & { totalRowsChecked?: boolean });
+        const legacyCharts = !summary?.totalRowsChecked && (cached.chartConfig || Array.isArray(cached.charts));
+        if (legacyCharts || summary?.columns?.some(c => !c.masked && c.aggStrategy !== 'none' &&
             c.aggStrategy !== 'ratio' && isRateKpi(c))) {
           const fresh = await quickSummary([], undefined, uploadId);
           if (mayPublish && !mayPublish()) return { success: false, error: '分析已取消' };
           if (fresh.success) cached.kpiSummary = fresh;
+          // A legacy chart has lost its source columns. Rebuild from the upload
+          // when a retained row could affect it, instead of guessing by title.
+          if (legacyCharts && (!fresh.success || fresh.columns.some(c => c.possibleTotalRow))) {
+            cached._partial = true;
+            if (!fresh.success) cached.kpiSummary = undefined;
+          }
         }
         if (cached._partial) {
           // Render KPIs early so the user sees something in <1s, then fall
@@ -1909,7 +1930,7 @@ async function _doEnrichSheetAnalysis(
     // Previous positional rename + force-numeric coercion were band-aids that caused
     // PROD-2 (评价门店 = 4955 亿) and PROD-3 (missing 平均口味分 card).
     const kpiSummary = summaryRes.success
-      ? { rowCount: summaryRes.rowCount, columnCount: summaryRes.columnCount, columns: summaryRes.columns }
+      ? { totalRowsChecked: true, rowCount: summaryRes.rowCount, columnCount: summaryRes.columnCount, columns: summaryRes.columns }
       : undefined;
 
     if (import.meta.env.DEV) console.table(timings);

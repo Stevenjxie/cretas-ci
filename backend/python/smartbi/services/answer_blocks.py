@@ -189,8 +189,8 @@ def missing_field_blocks(missing, question, fields, locale, *, metric=None, has_
     return AnswerBlocks.payload(conclusion(text), items)
 
 
-# v7: deterministic upload answers use arithmetic-verified summary rows.
-DETERMINISTIC_CACHE_VERSION = "deterministic-v7"
+# v8: cached charts carry retained-total warnings.
+DETERMINISTIC_CACHE_VERSION = "deterministic-v8"
 
 
 async def cached_upload_answer(scope, question, upload_id, data_version, field_meta, generate, *, version=None):

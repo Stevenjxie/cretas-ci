@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import logging
 import math
 import re
 from decimal import Decimal, ROUND_HALF_UP
@@ -401,6 +402,8 @@ def build_general_axis_chart(builder, kind: str, data: list, frame, label: Optio
     axis["axisLabel"] = {**axis.get("axisLabel", {}), "formatter": "{value}" + scale + unit}
     axis["name"] = scale + unit or "原单位"
     option["yAxis"] = [{**axis, "position": "left"}, {**rate_axis, "position": "right", "splitLine": {"show": False}}]
+    if rate_option.get("possibleTotalRow"):
+        option["possibleTotalRow"] = True
     option["series"].extend({**series, "yAxisIndex": 1} for series in rate_option["series"])
     option["legend"]["data"] = [series["name"] for series in option["series"]]
     _set_axis_tooltip(option, [scale + unit] * len(absolute) + ["%"] * len(rates))
@@ -802,7 +805,13 @@ def build_question_chart(query: str, df, *, locale: str = DEFAULT_AI_LOCALE) -> 
     grouped = (scope.dropna(subset=[plan["dimension"]])
                .groupby(plan["dimension"], sort=False)[plan["measure"]].sum(min_count=1)
                .dropna())
-    return chart_from_groups(plan, list(grouped.items()), year, len(scope), locale=locale)
+    chart = chart_from_groups(plan, list(grouped.items()), year, len(scope), locale=locale)
+    if chart:
+        from smartbi.services.upload_summary_rows import affected_total_columns
+
+        if affected_total_columns(scope.dropna(subset=[plan["dimension"]]), [plan["measure"]]):
+            chart["option"]["possibleTotalRow"] = True
+    return chart
 
 
 _NUMERIC_TEXT_RE = r"^\s*-?[0-9]+(\.[0-9]+)?\s*$"
@@ -839,6 +848,21 @@ async def build_question_chart_for_upload(conn, upload_id: int, factory_id: str,
         year = int(year_row["y"])
         params += [date_col, f"{year}-{mm}"]
         where += " AND substr(d.row_data ->> $5, 1, 7) = $6"
+    # A GROUP BY loses total labels in other columns and the original order.
+    # Use the same tenant and period as the sum, never the planning sample.
+    from smartbi.services.row_level_qa import load_upload_frame
+    from smartbi.services.upload_summary_rows import affected_total_columns
+
+    affected = False
+    try:
+        scope = await load_upload_frame(conn, upload_id, factory_id)
+        if year is not None:
+            scope = scope[scope[date_col].astype(str).str.startswith(f"{year}-{mm}")]
+        affected = bool(affected_total_columns(scope.dropna(subset=[dim]), [measure]))
+    except Exception as exc:
+        # Preserve the SQL chart if the bounded source reader is unavailable.
+        logging.getLogger(__name__).warning("Upload total check unavailable (%s)", type(exc).__name__)
+
     rows = await conn.fetch(
         f"""
         SELECT d.row_data ->> $3 AS label,
@@ -854,7 +878,10 @@ async def build_question_chart_for_upload(conn, upload_id: int, factory_id: str,
     )
     groups = [(r["label"], r["total"] if plan.get("product_share") else float(r["total"]))
               for r in rows if r["total"] is not None]
-    return chart_from_groups(plan, groups, year, sum(int(r["n"]) for r in rows), locale=locale)
+    chart = chart_from_groups(plan, groups, year, sum(int(r["n"]) for r in rows), locale=locale)
+    if chart and affected:
+        chart["option"]["possibleTotalRow"] = True
+    return chart
 
 
 def _chart_type_from_option(option: Any) -> Optional[str]:

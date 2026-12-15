@@ -624,6 +624,7 @@ def _daily_source_answer(question: str, frame: pd.DataFrame, field_meta) -> Opti
 
     source_rows = len(frame)
     summary = summary_rows(frame, field_meta)
+    retained = summary.retained_index(frame)
     if summary.ambiguous:
         return _ambiguous_total_refusal(frame, field_meta)
     frame = summary.details(frame)
@@ -686,6 +687,10 @@ def _daily_source_answer(question: str, frame: pd.DataFrame, field_meta) -> Opti
             chart = build_general_axis_chart(ChartBuilder(), "line", daily.to_dict("records"), daily,
                                              date_col, [metric, companion], title)
             if chart.get("success"):
+                from smartbi.services.upload_summary_rows import affected_total_columns
+
+                if affected_total_columns(daily, [metric, companion], retained=retained):
+                    chart["config"]["possibleTotalRow"] = True
                 charts.append({"type": "line", "title": title, "option": chart["config"]})
         text = "\n".join(lines)
         selected = frame.loc[winners.head(MAX_TIE_ROWS).index]
@@ -1047,6 +1052,7 @@ class ExecResult:
     group_descending: bool = True
     group_order_func: str = ""     # server-side operation behind the ranking ("" for a plain column)
     group_order_col: str = ""      # server-side column behind the ranking
+    possible_total_columns: set = field(default_factory=set)
     group_ranked: bool = False     # the plan asked for an order/limit (a ranking), not a plain breakdown
 
 
@@ -1675,8 +1681,11 @@ def _scoped_ratio_fact(source, operation, num, den, unit, factor, issue, precisi
     return _upload_fact(source, operation, num, den, value, unit, precision, unavailable=reason, **kwargs)
 
 
-def _execute_operation(frame, operation, roles, hash_cols):
+def _execute_operation(frame, operation, roles, hash_cols, retained=()):
+    from smartbi.services.upload_summary_rows import affected_total_columns
     from smartbi.services.upload_ask.schema_card import present
+
+    affected = set()
 
     if operation.kind == "unsupported_calendar":
         return ExecResult([], [], len(frame), 0, mode="unsupported_calendar")
@@ -1686,6 +1695,8 @@ def _execute_operation(frame, operation, roles, hash_cols):
     scope = operation.numerator
     _, source_days = _date_column(frame, list(roles.values()), allow_missing=True)
     mask, days = _select_upload_scope(frame, scope, roles, hash_cols, source_days)
+    if len(retained):
+        affected.update(affected_total_columns(frame.loc[mask], [scope.col], retained=retained))
     source = _fact_source(frame)
 
     def operand(side, rows, side_days, value, valid, unit=""):
@@ -1695,6 +1706,8 @@ def _execute_operation(frame, operation, roles, hash_cols):
     if operation.denominator:
         other = operation.denominator
         den_mask, den_days = _select_upload_scope(frame, other, roles, hash_cols, source_days)
+        if len(retained):
+            affected.update(affected_total_columns(frame.loc[den_mask], [other.col], retained=retained))
         left_measure = _measure_values(frame.loc[mask], scope.col, roles)
         right_measure = _measure_values(frame.loc[den_mask], other.col, roles)
         left_unit, right_unit = left_measure.unit, right_measure.unit
@@ -1779,7 +1792,8 @@ def _execute_operation(frame, operation, roles, hash_cols):
             facts.append(_upload_fact(source, agg, numerator, None, value, unit, 2 if isinstance(value, Decimal) else 0,
                                       group=group, source_dates=_date_range(days),
                                       unavailable=issue or ("no_coverage" if value is None else "")))
-    return ExecResult(["value"], [[fact.value] for fact in facts], len(frame), int(mask.sum()), mode="operation", facts=facts)
+    return ExecResult(["value"], [[fact.value] for fact in facts], len(frame), int(mask.sum()),
+                      mode="operation", facts=facts, possible_total_columns=affected)
 
 
 _FACT_LABELS = {
@@ -1876,7 +1890,8 @@ def execute_plan(df: pd.DataFrame, plan: dict, question: str = "",
     roles = {f.get("original_name"): f for f in (field_meta or [])}
     hash_cols = {c for c in df.columns if hash_escaped_column(df[c], roles.get(c))}
     if "operation" in plan:
-        res = _execute_operation(summary.details(df), plan["operation"], roles, hash_cols)
+        res = _execute_operation(summary.details(df), plan["operation"], roles, hash_cols,
+                                 summary.retained_index(df))
         res.summary_uncertain = summary.uncertain
         if summary.ambiguous:
             # A share / ratio reads its operands over the table: an ambiguous total row may be in any of them.
@@ -2119,6 +2134,12 @@ def _execute_plan(df: pd.DataFrame, plan: dict, question: str, strict_values: bo
             labels = tuple((column, _fmt(value, code=True) if column in code_groups else str(value))
                            for column, value in zip(gb, key))
             groups.append((labels, grouped_frames[key], row[len(gb):]))
+        if summary.uncertain or summary.ambiguous:
+            from smartbi.services.upload_summary_rows import affected_total_columns
+
+            retained = summary.retained_index(df)
+            for _, rows, _ in groups:
+                res.possible_total_columns.update(affected_total_columns(rows, rows.columns, retained=retained))
         res.facts = _legacy_aggregate_facts(
             df, groups, metrics, plan["filters"], roles)
         if plan.get("include_total") or plan.get("include_group_share"):

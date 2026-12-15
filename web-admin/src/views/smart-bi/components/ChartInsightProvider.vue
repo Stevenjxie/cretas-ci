@@ -37,11 +37,14 @@
       Props are reactive. When the `chart` prop changes, the source getter re-fires
       and the watcher inside useChartInsight re-evaluates insight state.
   -->
+  <p v-if="chart?.config?.possibleTotalRow === true" role="status">{{ t('common.chartInsightStatus.possibleTotalRow') }}</p>
+  <template v-else>
   <ChartInsight :insight="insight" :loading="loading" :depth="depth" :factory-id="factoryId"
     :progressive="dataVersion !== undefined && chart !== null"
     :status-text="dataVersion !== undefined ? statusText : undefined" />
   <p v-if="emptyPie" role="status">{{ t('common.chartInsightStatus.emptyPie') }}</p>
   <p v-else-if="(dataVersion === undefined || !chart) && statusText && !loading && !insight" role="status">{{ statusText }}</p>
+  </template>
 </template>
 
 <script setup lang="ts">

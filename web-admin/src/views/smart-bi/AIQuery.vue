@@ -323,7 +323,7 @@ function messageChartWithMeta(msg: ChatMessage, cfg = msg.chartConfig): ChartWit
     title,
     meta,
     datasetId: msg.autoSourceUploadId ?? msg.sourceUploadId ?? undefined,
-    config: { xAxis: { data: xData }, series: seriesData },
+    config: { xAxis: { data: xData }, series: seriesData, possibleTotalRow: opt.possibleTotalRow },
   };
   charts.set(cfg, chart);
   return chart;

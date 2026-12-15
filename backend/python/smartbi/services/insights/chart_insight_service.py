@@ -77,6 +77,7 @@ class ChartInsightContext:
     series_metric: str = ""
     source_class: str = "internal"
     rules_only: bool = False
+    possible_total_row: bool = False
 
 
 @dataclass
@@ -232,6 +233,12 @@ def _comparison_insight(ctx: ChartInsightContext) -> Optional[InsightResult]:
 
 
 def build_rule_preview(ctx: ChartInsightContext) -> Optional[InsightResult]:
+    if ctx.possible_total_row:
+        from smartbi.services.upload_summary_rows import summary_warning
+
+        ending = {"en-US": " Totals may be overstated.", "it-IT": " I totali potrebbero essere sovrastimati."}
+        return InsightResult(finding=summary_warning(ctx.locale) + ending.get(ctx.locale, "，合计数可能偏大。"),
+                             source="rules", tier=1)
     if ctx.source_class == "unknown":
         return None
     facts = build_facts(ctx)
@@ -1022,6 +1029,9 @@ class ChartInsightService:
 
         if not can_build_facts(resolved_ctx):
             return None
+        if resolved_ctx.possible_total_row:
+            # Never reuse a cached narrative or infer ranks from a possible total.
+            return build_rule_preview(resolved_ctx)
         facts = build_facts(resolved_ctx)
         if not facts or (_is_comparison_chart(resolved_ctx) and len(resolved_ctx.series_values) < 2):
             return InsightUnavailable.INSUFFICIENT_DATA
