@@ -134,3 +134,10 @@ const onBackToRoot = () => emit('back-to-root');
 const onBackTo = (i: number) => emit('back-to', i);
 const onClose = () => emit('close');
 </script>
+
+<style scoped>
+.drill-chart-container {
+  width: 100%;
+  height: 300px;
+}
+</style>

@@ -69,3 +69,10 @@ const modelVisible = computed({
   set: (v) => emit('update:visible', v),
 });
 </script>
+
+<style scoped>
+.cross-chart-container {
+  width: 100%;
+  height: 350px;
+}
+</style>
