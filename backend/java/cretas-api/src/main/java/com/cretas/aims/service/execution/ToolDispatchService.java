@@ -102,7 +102,9 @@ public class ToolDispatchService {
     private static final Map<String, Object> UNSUPPORTED_CONDITIONS_PROPERTY = Map.of(
             "type", "array", "items", Map.of("type", "string"),
             "description", "用户明确提出、把结果限定到其中一部分、而本工具其他字段无法表达的筛选条件，例如某条产线、某个仓库、某个客户或某个产品；照抄用户原话。"
-                    + "说明查什么数据的查询对象、指标或报表名称不是筛选条件，填到 querySubject，不要填在这里。没有这类条件或全部可表达时返回空数组。");
+                    + "说明查什么数据的查询对象、指标或报表名称不是筛选条件，填到 querySubject，不要填在这里。"
+                    + "排序方式、取前几名、按什么维度分组或对比、时间范围也不是筛选条件，本工具有对应字段就填到对应字段，不要填在这里。"
+                    + "没有这类条件或全部可表达时返回空数组。");
     /**
      * 抽参合同里和 unsupportedConditions 成对的字段: 用户这次「查什么」(查询对象 / 指标 / 报表名称)。
      * 它只用来把查询主题和限定结果范围的条件分开 (RW-STATS-EXTRACT-1211), 不是工具参数: 不进执行参数, 也不进规则学习。
@@ -1025,8 +1027,7 @@ public class ToolDispatchService {
                 }
                 if (!unsupported.isEmpty()) {
                     log.info("read_unsupported_condition tool={} conditions={}", tool.getToolName(), unsupported);
-                    return readTurnRefusal(intent, "NEED_MORE_INFO", "暂不支持按「"
-                            + String.join("、", unsupported) + "」筛选。可以去掉这些条件后再查询。");
+                    return readTurnRefusal(intent, "NEED_MORE_INFO", unsupportedConditionsText(unsupported));
                 }
             }
             if (priceHistoryVisible) {
@@ -1081,8 +1082,7 @@ public class ToolDispatchService {
                 List<String> unsupported = remainingUnsupportedConditions(extractedUnsupported, parametersSchema, params, factoryNowOrServer(factoryId));
                 if (!unsupported.isEmpty()) {
                     log.info("read_unsupported_condition tool={} conditions={}", tool.getToolName(), unsupported);
-                    return readTurnRefusal(intent, "NEED_MORE_INFO", "暂不支持按「"
-                            + String.join("、", unsupported) + "」筛选。可以去掉这些条件后再查询。");
+                    return readTurnRefusal(intent, "NEED_MORE_INFO", unsupportedConditionsText(unsupported));
                 }
             }
 
@@ -1841,8 +1841,7 @@ public class ToolDispatchService {
                     candidate.putAll(llmExtractedParams);
                     List<String> unsupported = remainingUnsupportedConditions(unsupportedValue, tool.getParametersSchema(), candidate, factoryNowOrServer(factoryId));
                     if (!unsupported.isEmpty()) {
-                        return readTurnRefusal(intent, "NEED_MORE_INFO", "暂不支持按「"
-                                + String.join("、", unsupported) + "」筛选。可以去掉这些条件后再查询。");
+                        return readTurnRefusal(intent, "NEED_MORE_INFO", unsupportedConditionsText(unsupported));
                     }
                 }
                 if (!llmExtractedParams.isEmpty()) {
@@ -3715,6 +3714,76 @@ public class ToolDispatchService {
                 tool == null || tool.getDescription() == null ? "查询业务数据" : tool.getDescription());
     }
 
+    /** 拒绝话术按请求语言出 (zh / en / it), 条件照抄用户原话。 */
+    static String unsupportedConditionsText(List<String> unsupported) {
+        return com.cretas.aims.i18n.ChatReadMessages.text("conditions.unsupported",
+                String.join(com.cretas.aims.i18n.ChatReadMessages.text("conditions.separator"), unsupported));
+    }
+
+    private static final java.util.regex.Pattern CHOICE_TOKEN = java.util.regex.Pattern.compile("[a-z][a-z0-9_]*");
+    private static final java.util.regex.Pattern NUMBER_RUN =
+            java.util.regex.Pattern.compile("[0-9]+|[零〇一二两三四五六七八九十百千]+");
+
+    /**
+     * 模型把「怎么排、取前几名、按什么看」这类话报成了条件时, 判断工具参数是否已经表达了它 (12-15 终审 P1: 防误拒)。
+     * 只看工具自己的声明, 不用词表: 取模型这次填了值的「选择型」参数 —— 整数 / 布尔、带 enum、或取值本身列在该参数说明里
+     * (如 order=lowest) —— 条件里的数字要等于某个整数参数的值, 其余文字要成段 (≥2 字) 出现在这些参数的说明里;
+     * 单个字只有紧挨着对上的数字时才算 (「前五个」的「前」「个」)。
+     * 有一段对不上 (比如一个客户名、一个渠道) 就不算已表达, 照旧拒绝。自由文本参数 (产品名等) 不在这里, 走上面的取值比对。
+     */
+    static boolean expressedByFilledChoiceParameters(String normalizedCondition, Map<?, ?> properties,
+                                                     Map<String, Object> params) {
+        StringBuilder declared = new StringBuilder();
+        List<java.math.BigDecimal> numbers = new ArrayList<>();
+        for (Map.Entry<?, ?> property : properties.entrySet()) {
+            Object value = params.get(String.valueOf(property.getKey()));
+            if (value == null || !(property.getValue() instanceof Map<?, ?> spec)) continue;
+            String description = LlmParameterGrounding.normalizeText(String.valueOf(spec.get("description")));
+            String type = String.valueOf(spec.get("type"));
+            String token = String.valueOf(value).trim().toLowerCase(java.util.Locale.ROOT);
+            boolean numeric = "integer".equals(type) || "number".equals(type);
+            boolean choice = numeric || "boolean".equals(type)
+                    || (spec.get("enum") instanceof Collection<?> options && options.stream().anyMatch(o -> token.equals(String.valueOf(o).toLowerCase(java.util.Locale.ROOT))))
+                    || (CHOICE_TOKEN.matcher(token).matches() && description.contains(LlmParameterGrounding.normalizeText(token)));
+            if (!choice) continue;
+            declared.append(description.replaceAll("[a-z0-9_]+", "\n")).append('\n'); // 取值代号不参与比对
+            if (numeric) {
+                try { numbers.add(new java.math.BigDecimal(token)); } catch (NumberFormatException ignored) { }
+            }
+        }
+        if (declared.length() == 0) return false;
+        String text = declared.toString();
+        int i = 0;
+        boolean matchedSpan = false;
+        boolean afterNumber = false;
+        while (i < normalizedCondition.length()) {
+            var run = NUMBER_RUN.matcher(normalizedCondition).region(i, normalizedCondition.length());
+            if (run.lookingAt()) {
+                java.math.BigDecimal n = run.group().chars().allMatch(Character::isDigit)
+                        ? new java.math.BigDecimal(run.group()) : LlmParameterGrounding.parseChineseNumber(run.group());
+                if (n != null && numbers.stream().anyMatch(v -> v.compareTo(n) == 0)) {
+                    i = run.end();
+                    matchedSpan = true;
+                    afterNumber = true;
+                    continue;
+                }
+            }
+            int end = normalizedCondition.length();
+            while (end > i && !text.contains(normalizedCondition.substring(i, end))) end--;
+            if (end == i) return false;          // 这个字在已填参数的说明里根本没有
+            if (end - i == 1 && !afterNumber) {
+                var next = NUMBER_RUN.matcher(normalizedCondition).region(end, normalizedCondition.length());
+                java.math.BigDecimal n = !next.lookingAt() ? null : next.group().chars().allMatch(Character::isDigit)
+                        ? new java.math.BigDecimal(next.group()) : LlmParameterGrounding.parseChineseNumber(next.group());
+                if (n == null || numbers.stream().noneMatch(v -> v.compareTo(n) == 0)) return false;
+            }
+            if (end - i >= 2) matchedSpan = true;
+            afterNumber = false;
+            i = end;
+        }
+        return matchedSpan;
+    }
+
     private static List<String> remainingUnsupportedConditions(Object value, Map<String, Object> schema,
                                                                   Map<String, Object> params) {
         return remainingUnsupportedConditions(value, schema, params, LocalDateTime.now());
@@ -3761,6 +3830,7 @@ public class ToolDispatchService {
                     }
                 }
             }
+            if (!carried) carried = expressedByFilledChoiceParameters(normalized, properties, params);
             if (!carried) remaining.add(condition);
         }
         return remaining;

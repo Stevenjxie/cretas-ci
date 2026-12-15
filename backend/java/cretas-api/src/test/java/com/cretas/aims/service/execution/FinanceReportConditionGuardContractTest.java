@@ -3,6 +3,7 @@ package com.cretas.aims.service.execution;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.ai.tool.impl.report.ReportBatchYieldRankTool;
 import com.cretas.aims.ai.tool.impl.report.SkuGrossMarginTool;
 import com.cretas.aims.config.IntentKnowledgeBase.QuestionType;
 import com.cretas.aims.controller.AIIntentConfigController;
@@ -66,11 +67,18 @@ class FinanceReportConditionGuardContractTest {
 
     private final class Fixture {
         final StreamTurnCollectorEntryParityContractTest.Harness h = new IntentRetest1124EntryContractTest().harness();
-        final SkuGrossMarginTool margin = spy(new SkuGrossMarginTool());
+        final ToolExecutor margin;
+        final String intentCode;
         final AuthenticatedActor actor = h.actor();
         final MockMvc mvc;
 
         Fixture() throws Exception {
+            this(new SkuGrossMarginTool(), "SKU_GROSS_MARGIN");
+        }
+
+        Fixture(ToolExecutor real, String intentCode) throws Exception {
+            this.margin = spy(real);
+            this.intentCode = intentCode;
             ReflectionTestUtils.setField(h.toolDispatch, "dashScopeClient", h.llm);
             // 工具本体不在这里测 (见 SkuGrossMarginToolContractTest); 只看它有没有被调用
             doReturn("{\"success\":true,\"data\":{\"message\":\"MARGIN_RESULT\"}}").when(margin).execute(any(), any());
@@ -83,7 +91,7 @@ class FinanceReportConditionGuardContractTest {
 
         /** 决策模型选中只读的 SKU_GROSS_MARGIN; 抽参模型按 {@code extraction} 回。 */
         void modelAnswers(String input, Map<String, Object> extraction) throws Exception {
-            var intent = h.intent("SKU_GROSS_MARGIN", "SKU 毛利率", margin.getToolName(), ToolExecutor.AccessMode.READ);
+            var intent = h.intent(intentCode, "报表查询", margin.getToolName(), ToolExecutor.AccessMode.READ);
             // h.intent 会给同名工具登记一个替身, 真工具要在它之后登记
             when(h.toolRegistry.getExecutor(margin.getToolName())).thenReturn(Optional.of(margin));
             h.recognizerAnswers(IntentMatchResult.builder().userInput(input).questionType(QuestionType.OPERATIONAL_COMMAND)
@@ -170,6 +178,84 @@ class FinanceReportConditionGuardContractTest {
         } finally {
             f.close();
         }
+    }
+
+    /**
+     * 防误拒 (12-15 终审 P1): 模型把「怎么排 / 取前几名 / 哪段时间」也报成了条件, 而工具参数已经表达了它们 ⇒ 照常执行。
+     * 同一批里混进一个工具表达不了的条件 ⇒ 只点名那一个。
+     */
+    @Test
+    void sortTopNAndPeriodReportedAsConditionsStillRunOnBothEntries() throws Exception {
+        String sentence = "上个月出成率最低的前五个批次";
+        var f = new Fixture(new ReportBatchYieldRankTool(), "REPORT_BATCH_YIELD_RANK");
+        try {
+            assertThat(ToolDispatchService.guardsUnsupportedConditions(f.margin)).isTrue();
+            Map<String, Object> shaped = new LinkedHashMap<>();
+            shaped.put("querySubject", "出成率");
+            shaped.put("unsupportedConditions", List.of("上个月", "最低", "前五"));
+            shaped.put("period", "last_month");
+            shaped.put("order", "lowest");
+            shaped.put("limit", 5);
+            f.modelAnswers(sentence, shaped);
+
+            assertThat(f.execute(sentence).path("status").asText()).as("/execute").isEqualTo("SUCCESS");
+            assertThat(f.stream(sentence).path("status").asText()).as("/execute/stream").isEqualTo("SUCCESS");
+            verify(f.margin, times(2)).execute(any(), any());
+
+            Map<String, Object> mixed = new LinkedHashMap<>(shaped);
+            mixed.put("unsupportedConditions", List.of("最低", "前五", "二号车间"));
+            f.modelAnswers("二号车间" + sentence, mixed);
+            for (JsonNode answer : List.of(f.execute("二号车间" + sentence), f.stream("二号车间" + sentence))) {
+                assertThat(answer.path("status").asText()).isEqualTo("NEED_MORE_INFO");
+                assertThat(answer.path("message").asText()).contains("暂不支持按「二号车间」筛选").doesNotContain("最低", "前五");
+            }
+            verify(f.margin, never()).execute(any(), any());
+        } finally {
+            f.close();
+        }
+    }
+
+    /** 比对本身: 只认「已填的选择型参数」自己声明能表达的话; 实体名、渠道一类对不上的照旧算没表达。 */
+    @Test
+    void onlyWordingDeclaredByFilledChoiceParametersCountsAsExpressed() {
+        Map<String, Object> properties = new LinkedHashMap<>();
+        properties.put("groupBy", Map.of("type", "string", "enum", List.of("customer", "product"),
+                "description", "分组维度: customer=按客户 / product=按产品"));
+        properties.put("order", Map.of("type", "string", "description", "highest=金额最高在前(默认) / lowest=最低在前, 用于排名"));
+        properties.put("limit", Map.of("type", "integer", "description", "返回前几名，默认 10"));
+        properties.put("customerName", Map.of("type", "string", "description", "客户名称(可选)"));
+        Map<String, Object> filled = Map.of("groupBy", "customer", "order", "highest", "limit", 10);
+
+        for (String covered : List.of("按客户", "按客户排名", "前十", "前10名", "最高", "按客户排名前十")) {
+            assertThat(ToolDispatchService.expressedByFilledChoiceParameters(
+                    LlmParameterGrounding.normalizeText(covered), properties, filled)).as(covered).isTrue();
+        }
+        for (String notCovered : List.of("线上渠道", "客户A", "客户C", "客户高", "张三客户", "前五", "华东区", "二号车间")) {
+            assertThat(ToolDispatchService.expressedByFilledChoiceParameters(
+                    LlmParameterGrounding.normalizeText(notCovered), properties, filled)).as(notCovered).isFalse();
+        }
+        // 参数没填 ⇒ 它的说明不作数; 自由文本参数的说明永远不作数
+        assertThat(ToolDispatchService.expressedByFilledChoiceParameters("按客户", properties, Map.of("limit", 10))).isFalse();
+        assertThat(ToolDispatchService.expressedByFilledChoiceParameters("客户名称", properties, Map.of("customerName", "客户名称"))).isFalse();
+    }
+
+    /** 拒绝话术跟请求语言走 (味美意大利语用户), 条件照抄原话; 三种语言的键都在。 */
+    @Test
+    void refusalTextFollowsTheRequestLanguage() {
+        for (String language : List.of("zh-CN", "en-US", "it-IT")) {
+            assertThat(com.cretas.aims.i18n.OutputMessages.has("chat-read", language, "conditions.unsupported")).as(language).isTrue();
+            assertThat(com.cretas.aims.i18n.OutputMessages.has("chat-read", language, "conditions.separator")).as(language).isTrue();
+        }
+        assertThat(com.cretas.aims.i18n.OutputMessages.render("chat-read", "it-IT", "conditions.unsupported", "canale online"))
+                .isEqualTo("Il filtro per «canale online» non è ancora disponibile. Rimuovi queste condizioni e riprova.");
+        assertThat(com.cretas.aims.i18n.OutputMessages.render("chat-read", "en-US", "conditions.unsupported", "online channel"))
+                .contains("\"online channel\"").doesNotContain("暂不支持");
+        try (var scope = com.cretas.aims.i18n.RequestLocaleContext.bind("it-IT")) {
+            assertThat(ToolDispatchService.unsupportedConditionsText(List.of("线上渠道", "某客户")))
+                    .isEqualTo("Il filtro per «线上渠道, 某客户» non è ancora disponibile. Rimuovi queste condizioni e riprova.");
+        }
+        assertThat(ToolDispatchService.unsupportedConditionsText(List.of("线上渠道", "某客户")))
+                .as("没有绑定请求语言时是原来的中文").isEqualTo("暂不支持按「线上渠道、某客户」筛选。可以去掉这些条件后再查询。");
     }
 
     /** 阴性对照: 没有限定条件的同一个查询照常执行。 */
