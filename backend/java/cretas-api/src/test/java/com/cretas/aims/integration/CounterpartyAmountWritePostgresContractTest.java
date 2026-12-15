@@ -2,7 +2,13 @@ package com.cretas.aims.integration;
 
 import com.cretas.aims.config.PermissionInterceptor;
 import com.cretas.aims.config.PriceSensitiveContextFilter;
+import com.cretas.aims.ai.dto.ToolCall;
+import com.cretas.aims.ai.tool.impl.crm.CustomerPurchaseHistoryTool;
 import com.cretas.aims.controller.CustomerController;
+import com.cretas.aims.repository.FactoryEntityDirectoryRepository;
+import com.cretas.aims.service.entity.FactoryEntityResolver;
+import com.cretas.aims.service.inventory.CounterpartyLedgerSummaryService;
+import com.cretas.aims.service.inventory.TradeCaliberSettings;
 import com.cretas.aims.controller.SupplierController;
 import com.cretas.aims.dto.user.UserDTO;
 import com.cretas.aims.entity.Customer;
@@ -125,13 +131,15 @@ class CounterpartyAmountWritePostgresContractTest {
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories(basePackages = "com.cretas.aims.repository", includeFilters = @Filter(
             type = FilterType.REGEX, pattern = ".*\\.(UserRepository|RoleDefinitionRepository|ArApTransactionRepository"
-            + "|FactoryModuleConfigRepository|PlatformRolePermissionRepository|CustomerRepository|SupplierRepository)"))
+            + "|FactoryModuleConfigRepository|PlatformRolePermissionRepository|CustomerRepository|SupplierRepository"
+            + "|FactoryEntityDirectoryRepository)"))
     @Import({PermissionServiceImpl.class, PriceVisibility.class, PriceFieldResponseAdvice.class, ArApAmountAccess.class,
             ArApReportProjection.class, ArApServiceImpl.class, FinanceRowScopeQuery.class,
             FinancePaymentReferenceLock.class, BusinessRowScope.class, DataScopeResolver.class,
             PermissionInterceptor.class, CustomerServiceImpl.class, SupplierServiceImpl.class,
-            CustomerMapper.class, SupplierMapper.class})
+            CustomerMapper.class, SupplierMapper.class, CounterpartyLedgerSummaryService.class})
     static class Runtime {
+        @Bean TradeCaliberSettings tradeCaliberSettings() { return mock(TradeCaliberSettings.class); }
         @Bean HibernatePropertiesCustomizer narrowSchema() {
             return FactoryShortageConfigPostgresContractTest.Runtime.createOnly(TABLES);
         }
@@ -198,6 +206,7 @@ class CounterpartyAmountWritePostgresContractTest {
     @Autowired private ArApAmountAccess amountAccess;
     @Autowired private BusinessRowScope rowScope;
     @Autowired private CustomerService customerService;
+    @Autowired private FactoryEntityDirectoryRepository directory;
     @Autowired private SupplierService supplierService;
     @Autowired private ArApServiceImpl ledger;
     @Autowired private ObjectMapper mapper;
@@ -255,6 +264,64 @@ class CounterpartyAmountWritePostgresContractTest {
                 .addFilters(new PriceSensitiveContextFilter())
                 .addInterceptors(permissionInterceptor)
                 .build();
+    }
+
+    @Test
+    void purchaseHistoryUsesSalesReadEvenWhenFinanceReadIsGranted() throws Exception {
+        jdbc.execute("ALTER TABLE sales_orders ADD COLUMN order_number varchar, ADD COLUMN order_date date,"
+                + " ADD COLUMN status varchar, ADD COLUMN customer_id varchar");
+        jdbc.execute("CREATE TABLE sales_order_items (sales_order_id varchar, product_name varchar, quantity numeric,"
+                + " unit varchar, unit_price numeric, delivered_quantity numeric, deleted_at timestamp)");
+        jdbc.update("INSERT INTO sales_orders(id,factory_id,order_number,order_date,status,customer_id)"
+                + " VALUES ('SO1',?,'SO1',CURRENT_DATE,'CONFIRMED','C1')", FACTORY);
+        jdbc.update("INSERT INTO sales_order_items VALUES ('SO1','苹果',3,'箱',718.23,1,NULL)");
+        var config = configs.findByFactoryIdAndConfigVersion(FACTORY, 1).get(0);
+        for (String level : List.of("-", "r", "-")) {
+            config.setRoleModuleOverride(Map.of(sales.role(), Map.of("sales", "r", "finance", "-"),
+                    finance.role(), Map.of("finance", "r", "sales", level)));
+            config = configs.saveAndFlush(config);
+            permissions.invalidateCache();
+            assertThat(permissions.hasPermission(users.findById(finance.id()).orElseThrow(), "finance:read")).isTrue();
+            assertHistory(finance, "r".equals(level));
+            assertHistory(sales, true);
+        }
+    }
+
+    private void assertHistory(AuthenticatedActor actor, boolean visible) throws Exception {
+        String wire = history(actor, "C1");
+        var row = mapper.readTree(wire).at("/data/purchaseHistory/0");
+        assertThat(row.path("quantity").asInt()).as(wire).isEqualTo(3);
+        if (visible) {
+            assertThat(row.path("unitPrice").decimalValue()).isEqualByComparingTo("718.23");
+            assertThat(row.path("amount").decimalValue()).isEqualByComparingTo("2154.69");
+        } else {
+            assertThat(row.path("unitPrice").asText()).isEqualTo("按权限不显示");
+            assertThat(row.path("amount").asText()).isEqualTo("按权限不显示");
+            assertThat(wire).doesNotContain("718.23", "2154.69");
+        }
+    }
+
+    @Test
+    void purchaseHistoryCannotDistinguishAnotherFactoryCustomerFromMissing() throws Exception {
+        jdbc.update("UPDATE customers SET factory_id='OTHER' WHERE id='C1'");
+        assertThat(customers.findByIdAndFactoryId("C1", "OTHER")).isPresent();
+        var foreign = mapper.readTree(history(finance, "C1"));
+        assertThat(foreign.path("status").asText()).as(foreign.toString()).isEqualTo("NEED_MORE_INFO");
+        assertThat(foreign).isEqualTo(mapper.readTree(history(finance, "MISSING")));
+    }
+
+    private String history(AuthenticatedActor actor, String customerId) throws Exception {
+        var tool = new CustomerPurchaseHistoryTool();
+        ReflectionTestUtils.setField(tool, "customerService", customerService);
+        ReflectionTestUtils.setField(tool, "businessRowScope", rowScope);
+        ReflectionTestUtils.setField(tool, "entityResolver", new FactoryEntityResolver(directory, null));
+        ReflectionTestUtils.setField(tool, "priceView", advice);
+        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        var call = ToolCall.builder().id("history").function(ToolCall.FunctionCall.builder()
+                .name(tool.getToolName()).arguments(mapper.writeValueAsString(Map.of("customerId", customerId))).build()).build();
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            return tool.execute(call, Map.of("factoryId", FACTORY, "userId", actor.id(), "userRole", actor.role()));
+        }
     }
 
     @Test
