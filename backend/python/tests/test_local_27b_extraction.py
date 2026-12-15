@@ -80,8 +80,10 @@ def test_27b_busy_or_circuit_does_not_block_8b(wire):
     assert r._local_try_acquire(P27)
     assert call()['model'] == P8[1] and wire == [P8[1]]
     r._local_release(P27); wire.clear()
-    r._CB_FAILURES['/'.join(P27)] = r.CB_THRESHOLD
-    r._CB_LAST_FAIL['/'.join(P27)] = r.time.time()
+    key = '/'.join(P27)
+    for _ in range(3):
+        r._cb_record_failure(key)
+    assert r._cb_is_open_readonly(key)
     assert call()['model'] == P8[1] and wire == [P8[1]]
 
 def test_8b_busy_remains_busy(wire):
