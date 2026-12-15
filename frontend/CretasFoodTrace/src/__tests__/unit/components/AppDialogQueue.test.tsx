@@ -19,6 +19,7 @@
  * 逐条按 testID 取按钮、按标题文本核对当前是哪一条，⛔ 不做整棵树的 toContain。
  */
 import React from 'react';
+import { Modal } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { AppDialogHost, appAlert, appPrompt } from '../../../components/ui/AppDialog';
 
@@ -28,6 +29,22 @@ function dismiss(): void {
 }
 
 describe('AppDialogHost 是队列, 不是单槽', () => {
+  it('同名选择框独立完成，系统返回只取消当前一条', () => {
+    render(<AppDialogHost />);
+    const onDismiss = jest.fn();
+    const onPress = jest.fn();
+    act(() => {
+      appAlert('选择', undefined, [{ text: '成本', onPress }], { onDismiss });
+      appAlert('选择', undefined, [{ text: '成本', onPress }], { onDismiss });
+    });
+    fireEvent(screen.UNSAFE_getByType(Modal), 'requestClose');
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(onPress).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByText('成本'));
+    expect(onPress).toHaveBeenCalledTimes(1);
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
   it('同一 tick 连弹三个 → 三个都要轮到, 顺序与调用顺序一致', () => {
     render(<AppDialogHost />);
 

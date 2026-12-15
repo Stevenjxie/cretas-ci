@@ -1,4 +1,4 @@
-import { Alert, Platform, type AlertButton } from 'react-native';
+import { appAlert, type AppDialogButton } from '../../components/ui/AppDialog';
 import i18n from 'i18next';
 import { apiClient } from './apiClient';
 import { getCurrentFactoryId } from '../../utils/factoryIdHelper';
@@ -519,15 +519,13 @@ class AIApiClient {
     ) ?? [];
     if (choices.length) {
       const reportType = await new Promise<string | undefined>(resolve => {
-        const buttons: AlertButton[] = choices.map(action => ({
+        const buttons: AppDialogButton[] = choices.map(action => ({
           text: action.actionName,
           onPress: () => resolve(action.parameters?.intentCode),
         }));
-        // Android supports three buttons. Back and outside taps also dismiss the dialog.
-        if (Platform.OS !== 'android' || buttons.length < 3) {
-          buttons.push({ text: i18n.t('common:cancel'), style: 'cancel', onPress: () => resolve(undefined) });
-        }
-        Alert.alert(question, undefined, buttons, { cancelable: true, onDismiss: () => resolve(undefined) });
+        const cancel = () => resolve(undefined);
+        buttons.push({ text: i18n.t('common:cancel'), style: 'cancel', onPress: cancel });
+        appAlert(question, undefined, buttons, { onDismiss: cancel });
       });
       if (reportType) return transformAnalysisResponse(await post({ ...request, reportType }));
     }
