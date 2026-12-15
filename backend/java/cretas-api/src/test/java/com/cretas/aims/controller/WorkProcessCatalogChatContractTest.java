@@ -1,5 +1,7 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.gateway.ToolExecutionCommand;
@@ -49,6 +51,13 @@ import static org.mockito.Mockito.when;
  */
 @ExtendWith(MockitoExtension.class)
 class WorkProcessCatalogChatContractTest {
+    private AuthenticatedActor.ActorScope caller;
+
+    @org.junit.jupiter.api.AfterEach
+    void closeCaller() {
+        if (caller != null) caller.close();
+    }
+
 
     private static final String CATALOG_TOOL = "canvas_work_process_catalog";
     private static final String CATALOG_MODULE = "work_process_catalog";
@@ -263,6 +272,8 @@ class WorkProcessCatalogChatContractTest {
     }
 
     private void stubAuthenticated() {
+        caller = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, "F006", "factory_super_admin"));
         when(mobileService.getUserFromToken("test-token")).thenReturn(UserDTO.builder()
                 .id(42L)
                 .factoryId("F006")
