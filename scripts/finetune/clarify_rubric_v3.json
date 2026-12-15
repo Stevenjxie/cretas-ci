@@ -2,7 +2,7 @@
  "version": 3,
  "batch": "INTENT-DISTILL-20261111",
  "generated_by": "scripts/finetune/build_clarify_rubric.py",
- "source_head": "1ae27e49b4e57d1dddb988e3205b3fe2b5e95ea5",
+ "source_head": "2562b65e750db787af23893e0a25f775486f955a",
  "fingerprint": "6d801fbf9ad7a533791052c27ce73fbf1e8a06b7f48a6b6ed05ade58a95de41e",
  "purpose": "v3（Steve 口径）：只有缺了必填且无合理默认、或对象确实指不定时才 NEED_CLARIFY，其余按默认执行；老师一致仍只是银标。",
  "rules": [
@@ -39,7 +39,7 @@
    "rule": "用“这个/那个/它”指代，句子里没有具体业务名词，state 里也对不上任何对象，看不出要做哪件事：先问。必填参数缺了、又没有合理默认（不是时间、条数、范围这类能默认的）也先问。",
    "source": [
     "Steve 产品口径 8 问（2026-11-12，steve-policy-rules-20261112.md） 总原则“目标本身两可的，先问”",
-    "backend/python/ai/matcher/decision.py:120"
+    "backend/python/ai/matcher/decision.py:125"
    ],
    "brief": "只有“这个/那个”、无业务名词、state 对不上 → 问；必填参数缺且无合理默认 → 问"
   },
@@ -48,7 +48,7 @@
    "label": "NEED_CLARIFY",
    "rule": "state.pending_fields 不为空，当前句没有给出其中任何字段的值，也没有换任务或取消：继续追问该字段。",
    "source": [
-    "backend/python/ai/matcher/decision.py:497",
+    "backend/python/ai/matcher/decision.py:502",
     "scripts/finetune/distill_pipeline.py:33"
    ],
    "brief": "pending_fields 不为空、没回答也没换任务 → 继续追问"

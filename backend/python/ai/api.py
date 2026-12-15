@@ -216,7 +216,7 @@ def attach_decision_trace(result, trace) -> None:
 
 # 「为什么先问 / 为什么直接办」的标记 (orchestrator 写进 timingMs 的名字), 按出现顺序进日志的 why= 字段。
 DECISION_WHY_MARKS = (
-    'lunaPredicateUnavailable', 'lunaAsk', 'lunaTwoWay', 'lunaWriteWeak', 'lunaWriteNearTie',
+    'lunaPredicateUnavailable', 'lunaAskMissingRead', 'lunaAsk', 'lunaTwoWay', 'lunaWriteWeak', 'lunaWriteNearTie',
     'lunaReadWithDefaults', 'lunaWriteToConfirm', 'decisionClarify', 'decisionModelAbstained',
     'decisionNoSelection', 'decisionNone', 'purposeReadOnly', 'purposeConfirmationOnly',
 )

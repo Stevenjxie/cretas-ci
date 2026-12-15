@@ -117,6 +117,20 @@ def test_everything_failing_reports_no_purpose_instead_of_inventing_one(monkeypa
     assert world.calls == [("luna", "purpose"), ("workspace", "purpose"), ("generative", "purpose")]
 
 
+@pytest.mark.parametrize("luna,outcome", [({"purpose": "CURRENT"}, "ok"), ({"purpose": "garbage"}, "no_probs"),
+                                          ({"purpose": None}, None)], ids=["ok", "bad_distribution", "raises"])
+def test_each_luna_purpose_call_logs_one_duration_line_without_the_sentence(monkeypatch, caplog, luna, outcome):
+    """12-15: 每次 Luna 调用一行耗时 (调用名 / 毫秒 / 结果码), 用来量三次串行调用与总时限的关系; 不带原话。"""
+    World(monkeypatch, luna=luna, workspace={"purpose": "CONSULTATION"})
+    with caplog.at_level("INFO", logger=d.__name__):
+        ask()
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("luna_call ")]
+    assert len(lines) == 1 and lines[0].startswith("luna_call name=purpose ms=")
+    assert "查库存" not in lines[0]
+    got = lines[0].rsplit("outcome=", 1)[1]
+    assert got == outcome if outcome else got not in ("ok", "no_probs", "")
+
+
 def test_luna_only_no_workspace_still_gets_asked(monkeypatch):
     """工作空间关着 (或没配) 时, 以前这一步整个跳过; 现在 Luna 能用就问。Luna 也失败 ⇒ 不去碰关着的工作空间。"""
     world = World(monkeypatch, workspace_on=False, luna={"purpose": "INFORMATION_ONLY"})

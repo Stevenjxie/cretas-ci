@@ -2,7 +2,7 @@
  "version": 1,
  "batch": "INTENT-DISTILL-20261111",
  "generated_by": "scripts/finetune/build_clarify_rubric.py",
- "source_head": "1ae27e49b4e57d1dddb988e3205b3fe2b5e95ea5",
+ "source_head": "2562b65e750db787af23893e0a25f775486f955a",
  "fingerprint": "575330741b54404cefc1e93fd451f8831f3262d4c444e83c9e262b1b48ee1b79",
  "purpose": "Luna 与 Terra 各自独立依据本标准判断 NEED_CLARIFY；只读意图的参数来自 Java Tool 源码。老师一致仍只是银标。",
  "rules": [
@@ -11,7 +11,7 @@
    "label": "NEED_CLARIFY",
    "rule": "只有含糊动词（弄/处理/整/搞/安排/看着办/弄一下），说不出是查看还是新建、修改、删除、审批、确认，而该对象在候选里既有只读查询又有会改数据的功能：必须先问用户要查还是要办。不要替用户补出未表达的操作意愿。",
    "source": [
-    "backend/python/ai/matcher/decision.py:145"
+    "backend/python/ai/matcher/decision.py:150"
    ],
    "note": "含糊动词 + 只读功能唯一（候选里该对象没有写功能）时不适用本条，按 G5 直接选查询。",
    "brief": "只有含糊动词（弄/处理/整/搞一下），候选里该对象既有查询又有改数据的功能 → 问要查还是要办；该对象只有查询功能则直接选查询"
@@ -21,7 +21,7 @@
    "label": "NEED_CLARIFY",
    "rule": "候选里有两个以上功能都说得通、含义不同，state 也无法排除其中之一：先问用户要哪一个。",
    "source": [
-    "backend/python/ai/matcher/decision.py:496"
+    "backend/python/ai/matcher/decision.py:501"
    ],
    "brief": "两个以上候选都说得通、含义不同，state 也排除不了 → 问"
   },
@@ -39,8 +39,8 @@
    "label": "NEED_CLARIFY",
    "rule": "功能已经确定，但该功能 intents[*].must_ask 里的参数（必填且无默认值）在当前句和 state 里都拿不到：先问这个参数。只看 must_ask；defaults 和 optional 里的参数缺了不问。",
    "source": [
-    "backend/python/ai/matcher/decision.py:499",
-    "backend/python/ai/matcher/decision.py:120"
+    "backend/python/ai/matcher/decision.py:504",
+    "backend/python/ai/matcher/decision.py:125"
    ],
    "brief": "功能已定，但它的 must_ask 参数在句子和 state 里都没有 → 问；defaults/其余参数缺了不问"
   },
@@ -49,7 +49,7 @@
    "label": "NEW_TASK",
    "rule": "功能确定、must_ask 都有了（或该功能没有 must_ask），其余参数有默认值或可以不填：直接选该功能，不要澄清。例如“帮我看看订单”对应订单列表且无必填参数 → NEW_TASK；时间范围、条数、排序缺省时用默认值。也不要把具体对象的查询扩大成全局总览。",
    "source": [
-    "backend/python/ai/matcher/decision.py:149"
+    "backend/python/ai/matcher/decision.py:154"
    ],
    "brief": "功能已定、must_ask 齐全或没有 → 直接选（如“看看订单”→订单列表），不要扩大成总览"
   },
@@ -76,7 +76,7 @@
    "label": "NEED_CLARIFY",
    "rule": "state.pending_fields 不为空（系统正在等用户回答这些字段），而当前句没有给出其中任何一个字段的值，只是含糊地催促或重复任务（如“这个先弄一下”“看一下”“帮我处理”），也没有换任务或取消：是 NEED_CLARIFY（继续追问该字段），不是 CHANGE_PARAM——CHANGE_PARAM 要求句子里真的有新参数值。",
    "source": [
-    "backend/python/ai/matcher/decision.py:497",
+    "backend/python/ai/matcher/decision.py:502",
     "scripts/finetune/distill_pipeline.py:33"
    ],
    "brief": "pending_fields 不为空，句子没给出其中任何字段的值，只是含糊催促/重复任务 → NEED_CLARIFY（不是 CHANGE_PARAM）"

@@ -71,6 +71,7 @@ class FakeSupplier:
         self.arrived = asyncio.Event()
         self.release = asyncio.Event()
         self.predicate_probability = 0.05
+        self.choice_probabilities = {"ORDER_LIST": 0.95}  # 意图码 -> 概率, 没列的是 0
 
     async def serve(self, reader, writer):
         self.sequence += 1
@@ -109,8 +110,8 @@ class FakeSupplier:
                         answer.update(type="refusal", name="someone_else")
                     elif lane == "choice":
                         answer["probabilities"] = [
-                            {"value": row["value"], "probability": 0.95 if row["description"].startswith(
-                                "ORDER_LIST") else 0.0} for row in question["choices"]
+                            {"value": row["value"], "probability": self.choice_probabilities.get(
+                                row["description"].split("：", 1)[0], 0.0)} for row in question["choices"]
                         ]
                     else:
                         answer["probability"] = self.predicate_probability
@@ -532,13 +533,29 @@ def test_warm_primary_reuses_the_decision_connections(monkeypatch):
     asyncio.run(run())
 
 
+#: 判断题被挡在门外 (并发上限 / 连接池等不到) 时, 选择题长什么样决定这句话的去向 (12-15 起, 原先一律先问):
+#: 只读、领先第二名 >= 0.3、选择题自己的「先问」和「以上都不是」都不高 ⇒ 按默认值办, 并让 Java 再核一次只读;
+#: 差任何一条 (领先不够 / 首选是写目标) ⇒ 照旧先问。判断题能答时 (baseline) 永远听判断题的。
+UNAVAILABLE_PREDICATE_SHAPES = {
+    "clear_read_runs": ({"ORDER_LIST": 0.95}, False),
+    "narrow_lead_still_asks": ({"ORDER_LIST": 0.55, "ORDER_STATUS": 0.40}, True),
+    "write_top_still_asks": ({"ORDER_LIST": 0.95}, True),  # 同一组数字, 首选在本用例里标成写目标 (敏感级别 HIGH)
+}
+
+
 @pytest.mark.usefixtures("local_only")
+@pytest.mark.parametrize("shape", list(UNAVAILABLE_PREDICATE_SHAPES))
 @pytest.mark.parametrize("policy", ["AGGRESSIVE", "CONSERVATIVE"])
 @pytest.mark.parametrize("blocked_by", ["busy", "pool_timeout"])
-def test_unavailable_predicate_still_asks(monkeypatch, policy, blocked_by):
+def test_unavailable_predicate_still_asks(monkeypatch, policy, blocked_by, shape):
+    choice_probabilities, still_asks = UNAVAILABLE_PREDICATE_SHAPES[shape]
+    if shape == "write_top_still_asks":
+        monkeypatch.setitem(ROWS[0], "sensitivity_level", "HIGH")
+
     async def run():
         async with routes(monkeypatch) as (supplier, client):
             supplier.predicate_probability = 0.95
+            supplier.choice_probabilities = choice_probabilities
             if blocked_by == "pool_timeout":
                 with monkeypatch.context() as pool_limit:
                     pool_limit.setitem(llm_decision_guard.DECISIONS_MAX_INFLIGHT, "decision_predicate", 1)
@@ -559,10 +576,17 @@ def test_unavailable_predicate_still_asks(monkeypatch, policy, blocked_by):
                 assert outcome("predicate", blocked_by) == blocked_before + 1
                 assert supplier.calls["choice"] == seen["choice"] + 1
                 assert during["bestMatch"]["intentCode"] == baseline["bestMatch"]["intentCode"]
-                assert during["requiresConfirmation"] is True
-                assert during["timingMs"]["decisionClarify"] == 1
                 assert "lunaAskP" not in during["timingMs"]
                 assert during["timingMs"]["lunaPredicateUnavailable"] == 1
+                assert during["requiresConfirmation"] is still_asks
+                if still_asks:
+                    assert during["timingMs"]["decisionClarify"] == 1
+                    assert "lunaAskMissingRead" not in during["timingMs"]
+                    assert "purposeReadOnly" not in during["timingMs"]
+                else:
+                    assert during["timingMs"]["lunaAskMissingRead"] == 1
+                    assert during["timingMs"]["purposeReadOnly"] == 1  # Java 按工具声明再核一次只读
+                    assert "decisionClarify" not in during["timingMs"]
             finally:
                 supplier.release.set()
                 await asyncio.gather(*pending)
@@ -574,7 +598,8 @@ def test_unavailable_predicate_still_asks(monkeypatch, policy, blocked_by):
             supplier.predicate_probability = 0.05
             healthy = await match_data(client, askPolicy=policy)
             assert healthy["requiresConfirmation"] is False
-            assert healthy["timingMs"]["lunaReadWithDefaults"] == 1
+            # 判断题恢复且说不用问: 读按默认值办; 写目标只是交给 Java 的写确认卡
+            assert healthy["timingMs"]["lunaWriteToConfirm" if shape == "write_top_still_asks" else "lunaReadWithDefaults"] == 1
 
     asyncio.run(run())
 
