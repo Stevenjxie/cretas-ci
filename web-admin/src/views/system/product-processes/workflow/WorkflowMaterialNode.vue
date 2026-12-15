@@ -67,14 +67,14 @@
           @click.stop="emit('editSku')"
         >✎</button>
       </div>
-      <div class="material-name" :title="data.name || '未命名物料'">
-        {{ data.name || '未命名物料' }}
+      <div class="material-name" :title="workflowMaterialName(data)">
+        {{ workflowMaterialName(data) }}
       </div>
     </div>
 
     <div class="identity-row">
       <span>SKU</span>
-      <strong>{{ data.skuCode || data.skuId || '尚未选择' }}</strong>
+      <strong>{{ skuLabel }}</strong>
     </div>
     <div v-if="data.specification" class="specification">{{ data.specification }}</div>
     <div v-if="unitError" class="unit-error-message" data-testid="unit-error">
@@ -286,6 +286,8 @@ import {
 } from './rawMaterialCatalog';
 import WorkflowSkuPicker, { type WorkflowSkuPickerOption } from './WorkflowSkuPicker.vue';
 import type { MaterialNodeData, ProductProcessNodeKind } from './types';
+import { workflowMaterialName } from './workflowUnits';
+import { useT } from '@/i18n-pilot/useT';
 
 /**
  * 副产 cell 的可选物料 —— 来自**物料档案**(raw_material_types)按 isByproduct 标记筛出,
@@ -298,6 +300,7 @@ export interface ByproductMaterialOption {
   unit?: string | null;
 }
 
+const { t } = useT();
 const props = withDefaults(defineProps<{
   kind: Exclude<ProductProcessNodeKind, 'PROCESS'>;
   data: MaterialNodeData;
@@ -354,6 +357,11 @@ const props = withDefaults(defineProps<{
 const isValidConnectTarget = computed(() => props.connectingFromKind === 'PROCESS'
   && (props.kind === 'SEMI_FINISHED' || props.kind === 'FINISHED_GOOD'));
 const isConnectDimmed = computed(() => !!props.connectingFromKind && !isValidConnectTarget.value);
+
+const skuLabel = computed(() => {
+  const code = props.data.skuCode || props.data.skuId;
+  return code?.includes('RMT_') ? workflowMaterialName(props.data) : code || t('production.workflow_apply.not_selected');
+});
 
 const emit = defineEmits<{
   addNext: [];
