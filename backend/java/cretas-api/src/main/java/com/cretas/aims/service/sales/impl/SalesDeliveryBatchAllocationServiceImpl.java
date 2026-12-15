@@ -523,6 +523,7 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
                 deliveryItem == null ? null : deliveryItem.getId().toString(),
                 salesOrder == null ? null : salesOrder.getId(), true);
         int skippedUnitMismatch = 0;
+        List<Map<String, Object>> skippedHolds = new ArrayList<>();
 
         for (var batch : batches) {
             if (remaining.compareTo(BigDecimal.ZERO) <= 0) break;
@@ -532,7 +533,14 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
                     ? reservationLedgerService.getActiveReservedForOrderAndBatch(
                             salesOrder.getId(), batch.getId())
                     : shippable(salesOrder, batch);
-            requireKnownHold(holds, batch);
+            if (holds.problems().containsKey(batch.getId())) {
+                // Automatic allocation and its shortage diagnostic must fail before computing a deficit.
+                if (heldSkipped != null) requireKnownHold(holds, batch);
+                skippedHolds.add(Map.of("batchId", batch.getId(), "batchNumber", batch.getBatchNumber(),
+                        "code", "FG_ALLOCATION_UNKNOWN", "message", ErrorMessages.text("inventory.holdUnknown",
+                                "batch", batch.getBatchNumber()), "hint", ErrorMessages.text("inventory.holdUnknownHint")));
+                continue;
+            }
             availableNative = availableNative.subtract(holds.quantities().getOrDefault(batch.getId(), BigDecimal.ZERO))
                     .max(BigDecimal.ZERO);
             if (!includeUnavailable && availableNative.signum() <= 0) continue;
@@ -583,6 +591,11 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
             remaining = remaining.subtract(allocate);
         }
 
+        // Preserve the list contract. With no picks, return diagnostics alone, without a fictitious quantity.
+        if (!skippedHolds.isEmpty()) {
+            if (result.isEmpty()) result.add(new LinkedHashMap<>());
+            result.getFirst().put("skippedHolds", skippedHolds);
+        }
         log.info("FIFO 成品推荐: factoryId={}, productTypeId={}, requiredQty={}, unit={}, batches={}, skippedUnitMismatch={}, skippedExpired={}, fulfilled={}",
                 factoryId, productTypeId, requiredQty, targetUnit, result.size(), skippedUnitMismatch,
                 expiredSkipped, remaining.compareTo(BigDecimal.ZERO) <= 0);
