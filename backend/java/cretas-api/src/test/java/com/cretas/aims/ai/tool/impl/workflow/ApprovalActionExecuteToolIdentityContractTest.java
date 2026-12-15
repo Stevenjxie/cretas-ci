@@ -30,6 +30,7 @@ import com.cretas.aims.service.inventory.impl.PurchaseServiceImpl;
 import com.cretas.aims.service.workflow.impl.WorkflowEngineServiceImpl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -77,6 +78,11 @@ class ApprovalActionExecuteToolIdentityContractTest {
     private PurchaseOrder order;
     private ApprovalActionExecuteTool tool;
 
+    @AfterEach
+    void neverLoadsAnInstanceWithoutItsFactory() {
+        verify(instances, never()).findById(any());
+    }
+
     @BeforeEach
     void setUp() {
         ApprovalWorkflowService workflows = mock(ApprovalWorkflowService.class);
@@ -97,7 +103,6 @@ class ApprovalActionExecuteToolIdentityContractTest {
         when(workflows.deserializeEdges("edges")).thenReturn(List.of(edge));
 
         instance = running("PURCHASE_ORDER");
-        when(instances.findById("inst-1")).thenAnswer(call -> Optional.of(instance));
         when(instances.findByFactoryIdAndIdIn(FACTORY, List.of("inst-1")))
                 .thenAnswer(call -> FACTORY.equals(instance.getFactoryId()) ? List.of(instance) : List.of());
         when(instances.save(any())).thenAnswer(call -> call.getArgument(0));

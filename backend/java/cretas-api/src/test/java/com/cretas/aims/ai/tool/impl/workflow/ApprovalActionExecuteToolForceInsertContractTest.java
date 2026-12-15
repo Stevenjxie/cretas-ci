@@ -9,6 +9,7 @@ import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.workflow.ApprovalWorkflowInstanceRepository;
 import com.cretas.aims.service.inventory.PurchaseService;
 import com.cretas.aims.service.workflow.WorkflowEngineService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -28,13 +29,18 @@ import static org.mockito.Mockito.when;
  */
 class ApprovalActionExecuteToolForceInsertContractTest {
 
+    private final ApprovalWorkflowInstanceRepository instances = mock(ApprovalWorkflowInstanceRepository.class);
+
+    @AfterEach
+    void neverLoadsAnInstanceWithoutItsFactory() {
+        verify(instances, never()).findById(any());
+    }
+
     private ApprovalActionExecuteTool tool(ApprovalWorkflowInstance instance, WorkflowEngineService engine) {
         ApprovalActionExecuteTool tool = new ApprovalActionExecuteTool();
-        ApprovalWorkflowInstanceRepository repo = mock(ApprovalWorkflowInstanceRepository.class);
-        when(repo.findById(instance.getId())).thenReturn(Optional.of(instance));
-        when(repo.findByFactoryIdAndIdIn("F006", java.util.List.of(instance.getId())))
+        when(instances.findByFactoryIdAndIdIn("F006", java.util.List.of(instance.getId())))
                 .thenReturn(java.util.List.of(instance));
-        ReflectionTestUtils.setField(tool, "instanceRepository", repo);
+        ReflectionTestUtils.setField(tool, "instanceRepository", instances);
         ReflectionTestUtils.setField(tool, "workflowEngine", engine);
         return tool;
     }
@@ -81,6 +87,7 @@ class ApprovalActionExecuteToolForceInsertContractTest {
                         assertThat(e.getErrorCode()).isEqualTo("FORCE_INSERT_APPROVAL_VIA_OA"));
         verify(engine, never()).transitionNode(any(), any(), any(), any(), any());
         verify(engine, never()).transitionNode(any(), any(), any(), any(), any(), any());
+        verify(engine, never()).transitionNodeForFactory(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -101,6 +108,7 @@ class ApprovalActionExecuteToolForceInsertContractTest {
                 });
         verify(engine, never()).transitionNode(any(), any(), any(), any(), any());
         verify(engine, never()).transitionNode(any(), any(), any(), any(), any(), any());
+        verify(engine, never()).transitionNodeForFactory(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -127,5 +135,6 @@ class ApprovalActionExecuteToolForceInsertContractTest {
                 "N1", ApprovalHistory.HistoryAction.APPROVE, null);
         verify(engine, never()).transitionNode(any(), any(), any(), any(), any());
         verify(engine, never()).transitionNode(any(), any(), any(), any(), any(), any());
+        verify(engine, never()).transitionNodeForFactory(any(), any(), any(), any(), any(), any(), any());
     }
 }
