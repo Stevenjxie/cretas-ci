@@ -11,7 +11,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.BooleanNode;
-import com.fasterxml.jackson.databind.node.IntNode;
 
 import java.util.Map;
 import java.util.Objects;
@@ -260,7 +259,7 @@ public final class ToolInvocationEntry {
                                                     Map<String, Object> context) throws Exception {
         ReadPermissionHook hook = readPermissionHook;
         if (hook == null) {
-            return execute(tool, call, context);
+            return execute(site, tool, call, context, null);
         }
         Optional<String> readDenied;
         try {
@@ -274,7 +273,11 @@ public final class ToolInvocationEntry {
             AiTurnToolTrace.record(tool.getToolName(), 0L, AiTurnToolTrace.STATUS_REFUSED_PERMISSION);
             throw new Refused(Reason.PERMISSION_DENIED, site, readDenied.get());
         }
-        String result = execute(tool, call, context);
+        return execute(site, tool, call, context, hook);
+    }
+
+    private static String afterRead(ReadPermissionHook hook, Site site, ToolExecutor tool,
+                                    Map<String, Object> context, String result) {
         try {
             return hook.afterRead(site, tool, context, result);
         } catch (RuntimeException | StackOverflowError ex) {
@@ -308,12 +311,16 @@ public final class ToolInvocationEntry {
         };
     }
 
-    private static String execute(ToolExecutor tool, ToolCall call, Map<String, Object> context) throws Exception {
+    private static String execute(Site site, ToolExecutor tool, ToolCall call, Map<String, Object> context,
+                                  ReadPermissionHook hook) throws Exception {
         String toolName = tool.getToolName();
         long start = System.nanoTime();
         String status = AiTurnToolTrace.STATUS_FAILED;
         try {
             String result = tool.execute(call, context);
+            if (hook != null) {
+                result = afterRead(hook, site, tool, context, result);
+            }
             status = auditStatus(result);
             return result;
         } finally {
@@ -321,16 +328,29 @@ public final class ToolInvocationEntry {
         }
     }
 
-    /** Business tools can return a structured 403 after invocation instead of throwing a refusal. */
+    /** Classify the final envelope only. Do not search messages or arbitrary business records. */
     private static String auditStatus(String result) {
         if (AiTurnToolTrace.active() && result != null) {
             try {
                 JsonNode body = AUDIT_JSON.readTree(result);
-                if (body != null && BooleanNode.FALSE.equals(body.get("success"))
-                        && !body.path("needMoreInfo").asBoolean()
-                        && !"NEED_MORE_INFO".equals(body.path("status").textValue())) {
-                    return IntNode.valueOf(403).equals(body.get("errorCode"))
-                            ? AiTurnToolTrace.STATUS_REFUSED_PERMISSION : AiTurnToolTrace.STATUS_FAILED;
+                if (body == null || body.path("needMoreInfo").asBoolean()
+                        || "NEED_MORE_INFO".equals(body.path("status").textValue())) {
+                    return AiTurnToolTrace.STATUS_OK;
+                }
+                JsonNode data = body.path("data");
+                if (BooleanNode.FALSE.equals(body.get("success"))) {
+                    boolean denied = "403".equals(body.path("errorCode").asText())
+                            || "FORBIDDEN".equals(body.path("code").textValue())
+                            || "FORBIDDEN".equals(body.path("status").textValue())
+                            || "FORBIDDEN".equals(data.path("status").textValue());
+                    return denied ? AiTurnToolTrace.STATUS_REFUSED_PERMISSION : AiTurnToolTrace.STATUS_FAILED;
+                }
+                // AbstractBusinessTool wraps direct maps once and buildSimpleResult payloads twice.
+                JsonNode payload = data.path("data");
+                if (BooleanNode.TRUE.equals(data.get("denied")) || BooleanNode.TRUE.equals(payload.get("denied"))
+                        || ("DENIED".equals(payload.path("status").textValue())
+                        && "SELF_ONLY".equals(payload.path("reason").textValue()))) {
+                    return AiTurnToolTrace.STATUS_REFUSED_PERMISSION;
                 }
             } catch (JsonProcessingException ignored) {
                 // An unstructured tool response retains its invocation status.
