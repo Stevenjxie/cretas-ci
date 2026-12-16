@@ -1,6 +1,6 @@
 CREATE TABLE IF NOT EXISTS cost_period_policy (
     factory_id varchar(191) PRIMARY KEY,
-    mode char(1) NOT NULL CHECK (mode IN ('A','B','C')),
+    mode char(1) NOT NULL CHECK (mode IN ('A','C')),
     freeze_pending boolean NOT NULL DEFAULT false,
     updated_by bigint NOT NULL,
     updated_at timestamptz NOT NULL DEFAULT now()
