@@ -6,6 +6,11 @@
  */
 import { ref, computed, watch, onMounted } from 'vue';
 import { Calendar, Clock } from '@element-plus/icons-vue';
+import { useT } from '@/i18n-pilot/useT';
+import { localeDate } from '@/i18n/format';
+import { defaultLocale, effectiveLocale } from '@/i18n/preferences';
+
+const { t } = useT();
 
 // Types
 export type PeriodType = 'month' | 'quarter' | 'year' | 'month_range' | 'quarter_range' | 'custom';
@@ -74,20 +79,18 @@ const compareEnabled = ref(false);
 const allHistoryMode = ref(false);
 
 // Constants
-const months = [
-  { value: 1, label: '1月' },
-  { value: 2, label: '2月' },
-  { value: 3, label: '3月' },
-  { value: 4, label: '4月' },
-  { value: 5, label: '5月' },
-  { value: 6, label: '6月' },
-  { value: 7, label: '7月' },
-  { value: 8, label: '8月' },
-  { value: 9, label: '9月' },
-  { value: 10, label: '10月' },
-  { value: 11, label: '11月' },
-  { value: 12, label: '12月' }
-];
+function yearLabel(year: number) {
+  return localeDate(new Date(year, 0, 1), { year: 'numeric' });
+}
+
+function monthLabel(year: number, month: number) {
+  return localeDate(new Date(year, month - 1, 1), { year: 'numeric', month: 'short' });
+}
+
+const months = computed(() => Array.from({ length: 12 }, (_, index) => ({
+  value: index + 1,
+  label: localeDate(new Date(2000, index, 1), { month: 'short' }),
+})));
 
 const quarters = [
   { value: 1, label: 'Q1' },
@@ -100,13 +103,13 @@ const quarters = [
 const yearOptions = computed(() => {
   const years: { value: number; label: string }[] = [];
   for (let y = props.maxYear; y >= props.minYear; y--) {
-    years.push({ value: y, label: `${y}年` });
+    years.push({ value: y, label: yearLabel(y) });
   }
   return years;
 });
 
 const monthEndOptions = computed(() => {
-  return months.filter(m => m.value >= monthRangeStart.value);
+  return months.value.filter(m => m.value >= monthRangeStart.value);
 });
 
 const quarterEndOptions = computed(() => {
@@ -115,9 +118,9 @@ const quarterEndOptions = computed(() => {
 
 const customEndMonthOptions = computed(() => {
   if (customEndYear.value === customStartYear.value) {
-    return months.filter(m => m.value >= customStartMonth.value);
+    return months.value.filter(m => m.value >= customStartMonth.value);
   }
-  return months;
+  return months.value;
 });
 
 // Build current selection
@@ -202,52 +205,43 @@ const currentSelection = computed<PeriodSelection>(() => {
   };
 });
 
-// Display text for current selection
-const selectionDisplayText = computed(() => {
-  const sel = currentSelection.value;
-  if (allHistoryMode.value) return '全部历史';
-
-  switch (sel.type) {
+function periodLabel(offset: number) {
+  const year = selectedYear.value + offset;
+  switch (selectedType.value) {
     case 'month':
-      return `${selectedYear.value}年${selectedMonth.value}月`;
-    case 'quarter':
-      return `${selectedYear.value}年Q${selectedQuarter.value}`;
+      return monthLabel(year, selectedMonth.value);
     case 'year':
-      return `${selectedYear.value}年`;
-    case 'month_range':
-      return `${selectedYear.value}年${monthRangeStart.value}-${monthRangeEnd.value}月`;
-    case 'quarter_range':
-      return `${selectedYear.value}年Q${quarterRangeStart.value}-Q${quarterRangeEnd.value}`;
-    case 'custom':
-      return `${customStartYear.value}年${customStartMonth.value}月 至 ${customEndYear.value}年${customEndMonth.value}月`;
-    default:
-      return '';
-  }
-});
-
-// Compare display text
-const compareDisplayText = computed(() => {
-  if (!compareEnabled.value) return '';
-
-  const sel = currentSelection.value;
-
-  switch (sel.type) {
-    case 'month':
-      return `同期: ${selectedYear.value - 1}年${selectedMonth.value}月`;
+      return yearLabel(year);
     case 'quarter':
-      return `同期: ${selectedYear.value - 1}年Q${selectedQuarter.value}`;
-    case 'year':
-      return `同期: ${selectedYear.value - 1}年`;
-    case 'month_range':
-      return `同期: ${selectedYear.value - 1}年${monthRangeStart.value}-${monthRangeEnd.value}月`;
+      return t('smartbi.period.quarterFormat', { year, quarter: `Q${selectedQuarter.value}` });
     case 'quarter_range':
-      return `同期: ${selectedYear.value - 1}年Q${quarterRangeStart.value}-Q${quarterRangeEnd.value}`;
+      return t('smartbi.period.quarterFormat', {
+        year, quarter: `Q${quarterRangeStart.value}-Q${quarterRangeEnd.value}`,
+      });
+    case 'month_range': {
+      const start = monthRangeStart.value;
+      const end = monthRangeEnd.value;
+      // Preserve the original numeric range, including equal endpoints, in Chinese.
+      const numeric = effectiveLocale.value === defaultLocale;
+      if (!numeric && start === end) return monthLabel(year, start);
+      return t('smartbi.period.monthRange', {
+        year,
+        start: numeric ? start : months.value[start - 1].label,
+        end: numeric ? end : months.value[end - 1].label,
+      });
+    }
     case 'custom':
-      return `同期: ${customStartYear.value - 1}年${customStartMonth.value}月 至 ${customEndYear.value - 1}年${customEndMonth.value}月`;
-    default:
-      return '';
+      return t('smartbi.period.customRange', {
+        start: monthLabel(customStartYear.value + offset, customStartMonth.value),
+        end: monthLabel(customEndYear.value + offset, customEndMonth.value),
+      });
   }
-});
+}
+
+const selectionDisplayText = computed(() =>
+  allHistoryMode.value ? t('smartbi.period.history') : periodLabel(0));
+const compareDisplayText = computed(() =>
+  compareEnabled.value ? t('smartbi.period.comparison', { period: periodLabel(-1) }) : '');
 
 // Quick selection handlers
 function selectThisMonth() {
@@ -455,11 +449,11 @@ defineExpose({
       <el-radio-group v-model="activeTab" size="small" :disabled="disabled">
         <el-radio-button v-if="showQuickSelect" value="quick">
           <el-icon class="tab-icon"><Clock /></el-icon>
-          快捷选择
+          {{ t('smartbi.period.quick') }}
         </el-radio-button>
         <el-radio-button v-if="showCustomTab" value="custom">
           <el-icon class="tab-icon"><Calendar /></el-icon>
-          自定义
+          {{ t('smartbi.period.custom') }}
         </el-radio-button>
       </el-radio-group>
     </div>
@@ -473,13 +467,13 @@ defineExpose({
           :type="allHistoryMode ? 'primary' : 'default'"
           :disabled="disabled"
           @click="selectAllHistory"
-        >全部历史</el-button>
-        <el-button size="small" :disabled="disabled" @click="selectThisMonth">本月</el-button>
-        <el-button size="small" :disabled="disabled" @click="selectLastMonth">上月</el-button>
-        <el-button size="small" :disabled="disabled" @click="selectThisQuarter">本季</el-button>
-        <el-button size="small" :disabled="disabled" @click="selectLastQuarter">上季</el-button>
-        <el-button size="small" :disabled="disabled" @click="selectThisYear">本年</el-button>
-        <el-button size="small" :disabled="disabled" @click="selectLastYear">上年</el-button>
+        >{{ t('smartbi.period.history') }}</el-button>
+        <el-button size="small" :disabled="disabled" @click="selectThisMonth">{{ t('smartbi.period.thisMonth') }}</el-button>
+        <el-button size="small" :disabled="disabled" @click="selectLastMonth">{{ t('smartbi.period.lastMonth') }}</el-button>
+        <el-button size="small" :disabled="disabled" @click="selectThisQuarter">{{ t('smartbi.period.thisQuarter') }}</el-button>
+        <el-button size="small" :disabled="disabled" @click="selectLastQuarter">{{ t('smartbi.period.lastQuarter') }}</el-button>
+        <el-button size="small" :disabled="disabled" @click="selectThisYear">{{ t('smartbi.period.thisYear') }}</el-button>
+        <el-button size="small" :disabled="disabled" @click="selectLastYear">{{ t('smartbi.period.lastYear') }}</el-button>
       </div>
     </div>
 
@@ -487,7 +481,7 @@ defineExpose({
     <div class="custom-selection">
       <!-- Year Selector -->
       <div class="selector-row">
-        <span class="row-label">年份:</span>
+        <span class="row-label">{{ t('smartbi.period.yearLabel') }}</span>
         <el-select
           v-model="selectedYear"
           :disabled="disabled || selectedType === 'custom'"
@@ -506,20 +500,20 @@ defineExpose({
 
       <!-- Type Selector -->
       <div class="selector-row">
-        <span class="row-label">类型:</span>
+        <span class="row-label">{{ t('smartbi.period.type') }}</span>
         <el-radio-group v-model="selectedType" size="small" :disabled="disabled" @change="clearAllHistory">
-          <el-radio-button value="month">单月</el-radio-button>
-          <el-radio-button value="quarter">单季</el-radio-button>
-          <el-radio-button value="year">单年</el-radio-button>
-          <el-radio-button value="month_range">月份范围</el-radio-button>
-          <el-radio-button value="quarter_range">季度范围</el-radio-button>
-          <el-radio-button v-if="showCustomTab" value="custom">自定义范围</el-radio-button>
+          <el-radio-button value="month">{{ t('smartbi.period.month') }}</el-radio-button>
+          <el-radio-button value="quarter">{{ t('smartbi.period.quarter') }}</el-radio-button>
+          <el-radio-button value="year">{{ t('smartbi.period.year') }}</el-radio-button>
+          <el-radio-button value="month_range">{{ t('smartbi.period.months') }}</el-radio-button>
+          <el-radio-button value="quarter_range">{{ t('smartbi.period.quarters') }}</el-radio-button>
+          <el-radio-button v-if="showCustomTab" value="custom">{{ t('smartbi.period.range') }}</el-radio-button>
         </el-radio-group>
       </div>
 
       <!-- Value Selectors based on type -->
       <div class="selector-row">
-        <span class="row-label">选择:</span>
+        <span class="row-label">{{ t('smartbi.period.select') }}</span>
 
         <!-- Single Month -->
         <template v-if="selectedType === 'month'">
@@ -557,7 +551,7 @@ defineExpose({
 
         <!-- Single Year - no additional selector needed -->
         <template v-else-if="selectedType === 'year'">
-          <span class="display-value">{{ selectedYear }}年</span>
+          <span class="display-value">{{ yearLabel(selectedYear) }}</span>
         </template>
 
         <!-- Month Range -->
@@ -575,7 +569,7 @@ defineExpose({
               :value="m.value"
             />
           </el-select>
-          <span class="range-separator">至</span>
+          <span class="range-separator">{{ t('smartbi.period.to') }}</span>
           <el-select
             v-model="monthRangeEnd"
             :disabled="disabled"
@@ -606,7 +600,7 @@ defineExpose({
               :value="q.value"
             />
           </el-select>
-          <span class="range-separator">至</span>
+          <span class="range-separator">{{ t('smartbi.period.to') }}</span>
           <el-select
             v-model="quarterRangeEnd"
             :disabled="disabled"
@@ -653,7 +647,7 @@ defineExpose({
                 />
               </el-select>
             </div>
-            <span class="range-separator">至</span>
+            <span class="range-separator">{{ t('smartbi.period.to') }}</span>
             <div class="custom-range-item">
               <el-select
                 v-model="customEndYear"
@@ -689,7 +683,7 @@ defineExpose({
       <!-- Compare Toggle (消费方不读 compareValue 时用 show-compare=false 隐藏, 避免一个勾了没用的选项) -->
       <div v-if="showCompare" class="selector-row compare-row">
         <el-checkbox v-model="compareEnabled" :disabled="disabled">
-          启用同期对比（自动计算去年同期）
+          {{ t('smartbi.period.enableComparison') }}
         </el-checkbox>
       </div>
     </div>
