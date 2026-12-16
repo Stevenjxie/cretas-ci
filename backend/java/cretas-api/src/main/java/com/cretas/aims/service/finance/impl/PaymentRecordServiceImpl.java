@@ -131,19 +131,7 @@ public class PaymentRecordServiceImpl implements PaymentRecordService {
             throw new com.cretas.aims.exception.BusinessException(400, "收款金额必须大于 0");
         }
 
-        // 核实会同时写台账和缓存，快速收款没有登记行。三种已收口径取最大值，待核单独占用。
-        BigDecimal payable = so.getPayableAmount() != null ? so.getPayableAmount() : BigDecimal.ZERO;
-        BigDecimal cached = so.getPaidAmount() != null ? so.getPaidAmount() : BigDecimal.ZERO;
-        BigDecimal ledger = ledgerRepository.sumArPaymentsBySalesOrderId(factoryId, salesOrderId);
-        BigDecimal verified = paymentRecordRepository.sumForOrder(factoryId, salesOrderId, PaymentRecordStatus.VERIFIED);
-        BigDecimal pending = paymentRecordRepository.sumForOrder(factoryId, salesOrderId, PaymentRecordStatus.PENDING);
-        BigDecimal paid = cached.max(ledger).max(verified);
-        BigDecimal remaining = payable.subtract(paid).subtract(pending).max(BigDecimal.ZERO);
-        if (amount.compareTo(remaining) > 0) {
-            throw new com.cretas.aims.exception.BusinessException(409, "收款金额超过该订单待收余额，请调低")
-                    .withHint("待收余额 = 含税应收总额（扣除折扣）- 已收金额 - 待核金额， 请核实收款金额后重试")
-                    .withHintTarget(salesOrderId);
-        }
+        ArApServiceImpl.requireOutstanding(so, amount, ledgerRepository, paymentRecordRepository);
 
         // 防呆 R4 (幂等防双击/重试): 60s 窗口内同 工厂/销售单/金额 的待核收款 → 409 + 已有单号。
         // 金额双计入 SO paidAmount 是资金完整性 bug (edge-case 审计 2026-06-24 抓: 双击建 2 条 PENDING)。
@@ -227,21 +215,14 @@ public class PaymentRecordServiceImpl implements PaymentRecordService {
             return saved;
         }
 
-        // 同步创建 ArApTransaction (AR_PAYMENT)
-        // Issue #317 fix: thread salesOrderId so SO 收款记录 tab finds the row +
-        // SO.paidAmount can be derived. Was orphan-receipt without this.
-        arApService.recordArPayment(
-                record.getFactoryId(),
-                record.getCustomerId(),
-                record.getSalesOrderId(),
-                record.getAmount(),
-                record.getPaymentMethod() != null ? record.getPaymentMethod() : PaymentMethod.BANK_TRANSFER,
-                record.getPaymentReference(),
-                verifiedBy,
-                "收款确认: " + record.getPaymentNumber());
-
-        // 更新销售订单收款状态
-        updateSalesOrderPaymentStatus(record.getSalesOrderId(), record.getFactoryId());
+        arApService.postVerifiedPayment(saved, verifiedBy);
+        if (saved.getSalesOrderId() != null) {
+            SalesOrder order = salesOrderRepository.findById(saved.getSalesOrderId()).orElseThrow();
+            if (Boolean.TRUE.equals(order.getSettlementFlag())) {
+                eventPublisher.publishEvent(new SalesOrderSettledEvent(
+                        this, factoryId, order.getId(), order.getPaidAmount()));
+            }
+        }
 
         log.info("收款已验证: paymentId={}, amount={}", paymentId, record.getAmount());
         return saved;
@@ -315,25 +296,6 @@ public class PaymentRecordServiceImpl implements PaymentRecordService {
 
     private java.util.List<Long> scopeOwners(String factoryId) {
         return financeRowScopeQuery == null ? null : financeRowScopeQuery.recordCreators(factoryId);
-    }
-
-    private void updateSalesOrderPaymentStatus(String salesOrderId, String factoryId) {
-        if (salesOrderId == null) return;
-        SalesOrder so = salesOrderRepository.findById(salesOrderId).orElse(null);
-        if (so == null) return;
-
-        BigDecimal totalPaid = paymentRecordRepository.sumVerifiedAmountBySalesOrderId(salesOrderId);
-        so.setPaidAmount(totalPaid);
-
-        boolean settled = so.getPayableAmount() != null && totalPaid.compareTo(so.getPayableAmount()) >= 0;
-        so.setSettlementFlag(settled);
-        salesOrderRepository.save(so);
-
-        if (settled) {
-            eventPublisher.publishEvent(new SalesOrderSettledEvent(
-                    this, factoryId, salesOrderId, totalPaid));
-            log.info("销售订单已结清: orderId={}, totalPaid={}", salesOrderId, totalPaid);
-        }
     }
 
     private String generatePaymentNumber() {

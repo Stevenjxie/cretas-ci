@@ -87,6 +87,9 @@ public class ArApServiceImpl implements ArApService {
     @org.springframework.beans.factory.annotation.Autowired
     private com.cretas.aims.repository.inventory.SalesOrderRepository salesOrderRepository;
 
+    @Autowired
+    private com.cretas.aims.repository.PaymentRecordRepository paymentRecordRepository;
+
     /**
      * 🔴🔒 follow-up to #577 (2026-09-04): AR 收款发票级核销分配, mirrors
      * {@link com.cretas.aims.service.finance.PayableSettlementService} 对 AP 的用法 ——
@@ -549,6 +552,23 @@ public class ArApServiceImpl implements ArApService {
                                             String salesOrderId, BigDecimal amount,
                                             PaymentMethod method, String paymentReference,
                                             Long operatedBy, String remark) {
+        return postReceipt(factoryId, customerId, salesOrderId, amount, method, paymentReference,
+                operatedBy, remark, null);
+    }
+
+    @Override
+    @Transactional
+    public ArApTransaction postVerifiedPayment(com.cretas.aims.entity.finance.PaymentRecord record, Long verifiedBy) {
+        return postReceipt(record.getFactoryId(), record.getCustomerId(), record.getSalesOrderId(),
+                record.getAmount(), record.getPaymentMethod() != null ? record.getPaymentMethod() : PaymentMethod.BANK_TRANSFER,
+                record.getPaymentReference(), verifiedBy, "收款确认: " + record.getPaymentNumber(),
+                java.util.Objects.requireNonNull(record.getId()));
+    }
+
+    private ArApTransaction postReceipt(String factoryId, String customerId,
+                                            String salesOrderId, BigDecimal amount,
+                                            PaymentMethod method, String paymentReference,
+                                            Long operatedBy, String remark, String paymentId) {
         requireSalesOrderOwner(factoryId, salesOrderId, operatedBy);
         // Round 8-α Fix: Canvas validation rules were bypassed on recordArPayment (see R8-α Gap #4).
         // ValidationRuleEvaluator was injected but only used in recordReceivable. Now also fires
@@ -576,10 +596,21 @@ public class ArApServiceImpl implements ArApService {
                     .withHint("请使用其他收款单号, 或刷新查看已有记录").withHintTarget("paymentReference");
         }
 
+        com.cretas.aims.entity.inventory.SalesOrder order = null;
+        if (salesOrderId != null && !salesOrderId.isBlank()) {
+            order = salesOrderRepository.findByIdAndFactoryIdForUpdate(salesOrderId, factoryId)
+                    .orElseThrow(() -> new ResourceNotFoundException("销售订单不存在: " + salesOrderId));
+            if (!customerId.equals(order.getCustomerId())) {
+                throw new BusinessException(400, "收款客户与销售订单不一致").withHint("请核对销售订单的客户").withHintTarget("customerId");
+            }
+            // 核实时登记已转 VERIFIED，自动刷新后不再占用 PENDING。
+            requireOutstanding(order, amount, transactionRepository, paymentRecordRepository);
+        }
+
         // Issue #739: SO-bound 快速收款 idempotency. 防御双击 / 短时间内重复点击 "收款".
         // 5 分钟内同一 SO + 同一金额视为 dupe (业务上极少 5min 内两次同额收款).
         // amount 在表中存负数 (冲减应收), 所以这里 negate 进 query.
-        if (salesOrderId != null && !salesOrderId.isBlank()) {
+        if (order != null && paymentId == null) {
             java.time.LocalDateTime since = java.time.LocalDateTime.now().minusMinutes(5);
             List<ArApTransaction> recent = transactionRepository.findRecentArPaymentsForSO(
                     factoryId, salesOrderId, amount.negate(), since);
@@ -621,33 +652,15 @@ public class ArApServiceImpl implements ArApService {
         // SO.paidAmount can be derived. null is allowed (on-account prepayment).
         transaction.setSalesOrderId(salesOrderId);
 
+        if (paymentId != null) {
+            transaction.setSourceType("PAYMENT_RECORD");
+            transaction.setSourceId(paymentId);
+        }
         log.info("应收收款: factoryId={}, customerId={}, salesOrderId={}, amount={}, balance={}",
                 factoryId, customerId, salesOrderId, amount, newBalance);
         ArApTransaction saved = transactionRepository.save(transaction);
 
-        // Issue #317 fix: sync SO.paidAmount + settlementFlag so SO.paymentStatus
-        // (derived from paidAmount vs totalAmount) reflects the receipt. Skipped
-        // when salesOrderId is null (on-account customer prepayment, no SO scope).
-        if (salesOrderId != null && !salesOrderId.isBlank()) {
-            com.cretas.aims.entity.inventory.SalesOrder so =
-                    salesOrderRepository.findById(salesOrderId)
-                            .filter(s -> factoryId.equals(s.getFactoryId()))
-                            .orElse(null);
-            if (so != null) {
-                BigDecimal totalPaid = transactionRepository
-                        .sumArPaymentsBySalesOrderId(factoryId, salesOrderId);
-                so.setPaidAmount(totalPaid != null ? totalPaid : BigDecimal.ZERO);
-                boolean settled = so.getPayableAmount() != null
-                        && so.getPaidAmount().compareTo(so.getPayableAmount()) >= 0;
-                so.setSettlementFlag(settled);
-                salesOrderRepository.save(so);
-                log.info("销售订单收款状态已更新: salesOrderId={}, totalPaid={}, settled={}",
-                        salesOrderId, so.getPaidAmount(), settled);
-            } else {
-                log.warn("销售订单不存在或不属于该工厂, 跳过 paidAmount 更新: salesOrderId={}, factoryId={}",
-                        salesOrderId, factoryId);
-            }
-        }
+        if (order != null) recomputePaidAmount(order);
 
         // 🔴🔒 follow-up to #577 (2026-09-04): 把这笔收款分配到该 SO 下具体的 AR_INVOICE,
         // 维护 settled_amount/outstanding_amount/payment_status —— 挂账时初始化之后
@@ -1437,6 +1450,30 @@ public class ArApServiceImpl implements ArApService {
         org.springframework.beans.BeanUtils.copyProperties(source, copy);
         copy.setBalanceAfter(null);
         return copy;
+    }
+
+    static void requireOutstanding(com.cretas.aims.entity.inventory.SalesOrder order, BigDecimal amount,
+                                   ArApTransactionRepository ledger,
+                                   com.cretas.aims.repository.PaymentRecordRepository records) {
+        String factory = order.getFactoryId();
+        String id = order.getId();
+        BigDecimal payable = order.getPayableAmount() == null ? BigDecimal.ZERO : order.getPayableAmount();
+        BigDecimal received = ledger.sumArPaymentsBySalesOrderId(factory, id);
+        BigDecimal pending = records.sumForOrder(factory, id, com.cretas.aims.entity.enums.PaymentRecordStatus.PENDING);
+        BigDecimal credits = ledger.sumOrderCredits(factory, id);
+        BigDecimal remaining = payable.subtract(received).subtract(pending).subtract(credits).max(BigDecimal.ZERO);
+        if (amount.compareTo(remaining) > 0) {
+            throw new BusinessException(409, "收款金额超过该订单待收余额，请调低")
+                    .withHint("待收余额 = 含税应收总额（扣除折扣）- 已收金额 - 待核金额 - 已生效冲减")
+                    .withHintTarget(id);
+        }
+    }
+
+    private void recomputePaidAmount(com.cretas.aims.entity.inventory.SalesOrder order) {
+        BigDecimal received = transactionRepository.sumArPaymentsBySalesOrderId(order.getFactoryId(), order.getId());
+        order.setPaidAmount(received);
+        order.setSettlementFlag(order.getPayableAmount() != null && received.compareTo(order.getPayableAmount()) >= 0);
+        salesOrderRepository.save(order);
     }
 
     private void requireSalesOrderOwner(String factoryId, String salesOrderId, Long operatedBy) {

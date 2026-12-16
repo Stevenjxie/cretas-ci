@@ -39,6 +39,11 @@ public interface ArApTransactionRepository extends JpaRepository<ArApTransaction
 
     Optional<ArApTransaction> findByIdAndFactoryId(String id, String factoryId);
 
+    @Query(value = "SELECT " + FinanceOwnershipSql.AR_AP_OWNER_T + " FROM ar_ap_transactions t "
+            + "WHERE t.factory_id=:factoryId AND t.id=:id AND t.deleted_at IS NULL "
+            + "AND t.source_type='PAYMENT_RECORD'", nativeQuery = true)
+    Long verifiedReceiptOwner(@Param("factoryId") String factoryId, @Param("id") String id);
+
     /** DB-side owner filter; source rows with unknown/cross-factory provenance evaluate to NULL. */
     @Query(value = "SELECT t.* FROM ar_ap_transactions t "
             + "WHERE t.factory_id=:factoryId AND t.deleted_at IS NULL "
@@ -602,6 +607,25 @@ public interface ArApTransactionRepository extends JpaRepository<ArApTransaction
     BigDecimal sumArPaymentsBySalesOrderId(
             @Param("factoryId") String factoryId,
             @Param("salesOrderId") String salesOrderId);
+
+    // 退货冲减按来源单关联，手工调整只计明确归属本单、已生效的减项。
+    @Query(value = """
+            SELECT COALESCE(SUM(ABS(t.amount)), 0)
+            FROM ar_ap_transactions t
+            WHERE t.factory_id = :factoryId AND t.deleted_at IS NULL
+              AND t.approval_status = 'APPROVED' AND t.counterparty_type = 'CUSTOMER'
+              AND (t.transaction_type = 'AR_CREDIT_NOTE'
+                   OR (t.transaction_type = 'AR_ADJUSTMENT' AND t.amount < 0
+                       AND coalesce(t.source_type, '') <> 'RETURN_REFUND_REVERSAL'))
+              AND (t.sales_order_id = :salesOrderId OR
+                   (t.sales_order_id IS NULL AND t.source_type = 'RETURN_ORDER' AND EXISTS (
+                       SELECT 1 FROM return_orders r WHERE r.factory_id = t.factory_id
+                         AND r.id = t.source_id AND r.return_type = 'SALES_RETURN'
+                         AND r.source_order_id = :salesOrderId AND r.deleted_at IS NULL
+                         AND r.counterparty_id = t.counterparty_id)))
+            """, nativeQuery = true)
+    BigDecimal sumOrderCredits(@Param("factoryId") String factoryId,
+                               @Param("salesOrderId") String salesOrderId);
 
     /** 按交易类型统计 */
     @Query("SELECT t.transactionType, COUNT(t), COALESCE(SUM(t.amount), 0) " +

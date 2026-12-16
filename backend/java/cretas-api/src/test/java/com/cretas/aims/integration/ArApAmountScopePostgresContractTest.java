@@ -168,13 +168,15 @@ class ArApAmountScopePostgresContractTest {
     private static final Map<String, String> AMOUNTS = Map.of("accountsReceivable", "12302.11",
             "accountsPayable", "5378.30", "customerPrepayments", "43.56");
     private static final Set<String> TABLES = Set.of("users", "role_definitions", "ar_ap_transactions",
+            "payment_records", "sales_orders", "sales_delivery_records", "purchase_orders",
+            "purchase_receive_records", "ar_ap_payment_allocations", "payment_requests", "return_orders",
             "factory_module_configs", "platform_role_permissions", "tool_call_cache", "tool_call_records");
 
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories(basePackages = "com.cretas.aims.repository", includeFilters = @Filter(
-            type = FilterType.REGEX, pattern = ".*\\.(UserRepository|RoleDefinitionRepository|ArApTransactionRepository"
+            type = FilterType.REGEX, pattern = ".*\\.(UserRepository|RoleDefinitionRepository|PaymentRecordRepository|ArApTransactionRepository"
             + "|FactoryModuleConfigRepository|PlatformRolePermissionRepository|ToolCallCacheRepository|ToolCallRecordRepository)"))
     @Import({com.cretas.aims.config.PriceSensitiveJacksonConfig.class, PermissionServiceImpl.class, PriceVisibility.class, PriceFieldResponseAdvice.class, ArApAmountAccess.class,
             ArApReportProjection.class, ArApServiceImpl.class, FinanceRowScopeQuery.class,
@@ -281,13 +283,6 @@ class ArApAmountScopePostgresContractTest {
 
     @BeforeEach
     void seed() throws Exception {
-        try (var connection = DriverManager.getConnection(pgUrl(), System.getenv("CRETAS_WORKFLOW_PG_USER"), pgPassword());
-             var statement = connection.createStatement()) {
-            connection.setSchema(SCHEMA);
-            if (!connection.getMetaData().getTables(null, SCHEMA, "sales_orders", null).next()) {
-                FinanceScopePostgresContractTest.createOwnershipSourceTables(statement);
-            }
-        }
         jdbc.execute("CREATE TABLE IF NOT EXISTS factory_role_data_scopes (factory_id varchar, role_code varchar, data_scope varchar)");
         jdbc.execute("DELETE FROM factory_role_data_scopes");
         for (String table : List.of("tool_call_cache", "tool_call_records", "ar_ap_transactions", "users", "factory_module_configs")) {
