@@ -212,7 +212,7 @@ public class OperatingReportGenerator {
                 throw new ModelUnavailable();
             }
         }
-        var response = model.chatForAnalysis(identity, redacted.text(0), redacted.text(1) + suffix, null);
+        var response = model.chatForAutomaticReport(identity, redacted.text(0), redacted.text(1) + suffix);
         if (response == null || !response.isCompleteText()) {
             throw new ModelUnavailable();
         }
