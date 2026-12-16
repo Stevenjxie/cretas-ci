@@ -44,7 +44,7 @@ public record ProcessSecretBatchCosts(BigDecimal totalCost, BigDecimal totalOutp
     /**
      * {@code to} 为 null = 不设上限。按天的三张表与按天查询 (当天 00:00:00 ~ 23:59:59) 同口径:
      * {@code costByDay} = {@code calculateDailyCost} (SUM totalCost); {@code outputByDay} = {@code calculateDailyOutput}
-     * (SUM actualQuantity, 含文员在制批次); {@code yieldRateByDay} = {@code calculateDailyYieldRate}
+     * (SUM actualQuantity, 仅 isTrial=false, 含文员在制批次); {@code yieldRateByDay} = {@code calculateDailyYieldRate}
      * (已完成批次 yieldRate 的平均, 空值不计, 两位小数)。某天没有可见行 = 该天不在表里 (null, 与原查询一致)。
      */
     public static ProcessSecretBatchCosts of(ProcessSecretLlmCostScope.Excluded excluded, List<ProductionBatch> batches,
@@ -78,7 +78,9 @@ public record ProcessSecretBatchCosts(BigDecimal totalCost, BigDecimal totalOutp
             java.time.LocalDate day = batch.getCreatedAt().toLocalDate();
             // 按天查询的窗口止于 23:59:59 (与上面成本同一判据)
             if (batch.getCreatedAt().isAfter(day.atTime(23, 59, 59))) continue;
-            if (batch.getActualQuantity() != null) outputByDay.merge(day, batch.getActualQuantity(), BigDecimal::add);
+            if (Boolean.FALSE.equals(batch.getIsTrial()) && batch.getActualQuantity() != null) {
+                outputByDay.merge(day, batch.getActualQuantity(), BigDecimal::add);
+            }
             if (batch.getYieldRate() != null
                     && batch.getStatus() == com.cretas.aims.entity.enums.ProductionBatchStatus.COMPLETED) {
                 yieldSumByDay.merge(day, batch.getYieldRate(), BigDecimal::add);

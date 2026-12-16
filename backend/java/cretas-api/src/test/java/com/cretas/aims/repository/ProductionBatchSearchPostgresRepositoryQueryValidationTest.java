@@ -3,6 +3,10 @@ package com.cretas.aims.repository;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.enums.ProductionBatchStatus;
 import com.cretas.aims.integration.DisposablePostgresTargetGuard;
+import com.cretas.aims.service.impl.ProcessingServiceImpl;
+import com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope;
+import org.mockito.Mockito;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,6 +29,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.sql.DriverManager;
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -163,6 +170,30 @@ class ProductionBatchSearchPostgresRepositoryQueryValidationTest {
                 FACTORY, null, null, true, "PRIVATE-FOREIGN-PLAN-872", PAGE);
         assertThat(foreignPlanMatch.getTotalElements()).isZero();
         assertThat(foreignPlanMatch.getContent()).isEmpty();
+    }
+
+    @Test
+    void productionTrendCountsOnlyFormalOutputOnMixedDaysForBothVisibilityPaths() {
+        String factory = "IT-TREND";
+        ProductionBatch regular = save("REGULAR", ProductionBatchStatus.COMPLETED, null, factory);
+        regular.setActualQuantity(new BigDecimal("100.00"));
+        regular.setIsTrial(false);
+        ProductionBatch trial = save("TRIAL", ProductionBatchStatus.COMPLETED, null, factory);
+        trial.setActualQuantity(new BigDecimal("26.60"));
+        trial.setIsTrial(true);
+        repository.flush();
+
+        ProcessingServiceImpl service = Mockito.mock(ProcessingServiceImpl.class, Mockito.CALLS_REAL_METHODS);
+        ReflectionTestUtils.setField(service, "productionBatchRepository", repository);
+        ProcessSecretLlmCostScope scope = Mockito.mock(ProcessSecretLlmCostScope.class);
+        ReflectionTestUtils.setField(service, "llmCostScope", scope);
+        var restricted = new ProcessSecretLlmCostScope.Excluded(
+                Set.of("OTHER-PRODUCT"), Set.of(), Set.of(), Map.of(), Set.of());
+        Mockito.when(scope.forCurrentCaller(factory)).thenReturn(ProcessSecretLlmCostScope.Excluded.NONE, restricted);
+        var expected = List.of(Map.of("date", regular.getCreatedAt().toLocalDate().toString(),
+                "value", new BigDecimal("100.00"), "output", new BigDecimal("100.00")));
+        assertThat(service.getTrendAnalysis(factory, "production", 1).get("productionTrend")).isEqualTo(expected);
+        assertThat(service.getTrendAnalysis(factory, "production", 1).get("productionTrend")).isEqualTo(expected);
     }
 
     private ProductionBatch save(String number, ProductionBatchStatus status, Long supervisorId, String factory) {
