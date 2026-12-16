@@ -23,6 +23,10 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.annotation.DirtiesContext;
+import com.cretas.aims.repository.config.FactoryModuleConfigRepository;
+import com.cretas.aims.repository.permission.PlatformRolePermissionRepository;
+import com.cretas.aims.entity.config.FactoryModuleConfig;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
@@ -72,6 +76,8 @@ class FinishedGoodsStockPostgresContractTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired FinishedGoodsBatchRepository batches;
     @Autowired UserRepository users;
+    @Autowired FactoryModuleConfigRepository modules;
+    @Autowired PlatformRolePermissionRepository platform;
     @Autowired RoleDefinitionRepository roles;
     @Autowired CustomerRepository customers;
     @Autowired AIIntentConfigRepository intents;
@@ -124,12 +130,17 @@ class FinishedGoodsStockPostgresContractTest {
     @ParameterizedTest
     @ValueSource(booleans = {false,true})
     void stockThroughMobileEntry(boolean stream) throws Exception {
-        for (String role : List.of("warehouse_manager", "viewer", "factory_super_admin", "unactivated")) {
+        for (String scenario : List.of("warehouse_manager", "viewer", "factory_super_admin", "restricted")) {
+            boolean restricted = scenario.equals("restricted");
+            String role = restricted ? "viewer" : scenario;
+            modules.deleteAll();
+            if (restricted) modules.saveAndFlush(FactoryModuleConfig.builder().factoryId("F006").moduleCode("inventory")
+                    .roleModuleOverride(Map.of("viewer", Map.of("inventory","none","sales","none","quality","none"))).build());
             jdbc.update("delete from users where id=862");
             jdbc.update("insert into users(id,factory_id,username,password_hash,is_active,role_code,created_at,updated_at) values (862,'F006','stock-test',?,true,?,now(),now())", UUID.randomUUID().toString(), role);
             String wire = call(stream, role);
             assertThat(wire).doesNotContain("other-factory");
-            if (role.equals("unactivated")) {
+            if (restricted) {
                 assertThat(wire).contains("PERMISSION").doesNotContain("pending-only","overdrawn");
                 continue;
             }
@@ -175,6 +186,8 @@ class FinishedGoodsStockPostgresContractTest {
 
     private String call(boolean stream, String role) throws Exception {
         var permissions = new PermissionServiceImpl();
+        setField(permissions,"factoryConfigRepo",modules);
+        setField(permissions,"platformRepo",platform);
         var guard = new ToolRbacGuard();
         var advice = new PriceFieldResponseAdvice();
         for (Object target : List.of(guard,advice)) {

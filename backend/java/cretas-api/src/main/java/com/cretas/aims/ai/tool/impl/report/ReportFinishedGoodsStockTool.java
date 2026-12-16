@@ -40,6 +40,7 @@ public class ReportFinishedGoodsStockTool extends AbstractBusinessTool {
         return Map.of("type", "object", "properties", Map.of(), "additionalProperties", false);
     }
     @Override protected List<String> getRequiredParameters() { return List.of(); }
+    @Override protected boolean rejectUnknownReadFilters() { return true; }
 
     private record Product(String id, String unit) {}
     private static final Set<String> HELD = Set.of(Status.PENDING_INSPECTION, Status.FROZEN, Status.DEFECTIVE);
