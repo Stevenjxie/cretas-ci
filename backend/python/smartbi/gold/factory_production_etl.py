@@ -468,14 +468,18 @@ async def prune_soft_deleted_fact_batches(
 
 # ── Stage 1b: Silver — sync_fact_production_report ───────────────────────────
 
+# Pinned to ProcessWorkReportingServiceImpl's approved worker total.
+_REPORT_APPROVAL = "APPROVED"
+
+
 async def sync_fact_production_report(
     cretas_pool: asyncpg.Pool,
     smartbi_pool: asyncpg.Pool,
     factory_id: str,
 ) -> int:
-    """Upsert production_reports (YIELD type) into fact_production_report (Silver).
+    """Mirror approved YIELD reports into Silver, read directly by Gold process-cost.
 
-    Source filter:
+    Full snapshot before approval filtering:
         report_type = 'YIELD'
         AND deleted_at IS NULL
 
@@ -501,6 +505,7 @@ async def sync_fact_production_report(
                 batch_id,
                 process_order,
                 process_category,
+                approval_status,
                 report_date,
                 report_kind,
                 input_quantity,
@@ -519,12 +524,15 @@ async def sync_fact_production_report(
             factory_id,
         )
 
+    # One unbounded fetch supplies both keys and payload. An empty source is
+    # inconclusive, whereas a nonempty snapshot can prove every approval revoked.
     if not rows:
-        logger.info(
-            "[factory-etl] no YIELD reports for factory=%s", factory_id
+        logger.warning(
+            "[factory-etl] empty YIELD snapshot for factory=%s, keeping report facts", factory_id
         )
         return 0
 
+    rows = [r for r in rows if r["approval_status"] == _REPORT_APPROVAL]
     # Build parallel arrays for UNNEST bulk upsert
     source_pks = [str(r["id"]) for r in rows]
     batch_ids = [str(r["batch_id"]) if r["batch_id"] is not None else None for r in rows]
@@ -627,6 +635,19 @@ async def sync_fact_production_report(
                 input_qtys, output_qtys, good_qtys, yield_rates,
                 total_work_minutes, total_workers,
                 labor_costs, material_costs, cost_sources,
+            )
+            # Same tenant and transaction as the upsert. A failed write rolls
+            # back both operations. Report Gold has no separate rollup table.
+            await dst.execute(
+                """
+                DELETE FROM fact_production_report AS fact
+                WHERE fact.factory_id = $1
+                  AND NOT EXISTS (
+                      SELECT 1 FROM unnest($2::text[]) AS approved(pk)
+                      WHERE approved.pk = fact.source_pk
+                  )
+                """,
+                factory_id, source_pks,
             )
 
     count = len(result)

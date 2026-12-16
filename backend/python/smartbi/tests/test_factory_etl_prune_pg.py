@@ -86,6 +86,7 @@ async def pool():
             await sup.execute(f"ALTER TABLE production_batches ADD COLUMN {col} {typ}")
         await sup.execute(
             """CREATE TABLE production_reports (id BIGINT PRIMARY KEY, factory_id varchar(50), report_type varchar(20),
+               approval_status text,
                deleted_at timestamp, batch_id bigint, process_order int, process_category varchar(50), report_date date,
                report_kind varchar(20), input_quantity numeric, output_quantity numeric, good_quantity numeric,
                total_work_minutes int, total_workers int, labor_cost numeric, material_cost numeric)""")

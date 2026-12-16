@@ -111,6 +111,7 @@ def _make_cretas_row(
 ) -> dict:
     return {
         "id": id_,
+        "approval_status": "APPROVED",
         "batch_id": batch_id,
         "process_order": process_order,
         "process_category": process_category,
