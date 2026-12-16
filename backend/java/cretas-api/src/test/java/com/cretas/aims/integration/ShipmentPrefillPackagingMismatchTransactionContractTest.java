@@ -431,6 +431,31 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
                 + "WHERE factory_id = ? AND id = ?", BigDecimal.class, factoryId, heldStock)).isEqualByComparingTo("20");
     }
 
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+    void partialStockAndPendingInspectionRejectWholeShipment() {
+        noLedgerReservation();
+        String available = batch("FG-PART", "4", "12");
+        String pending = pendingBatch();
+        SalesDeliveryRecord shipment = createShipment("12", "6");
+        assertThatThrownBy(() -> salesService.warehouseConfirmDelivery(factoryId, shipment.getId(), Map.of(), userId))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessage()).contains("可用库存不足", "FG-PART-", "2");
+                });
+        assertThat(allocatedBatchIds(shipment)).isEmpty();
+        assertThat(shipped(available)).isZero();
+        assertThat(shipped(pending)).isZero();
+        assertThat(deliveries.findById(shipment.getId()).orElseThrow().getStatus()).isEqualTo(shipment.getStatus());
+    }
+
+    private String pendingBatch() {
+        String id = batch("FG-PENDING", "100", "12");
+        assertThat(jdbc.update("UPDATE finished_goods_batches SET status = 'PENDING_INSPECTION' WHERE factory_id = ? AND id = ?",
+                factoryId, id)).isOne();
+        return id;
+    }
+
     private void noLedgerReservation() {
         org.mockito.Mockito.when(reservationLedgerService.activeReservedForLine(
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
