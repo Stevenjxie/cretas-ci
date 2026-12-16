@@ -258,6 +258,7 @@ class ToolDispatchServiceParameterGroundingTest {
         assertThat(r.getStatus()).isEqualTo("NEED_MORE_INFO");
         verify(service, never()).complete(anyString(), anyLong(), any(), any());
         verify(learning, never()).learnFromLLMExtraction(anyString(), anyString(), anyString(), anyMap());
+        verify(learning, never()).learnFromLLMExtraction(anyString(), anyString(), anyString(), anyMap(), any());
     }
 
     @Test

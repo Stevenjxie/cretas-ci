@@ -43,6 +43,10 @@ public interface ParameterExtractionLearningService {
     void learnFromLLMExtraction(
             String factoryId, String intentCode, String userInput, Map<String, Object> extractedParams);
 
+    /** Only the dispatcher's tool schema may identify required entity parameters. */
+    void learnFromLLMExtraction(String factoryId, String intentCode, String userInput,
+            Map<String, Object> extractedParams, List<String> requiredParams);
+
     /**
      * 用户确认后提升规则置信度
      *

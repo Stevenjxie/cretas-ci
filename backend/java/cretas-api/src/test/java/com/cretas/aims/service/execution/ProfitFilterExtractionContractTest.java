@@ -35,7 +35,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * The whole-scope profit tools refuse a channel / customer / product / other filter. That refusal only
- * works if the dispatcher really asks the model for those optional parameters. Here the real
+ * uses structured decision parameters. Generic extraction must never supply them. Here the real
  * {@link ToolDispatchService#extractParametersWithLLM} runs against the real tool schemas; the only stub
  * is the model's raw reply. The extracted parameters are then handed to the real tool.
  */
@@ -75,7 +75,7 @@ class ProfitFilterExtractionContractTest {
     }
 
     @Test
-    void everyProfitToolAsksTheModelForTheFilterTheUserSpoke() {
+    void genericExtractionNeitherRequestsNorAcceptsScope() {
         Map<String, String[]> spoken = Map.of(
                 "channel", new String[]{"11月线上渠道毛利", "{\"channel\":\"线上\"}", "线上"},
                 "customerName", new String[]{"11月永辉超市的毛利", "{\"customerName\":\"永辉超市\"}", "永辉超市"},
@@ -85,9 +85,12 @@ class ProfitFilterExtractionContractTest {
             for (Map.Entry<String, String[]> c : spoken.entrySet()) {
                 clearInvocations(llm);
                 modelReplies(c.getValue()[1]);
-                Map<String, Object> extracted = dispatch.extractParametersWithLLM("F1", c.getValue()[0], tool, NOVEMBER);
-                assertThat(extracted).as(tool.getToolName() + " " + c.getValue()[0]).containsEntry(c.getKey(), c.getValue()[2]);
-                verify(llm).chatWithTools(anyString(), anyString(), anyList());
+                Map<String, Object> extracted = dispatch.extractParametersWithLLM("F1", c.getValue()[0], tool, Map.of());
+                assertThat(extracted).as(tool.getToolName() + " " + c.getValue()[0]).doesNotContainKey(c.getKey());
+                var schema = org.mockito.ArgumentCaptor.forClass(List.class);
+                verify(llm).chatWithTools(anyString(), anyString(), schema.capture());
+                var fn = ((com.cretas.aims.ai.dto.Tool) schema.getValue().get(0)).getFunction();
+                assertThat(fn.getParameters().get("properties").toString()).doesNotContain(c.getKey());
             }
         }
     }
@@ -114,7 +117,9 @@ class ProfitFilterExtractionContractTest {
                     new String[]{"11月永辉超市的毛利", "{\"customerName\":\"永辉超市\"}"})) {
                 modelReplies(spoken[1]);
                 Map<String, Object> extracted = dispatch.extractParametersWithLLM("F1", spoken[0], c.getKey(), NOVEMBER);
-                assertThat(execute(c.getKey(), extracted)).as(c.getKey().getToolName() + " " + spoken[0]).contains(c.getValue());
+                assertThat(extracted).doesNotContainKeys(REFUSED_KEYS.toArray(String[]::new));
+                Map<String,Object> decision = new ObjectMapper().readValue(spoken[1], Map.class);
+                assertThat(execute(c.getKey(), decision)).as(c.getKey().getToolName() + " " + spoken[0]).contains(c.getValue());
             }
         }
         verifyNoInteractions(shippedQuery, sheetAnalysis, salesQuery);

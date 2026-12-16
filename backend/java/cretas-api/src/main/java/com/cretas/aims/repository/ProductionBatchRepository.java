@@ -510,11 +510,13 @@ public interface ProductionBatchRepository extends JpaRepository<ProductionBatch
     BigDecimal calculateAverageEfficiency(@Param("factoryId") String factoryId,
                                           @Param("startDate") LocalDateTime startDate);
 
-    /**
-     * 计算每日产量
-     */
-    @Query("SELECT SUM(p.actualQuantity) FROM ProductionBatch p WHERE p.factoryId = :factoryId " +
-           "AND p.createdAt >= :startDate AND p.createdAt <= :endDate")
+    // 趋势和完工登记只计明确标为非试产的批次。原生查询需显式排除软删除。
+    String NON_TRIAL_BATCH_SQL = " AND b.is_trial = false AND b.deleted_at IS NULL ";
+
+    /** 每日产量沿用创建时间，完工登记按完工时间。 */
+    @Query(value = "SELECT SUM(b.actual_quantity) FROM production_batches b WHERE b.factory_id = :factoryId " +
+           NON_TRIAL_BATCH_SQL +
+           "AND b.created_at >= :startDate AND b.created_at <= :endDate", nativeQuery = true)
     BigDecimal calculateDailyOutput(@Param("factoryId") String factoryId,
                                    @Param("startDate") LocalDateTime startDate,
                                    @Param("endDate") LocalDateTime endDate);
@@ -896,8 +898,7 @@ public interface ProductionBatchRepository extends JpaRepository<ProductionBatch
                    "WHERE b.factory_id = :factoryId " +
                    "  AND b.status = 'COMPLETED' " +
                    "  AND b.batch_type <> 'CLERK_WIP' " +
-                   "  AND b.is_trial = false " +
-                   "  AND b.deleted_at IS NULL " +
+                   NON_TRIAL_BATCH_SQL +
                    "  AND b.end_time >= :since " +
                    "  AND (CAST(:productTypeId AS text) IS NULL OR b.product_type_id = :productTypeId) " +
                    "ORDER BY b.end_time DESC NULLS LAST",

@@ -203,6 +203,8 @@ class ReportSubjectNotFilterEntryContractTest {
             var learned = ArgumentCaptor.forClass(Map.class);
             verify((ParameterExtractionLearningService) learning, Mockito.atMost(1))
                     .learnFromLLMExtraction(anyString(), anyString(), anyString(), learned.capture());
+            verify((ParameterExtractionLearningService) learning, Mockito.atMost(1))
+                    .learnFromLLMExtraction(anyString(), anyString(), anyString(), learned.capture(), any());
             for (Map<?, ?> params : learned.getAllValues()) {
                 assertThat(params.containsKey("querySubject") || params.containsKey("unsupportedConditions")).isFalse();
             }

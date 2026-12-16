@@ -1450,7 +1450,7 @@ class StreamTurnCollectorEntryParityContractTest {
     }
 
     /** Factory-wide query stub whose every figure is the sentinel 12345.67, so any fallback to it is visible in the reply. */
-    private static com.cretas.aims.service.reports.OperatingReportGrossMarginQuery factoryWideMarginQuery() {
+    static com.cretas.aims.service.reports.OperatingReportGrossMarginQuery factoryWideMarginQuery() {
         var marginQuery = mock(com.cretas.aims.service.reports.OperatingReportGrossMarginQuery.class);
         when(marginQuery.fetch(anyString(), any(), any())).thenReturn(
                 com.cretas.aims.service.reports.OperatingReportGrossMarginQuery.payload(
@@ -1459,7 +1459,7 @@ class StreamTurnCollectorEntryParityContractTest {
     }
 
     /** Real sales-margin tool, with a price view that shows every amount so a leaked figure cannot hide behind masking. */
-    private static ToolExecutor salesMarginTool(com.cretas.aims.service.reports.OperatingReportGrossMarginQuery marginQuery) {
+    static ToolExecutor salesMarginTool(com.cretas.aims.service.reports.OperatingReportGrossMarginQuery marginQuery) {
         var tool = spy(new com.cretas.aims.ai.tool.impl.report.ReportSalesMarginSummaryTool());
         org.mockito.Mockito.doReturn(true).when(tool).hasPermission(anyString());
         ReflectionTestUtils.setField(tool, "marginQuery", marginQuery);
@@ -1497,7 +1497,7 @@ class StreamTurnCollectorEntryParityContractTest {
         return query;
     }
 
-    private static ToolExecutor shippedTool(com.cretas.aims.service.finance.ShippedGrossProfitChatQuery query) {
+    static ToolExecutor shippedTool(com.cretas.aims.service.finance.ShippedGrossProfitChatQuery query) {
         var tool = spy(new com.cretas.aims.ai.tool.impl.report.ReportShippedGrossProfitTool());
         org.mockito.Mockito.doReturn(true).when(tool).hasPermission(anyString());
         ReflectionTestUtils.setField(tool, "query", query);
@@ -1525,10 +1525,11 @@ class StreamTurnCollectorEntryParityContractTest {
         when(h.dispatchLlm.hasToolCalls(extraction)).thenReturn(true);
         when(h.dispatchLlm.getFirstToolCall(extraction)).thenReturn(ToolCall.of("x1", "extract_parameters", modelArguments));
         String selectedToolName = tool.getToolName();
+        Map<String,Object> decision = new ObjectMapper().readValue(modelArguments, Map.class);
         var router = mock(com.cretas.aims.service.ToolRouterService.class);
         when(router.selectExactlyOne(anyString(), any(), anyList())).thenReturn(
                 com.cretas.aims.service.ToolRouterService.SelectedTools.builder().tools(List.of(
-                        com.cretas.aims.service.ToolRouterService.SelectedTools.SelectedTool.builder().toolName(selectedToolName).order(1).build())).build());
+                        com.cretas.aims.service.ToolRouterService.SelectedTools.SelectedTool.builder().toolName(selectedToolName).arguments(decision).order(1).build())).build());
         var real = new DynamicToolSelectionService(router, h.toolRegistry, new ObjectMapper());
         when(h.dynamicTools.executeConfiguredGroup(anyString(), any(), any(), any(), any(), any(), anySet(), any()))
                 .thenAnswer(inv -> real.executeConfiguredGroup(inv.getArgument(0), inv.getArgument(1), inv.getArgument(2),
