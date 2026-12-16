@@ -4,20 +4,20 @@ import { get, post } from '@/api/request';
 import { useT } from '@/i18n-pilot/useT';
 
 interface Pool {
-  stockId: number;
-  planId: string;
+  stockId: number | string;
+  planId?: string;
   batch: string;
   product: string;
   unit: string;
   quantity: number;
   version: number;
-  outputs: number;
+  outputs?: number;
   shipments: number;
 }
 
-const props = defineProps<{ factoryId: string }>();
+const props = defineProps<{ factoryId: string; finished?: boolean }>();
 const { t } = useT();
-const endpoint = `/${props.factoryId}/finance/pending-semi-costs`;
+const endpoint = `/${props.factoryId}/finance/${props.finished ? 'pending-finished-costs' : 'pending-semi-costs'}`;
 const pools = ref<Pool[]>([]);
 const selected = ref<Pool>();
 const cost = ref('');
@@ -56,7 +56,7 @@ async function save() {
   busy.value = true;
   notice.value = '';
   try {
-    const result = await post<{ workflowId?: string; updatedBatches: number }>(`${endpoint}/${row.stockId}`, {
+    const result = await post<{ workflowId?: string; updatedBatches: number }>(`${endpoint}/${encodeURIComponent(row.stockId)}`, {
       unit: row.unit, version: row.version, idempotencyKey: key, unitCost: cost.value,
       documentRef: documentRef.value.trim(), attachmentRef: attachmentRef.value.trim() || null,
     });
@@ -74,10 +74,10 @@ onMounted(load);
 </script>
 
 <template>
-  <section class="cs-card pending-cost" data-testid="pending-semi-costs">
+  <section class="cs-card pending-cost" :data-testid="finished ? 'pending-finished-costs' : 'pending-semi-costs'">
     <header>
-      <strong>{{ t('common.semiCost.title') }} ({{ pools.length }})</strong>
-      <UButton color="neutral" variant="outline" :loading="busy" @click="load">{{ t('common.semiCost.refresh') }}</UButton>
+      <strong>{{ finished ? t('common.finishedCost.title') : t('common.semiCost.title') }} ({{ pools.length }})</strong>
+      <UButton color="neutral" variant="outline" :loading="busy" :disabled="!!selected" @click="load">{{ t('common.semiCost.refresh') }}</UButton>
     </header>
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="failed" role="alert">{{ t('common.semiCost.failure') }}</p>
@@ -85,14 +85,14 @@ onMounted(load);
     <div v-if="pools.length" class="scroll">
       <table>
         <thead><tr>
-          <th>{{ t('common.semiCost.product') }}</th><th>{{ t('common.semiCost.plan') }}</th>
-          <th>{{ t('common.semiCost.quantity') }}</th><th>{{ t('common.semiCost.impact') }}</th>
+          <th>{{ t('common.semiCost.product') }}</th><th v-if="!finished">{{ t('common.semiCost.plan') }}</th>
+          <th>{{ t('common.semiCost.quantity') }}</th><th>{{ finished ? t('common.finishedCost.shipments') : t('common.semiCost.impact') }}</th>
           <th>{{ t('common.semiCost.action') }}</th>
         </tr></thead>
         <tbody>
           <tr v-for="row in pools" :key="row.stockId">
-            <td>{{ row.product }}<br>{{ row.batch }}</td><td>{{ row.planId }}</td>
-            <td>{{ row.quantity }} {{ row.unit }}</td><td>{{ row.outputs }} / {{ row.shipments }}</td>
+            <td>{{ row.product }}<br>{{ row.batch }}</td><td v-if="!finished">{{ row.planId }}</td>
+            <td>{{ row.quantity }} {{ row.unit }}</td><td><template v-if="!finished">{{ row.outputs }} / </template>{{ row.shipments }}</td>
             <td><UButton :disabled="busy || !!selected" @click="edit(row)">{{ t('common.semiCost.enter') }}</UButton></td>
           </tr>
         </tbody>

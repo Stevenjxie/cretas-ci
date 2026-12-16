@@ -1,6 +1,17 @@
 package com.cretas.aims.service.finance;
 
 import com.cretas.aims.entity.finance.AccountingPeriod;
+import com.cretas.aims.controller.inventory.SalesController;
+import com.cretas.aims.dto.user.UserDTO;
+import com.cretas.aims.repository.ProductTypeRepository;
+import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
+import com.cretas.aims.repository.inventory.FinishedGoodsInboundLedgerRepository;
+import com.cretas.aims.service.MobileService;
+import com.cretas.aims.service.factory.WarehouseResolver;
+import com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService;
+import com.cretas.aims.service.inventory.impl.SalesServiceImpl;
+import com.cretas.aims.service.product.ProductPackagingSpecService;
+import org.springframework.test.util.ReflectionTestUtils;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.entity.workflow.ApprovalWorkflowInstance;
 import com.cretas.aims.exception.BusinessException;
@@ -25,6 +36,9 @@ import static org.mockito.Mockito.*;
 @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="CRETAS_WORKFLOW_PG_VERIFY", matches="true")
 class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFixture {
     @Autowired UnitContractService units;
+    @Autowired FinishedGoodsBatchRepository batches;
+    @Autowired FinishedGoodsInboundLedgerRepository ledger;
+    @Autowired ProductTypeRepository products;
     @Autowired PendingProductionCost pending;
     private final PermissionService permissions = mock(PermissionService.class);
     private final WorkflowEngineService workflow = mock(WorkflowEngineService.class);
@@ -42,7 +56,6 @@ class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFixture {
                 new ProductionCostConsistency(em,null));
         own = tenant(F);
         own.user().setIsActive(true);
-        em.find(FinishedGoodsBatch.class,own.batch()).setUnitCost(null);
         actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,own.user().getId(),F,"finance_manager");
         when(permissions.hasPermission(any(),eq("finance:read_write"))).thenReturn(true);
         flush();
@@ -50,6 +63,29 @@ class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFixture {
 
     private PendingSemiCostService.Entry entry(long version,String price,String unit) {
         return new PendingSemiCostService.Entry(new BigDecimal(price),"DOC",null,version,"key",unit);
+    }
+
+    private void opening(BigDecimal cost,String document) {
+        var mobile = mock(MobileService.class);
+        when(mobile.getUserFromToken("token")).thenReturn(UserDTO.builder().id(actor.id()).build());
+        var packaging = mock(ProductPackagingSpecService.class);
+        when(packaging.resolveOpeningSelection(F,own.product(),"盒",null))
+                .thenReturn(ProductPackagingSpecService.PackagingSelection.none());
+        var sales = new SalesServiceImpl(null,null,null,batches,null,products,null,event -> {});
+        var resolver = mock(WarehouseResolver.class);
+        when(resolver.resolveFinishedGoodsId(F)).thenReturn(F+"-warehouse");
+        ReflectionTestUtils.setField(sales,"warehouseResolver",resolver);
+        ReflectionTestUtils.setField(sales,"finishedGoodsInboundLedger",new FinishedGoodsInboundLedgerService(ledger));
+        var controller = new SalesController(sales,mobile,permissions,users,null,null,products,batches,
+                null,null,null,packaging);
+        ReflectionTestUtils.setField(controller,"inboundCosts",costs);
+        var batch = controller.createOpeningFinishedGoods(F,"Bearer token",
+                new SalesController.OpeningFinishedGoodsRequest(own.product(),"OPEN",BigDecimal.TEN,"盒",
+                        null,START.minusDays(1),null,null,null,null,cost,document)).getData();
+        own = new Tenant(F,own.user(),own.customer(),own.product(),batch.getId());
+        flush();
+        assertThat(jdbc.queryForObject("select source_type from finished_goods_inbound_ledger where factory_id=? and finished_goods_batch_id=?",
+                String.class,F,own.batch())).isEqualTo("OPENING");
     }
 
     private void ship() {
@@ -60,9 +96,27 @@ class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFixture {
         flush();
     }
 
-    @Test void pendingThenRepriced() {
+    // Execute SmartBI's actual statement in this same PG transaction, including the old order price.
+    private java.util.Map<String,Object> smartBi() throws java.io.IOException {
+        String source = java.nio.file.Files.readString(java.nio.file.Path.of("../../python/smartbi/api/sales_preset.py"));
+        String quotes = String.valueOf('"').repeat(3);
+        int start = source.indexOf("WITH pending_anchors AS");
+        String pendingSql = source.substring(start,source.indexOf(quotes,start));
+        start = source.indexOf("WITH pending AS ({_PENDING_SHIPMENT_LINES})");
+        String sql = source.substring(start,source.indexOf(quotes,start))
+                .replace("{_PENDING_SHIPMENT_LINES}",pendingSql)
+                .replace("$1",":factory").replace("$2",":start").replace("$3",":end");
+        return new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc)
+                .queryForMap(sql,java.util.Map.of("factory",F,"start",START.minusDays(7),"end",END));
+    }
+
+    @Test void pendingThenRepriced() throws Exception {
+        opening(null,null);
         ship();
+        var report = new com.cretas.aims.service.reports.OperatingReportGrossMarginQuery(jdbc,pending);
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            assertThat(smartBi().get("pending_count").toString()).isEqualTo("1");
+            assertThat(((java.util.Map<?,?>)report.fetch(F,START.minusDays(7),END).get("summary")).get("cost")).isNull();
             assertThat(service.generate(F,START,END).getRows().getFirst().getCost()).isNull();
             assertThat(pending.findPendingShipmentLinesByOrderDate(F,START.minusDays(7),END)).hasSize(1);
             var row = costs.list(F).getFirst();
@@ -72,6 +126,9 @@ class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFixture {
             flush();
             assertThat(service.generate(F,START,END).getRows().getFirst().getCost()).isEqualByComparingTo("12");
             assertThat(service.summarize(F,START,END).getGrossProfit()).isEqualByComparingTo("8");
+            assertThat((BigDecimal)smartBi().get("cost")).isEqualByComparingTo("12");
+            assertThat((BigDecimal)((java.util.Map<?,?>)report.fetch(F,START.minusDays(7),END).get("summary"))
+                    .get("cost")).isEqualByComparingTo("12");
             assertThat(pending.findPendingShipmentLinesByOrderDate(F,START.minusDays(7),END)).isEmpty();
             assertThat(jdbc.queryForObject("select cost_unit_price from sales_order_items where sales_order_id=?",
                     BigDecimal.class,F+"-opening")).isEqualByComparingTo("6");
@@ -82,16 +139,16 @@ class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFixture {
 
     @Test void immediate() {
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
-            var batch = em.find(FinishedGoodsBatch.class,own.batch());
-            costs.atInbound(batch,new BigDecimal("6"),"IN-858");
+            opening(new BigDecimal("6"),"IN-858");
             ship();
-            assertThat(service.summarize(F,START,END).getTotalCost()).isEqualByComparingTo("12");
+            assertThat(service.summarize(F,START,END).getCost()).isEqualByComparingTo("12");
             assertThat(jdbc.queryForObject("select entered_by from pending_finished_cost_entries where factory_id=? and document_ref='IN-858' and old_unit_cost is null and entered_at is not null",Long.class,F))
                     .isEqualTo(actor.id());
         }
     }
 
     @Test void closedShipmentOnlyRequestsApproval() {
+        opening(null,null);
         ship();
         var period = new AccountingPeriod();
         period.setId("closed");
@@ -101,11 +158,16 @@ class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFixture {
         period.setStatus(AccountingPeriod.Status.CLOSED);
         em.persist(period);
         flush();
-        var instance = mock(ApprovalWorkflowInstance.class);
-        when(instance.getId()).thenReturn("approval");
-        when(instance.getStatus()).thenReturn(ApprovalWorkflowInstance.InstanceStatus.RUNNING);
         when(workflow.startWorkflowIfConfigured(eq(F),eq("INVENTORY_ADJUSTMENT"),anyString(),any(),eq(actor.id())))
-                .thenReturn(Optional.of(instance));
+                .thenAnswer(call -> {
+                    var instance = ApprovalWorkflowInstance.builder().id("approval").factoryId(F)
+                            .workflowId("cost-approval").moduleCode(call.getArgument(1))
+                            .businessEntityId(call.getArgument(2)).contextJson(call.getArgument(3))
+                            .initiatedBy(actor.id()).initiatedAt(java.time.LocalDateTime.now()).build();
+                    em.persist(instance);
+                    flush();
+                    return Optional.of(instance);
+                });
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
             var result = costs.enter(F,own.batch(),entry(costs.list(F).getFirst().version(),"6","盒"));
             assertThat(result.workflowId()).isEqualTo("approval");
@@ -116,6 +178,7 @@ class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFixture {
     }
 
     @Test void tenantPermissionAndValidation() throws Exception {
+        opening(null,null);
         var other = tenant(OTHER);
         em.find(FinishedGoodsBatch.class,other.batch()).setUnitCost(null);
         flush();

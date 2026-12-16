@@ -158,6 +158,7 @@ const columns = computed<CsTableColumn<TableRow>[]>(() => {
 <template>
   <div class="page" data-testid="finance-costs-page">
     <PendingSemiCosts v-if="factoryId && permissionStore.canWrite('finance')" :key="factoryId" :factory-id="factoryId" />
+    <PendingSemiCosts v-if="factoryId && permissionStore.canWrite('finance')" :key="`fg-${factoryId}`" :factory-id="factoryId" finished />
     <UAlert v-if="canViewPrice && overview?.scopeApplied" color="info" variant="soft" icon="i-lucide-info"
       title="仅显示当前授权范围内的账目与金额，不代表全工厂余额。" />
     <UAlert v-if="overviewFailed" color="error" variant="soft" icon="i-lucide-circle-alert" data-testid="costs-overview-error"
