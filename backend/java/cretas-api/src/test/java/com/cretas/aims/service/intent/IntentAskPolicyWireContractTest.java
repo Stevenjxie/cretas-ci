@@ -70,7 +70,7 @@ class IntentAskPolicyWireContractTest {
                 .andRespond(request -> {
                     pythonBodies.add(JSON.readTree(((MockClientHttpRequest) request).getBodyAsString(StandardCharsets.UTF_8)));
                     MockClientHttpResponse r = new MockClientHttpResponse(
-                            "{\"success\":true,\"data\":" + responseData + ",\"message\":\"OK\"}"
+                            ("{\"success\":true,\"data\":" + responseData + ",\"message\":\"OK\"}")
                                     .getBytes(StandardCharsets.UTF_8), HttpStatus.OK);
                     r.getHeaders().setContentType(MediaType.APPLICATION_JSON);
                     return r;
