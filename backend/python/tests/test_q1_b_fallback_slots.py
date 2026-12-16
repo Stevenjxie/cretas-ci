@@ -82,7 +82,7 @@ def wire(monkeypatch):
     monkeypatch.setattr(llm_router, "_log_cache_and_record_budget", lambda *a, **k: None)
     monkeypatch.setattr(llm_router, "_refuse_reason", spy_gate)
     monkeypatch.setattr(llm_router, "_f006_lease_is_idle", lambda: True)
-    monkeypatch.setattr(llm_router, "_today", lambda: llm_router._REGISTRY_AUDIT_DATE)
+    monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 12, 11))  # 四档 B 全部在有效期内
     for table in (llm_router._CB_FAILURES, llm_router._CB_LAST_FAIL, llm_router._QUOTA_EXHAUSTED_UNTIL):
         table.clear()
     return state
@@ -117,8 +117,8 @@ def test_chain_is_b_whitelist_in_order_then_local_ladder(slot):
     # 14B(Aurora)不在链上; 8B 只出现一次
     assert chain.count(LOCAL8) == 1
     if slot is SLOT.EXTRACTION:
-        # extraction 不是本地优先: C 打头, B 全在 8B 之前, 8B 垫底
-        assert chain[0] == ("aliyun_c_vl", "qwen3.8-max-0902"), chain
+        # extraction 不是本地优先: B 打头, B 全在 8B 之前, 8B 垫底
+        assert chain[0] == (B, "qwen4-max"), chain
         assert chain.index(LOCAL8) > positions[-1] and chain[-1] == LOCAL8, chain
         assert slot not in llm_router._LOCAL_FIRST_SLOTS
     else:
@@ -357,7 +357,7 @@ def _call_vl(slot=SLOT.VL):
 
 @pytest.mark.parametrize("kimi,c_35b,expected", [
     ("cached", "ok", [C35]),                       # 12-11 14:05 现场: 两个 kimi 都在额度缓存里
-    ("quota403", "ok", [KIMI_A, KIMI_C, C35]),     # 缓存过期后重探仍 403
+    ("quota403", "ok", [C35]),                   # 即使没有额度缓存，也不再发送已移除条目
     ("cached", "quota403", [C35, B35]),            # C 的 35B 也用完 → B
 ])
 def test_vl_goes_to_c_then_b_qwen4_35b_when_kimi_quota_is_exhausted(wire, kimi, c_35b, expected, monkeypatch, tmp_path):
@@ -365,7 +365,7 @@ def test_vl_goes_to_c_then_b_qwen4_35b_when_kimi_quota_is_exhausted(wire, kimi, 
     monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 12, 11))
     monkeypatch.setattr(llm_router, "_QUOTA_STATE_PATH", str(tmp_path / "quota.json"))
     monkeypatch.setattr(llm_router, "_egress_factory", lambda: "F_TEST")
-    assert _chain(SLOT.VL) == [KIMI_A, KIMI_C, C35, B35]
+    assert _chain(SLOT.VL) == [C35, B35]
     for pair in (KIMI_A, KIMI_C):
         if kimi == "cached":
             llm_router._quota_record_exhausted("/".join(pair))
@@ -384,7 +384,7 @@ def test_warehouse_vl_does_not_get_the_35b_and_fails_loudly(wire, monkeypatch, t
     monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 12, 11))
     monkeypatch.setattr(llm_router, "_QUOTA_STATE_PATH", str(tmp_path / "quota.json"))
     monkeypatch.setattr(llm_router, "_egress_factory", lambda: "F_TEST")
-    assert _chain(SLOT.WAREHOUSE_VL) == [KIMI_A, KIMI_C]
+    assert _chain(SLOT.WAREHOUSE_VL) == []
     monkeypatch.setitem(llm_router.SLOT_MODELS, SLOT.WAREHOUSE_VL, [KIMI_A, KIMI_C, C35, B35])
     for pair in (KIMI_A, KIMI_C):
         llm_router._quota_record_exhausted("/".join(pair))
@@ -514,11 +514,10 @@ def test_no_slot_chain_contains_a_paid_model_or_flash():
 
 
 @pytest.mark.parametrize("slot", [SLOT.INSIGHTS, SLOT.REVIEW], ids=lambda s: s.value)
-def test_insights_and_review_chain_is_b_then_a_c_kimi_then_c_b_35b_then_local8(slot):
+def test_insights_and_review_chain_is_b_then_c_b_35b_then_local8(slot):
     assert _chain(slot) == [
         ("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
         ("aliyun_b_vl", "kimi-k3.1-pro"), ("aliyun_b_vl", "deepseek-v4.1-flash"),
-        ("aliyun_a_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "kimi-k3.1-pro"),
         ("aliyun_c_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-35b-a3b"),
         ("local_canada", "qwen3:8b"),
     ]

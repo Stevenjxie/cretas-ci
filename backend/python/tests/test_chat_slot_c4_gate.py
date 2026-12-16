@@ -3,8 +3,8 @@
 入口: POST /api/llm/chat (llm/api/endpoints.py:chat) → call_chain(SLOT.CHAT) → 每一跳先 `_refuse_reason`
 (llm_router.py call_chain 内)。AI 等级路由(`configured_chain`)可以把别的链塞给 chat 槽, 所以这里用「等级路由里
 带 A 的 qwen4-max」作最坏输入, 走真实 HTTP 入口, 假 HTTP 客户端不联网:
-  · A 的 qwen4-max 不在 A 的白名单(A 只有 kimi-k3.1-pro) ⇒ not_allowlisted / chat_unverified, 一个请求也不发
-  · 同一条链里白名单内的 A kimi 仍然能发(阳性对照, 证明链真的在跑)
+  · A 的 qwen4-max 不在 A 的白名单(A 只有 Choice 专用 GLM) ⇒ not_allowlisted / chat_unverified, 一个请求也不发
+  · 同一条链里白名单内的 B kimi 仍然能发(阳性对照, 证明链真的在跑)
 流式入口 call_chain_stream 同一个闸, 一并断言。
 """
 import asyncio
@@ -22,7 +22,7 @@ pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline", "egress_as_factor
 
 A = "aliyun_a_vl"
 A_QWEN4 = (A, "qwen4-max")
-A_KIMI = (A, "kimi-k3.1-pro")
+B_KIMI = ("aliyun_b_vl", "kimi-k3.1-pro")
 
 
 class _Resp:
@@ -72,11 +72,11 @@ def test_default_chat_chain_has_no_a_qwen4_max():
 
 def test_real_chat_endpoint_never_sends_a_qwen4_max_even_if_the_level_route_supplies_it(wire, monkeypatch):
     import common.ai_level_context as levels
-    monkeypatch.setattr(levels, "configured_chain", lambda slot: (A_QWEN4, A_KIMI))
+    monkeypatch.setattr(levels, "configured_chain", lambda slot: (A_QWEN4, B_KIMI))
     resp = _http().post("/api/llm/chat", json={"slot": "chat", "messages": [{"role": "user", "content": "hi"}]})
     assert resp.status_code == 200, resp.text
     assert A_QWEN4 not in [pair for pair in wire["sent"]], wire["sent"]
-    assert wire["sent"] == [A_KIMI], f"阳性对照: 白名单内的 A kimi 应该发出: {wire['sent']}"
+    assert wire["sent"] == [B_KIMI], f"阳性对照: 白名单内的 B kimi 应该发出: {wire['sent']}"
 
 
 def test_streaming_entry_uses_the_same_gate(wire, monkeypatch):
@@ -96,4 +96,4 @@ def test_both_layers_refuse_a_qwen4_max_for_chat():
     """拦截有两层, 各自独立成立: 等级路由层 chat_unverified(不在 chat 池) ∧ 计费闸 not_allowlisted(不在 A 白名单)。"""
     assert llm_router._configured_candidate_refusal(SLOT.CHAT, *A_QWEN4) == "chat_unverified"
     assert llm_router._refuse_reason(*A_QWEN4) == "not_allowlisted"
-    assert llm_router._refuse_reason(*A_KIMI) is None
+    assert llm_router._refuse_reason(*B_KIMI) is None

@@ -24,7 +24,8 @@ from common import llm_router as R
 from common.llm_probe import decision_pairs
 from common.process_secret_harness import with_process_secret_harness
 
-POSITIVE_CONTROL = ("aliyun_a_vl", "kimi-k3.1-pro")
+# 12-17: A/C Kimi retired. Already measured in both minimal and decision-only runs.
+POSITIVE_CONTROL = ("aliyun_b_vl", "qwen4-max")
 N_QUERIES = 2
 PROFILE_REPS = [
     (R.SLOT.REVIEW, "A text"),

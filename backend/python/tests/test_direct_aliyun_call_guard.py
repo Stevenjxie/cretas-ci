@@ -46,8 +46,9 @@ def wire():
 
 
 @pytest.mark.parametrize("key,model,reason", [
-    (A, "kimi-k3.1-pro", None),
-    (C, "kimi-k3.1-pro", None),
+    (B, "kimi-k3.1-pro", None),
+    (A, "kimi-k3.1-pro", "not_allowlisted"),
+    (C, "kimi-k3.1-pro", "not_allowlisted"),
     ("unknown-test-key", "qwen4-max", "unknown_api_key"),
     (A, "deepseek-v4.1-flash-1017", "not_allowlisted"),
     (B, "qwen4-max", None),
@@ -63,12 +64,12 @@ def test_direct_call_verdict(key, model, reason):
 
 
 def test_an_allowed_model_is_refused_from_its_expiry_day_on(monkeypatch):
-    expiry = llm_router._SAFE_MODELS[("aliyun_c_vl", "qwen3.8-max-0902")]
+    expiry = llm_router._SAFE_MODELS[("aliyun_b_vl", "deepseek-v4.1-flash")]
     monkeypatch.setattr(llm_router, "_registry_stale", lambda *a, **k: False)
     monkeypatch.setattr(llm_router, "_today", lambda: expiry - datetime.timedelta(days=1))
-    assert llm_router.direct_call_refusal(C, "qwen3.8-max-0902", BASE) is None
+    assert llm_router.direct_call_refusal(B, "deepseek-v4.1-flash", BASE) is None
     monkeypatch.setattr(llm_router, "_today", lambda: expiry)
-    assert llm_router.direct_call_refusal(C, "qwen3.8-max-0902", BASE) == "expired"
+    assert llm_router.direct_call_refusal(B, "deepseek-v4.1-flash", BASE) == "expired"
 
 
 def test_a_key_shared_with_b_is_still_refused(monkeypatch):
@@ -80,10 +81,10 @@ def test_a_key_shared_with_b_is_still_refused(monkeypatch):
 
 
 def test_direct_endpoint_must_match_the_key_account(monkeypatch):
-    c_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
-    monkeypatch.setenv("LLM_ALIYUN_C_BASE_URL", c_url)
-    assert llm_router.direct_call_refusal(C, "kimi-k3.1-pro", c_url + "/") is None
-    assert llm_router.direct_call_refusal(C, "qwen4-max", BASE) == "base_url_mismatch"
+    b_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+    monkeypatch.setenv("LLM_ALIYUN_B_BASE_URL", b_url)
+    assert llm_router.direct_call_refusal(B, "kimi-k3.1-pro", b_url + "/") is None
+    assert llm_router.direct_call_refusal(B, "qwen4-max", BASE) == "base_url_mismatch"
     assert llm_router.direct_call_refusal(A, "qwen4-max", BASE + "?redirect=x") == "base_url_mismatch"
 
 
@@ -96,13 +97,13 @@ def test_legacy_alias_cannot_establish_account_identity(monkeypatch, caplog):
     assert unknown not in caplog.text
 
 
-def _analyzer(client, key=A, model=None):
+def _analyzer(client, key=B, model=None):
     analyzer = video_analyzer.VideoEfficiencyAnalyzer(api_key=key, model=model)
     analyzer.client = client
     return analyzer
 
 
-def _vl(client, key=A, model=None):
+def _vl(client, key=B, model=None):
     vl = vl_client.QwenVLClient(api_key=key, default_model=model)
     vl.client = client
     return vl
@@ -113,8 +114,8 @@ CALLS = {
     "ocr": lambda c, **k: _analyzer(c, **k).analyze_ocr("aW1n"),
     "counting": lambda c, **k: _analyzer(c, **k).analyze_counting("aW1n"),
     "vl": lambda c, **k: _vl(c, **k).analyze("aW1n", "看图"),
-    "vl_task_type": lambda c, key=A, model=None: _vl(c, key=key).analyze("aW1n", "看图", task_type="ocr", model=model),
-    "vl_context": lambda c, key=A, model=None: _vl(c, key=key).analyze_with_context("aW1n", "aW1n", "对比", model=model),
+    "vl_task_type": lambda c, key=B, model=None: _vl(c, key=key).analyze("aW1n", "看图", task_type="ocr", model=model),
+    "vl_context": lambda c, key=B, model=None: _vl(c, key=key).analyze_with_context("aW1n", "aW1n", "对比", model=model),
 }
 
 
@@ -173,7 +174,7 @@ async def test_the_frame_api_reports_the_refusal_instead_of_zero_workers(wire, m
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("key,status,requests", [("unknown", "failed", 0), (A, "completed", 1)])
+@pytest.mark.parametrize("key,status,requests", [("unknown", "failed", 0), (B, "completed", 1)])
 async def test_uploaded_video_task_reaches_a_terminal_state(wire, monkeypatch, key, status, requests):
     from efficiency_recognition.api import routes
 
@@ -202,8 +203,8 @@ async def test_uploaded_video_task_reaches_a_terminal_state(wire, monkeypatch, k
 @pytest.mark.asyncio
 @pytest.mark.parametrize("key,refuse_ocr,status,requests", [
     ("unknown", False, "failed", 0),
-    (A, False, "completed", 3),
-    (A, True, "completed", 2),
+    (B, False, "completed", 3),
+    (B, True, "completed", 2),
 ])
 async def test_recording_task_reports_when_every_analysis_is_refused(
     wire, monkeypatch, key, refuse_ocr, status, requests,
@@ -247,7 +248,7 @@ def test_vl_client_sends_nothing_when_the_verdict_cannot_be_loaded(wire, monkeyp
     module = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, spec.name, module)
     spec.loader.exec_module(module)
-    vl = module.QwenVLClient(api_key=A)
+    vl = module.QwenVLClient(api_key=B)
     vl.client = client
     with pytest.raises(RuntimeError, match="判定加载失败"):
         vl.analyze("aW1n", "看图")
@@ -282,7 +283,8 @@ def test_synonym_script_default_model_is_allowed(monkeypatch):
     pytest.importorskip("openai")
     from scripts import generate_synonyms
 
-    assert llm_router.direct_call_refusal(A, generate_synonyms.MODEL, BASE) is None
+    assert llm_router.direct_call_refusal(A, generate_synonyms.MODEL, BASE) == "not_allowlisted"
+    assert llm_router.direct_call_refusal(B, generate_synonyms.MODEL, BASE) is None
     monkeypatch.setattr(generate_synonyms, "MODEL", "qwen3.7-max-2026-06-08")
 
     class _Client:  # 没有 .chat: 真走到发送会先炸 AttributeError

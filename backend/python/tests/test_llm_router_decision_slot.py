@@ -29,7 +29,7 @@ def test_decision_pool_is_exactly_the_verified_entries_in_written_order():
     assert chain[-1] == llm_router._LOCAL_PAIR
     assert chain[:-1] == expected + tail == [
         ("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
-        ("aliyun_b_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "kimi-k3.1-pro"), ("aliyun_a_vl", "kimi-k3.1-pro"),
+        ("aliyun_b_vl", "kimi-k3.1-pro"),
     ] + tail
     assert ("aliyun_c_vl", "qwen3.8-max-0902") not in chain
     # 读首 token logprobs 的两跳(③④)有读概率登记; 尾巴两条虽在登记表里, 只供动作池(见 call_chain 的摘除)
@@ -202,8 +202,8 @@ def test_every_aliyun_entry_in_the_decision_slot_is_allowlisted(monkeypatch, pai
     for p in entries:
         assert not llm_router.is_paid_denied(p[1]), p
         assert "qwen3.8-flash" not in p[1]
-    # A 只允许 kimi 和 Choice 专用 GLM; qwen-max / qwen-plus / qwen3.5-* / qwen3.7-flash 一律不出现
-    assert set(llm_router.DECISION_ALIYUN_ALLOWLIST["aliyun_a_vl"]) == {"kimi-k3.1-pro", "glm-5.4"}
+    # A 只允许 Choice 专用 GLM; qwen-max / qwen-plus / qwen3.5-* / qwen3.7-flash 一律不出现
+    assert set(llm_router.DECISION_ALIYUN_ALLOWLIST["aliyun_a_vl"]) == {"glm-5.4"}
     for models in llm_router.DECISION_ALIYUN_ALLOWLIST.values():
         for m in models:
             assert not (m.startswith(("qwen-max", "qwen-plus", "qwen3.5-", "qwen3.7-flash", "qwen3.8-flash")))

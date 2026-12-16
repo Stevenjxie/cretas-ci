@@ -243,16 +243,21 @@ def is_banned_embedding_model(model: str) -> bool:
 # 仓库识图的两个开关(LLM_WAREHOUSE_V41_ENABLED / LLM_WAREHOUSE_CANDIDATES_ENABLED)原来守的是付费调用, 现在只有
 # 免费额度 + 到期硬拒, 不再需要, 已删, 变量不再读取。
 # 下次到期: 2026-12-13 deepseek-v4.1-flash 到期; 2026-12-16 是复审最后一个不超龄日。
-_REGISTRY_AUDIT_DATE = datetime.date(2026, 11, 25)  # 11-25 复审(B467): A、C 免费额度模型
-#: 复审当天对**注册表每一条**的探针读数(值是读数本身, ⛔ 不是布尔)。
+#
+# 2026-12-17 复审 (REGISTRY-AUDIT-RENEW-1217/probe.log): 47 上 A/C 在册 5 项各一次，max_tokens=16。
+# A/C kimi-k3.1-pro、C qwen3.8-max-0902 均 403 insufficient_quota，移除。仓库识图默认无候选，推理槽仅本地。
+# 两个 GLM 参数错误，额度未核实，不重试。其余账号与独立 35B 授权未调用，保留历史证据。
+# 2027-01-07 为最后有效日，01-08 起超龄。
+_REGISTRY_AUDIT_DATE = datetime.date(2026, 12, 17)
+#: 注册表与独立 35B 授权的逐条证据(值是读数本身, ⛔ 不是布尔)。
 #: 由 test_registry_audit_has_a_probe_reading_for_every_entry 钉住两件事:
-#:   ① 键集合 == `_SAFE_MODELS` 的键集合 —— 新增/保留一条却没有当天读数 ⇒ 红;
+#:   ① 键集合 == `_SAFE_MODELS` 与 `_QWEN4_35B_PAIRS` 的并集 —— 条目没有读数 ⇒ 红;
 #:   ② `_REGISTRY_AUDIT_PROBE_DATE == _REGISTRY_AUDIT_DATE` —— **只推审计日期** ⇒ 红。
 #: ⇒ 推日期必须同时换上新一轮的逐条读数, 「只推日期过闸」在结构上做不到不留痕。
-_REGISTRY_AUDIT_PROBE_DATE = datetime.date(2026, 11, 25)
+_REGISTRY_AUDIT_PROBE_DATE = datetime.date(2026, 12, 17)
 _REGISTRY_AUDIT_PROBE: Dict[Tuple[str, str], str] = {
-    ("aliyun_a_vl", "glm-5.4"): "2026-12-14 47: 200 strict json_schema intent + act, Steve 12-14 confirmed",
-    ("aliyun_c_vl", "glm-5.4"): "Steve 12-14 confirmed free quota, not probed (quota reserved)",
+    ("aliyun_a_vl", "glm-5.4"): "2026-12-17 00:52:53.825 +08 47 unverified: HTTP 400 invalid_parameter_error (enable_thinking=false)",
+    ("aliyun_c_vl", "glm-5.4"): "2026-12-17 00:52:54.094 +08 47 unverified: HTTP 400 invalid_parameter_error (enable_thinking=false)",
     ("aliyun_b_vl", "glm-5.4"): "Steve 12-14 confirmed free quota, not probed (quota reserved)",
     ("aliyun_a_vl", "qwen4-35b-a3b"): "2026-12-05 47: 200 ×5, logprobs 5/5, correct 5/5, p50/p95 385/435 ms; "
         "2026-12-11 47 CHAT: 403 (270 ms), probe stopped after one request",
@@ -266,15 +271,11 @@ _REGISTRY_AUDIT_PROBE: Dict[Tuple[str, str], str] = {
     ("openai", "gpt-5.4-mini"): "ok 200 ×3: insights 1.05s / reasoning 0.99s / vl 1.04s / warehouse_vl 1.27s, 合法 JSON 三标签全对",
     ("openai", "gpt-4.1-mini"): "ok 200 ×3: chart·mapper 0.96s 合法 JSON / decision 读 logprobs 0.81s 首 token 正确",
     ("openai", "gpt-6-luna"): "ok 200 ×3: Decisions 单选 0.39s(最慢 0.91s), 原生概率正确选项 0.90",
-    # ── 2026-11-25 (B467): 在 47 上用生产参数直调(合成内容) ──
-    ("aliyun_a_vl", "kimi-k3.1-pro"): "ok 200: 短 JSON 1.6–5.9s; 带图 200 逐字读对",
-    ("aliyun_c_vl", "kimi-k3.1-pro"): "ok 200: 短 JSON 正确",
     # ── 2026-11-30 (AI-DECISION-HOTFIX-1130) 降本40 在 47 上 max_tokens=1 直调, 各约 1M 免费额度 ──
     ("aliyun_b_vl", "qwen4-max"): "ok 200 (11-30, B key 标准端点 max_tokens=1)",
     ("aliyun_b_vl", "deepseek-v4.1-flash-1017"): "ok 200 (11-30, B key 标准端点 max_tokens=1)",
     ("aliyun_b_vl", "deepseek-v4.1-flash"): "ok 200 (11-30, B key 标准端点 max_tokens=1)",
     ("aliyun_b_vl", "kimi-k3.1-pro"): "ok 200 (11-30, B key 标准端点 max_tokens=1)",
-    ("aliyun_c_vl", "qwen3.8-max-0902"): "ok 200 (11-30, C key max_tokens=1; 免费到 12-01)",
     ("local_canada", "qwen3:8b"): "ok 200 ×5/项: chat 0.52s / mapper 0.81s / chart 0.92s 全对 / 工具 9/9 / 流式首字 0.16s; insights 8/10(1 次说错事实) / 粗选 4/8 目的 6/8 / 无 logprobs",
 }
 # 2026-08-09 三账号控制台截图 ∩ 生产探针(经 _apply_slot_params, 判据为非空
@@ -416,7 +417,6 @@ _DECISION_GENERATIVE_TAIL: List[Tuple[str, str]] = [
 DECISION_ALIYUN_ALLOWLIST: Dict[str, Dict[str, Tuple[str, Optional[datetime.date]]]] = {
     "aliyun_a_vl": {
         "glm-5.4": ("compatible", _d(2027, 1, 13)),
-        "kimi-k3.1-pro": ("compatible", _d(2027, 2, 2)),
     },
     "aliyun_b_vl": {
         "glm-5.4": ("compatible", _d(2027, 1, 13)),
@@ -428,8 +428,6 @@ DECISION_ALIYUN_ALLOWLIST: Dict[str, Dict[str, Tuple[str, Optional[datetime.date
     },
     "aliyun_c_vl": {
         "glm-5.4": ("compatible", _d(2027, 1, 13)),
-        "kimi-k3.1-pro": ("compatible", _d(2027, 2, 2)),
-        "qwen3.8-max-0902": ("compatible", _d(2026, 12, 1)),
         "decision-model": ("workspace", None),
     },
 }
@@ -452,7 +450,7 @@ _QWEN4_35B_VISION_PAIRS = [pair for pair in _QWEN4_35B_TEXT_PAIRS if pair in _VI
 _QWEN4_35B_STRICT_JSON_PAIRS = list(_QWEN4_35B_TEXT_PAIRS)
 
 # 决策槽 chat 形状的阿里云回落顺序(工作空间决策模型 ①② 不走 chat 链, 见 `ALIYUN_DECISION_PAIRS`):
-#   ③ B qwen4-max → ④ B deepseek-v4.1-flash-1017 → ⑤ kimi-k3.1-pro B → C → A。
+#   ③ B qwen4-max → ④ B deepseek-v4.1-flash-1017 → ⑤ kimi-k3.1-pro B。
 # 形状: ③④ 在 `_LOGPROB_VERIFIED` 里, 读首 token logprobs 的调用(qwen_act / choose_qwen)只用它们;
 #       ⑤ 没有读概率实测, 只服务生成短 JSON 的调用(request_purpose / shortlist / understand)。
 # B855 2026-12-16: qwen4-35b-a3b A/B/C 配额耗尽 (A 仅动作池, C/B 也供短 JSON)。
@@ -461,8 +459,6 @@ _DECISION_ALIYUN_ORDER: List[Tuple[str, str]] = [
     ("aliyun_b_vl", "qwen4-max"),
     ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
     ("aliyun_b_vl", "kimi-k3.1-pro"),
-    ("aliyun_c_vl", "kimi-k3.1-pro"),
-    ("aliyun_a_vl", "kimi-k3.1-pro"),
 ]
 
 
@@ -658,6 +654,8 @@ def _vl_pool() -> List[Tuple[str, str]]:
                 len(usable), len(_VL_CHAIN), ", ".join(skipped),
             )
         return usable
+    if not _VL_CHAIN:  # 12-17 默认池为空；普通 VL 另有独立 35B 授权。
+        return []
     logger.error(
         "[llm_router] VL 槽位没有候选: LLM_VL_CHAIN=%r 里没有任何组合在视觉能力登记表里(或都已停用)。"
         " 已登记: %s。/api/llm/vision 会以「All providers exhausted for vl」明确失败,"
@@ -1876,15 +1874,6 @@ _STRICT_JSON_POOL: List[Tuple[str, str]] = [
 ]
 
 
-# 11-30 c2: C Qwen led the chat latency probe and extracted all six tool
-# payloads correctly. Its free grant expires on 12-01.
-_CHAT_ALIYUN_ORDER = [
-    ("aliyun_c_vl", "qwen3.8-max-0902"),
-    ("aliyun_a_vl", "kimi-k3.1-pro"),
-    ("aliyun_c_vl", "kimi-k3.1-pro"),
-]
-_EXTRACTION_ALIYUN_ORDER = [("aliyun_c_vl", "qwen3.8-max-0902")]
-
 # 2026-12-01 Q1 (Steve 改判): AI 抽取 / simple_text / 图表 / mapper 四个槽的备用 = 有序降级链:
 #   ① B 账号白名单里的全部免费型号(下面 `_Q1_B_FALLBACK_ORDER`, 任一个 403 额度用完/熔断就跳下一个)
 #   ② 本地四档 27B → 14B → 8B → 4B(`_Q1_LOCAL_LADDER`, 仓库里没有部署的档位 pair=None, 不进链)
@@ -1931,15 +1920,12 @@ def local_tier_status() -> List[Dict[str, object]]:
 
 
 _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
-    # AI-REPORT-MODEL-UNAVAIL-1202: 经营报告走这个槽。12-01 起 C qwen3.8-max-0902 到期(到期闸建链时剔掉)、
-    # A/C 其余型号 403, 链里只剩 A/C kimi(temperature=0.4 又被 kimi 400) + 本地 8B(超时)
-    # ⇒ 整链用光、报告全部 MODEL_UNAVAILABLE。现在 A/C kimi 之后接 B 白名单(与 Q1 四槽同一张表), 不另起型号表。
-    SLOT.CHAT: (_CHAT_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + _QWEN4_35B_TEXT_PAIRS
+    SLOT.CHAT: (_Q1_B_FALLBACK_ORDER + _QWEN4_35B_TEXT_PAIRS
                 + _Q1_LOCAL_27B + _FAST_TEXT_POOL),
     # B803 (2026-12-16): 27B 不进抽参链。47/mini 实测: 抽参提示词 450-825 token, 27B 读 111 token/s、写 23.5 token/s,
     # 新提示词要 6.4-9.2 秒, 单跳上限 4 秒 ⇒ 12-14 20:21 起未命中缓存的 98 次里 97 次被截断, 且与 CHAT / INSIGHTS
     # 共用的按型号熔断被它打开。抽参直接走 8B。要放回: 这里和 `_build_chain` 的 large 各加回一处。
-    SLOT.EXTRACTION: (_EXTRACTION_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + _QWEN4_35B_TEXT_PAIRS
+    SLOT.EXTRACTION: (_Q1_B_FALLBACK_ORDER + _QWEN4_35B_TEXT_PAIRS
                       + _Q1_LOCAL_EXTRA + _FAST_TEXT_POOL),
     # SIMPLE_TEXT — low-risk rewrite / summary / classification only.
     # ⚠️ 它「低风险」不代表可以没有兜底: 低风险指的是**任务**, 不是**可用性**。
@@ -1968,7 +1954,7 @@ _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
     # 而是 MAPPER 自己的真实提示词在同一参数档上单独探过(见 `_QWEN4_35B_STRICT_JSON_PAIRS`)。
     SLOT.MAPPER: _Q1_B_FALLBACK_ORDER + _QWEN4_35B_STRICT_JSON_PAIRS + _Q1_LOCAL_EXTRA + _STRICT_JSON_POOL,
     # INSIGHTS / REVIEW — 共用质量档池, 见上方 _QUALITY_TIER_POOL 定义。
-    # 2026-12-01 与 Q1 四槽同口径: B 白名单(_Q1_B_FALLBACK_ORDER)在前 → A/C kimi → 本地 8B。
+    # 2026-12-01 与 Q1 四槽同口径: B 白名单(_Q1_B_FALLBACK_ORDER)在前 → 本地 8B。
     # 12-11 (PHASE 1b): 上面的云端全部额度用完时，上传表问数的规划落到 8B，产出的计划多数不合法。
     # 云端之后接 C、B 的 35B；INSIGHTS 另在 8B 之前接 27B。REVIEW 是离线批量评审，不占 27B。
     SLOT.INSIGHTS: (_Q1_B_FALLBACK_ORDER + _FREE_QUALITY + _QWEN4_35B_TEXT_PAIRS + _Q1_LOCAL_27B
@@ -2012,13 +1998,13 @@ _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
     # 2026-11-25 (B467): 换成 A、C 免费额度模型, 型号和顺序见 `_VL_DEFAULT_CHAIN`。免费额度按账号算, 换账号就是换一份额度。
     # 顺序与模型都由 env 决定(`LLM_VL_CHAIN`), 但只能在
     # `_VISION_VERIFIED` 登记过的组合里挑 —— 见 `_vl_pool()` 上方的说明。
-    # 12-11 (VL-FREE-1211): kimi 之后接 C、B 的 qwen4-35b-a3b(免费额度到 2027-03-05)。它们不走 `LLM_VL_CHAIN`:
+    # 12-11 (VL-FREE-1211): C、B 的 qwen4-35b-a3b(免费额度到 2027-03-05)。它们不走 `LLM_VL_CHAIN`:
     # 环境变量仍然点不进白名单以外的组合。
     SLOT.VL: _vl_pool() + _QWEN4_35B_VISION_PAIRS,
     # 仓库识图: 保留已验过的视觉候选, 由 c2 免费额度白名单约束。
     SLOT.WAREHOUSE_VL: [
         # 2026-11-12: Sonnet 5.5 排头(仓库图要认货架 / 区域, 历史上弱模型在真实链路漏过货架),
-        #    另一家 GPT-5.4 mini, 再退 Haiku。这两家缺省不启用, 实际从阿里云 A、C 开始。
+        #    另一家 GPT-5.4 mini, 再退 Haiku。这两家缺省不启用，12-17 移除 A/C Kimi 后默认空链。
         ("anthropic", "claude-sonnet-5-5"),
         ("openai", "gpt-5.4-mini"),
         ("anthropic", "claude-haiku-5-5"),

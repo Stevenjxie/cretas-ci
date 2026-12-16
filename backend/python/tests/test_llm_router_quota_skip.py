@@ -264,15 +264,15 @@ def test_quota_uses_the_403_error_code(status, body, expected):
 
 
 def test_dashscope_403_quota_marks_only_the_failed_pair_and_falls_through(monkeypatch, tmp_path):
-    head = ("aliyun_a_vl", "kimi-k3.1-pro")
-    fallback = ("aliyun_c_vl", "kimi-k3.1-pro")
+    head = ("aliyun_b_vl", "qwen4-35b-a3b")
+    fallback = ("aliyun_c_vl", "qwen4-35b-a3b")
     monkeypatch.setitem(llm_router.SLOT_MODELS, llm_router.SLOT.CHAT, [head, fallback])
     monkeypatch.setattr(llm_router, "_QUOTA_EXHAUSTED_UNTIL", {})
     monkeypatch.setattr(llm_router, "_QUOTA_STRIKES", {})
     monkeypatch.setattr(llm_router, "_CB_FAILURES", {})
     monkeypatch.setattr(llm_router, "_CB_LAST_FAIL", {})
     monkeypatch.setattr(llm_router, "_QUOTA_STATE_PATH", str(tmp_path / "quota.json"))
-    monkeypatch.setenv("LLM_ALIYUN_A_API_KEY", "synthetic-a")
+    monkeypatch.setenv("LLM_ALIYUN_B_API_KEY", "synthetic-b")
     monkeypatch.setenv("LLM_ALIYUN_C_API_KEY", "synthetic-c")
     monkeypatch.setattr(llm_client, "_names_for_this_request", AsyncMock(return_value=set()))
     calls = []
@@ -281,7 +281,7 @@ def test_dashscope_403_quota_marks_only_the_failed_pair_and_falls_through(monkey
         async def post(self, url, *, headers, **kwargs):
             account = headers["Authorization"]
             calls.append(account)
-            if account == "Bearer synthetic-a":
+            if account == "Bearer synthetic-b":
                 return httpx.Response(403, json={
                     "code": "insufficient_quota",
                     "message": "Free quota exhausted",
@@ -294,9 +294,9 @@ def test_dashscope_403_quota_marks_only_the_failed_pair_and_falls_through(monkey
     monkeypatch.setattr(llm_router, "get_llm_http_client", lambda: FakeClient())
     payload = {"messages": [{"role": "user", "content": "synthetic"}]}
     asyncio.run(llm_router.call_chain(llm_router.SLOT.CHAT, payload))
-    assert calls == ["Bearer synthetic-a", "Bearer synthetic-c"]
+    assert calls == ["Bearer synthetic-b", "Bearer synthetic-c"]
     assert llm_router._quota_should_skip("/".join(head))
     assert not llm_router._quota_should_skip("/".join(fallback))
     assert llm_router._QUOTA_EXHAUSTED_UNTIL["/".join(head)] > time.time() + llm_router.CB_COOLDOWN
     asyncio.run(llm_router.call_chain(llm_router.SLOT.CHAT, payload))
-    assert calls == ["Bearer synthetic-a", "Bearer synthetic-c", "Bearer synthetic-c"]
+    assert calls == ["Bearer synthetic-b", "Bearer synthetic-c", "Bearer synthetic-c"]

@@ -146,15 +146,15 @@ def test_measured_failures_never_precede_measured_passes(monkeypatch):
     # 🔴 2026-10-07: 原来从 REVIEW 池里挑一条**已测过**的当 victim(那条是
     #    aistore/DeepSeek-V4-Flash-A)。aistore 出局后七个文本池全空, 链全部来自
     #    `_TEXT_TAIL`(本规则豁免地板), 文本槽上这条规则**无从判起**。
-    #    ⇒ 换到仍有「非地板主体」的槽(WAREHOUSE_VL), 造**一对**合成读数:
+    #    ⇒ 换到仍有「非地板主体」的槽(CHAT), 造**一对**合成读数:
     #      主体书写顺序的第一条判不达标、最后一条判达标 —— 不排序的话它们恰好违规,
     #      所以这条闸只有在 _build_chain 真的按能力档排时才绿。
     monkeypatch.setattr(llm_router, "_FREE_QUOTA_ACCOUNTS", frozenset())  # 2026-11-25: 免费额度条目按书写顺序固定, 这里放开才测得到排序
     tail = set(llm_router._TEXT_TAIL)
     with mock.patch.object(llm_router, "_today",
                            lambda: llm_router._CAPABILITY_MEASURED_AT):
-        body0 = [p for p in llm_router._build_chain(SLOT.WAREHOUSE_VL) if p not in tail]
-    assert len(body0) >= 2, f"WAREHOUSE_VL 主体不足两条, 无法构造本用例: {body0}"
+        body0 = [p for p in llm_router._build_chain(SLOT.CHAT) if p not in tail]
+    assert len(body0) >= 2, f"CHAT 主体不足两条, 无法构造本用例: {body0}"
     victim, passer = body0[0], body0[-1]
     synthetic = dict(llm_router._CAPABILITY)
     synthetic[victim] = (0.0, 0.1)      # 合成: 判它不达标
@@ -244,12 +244,12 @@ def test_schema_violators_never_precede_schema_clean_models(monkeypatch):
     # 🔴 2026-10-07: 越界表里**在链上**的条目只有 aistore 两条(DeepSeek 0 / Qwen235B 2,
     #    同在 CHART 池), 随账号出局删除后, 表里剩下的条目没有一条在任何链上 ——
     #    原断言变成**恒真**(「两档都存在」仍然成立, 但它们一个都不在链上)。
-    #    ⇒ 按上一条的做法造一对合成读数, 打在仍有主体的 WAREHOUSE_VL 上:
+    #    ⇒ 按上一条的做法造一对合成读数, 打在仍有主体的 CHAT 上:
     #      书写顺序第一条判越界、最后一条判零越界 —— 不排序就恰好违规。
     with mock.patch.object(llm_router, "_today",
                            lambda: llm_router._PLAN_SCHEMA_MEASURED_AT):
-        body0 = [p for p in llm_router._build_chain(SLOT.WAREHOUSE_VL) if p not in tail]
-    assert len(body0) >= 2, f"WAREHOUSE_VL 主体不足两条, 无法构造本用例: {body0}"
+        body0 = [p for p in llm_router._build_chain(SLOT.CHAT) if p not in tail]
+    assert len(body0) >= 2, f"CHAT 主体不足两条, 无法构造本用例: {body0}"
     synthetic = dict(llm_router._PLAN_SCHEMA_VIOLATIONS)
     synthetic[body0[0]] = 2
     synthetic[body0[-1]] = 0
@@ -288,16 +288,16 @@ def test_schema_violators_never_precede_schema_clean_models(monkeypatch):
 
 
 def test_free_quota_entries_keep_the_written_order_at_the_front():
-    """2026-11-25 (B467): 免费额度条目按池里写的顺序排, 同一型号先 A 后 C; 能力表超龄 / 到期日变动都不换链头。"""
+    """2026-11-25 (B467): 免费额度条目按池里写的顺序排, 35B 先 C 后 B; 能力表超龄 / 到期日变动都不换链头。"""
     checked = 0
     for slot in SLOT:
         free = [p for p in llm_router._SLOT_POOLS[slot] if p[0] in llm_router._FREE_QUOTA_ACCOUNTS]
         chain = [p for p in llm_router.SLOT_MODELS[slot] if p[0] in llm_router._FREE_QUOTA_ACCOUNTS]
         assert chain == llm_router._dedup_chain(free), slot.value
         for account, model in chain:
-            # AI-DECISION-HOTFIX-1130: 决策槽按卡定顺序 (kimi B → C → A), 不是同型号先 A 后 C
-            if account == "aliyun_a_vl" and slot is not SLOT.DECISION:
+            # 12-17 只剩独立授权的 35B 在同一槽跨账号回落。
+            if account == "aliyun_c_vl" and model == "qwen4-35b-a3b":
                 i = chain.index((account, model))
-                assert chain[i + 1] == ("aliyun_c_vl", model), f"{slot.value}: {chain}"
+                assert chain[i + 1] == ("aliyun_b_vl", model), f"{slot.value}: {chain}"
                 checked += 1
     assert checked >= 6
