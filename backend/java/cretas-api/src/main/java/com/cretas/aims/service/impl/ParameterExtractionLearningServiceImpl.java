@@ -131,6 +131,12 @@ public class ParameterExtractionLearningServiceImpl implements ParameterExtracti
         return extractedParams;
     }
 
+    private static boolean isScopeParameter(String name) {
+        return name != null && (name.equals("otherFilter") || name.startsWith("customer")
+                || name.startsWith("product") || name.startsWith("sku") || name.startsWith("channel")
+                || name.equals("unsupportedConditions"));
+    }
+
     @Override
     @Transactional
     public void learnFromLLMExtraction(
@@ -144,6 +150,7 @@ public class ParameterExtractionLearningServiceImpl implements ParameterExtracti
 
         for (Map.Entry<String, Object> entry : extractedParams.entrySet()) {
             String paramName = entry.getKey();
+            if (isScopeParameter(paramName)) continue;
             Object value = entry.getValue();
 
             if (value == null) {
@@ -209,6 +216,7 @@ public class ParameterExtractionLearningServiceImpl implements ParameterExtracti
 
         for (Map.Entry<String, Object> entry : confirmedParams.entrySet()) {
             String paramName = entry.getKey();
+            if (isScopeParameter(paramName)) continue;
             Object value = entry.getValue();
 
             if (value == null) {

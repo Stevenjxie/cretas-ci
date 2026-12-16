@@ -140,6 +140,12 @@ public class DynamicToolSelectionService {
     public IntentExecuteResponse executeConfiguredGroup(String factoryId, IntentExecuteRequest request,
             AIIntentConfig intent, IntentMatchResult matchResult, Long userId, String userRole,
             java.util.Set<String> allowedNames, ToolDispatchService dispatch) {
+        return executeConfiguredGroup(factoryId, request, intent, matchResult, userId, userRole, allowedNames, dispatch, false);
+    }
+
+    IntentExecuteResponse executeConfiguredGroup(String factoryId, IntentExecuteRequest request,
+            AIIntentConfig intent, IntentMatchResult matchResult, Long userId, String userRole,
+            java.util.Set<String> allowedNames, ToolDispatchService dispatch, boolean verifiedChoice) {
         try {
             var candidates = toolRegistry.getAllToolDefinitions().stream()
                     .filter(t -> allowedNames.contains(t.getFunction().getName()))
@@ -156,10 +162,31 @@ public class DynamicToolSelectionService {
             }
             boolean validSelection = selected != null && selected.getTools() != null && selected.getTools().size() == 1
                     && allowedNames.contains(selected.getTools().get(0).getToolName());
+            if (verifiedChoice && !validSelection) return groupUnavailable();
             String name = validSelection ? selected.getTools().get(0).getToolName() : intent.getToolName();
             if (!allowedNames.contains(name) || dispatch == null) return groupUnavailable();
             var tool = toolRegistry.getExecutor(name);
             if (tool.isEmpty()) return groupUnavailable();
+            if (validSelection) {
+                var arguments = selected.getTools().get(0).getArguments();
+                if (arguments != null && !arguments.isEmpty()) {
+                    Map<?, ?> properties = ReadTurnParameters.properties(tool.get().getParametersSchema());
+                    Map<String, Object> context = request.getContext() == null
+                            ? new HashMap<>() : new HashMap<>(request.getContext());
+                    for (var entry : arguments.entrySet()) {
+                        if (!(properties.get(entry.getKey()) instanceof Map<?, ?> schema)) return groupUnavailable();
+                        Object value = entry.getValue();
+                        if (value == null) continue;
+                        if ("boolean".equals(schema.get("type")) ? !(value instanceof Boolean)
+                                : !(value instanceof String)) return groupUnavailable();
+                        context.put(entry.getKey(), value);
+                    }
+                    if (arguments.containsKey("startDate") != arguments.containsKey("endDate")) return groupUnavailable();
+                    if (arguments.containsKey("startDate") && java.time.LocalDate.parse((String) arguments.get("startDate"))
+                            .isAfter(java.time.LocalDate.parse((String) arguments.get("endDate")))) return groupUnavailable();
+                    request.setContext(context);
+                }
+            }
             IntentExecuteResponse response = dispatch.executeWithTool(tool.get(), factoryId, request, intent, userId, userRole, matchResult);
             if (response == null) return groupUnavailable();
             if (!validSelection && response != null) {
@@ -174,7 +201,7 @@ public class DynamicToolSelectionService {
         }
     }
 
-    private IntentExecuteResponse groupUnavailable() {
+    static IntentExecuteResponse groupUnavailable() {
         String message = com.cretas.aims.i18n.ChatReadMessages.text("toolSelection.unavailable");
         return IntentExecuteResponse.builder().status("NEED_CLARIFICATION").message(message).formattedText(message).build();
     }

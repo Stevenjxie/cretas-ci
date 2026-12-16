@@ -32,8 +32,10 @@ public class ReportUploadedGrossProfitTool extends AbstractBusinessTool {
         supported.put("startDate", Map.of("type", "string", "format", "date"));
         supported.put("endDate", Map.of("type", "string", "format", "date"));
         supported.put("period", Map.of("type", "string", "description", "this_month、last_month、this_week、last_week"));
-        // Optional extraction must stay on: it is what carries a spoken filter to the refusal below.
-        return ReportToolSchemas.withOptionalExtraction(Map.of("type", "object",
+        // Generic extraction may fill dates only. Scope belongs to the structured decision.
+        return ReportToolSchemas.withOptionalExtraction(Map.of(
+                "x-llm-extract-optional-only", List.of("startDate", "endDate"),
+                "type", "object",
                 "properties", UnsupportedScopeFilters.withDeclared(supported, UnsupportedScopeFilters.all()),
                 "required", List.of()));
     }

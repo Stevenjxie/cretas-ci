@@ -229,6 +229,17 @@ class ShippedProfitRouteContractTest {
         verifyNoInteractions(shipments, sales, chooser);
     }
 
+    @ParameterizedTest @EnumSource(Entry.class)
+    void channel(Entry entry) throws Exception {
+        String q = "12月15日线上渠道销售额";
+        setup(entry, q, false, SALES, Map.of("channel","线上","startDate",DAY.toString(),"endDate",DAY.toString()));
+        var payload = sales.fetch("F006",DAY,DAY);
+        when(sales.fetchForChannel("F006",DAY,DAY,"线上")).thenReturn(payload);
+        assertThat(send(ask(q))).contains(SALES);
+        verify(sales).fetchForChannel("F006",DAY,DAY,"线上");
+        verifyNoInteractions(shipments);
+    }
+
     @Test void scopeIsNeverLearned() {
         setField(learning,"learningEnabled",true);
         learning.learnFromLLMExtraction("F006",CODE,"本月销售额",Map.of("otherFilter","本月销售额"));

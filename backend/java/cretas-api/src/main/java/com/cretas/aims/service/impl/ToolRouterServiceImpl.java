@@ -250,7 +250,12 @@ public class ToolRouterServiceImpl implements ToolRouterService {
         if (candidates == null || candidates.isEmpty()) return empty;
         try {
             String prompt = buildToolSelectionPrompt(query, intentResult, candidates)
-                    + "\n必须且只能选择候选列表中的一个工具；无法确定时返回空列表。";
+                    + "\n必须且只能选择候选列表中的一个工具；无法确定时返回空列表。"
+                    + "\n在 selected_tools[0].arguments 对象内返回查询参数。日期转为 startDate、endDate"
+                    + "（yyyy-MM-dd，含首尾，单日两端相同，未指定则省略）。明确的渠道填 channel、channelRequested，"
+                    + "客户、产品、SKU 填 customerName、productName、sku，其他限制范围条件填 otherFilter，"
+                    + "即使工具不支持也不能省略。时间、指标、统计口径不是筛选条件。"
+                    + com.cretas.aims.service.FormRelativeDateResolver.calendarForPrompt(java.time.LocalDate.now());
             var redacted = llmEgressGuard.texts(EGRESS_SITE, null, prompt, query);
             if (redacted.refused()) return empty;
             String answer = redacted.restoreJsonText(dashScopeClient.chat(redacted.text(0), redacted.text(1)));
@@ -260,7 +265,13 @@ public class ToolRouterServiceImpl implements ToolRouterService {
             if (choices == null || !choices.isArray() || choices.size() != 1) return empty;
             String name = choices.get(0).path("tool_name").asText("");
             if (candidates.stream().noneMatch(c -> name.equals(c.getToolName())) || !toolRegistry.hasExecutor(name)) return empty;
-            return SelectedTools.builder().tools(List.of(SelectedTools.SelectedTool.builder().toolName(name).order(1).build()))
+            JsonNode args = choices.get(0).path("arguments");
+            if (!args.isMissingNode() && !args.isObject()) return empty;
+            Map<String, Object> arguments = args.isObject()
+                    ? objectMapper.convertValue(args, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {})
+                    : Map.of();
+            return SelectedTools.builder().tools(List.of(SelectedTools.SelectedTool.builder()
+                            .toolName(name).arguments(arguments).order(1).build()))
                     .executionOrder(SelectedTools.ExecutionOrder.SEQUENTIAL).build();
         } catch (Exception e) {
             log.warn("Model group selection failed: {}", e.getClass().getSimpleName());

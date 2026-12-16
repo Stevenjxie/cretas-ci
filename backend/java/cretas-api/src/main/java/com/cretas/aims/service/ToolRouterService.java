@@ -372,6 +372,9 @@ public interface ToolRouterService {
              */
             private List<String> paramsToExtract;
 
+            /** Declared arguments returned with the configured group decision. */
+            private Map<String, Object> arguments;
+
             /**
              * 执行顺序 (SEQUENTIAL 模式下使用)
              */

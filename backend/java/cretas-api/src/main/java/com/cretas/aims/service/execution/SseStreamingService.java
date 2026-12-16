@@ -613,6 +613,31 @@ public class SseStreamingService {
                     }
                 }
             }
+            // A SELECT_INTENT button repeats the original question. Convert only a stored
+            // option to its ordinal so the same admission and consumption as a typed pick run.
+            boolean groupButton = intentToolGroups != null && request.getIntentCode() != null
+                    && intentToolGroups.candidates(request.getIntentCode()) != null
+                    && request.getContext() != null
+                    && Boolean.TRUE.equals(request.getContext().get("clarificationSelection"));
+            String buttonCode = request.getIntentCode();
+            String buttonQuestion = request.getUserInput();
+            if (groupButton) {
+                var stored = trustedFactoryActor && !factoryPackConstrained && !negationVetoWrite
+                        && conversationService != null && request.getSessionId() != null
+                        ? conversationService.getSession(factoryId, userId, request.getSessionId()).orElse(null) : null;
+                if (stored != null && stored.isClarificationChoice() && !stored.isExpired()
+                        && stored.getStatus() == com.cretas.aims.entity.conversation.ConversationSession.SessionStatus.ACTIVE
+                        && buttonQuestion != null && !buttonQuestion.isBlank() && buttonQuestion.equals(stored.getOriginalInput())) {
+                    var options = stored.getCandidates();
+                    for (int i = 0; i < options.size(); i++) {
+                        if (buttonCode.equals(options.get(i).getIntentCode())) {
+                            request.setUserInput(Integer.toString(i + 1));
+                            request.setIntentCode(null);
+                            break;
+                        }
+                    }
+                }
+            }
             boolean authorizedClarificationChoice = false;
             if (!factoryPackConstrained && trustedFactoryActor && !negationVetoWrite && conversationService != null
                     && (request.getIntentCode() == null || request.getIntentCode().isBlank())
@@ -643,6 +668,11 @@ public class SseStreamingService {
             }
             boolean pickedChoice = authorizedClarificationChoice
                     && ClarificationCandidateService.applyChoicePick(conversationService, request, factoryId, userId);
+            if (groupButton && (!pickedChoice || !buttonCode.equals(request.getIntentCode())
+                    || !buttonQuestion.equals(request.getUserInput()))) {
+                streamTerminalResponse(emitter, DynamicToolSelectionService.groupUnavailable(), startTime);
+                return;
+            }
             if (pickedChoice) {
                 log.info("[SSE] 澄清选项文字回复已按选中处理: session={}, intent={}",
                         request.getSessionId(), request.getIntentCode());
@@ -702,7 +732,7 @@ public class SseStreamingService {
                                 .requiresConfirmation(false)
                                 .questionType(QuestionType.OPERATIONAL_COMMAND)
                                 .build(),
-                        factoryPackRoute, false, true);
+                        factoryPackRoute, false, true, pickedChoice);
                 return;
             }
             if (factoryPackConstrained
@@ -727,7 +757,7 @@ public class SseStreamingService {
                         "EXPLICIT"));
                 executeAndStreamResult(
                         emitter, factoryId, request, intent, userId, userRole, startTime,
-                        explicitMatch, factoryPackRoute, false, true);
+                        explicitMatch, factoryPackRoute, false, true, false);
                 return;
             }
 
@@ -1547,7 +1577,7 @@ public class SseStreamingService {
                                          FactoryCapabilityPackRoutingPolicy.Route factoryPackRoute)
             throws IOException {
         executeAndStreamResult(emitter, factoryId, request, intent, userId, userRole, startTime,
-                matchResult, factoryPackRoute, false, false);
+                matchResult, factoryPackRoute, false, false, false);
     }
 
     private void executeAndStreamResult(SseEmitter emitter, String factoryId,
@@ -1558,7 +1588,7 @@ public class SseStreamingService {
                                          boolean permissionAlreadyChecked)
             throws IOException {
         executeAndStreamResult(emitter, factoryId, request, intent, userId, userRole, startTime,
-                matchResult, factoryPackRoute, permissionAlreadyChecked, false);
+                matchResult, factoryPackRoute, permissionAlreadyChecked, false, false);
     }
 
     /**
@@ -1574,7 +1604,7 @@ public class SseStreamingService {
                                          IntentMatchResult matchResult,
                                          FactoryCapabilityPackRoutingPolicy.Route factoryPackRoute,
                                          boolean permissionAlreadyChecked,
-                                         boolean explicitIntentCode)
+                                         boolean explicitIntentCode, boolean verifiedChoice)
             throws IOException {
         if (!permissionAlreadyChecked) {
             String deniedMessage = permissionDeniedMessage(factoryId, intent, userId, userRole);
@@ -1648,9 +1678,17 @@ public class SseStreamingService {
             configuredGroup = new java.util.HashSet<>(configuredGroup);
             configuredGroup.add(intentToolGroups.uploadOnlyTool());
         }
-        if (!explicitIntentCode && configuredGroup != null && permissionAlreadyChecked) {
-            response = dynamicToolSelectionService.executeConfiguredGroup(factoryId, request, intent, matchResult,
-                    userId, userRole, configuredGroup, toolDispatchService);
+        if (configuredGroup != null && ((!explicitIntentCode && permissionAlreadyChecked) || verifiedChoice)) {
+            if (verifiedChoice && !configuredGroup.stream().allMatch(name -> toolRegistry.getExecutor(name)
+                    .filter(t -> t.getAccessMode() == ToolExecutor.AccessMode.READ).isPresent())) {
+                streamTerminalResponse(emitter, DynamicToolSelectionService.groupUnavailable(), startTime);
+                return;
+            }
+            response = verifiedChoice
+                    ? dynamicToolSelectionService.executeConfiguredGroup(factoryId, request, intent, matchResult,
+                            userId, userRole, configuredGroup, toolDispatchService, true)
+                    : dynamicToolSelectionService.executeConfiguredGroup(factoryId, request, intent, matchResult,
+                            userId, userRole, configuredGroup, toolDispatchService);
             String selectedName = response == null || response.getMetadata() == null ? null : java.util.Objects.toString(response.getMetadata().get("toolName"), null);
             if (selectedName != null) {
                 var selectedExecutor = toolRegistry.getExecutor(selectedName);

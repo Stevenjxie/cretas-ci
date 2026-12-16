@@ -778,8 +778,11 @@ public class ToolDispatchService {
             Map<String, Object> params = TrustedExecutionContext.merge(
                     request.getContext(), factoryId, userId, userRole);
 
+            Map<String, Object> parametersSchema = tool.getParametersSchema();
+            boolean structuredDates = parametersSchema != null && List.of("startDate", "endDate")
+                    .equals(parametersSchema.get(EXTRACT_OPTIONAL_ONLY));
             String userInputToUse = request.getUserInput();
-            if (matchResult != null && matchResult.getPreprocessedQuery() != null) {
+            if (!structuredDates && matchResult != null && matchResult.getPreprocessedQuery() != null) {
                 PreprocessedQuery pq = matchResult.getPreprocessedQuery();
                 if (pq.getFinalQuery() != null && !pq.getFinalQuery().isEmpty()) {
                     userInputToUse = pq.getFinalQuery();
@@ -802,7 +805,7 @@ public class ToolDispatchService {
             // 2.5. 从预处理结果中提取解析的引用
             // 识别分支带着管线的预处理结果; 短语直达 / 显式意图分支没有, 补跑规则预处理 (ERP-S6-10 同因):
             // 以前那条分支上「这个批次」「上个月」直接丢了, 同一句话走哪条分支结果不同。
-            PreprocessedQuery preprocessed = boundConfirmation || purchaseListReplay ? null
+            PreprocessedQuery preprocessed = structuredDates || boundConfirmation || purchaseListReplay ? null
                     : matchResult != null && matchResult.getPreprocessedQuery() != null
                     ? matchResult.getPreprocessedQuery()
                     : shortcutPreprocess(request, factoryId, userId);
@@ -817,8 +820,7 @@ public class ToolDispatchService {
             boolean expiryWindowBound = !boundConfirmation && tool instanceof MaterialExpiringAlertTool
                     && MaterialExpiringAlertTool.applyFutureExpiryWindow(params, request.getUserInput(), factoryToday);
             String originalInput = request.getUserInput();
-            Map<String, Object> parametersSchema = tool.getParametersSchema();
-            if (!boundConfirmation && !writeOperation && !purchaseListReplay) {
+            if (!structuredDates && !boundConfirmation && !writeOperation && !purchaseListReplay) {
                 try {
                     var explicitPeriod = TimeRangeFilter.explicitDeclaredPeriod(parametersSchema, originalInput, factoryToday);
                     if (explicitPeriod != null) {
@@ -1104,19 +1106,6 @@ public class ToolDispatchService {
                 }
             }
 
-            if (!llmExtractedParams.isEmpty()) {
-                try {
-                    Map<String, Object> learnableParams = new HashMap<>(llmExtractedParams);
-                    if ("material_batch_query".equals(tool.getToolName())) learnableParams.remove("queryScope");
-                    if (!learnableParams.isEmpty()) {
-                        parameterExtractionLearningService.learnFromLLMExtraction(
-                                factoryId, intent.getIntentCode(), userInputToUse, learnableParams);
-                    }
-                } catch (Exception e) {
-                    log.warn("参数提取规则学习失败: {}", e.getMessage());
-                }
-            }
-
             // 2.95. INTENT-DISTILL D1: 本轮来源都已就位, 再按同一目标补本轮没说的已确认条件; 默认值只记来源,
             // 由工具在缺参时补 (合并之后补缺, 不会盖掉本轮或沿用的值)
             if (readTurn) {
@@ -1308,6 +1297,19 @@ public class ToolDispatchService {
                                 tool.getToolName());
                         return writeOutcomeUnknownResponse(intent, tool, extractToolFailureMessage(resultJson));
                     }
+                    if (toolSucceeded && attempt == 1 && !structuredDates && !llmExtractedParams.isEmpty()) {
+                        try {
+                            Map<String, Object> learnableParams = new HashMap<>(llmExtractedParams);
+                            if ("material_batch_query".equals(tool.getToolName())) learnableParams.remove("queryScope");
+                            if (!learnableParams.isEmpty()) {
+                                parameterExtractionLearningService.learnFromLLMExtraction(
+                                        factoryId, intent.getIntentCode(), userInputToUse, learnableParams);
+                            }
+                        } catch (Exception e) {
+                            log.warn("参数提取规则学习失败: {}", e.getMessage());
+                        }
+                    }
+
                     String toolFailureMessage = toolSucceeded ? null : extractToolFailureMessage(resultJson);
 
                     // 只有显式 Boolean true 才能审计为成功；无法确认的结果不得进入成功缓存。

@@ -1525,10 +1525,11 @@ class StreamTurnCollectorEntryParityContractTest {
         when(h.dispatchLlm.hasToolCalls(extraction)).thenReturn(true);
         when(h.dispatchLlm.getFirstToolCall(extraction)).thenReturn(ToolCall.of("x1", "extract_parameters", modelArguments));
         String selectedToolName = tool.getToolName();
+        Map<String,Object> decision = new ObjectMapper().readValue(modelArguments, Map.class);
         var router = mock(com.cretas.aims.service.ToolRouterService.class);
         when(router.selectExactlyOne(anyString(), any(), anyList())).thenReturn(
                 com.cretas.aims.service.ToolRouterService.SelectedTools.builder().tools(List.of(
-                        com.cretas.aims.service.ToolRouterService.SelectedTools.SelectedTool.builder().toolName(selectedToolName).order(1).build())).build());
+                        com.cretas.aims.service.ToolRouterService.SelectedTools.SelectedTool.builder().toolName(selectedToolName).arguments(decision).order(1).build())).build());
         var real = new DynamicToolSelectionService(router, h.toolRegistry, new ObjectMapper());
         when(h.dynamicTools.executeConfiguredGroup(anyString(), any(), any(), any(), any(), any(), anySet(), any()))
                 .thenAnswer(inv -> real.executeConfiguredGroup(inv.getArgument(0), inv.getArgument(1), inv.getArgument(2),

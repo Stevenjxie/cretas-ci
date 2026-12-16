@@ -59,8 +59,9 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
 
     @Override
     public Map<String, Object> getParametersSchema() {
-        // Optional extraction preserves the requested channel, period and remaining filters.
+        // The group decision supplies channel and scope. Generic extraction may fill dates only.
         return ReportToolSchemas.withOptionalExtraction(Map.of(
+                "x-llm-extract-optional-only", List.of("startDate", "endDate"),
                 "type", "object",
                 "properties", UnsupportedScopeFilters.withDeclared(Map.of(
                         "startDate", Map.of("type", "string", "format", "date", "description", "所查销售期间的起始日期（含），yyyy-MM-dd"),
