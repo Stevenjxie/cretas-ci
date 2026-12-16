@@ -3637,10 +3637,10 @@ async def _call_chain_attempts(
             if pair[0] in _FREE_QUOTA_ACCOUNTS and (pair[0] not in _B_ACCOUNT_NAMES or (_ACTION_LOGPROB_CONTEXT.get() and pair in _QWEN4_35B_PAIRS)) and pair in _LOGPROB_VERIFIED
             and (_SAFE_MODELS.get(pair) is not None or (_ACTION_LOGPROB_CONTEXT.get() and pair in _QWEN4_35B_PAIRS))
         ]
-    # Only validated JSON generation (shortlist, purpose, understand) can use the mini.
+    # Only validated JSON generation gets the new tail. Preserve standalone local mode.
     if slot is SLOT.DECISION and _LOCAL_PAIR in slot_chain:
         slot_chain = [p for p in slot_chain if p != _LOCAL_PAIR]
-        if (content_validator is not None and not free_decision_logprobs_only
+        if ((content_validator is not None or not _cloud_enabled(slot.value)) and not free_decision_logprobs_only
                 and not payload.get("logprobs") and not payload.get("top_logprobs")):
             slot_chain.append(_LOCAL_PAIR)
     if slot is SLOT.DECISION and payload.get("logprobs") and not _ACTION_LOGPROB_CONTEXT.get():

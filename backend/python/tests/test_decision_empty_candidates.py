@@ -122,4 +122,6 @@ def test_local_json_only(monkeypatch, env):
     assert asyncio.run(matcher.shortlist("query", "department_admin", ORDER_ROWS)) == ["ORDER_STATUS"]
     with pytest.raises(router.LLMChainExhausted):
         asyncio.run(matcher.choose_qwen("query", "department_admin", ROWS))
+    with pytest.raises(router.LLMChainExhausted):
+        asyncio.run(router.call_chain(router.SLOT.DECISION, {"messages": []}))
     assert env == [(*router._LOCAL_PAIR, False)]
