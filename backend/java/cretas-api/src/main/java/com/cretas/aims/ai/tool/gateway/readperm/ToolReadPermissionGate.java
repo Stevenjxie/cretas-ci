@@ -97,6 +97,18 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
     }
 
     @Override
+    public boolean failClosed(Map<String, Object> context) {
+        try {
+            Object factoryId = context == null ? null : context.get("factoryId");
+            return modes.mode(factoryId == null ? null : factoryId.toString()) == ReadPermModeResolver.Mode.ENFORCE;
+        } catch (RuntimeException | StackOverflowError ex) {
+            log.error("AI_READ_PERM_MODE_ERROR {}: {}", ex.getClass().getName(), ex.getMessage());
+            log.debug("Read permission mode lookup failed", ex);
+            return false;
+        }
+    }
+
+    @Override
     public Optional<String> beforeRead(ToolInvocationEntry.Site site, ToolExecutor tool, Map<String, Object> context) {
         if (isWrite(tool)) {
             return Optional.empty();
