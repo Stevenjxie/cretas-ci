@@ -1245,7 +1245,7 @@ const computeSmartKPIs = (
   uploadId?: number,
   displayNameMap?: Record<string, string>
 ): SmartKPI[] => {
-  const cacheKey = `${uploadId ?? 'x'}-${kpiSummary.rowCount}-${kpiSummary.columnCount}-${kpiSummary.columns?.length}-${financialMetrics ? 'fm' : ''}-${displayNameMap ? 'dnm' : ''}`;
+  const cacheKey = `${uploadId ?? 'x'}-${kpiSummary.rowCount}-${kpiSummary.columnCount}-${kpiSummary.columns?.length}-${financialMetrics ? 'fm' : ''}-${displayNameMap ? 'dnm' : ''}-${JSON.stringify(kpiSummary.columns?.filter(c => c.possibleTotalRow).map(c => c.name))}`;
   const cached = kpiCache.get(cacheKey);
   if (cached) return cached;
   const result = getSmartKPIs(kpiSummary, financialMetrics, displayNameMap);

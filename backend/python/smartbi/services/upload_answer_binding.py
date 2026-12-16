@@ -566,6 +566,12 @@ def _chart_selection(selection, result, locale):
         if len(values) != len(groups):
             return None
         chart = _chart("bar", axis, fact.numerator.scope.col or axis, fact.unit, values)
+        if any(side and side.scope.col in result.possible_total_columns
+               for side in (fact.numerator, fact.denominator)):
+            chart["option"]["possibleTotalRow"] = True
+            chart["option"]["possibleTotalLabels"] = [
+                label for label, point in zip(values, groups) if point.group in result.possible_total_groups
+            ]
         chart["option"]["tooltip"]["renderMode"] = "richText"
         return chart
 
@@ -596,10 +602,16 @@ def _chart_selection(selection, result, locale):
     measures = [name for name, _ in metrics]
     title = " / ".join(measures)
     kind = "line" if all(name in result.pct_cols for name in measures) else "bar"
+    affected = result.possible_total_columns.intersection(measures)
+    affected_labels = {_display_label(_fmt(value, code=True, strip_hash=label in result.hash_cols), markdown=False)
+                       for group in result.possible_total_groups for key, value in group if key == label}
     result = build_general_axis_chart(ChartBuilder(), frame=frame, kind=kind, data=frame.to_dict("records"),
                                       label=label, columns=measures, title=title)
     if result.get("success"):
         option = result["config"]
+        if affected:
+            option["possibleTotalRow"] = True
+            option["possibleTotalLabels"] = sorted(affected_labels)
         option.setdefault("tooltip", {})["renderMode"] = "richText"
         return {"type": kind, "title": title, "option": option}
     return None

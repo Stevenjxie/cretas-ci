@@ -1161,6 +1161,7 @@ function isPriceHeader(header: string): boolean {
           <KPICard
             v-for="kpi in kpiData"
             :key="kpi.key"
+            :possible-total-row="kpi.possibleTotalRow"
             :title="kpi.title"
             :value="kpi.value"
             :unit="kpi.unit"
@@ -1203,6 +1204,7 @@ function isPriceHeader(header: string): boolean {
             >
               <div class="chart-title">{{ chart.title || `图表 ${index + 1}` }}</div>
               <div :id="`analysis-chart-${index}`" class="chart-container"></div>
+              <p v-if="chart.option?.possibleTotalRow" role="status">{{ t('common.chartInsightStatus.possibleTotalRow') }}</p>
             </div>
           </div>
         </div>

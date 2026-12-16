@@ -424,6 +424,7 @@ export interface AIInsightData {
  * KPI data structure
  */
 export interface KPIData {
+  possibleTotalRow?: boolean;
   key: string;
   title: string;
   value: number | string;
@@ -514,6 +515,7 @@ export interface FieldDefinition {
  * Column summary
  */
 export interface ColumnSummary {
+  possibleTotalRow?: boolean;
   name: string;
   type: string;
   /** B150: Python quick-summary 按价格权限遮盖的金额列, 统计全为 null。 */
@@ -686,6 +688,7 @@ export interface ChartPlanItem {
  * Smart KPI
  */
 export interface SmartKPI {
+  possibleTotalRow?: boolean;
   title: string;
   value: number | string;
   unit: string;

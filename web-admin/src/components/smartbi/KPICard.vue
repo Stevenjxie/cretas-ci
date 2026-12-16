@@ -48,7 +48,12 @@ export interface SubMetric {
   value: string | number;
 }
 
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
+
 interface Props {
+  possibleTotalRow?: boolean;
   title: string;
   value: number | string;
   unit?: string;
@@ -485,6 +490,7 @@ function handleClick() {
         <span>{{ targetValue }}{{ unit }}</span>
       </div>
     </div>
+    <small v-if="possibleTotalRow" role="status">{{ t('common.chartInsightStatus.possibleTotalRow') }}</small>
   </div>
 </template>
 
