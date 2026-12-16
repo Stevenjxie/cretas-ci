@@ -49,6 +49,14 @@ def row(name, balance, minimum, unit="kg", stock_unit="kg", batch_count=1):
             "minimum_unit": unit, "stock_unit": stock_unit, "batch_count": batch_count}
 
 
+async def test_unlinked_batches_appear_once_in_minimum_answer(minimums):
+    minimums.extend([row("酱料", "2", "5"), row(None, "11.5", None, batch_count=2)])
+    result = await ask("哪些物料库存不足")
+    note, = [item for item in result["limitations"] if "2 批" in item]
+    assert "11.5kg" in note and result["answer"].count(note) == 1
+    assert "酱料 2kg" in result["answer"]
+
+
 async def test_shortage_uses_actual_limits_and_only_matching_units(minimums):
     minimums.extend([row("酱料", "2", "5"), row("面粉", "20", "10"),
                      row("包装", "2", "5", "个", "卷"), row("纸盒", "1", None),
@@ -156,5 +164,35 @@ async def test_stock_minimum_sql_filters_other_factories_and_material_ids(monkey
         assert {item["material_name"]: item["available"] for item in records} == {
             "本厂原料": Decimal(2), "本厂同名": Decimal(17),
         }
+        await conn.execute("""
+            INSERT INTO raw_material_types (id, factory_id, name, min_stock, is_active, deleted_at) VALUES
+                ('off', 'F006', 'Inactive', 100, false, NULL),
+                ('gone', 'F006', 'Deleted', 100, true, now()),
+                ('foreign', 'OTHER', 'Foreign', 100, true, NULL);
+            INSERT INTO material_batches VALUES
+                ('d', 'F006', 'off', 'kg', 10, 2, 1, 'AVAILABLE', NULL),
+                ('e', 'F006', NULL, 'kg', 4.5, NULL, NULL, 'AVAILABLE', NULL),
+                ('f', 'F006', 'gone', 'L', 3, NULL, NULL, 'AVAILABLE', NULL),
+                ('g', 'F006', 'foreign', 'L', 2, NULL, NULL, 'AVAILABLE', NULL),
+                ('h', 'OTHER', NULL, 'kg', 80, NULL, NULL, 'AVAILABLE', NULL),
+                ('i', 'F006', NULL, 'kg', 90, NULL, NULL, 'USED', NULL),
+                ('j', 'F006', NULL, 'kg', 99, NULL, NULL, 'AVAILABLE', now());
+        """)
+        rows = await _LOAD_MINIMUMS("F006")
+        gaps = [r for r in rows if r["material_id"] is None]
+        assert len(gaps) == 2
+        assert {r["stock_unit"]: (r["batch_count"], r["available"]) for r in gaps} == {
+            "L": (2, 5), "kg": (2, Decimal("11.5")),
+        }
+        assert all(r["minimum"] is None for r in gaps)
+        assert len(await _LOAD_MINIMUMS("F006", "same")) == 1
+        for locale, phrase, qty in [
+            ("zh-CN", "4 批", "11.5kg"), ("en-US", "4 batches", "11.5 kg"), ("it-IT", "4 lotti", "11,5 kg"),
+        ]:
+            baseline, _ = conversation.render_stock_minimums(records, locale)
+            answer, notes = conversation.render_stock_minimums(rows, locale)
+            assert len(notes) == 1 and phrase in notes[0] and qty in notes[0] and "5L" in notes[0].replace(" ", "")
+            assert answer == baseline
+            assert conversation.render_stock_minimums(gaps, locale)[1] == notes
     finally:
         await conn.close()

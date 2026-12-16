@@ -70,6 +70,7 @@
     "minimum": "最低库存",
     "noSettings": "没有设置最低库存，无法判断不足。",
     "noShortage": "已核对的物料没有低于最低库存。",
+    "unlinkedStock": "本厂有 {count} 批可用库存未关联启用的原料档案（{quantities}），未纳入最低库存判断。",
     "noComparable": "没有可按同一单位核对最低库存的物料。",
     "unconfigured": "未设最低库存，未判断",
     "unit": "单位不一致，未判断",

@@ -990,7 +990,13 @@ def render_stock_order(mode, balances, locale, *, finished=False):
 def render_stock_minimums(rows, locale):
     from .metrics import display
 
-    configured, checked, low, unchecked = native_period.stock_minimum_status(rows)
+    masters, gaps = [], []
+    for row in rows:
+        if row["material_id"] is None:
+            gaps.append(row)
+        else:
+            masters.append(row)
+    configured, checked, low, unchecked = native_period.stock_minimum_status(masters)
     text = PROFILES[locale]["chartText"]
     limit_label = text["minimum"]
     lines = []
@@ -1002,7 +1008,16 @@ def render_stock_minimums(rows, locale):
         key = "noShortage" if checked else "noComparable" if configured else "noSettings"
         lines.append(text[key])
     limitations = [f"{text[key]}：{'、'.join(names)}" for key, names in unchecked.items()]
-    return "\n".join([*lines, *limitations]), limitations
+    if gaps:
+        quantities = [
+            render_quantity(display(row["available"], places=6) if row["available"] is not None else "?",
+                            row["stock_unit"] or "?", locale)
+            for row in gaps
+        ]
+        limitations.append(text["unlinkedStock"].format(
+            count=sum(row["batch_count"] for row in gaps), quantities=", ".join(quantities)))
+    # The dashboard appends limitations to the answer for both response paths.
+    return "\n".join(lines), limitations
 
 
 def _daily_series(question, selected):

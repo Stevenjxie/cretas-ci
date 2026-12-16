@@ -73,11 +73,19 @@ SELECT rmt.id AS material_id, rmt.name AS material_name, rmt.unit AS minimum_uni
             WHEN COUNT(mb.receipt_quantity) = COUNT(mb.id)
             THEN SUM(mb.receipt_quantity - COALESCE(mb.used_quantity, 0) - COALESCE(mb.reserved_quantity, 0))
        END AS available
-FROM raw_material_types rmt
-LEFT JOIN material_batches mb ON mb.factory_id = rmt.factory_id AND mb.material_type_id = rmt.id
- AND mb.deleted_at IS NULL AND mb.status = 'AVAILABLE'
-WHERE rmt.factory_id = $1 AND rmt.deleted_at IS NULL AND rmt.is_active
-  AND ($2::text IS NULL OR rmt.id::text = $2)
+FROM (
+    SELECT id, factory_id, name, unit, min_stock FROM raw_material_types
+    WHERE factory_id = $1 AND deleted_at IS NULL AND is_active
+      AND ($2::text IS NULL OR id::text = $2)
+) rmt
+FULL JOIN (
+    SELECT id, factory_id, material_type_id, quantity_unit, receipt_quantity, used_quantity, reserved_quantity
+    FROM material_batches
+    WHERE factory_id = $1 AND deleted_at IS NULL AND status = 'AVAILABLE'
+      AND ($2::text IS NULL OR material_type_id::text = $2)
+) mb ON mb.factory_id = rmt.factory_id AND mb.material_type_id = rmt.id
+-- NULL master groups describe factory coverage only, never a selected material.
+WHERE rmt.id IS NOT NULL OR $2::text IS NULL
 GROUP BY rmt.id, rmt.name, rmt.unit, rmt.min_stock, mb.quantity_unit
 ORDER BY rmt.id, mb.quantity_unit LIMIT 10001
 """

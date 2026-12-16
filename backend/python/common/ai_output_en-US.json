@@ -114,6 +114,7 @@
     "minimum": "minimum",
     "noSettings": "No minimum stock levels are configured.",
     "noShortage": "No verified materials are below their minimum stock.",
+    "unlinkedStock": "Available stock at this factory without an active material record ({count} batches, {quantities}) was excluded from minimum stock checks.",
     "noComparable": "No materials could be checked in the configured unit.",
     "unconfigured": "Minimum not configured; unchecked",
     "unit": "Units differ; unchecked",

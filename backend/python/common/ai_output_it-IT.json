@@ -123,6 +123,7 @@
     "minimum": "soglia minima",
     "noSettings": "Non sono impostate soglie minime di giacenza.",
     "noShortage": "Nessun materiale verificato è sotto la soglia minima.",
+    "unlinkedStock": "Le scorte disponibili in stabilimento senza anagrafica materiale attiva ({count} lotti, {quantities}) sono escluse dalla verifica delle scorte minime.",
     "noComparable": "Nessun materiale è verificabile nell’unità configurata.",
     "unconfigured": "Soglia non impostata; non verificato",
     "unit": "Unità diverse; non verificato",
