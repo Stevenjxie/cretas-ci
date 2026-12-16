@@ -632,6 +632,7 @@ class PriceFieldResponseAdviceTest {
     @DisplayName("P0: admin role — getter returns correct value (not null), ThreadLocal not set")
     void p0_adminRole_getters_returnRealValue() {
         asUser(1L, true);  // can view prices
+        when(permissionService.hasPermission(any(User.class), eq("sales_amount:view"))).thenReturn(true);
 
         SalesOrder so = new SalesOrder();
         so.setTotalAmount(new BigDecimal("5000.00"));
@@ -840,6 +841,7 @@ class PriceFieldResponseAdviceTest {
     @DisplayName("BUG-6: admin role — all 8 HIGH fields + InternalTransfer values preserved (regression)")
     void bug6_adminRole_allFieldsPreserved() {
         asUser(1L, true);  // can view prices
+        when(permissionService.hasPermission(any(User.class), eq("sales_amount:view"))).thenReturn(true);
 
         SalesOrder so = new SalesOrder();
         so.setShippingFee(new BigDecimal("250.00"));
