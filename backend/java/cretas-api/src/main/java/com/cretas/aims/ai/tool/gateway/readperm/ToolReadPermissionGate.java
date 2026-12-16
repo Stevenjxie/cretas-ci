@@ -178,7 +178,7 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                 stripped.add("$[OPAQUE]");
                 root = objectMapper.createObjectNode();
             } else {
-                stripOpaque(root, "$", policy, stripped);
+                stripOpaque(root, "$", policy, hasVisibleMoney(root, policy), stripped);
             }
         }
         // Decide after both passes, so removed parents and opaque strings cannot hide safe quantities.
@@ -287,7 +287,7 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                 && DAILY.contains(parent) && DATE.matcher(key).matches()) return true;
         if ((policy.noMoneyDeclared || policy.tool.equals("quality_stats_query")) && RATIOS.contains(key)) return true;
         return policy.noMoneyDeclared && (MEASURES.contains(key)
-                || value.isIntegralNumber() && IDENTIFIER.matcher(key).matches());
+                || value.isIntegralNumber() && (key.equals("currentPage") || IDENTIFIER.matcher(key).matches()));
     }
 
     private static boolean hasVisibleMoney(JsonNode node, ScanPolicy policy) {
@@ -448,10 +448,11 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
     private static final Pattern INSPECTIONS = Pattern.compile("今日完成[0-9]+次检验");
     private static final Pattern SUMMARY = Pattern.compile("共完成 [0-9]+ 次检验，合格率" + PERCENT.pattern());
 
-    private static boolean reviewedText(ScanPolicy policy, JsonNode node, String path, String key, String text) {
-        if (policy.tool.equals("leave_balance_query") && Set.of("message", "note", "remark").contains(key))
+    private static boolean reviewedText(ScanPolicy policy, boolean money, JsonNode node,
+                                        String path, String key, String text) {
+        if (!money && policy.tool.equals("leave_balance_query") && Set.of("message", "note", "remark").contains(key))
             return LEAVE_NOTE.matcher(text).matches();
-        if (policy.tool.equals("quality_stats_query")) {
+        if (!money && policy.tool.equals("quality_stats_query")) {
             if (key.equals("averagePassRate")) return PERCENT.matcher(text).matches();
             if (key.equals("message")) return INSPECTIONS.matcher(text).matches();
             if (key.equals("summary")) return SUMMARY.matcher(text).matches();
@@ -470,7 +471,7 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
         return false;
     }
 
-    private void stripOpaque(JsonNode node, String path, ScanPolicy policy, Stripped stripped) {
+    private void stripOpaque(JsonNode node, String path, ScanPolicy policy, boolean money, Stripped stripped) {
         if (node instanceof ObjectNode object) {
             var fields = object.fields();
             while (fields.hasNext()) {
@@ -483,12 +484,12 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                         || TEXT_KEYS.contains(key) && !value.isTextual() && !value.isArray()
                         || value.isTextual() && stripText(value.textValue())
                         && !safeName(entry.getKey(), value.textValue())
-                        && !reviewedText(policy, node, path, entry.getKey(), value.textValue())
+                        && !reviewedText(policy, money, node, path, entry.getKey(), value.textValue())
                         && (TEXT_KEYS.contains(key) || NAME_KEYS.contains(entry.getKey()) || !token(value.textValue()))) {
                     fields.remove();
                     stripped.add(child + "[OPAQUE]");
                 } else {
-                    stripOpaque(value, child, policy, stripped);
+                    stripOpaque(value, child, policy, money, stripped);
                 }
             }
         } else if (node instanceof ArrayNode array) {
@@ -497,7 +498,7 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                     array.remove(i);
                     stripped.add(path + "[" + i + "][OPAQUE]");
                 } else {
-                    stripOpaque(array.get(i), path + "[" + i + "]", policy, stripped);
+                    stripOpaque(array.get(i), path + "[" + i + "]", policy, money, stripped);
                 }
             }
         }

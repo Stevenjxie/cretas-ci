@@ -89,6 +89,19 @@ class ToolReadPermissionUsabilityContractTest {
                             full++;
                             assertThat(output).as("%s %s", role, name).isEqualTo(input);
                         }
+                        if (!complete && name.equals("order_list")) {
+                            assertThat(JSON.readTree(output).findValue("totalAmount")).isNull();
+                        }
+                        if (!complete && name.equals("report_finance")) {
+                            JsonNode result = JSON.readTree(output);
+                            assertThat(result.has("message")).isFalse();
+                            if (!gate.canView(SensitiveField.AMOUNT, ctx))
+                                assertThat(result.path("data").has("totalRevenue") || result.path("data").has("grossProfit")).isFalse();
+                            if (!gate.canView(SensitiveField.COST, ctx))
+                                assertThat(result.path("data").has("totalCost")).isFalse();
+                            if (!gate.canView(SensitiveField.RECEIVABLE, ctx))
+                                assertThat(result.path("data").has("accountsReceivable")).isFalse();
+                        }
                         if (different) {
                             changed++;
                             System.out.printf("R6 CHANGE %s %s %s %s%n", factory, role, name, output);
