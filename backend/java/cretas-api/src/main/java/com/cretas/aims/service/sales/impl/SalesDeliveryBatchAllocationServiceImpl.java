@@ -1002,8 +1002,8 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
     @Transactional(readOnly = true)
     public List<HeldBatchNotice> heldStockReason(String factoryId, String deliveryItemId, String productTypeId, String sourceWarehouseCode) {
         SalesDeliveryItem item = deliveryItemId == null || deliveryItemId.isBlank() ? null
-                : deliveryItemRepository.findById(Long.valueOf(deliveryItemId))
-                        .filter(line -> belongsToFactory(factoryId, deliveryRecordOf(line))).orElse(null);
+                : deliveryItemRepository.findByIdAndDeliveryRecordFactoryId(Long.valueOf(deliveryItemId), factoryId)
+                        .orElse(null);
         return HeldFinishedGoods.explain(finishedGoodsBatchRepository, warehouseResolver, reservationLedgerService,
                 factoryId, resolveSalesOrder(factoryId, item), productTypeId, sourceWarehouseCode);
     }
