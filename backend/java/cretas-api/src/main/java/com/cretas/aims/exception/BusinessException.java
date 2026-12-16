@@ -20,6 +20,13 @@ public class BusinessException extends RuntimeException {
      * Example: "请先点'分配批次'再发货" / "请先处理或撤销已有的发票申请".
      */
     private String actionHint;
+
+    private java.util.List<com.cretas.aims.dto.inventory.HeldBatchNotice> heldBatches = java.util.List.of();
+    public java.util.List<com.cretas.aims.dto.inventory.HeldBatchNotice> getHeldBatches() { return heldBatches; }
+    public BusinessException withHeldBatches(java.util.List<com.cretas.aims.dto.inventory.HeldBatchNotice> rows) {
+        heldBatches = java.util.List.copyOf(rows);
+        return this;
+    }
     /**
      * UX severity: BLOCKING → ElMessageBox (modal, must click OK),
      * NORMAL (default) → ElMessage (sticky toast, 方案 A).

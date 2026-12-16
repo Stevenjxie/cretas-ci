@@ -13,6 +13,8 @@ import { useCanViewPrice } from '../../../store/canViewPriceStore';
 import { getFactoryId, type User } from '../../../types/auth';
 import { hasModulePermission } from '../../../utils/permissionHelper';
 
+import { stockKey, ReleaseLinks } from '../../../components/warehouse/FinishedGoodsNotice';
+
 function inventoryOwner(user: User | null | undefined): string {
   if (!user) return 'none';
   return JSON.stringify([user.userType, user.id ?? user.username, getFactoryId(user),
@@ -105,7 +107,7 @@ export default function FinishedGoodsListScreen() {
       if (!ownsRequest()) return;
       if (!res.success || !res.data || !Array.isArray(res.data.content)
         || res.data.content.some(batch => batch.factoryId !== factoryId)) throw new Error('Invalid inventory response');
-      setBatches(res.data.content);
+      setBatches(res.data.content.map(batch => ({ ...batch, notice: res.heldBatches?.find(row => row.batchId === batch.id) })));
       setDataOwnerKey(ownerKey);
     } catch {
       if (ownsRequest()) { setBatches([]); Alert.alert(t('common:error.loadFailed'), t('finishedGoods.loadFailed')); }
@@ -123,6 +125,9 @@ export default function FinishedGoodsListScreen() {
   };
 
   const getStockStatus = (batch: FinishedGoodsBatch) => {
+    if (batch.status && batch.status !== 'AVAILABLE') {
+      return { label: String(t('fgStock.' + stockKey(batch.status))), color: '#b45309' };
+    }
     if (batch.availableQuantity <= 0) return { label: t('finishedGoods.status.soldOut'), color: '#f56c6c' };
     const total = totalOf(batch);
     // 以前这里算的是 availableQuantity / totalQuantity, 而 totalQuantity 后端不发
@@ -146,9 +151,14 @@ export default function FinishedGoodsListScreen() {
               <Text variant="titleMedium" style={styles.productName}>{item.productName || item.productTypeName || item.productTypeId}</Text>
               <Text style={styles.batchNum}>{item.batchNumber}</Text>
             </View>
-            <Chip style={{ backgroundColor: status.color + '20' }} textStyle={{ color: status.color, fontSize: 12 }}>{status.label}</Chip>
+            <Chip style={{ backgroundColor: status.color + '20' }} textStyle={{ color: status.color, fontSize: 12 }}>{String(status.label)}</Chip>
           </View>
 
+          {item.ownership && <Text>{String(t('fgStock.' + stockKey(item.ownership)))}</Text>}
+          {item.status && !['unknown', 'available'].includes(stockKey(item.status)) && (
+            <Text>{item.notice?.reason || String(t('fgStock.' + stockKey(item.status) + 'Help'))}</Text>
+          )}
+          <ReleaseLinks rows={item.notice ? [item.notice] : undefined} />
           <ProgressBar progress={ratio} color={status.color} style={styles.progress} />
 
           <View style={styles.statsRow}>

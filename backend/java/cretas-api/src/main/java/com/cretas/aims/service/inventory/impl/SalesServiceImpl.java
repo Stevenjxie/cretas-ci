@@ -60,6 +60,7 @@ import com.cretas.aims.service.rules.annotation.RuleEvaluate;
 import com.cretas.aims.service.inventory.OverReceiveLimit;
 import com.cretas.aims.service.unit.UnitDisplayNames;
 import com.cretas.aims.service.sales.ShipmentStockShortage;
+import com.cretas.aims.service.sales.HeldFinishedGoods;
 import com.cretas.aims.service.workflow.ApprovalWorkflowExecutor;
 import com.cretas.aims.service.workflow.SelfApprovalPolicy;
 import com.cretas.aims.service.workflow.WorkflowEngineService;
@@ -5536,16 +5537,20 @@ public class SalesServiceImpl implements SalesService {
             String expiredNote = expiredBatchesSkipped > 0
                     ? "（另有 " + expiredBatchesSkipped + " 个已过期批次未计入，过期成品不可发货，请走报损处理）"
                     : "";
-            String heldNote = heldBatchesSkipped.isEmpty() ? ""
-                    : "（另有 " + heldBatchesSkipped.size() + " 个批次因质检、CCP 偏离或召回扣留已跳过："
-                            + String.join("、", heldBatchesSkipped) + "）";
+            var held = HeldFinishedGoods.explain(finishedGoodsBatchRepository, warehouseResolver,
+                    reservationLedgerService, factoryId, salesOrder, item.getProductTypeId(), sourceCode);
+            String heldNote = HeldFinishedGoods.text(held);
+            if (!heldBatchesSkipped.isEmpty()) {
+                heldNote += ErrorMessages.text("inventory.shipmentHeldBatchesSkipped",
+                        "count", String.valueOf(heldBatchesSkipped.size()), "batches", String.join(", ", heldBatchesSkipped));
+            }
             throw new BusinessException(String.format("成品库存不足: 产品=%s, 仓库=%s, 缺少数量=%s%s%s",
                 finishedGoodsShortageLabel(factoryId, item.getProductName(), item.getProductTypeId()), warehouseDisplay, remaining.toPlainString(), expiredNote, heldNote))
-                .withHint((prestockedCustomerStock
+                .withHeldBatches(held)
+                .withHint(!heldNote.isEmpty() ? ErrorMessages.text("inventory.shipmentHeldBatchesSkippedHint")
+                        : (prestockedCustomerStock
                         ? "请先完成该订单的客户已有库存预留，再按预留数量发货"
-                        : "请检查 " + warehouseDisplay + " 的成品库存, 或先完成生产入库后再发货")
-                        + (heldBatchesSkipped.isEmpty() ? ""
-                        : "；被扣留的批次需先到「质量管理」处理扣留后才能发货"))
+                        : "请检查 " + warehouseDisplay + " 的成品库存, 或先完成生产入库后再发货"))
                 .withHintTarget("生产计划");
         }
     }
@@ -5590,7 +5595,7 @@ public class SalesServiceImpl implements SalesService {
             }
             log.info("自动发货跳过被扣留的成品批次: factoryId={}, batchId={}, batchNumber={}, reason={}",
                     batch.getFactoryId(), batch.getId(), batch.getBatchNumber(), hold.getMessage());
-            skipped.add(batch.getBatchNumber());
+            skipped.add(HeldFinishedGoods.label(batch));
             held = true;
         }
         heldByBatchId.put(batch.getId(), held);
@@ -5681,7 +5686,7 @@ public class SalesServiceImpl implements SalesService {
                     !prestockedCustomerStock
                             || lineReservedNative.compareTo(BigDecimal.ZERO) > 0,
                     "finishedGoodsBatchId");
-            FinishedGoodsBatchSaleabilityGuard.assertSaleable(batch, "finishedGoodsBatchId");
+            HeldFinishedGoods.assertSaleable(batch, "finishedGoodsBatchId");
             String allocUnit = alloc.getUnit() != null ? alloc.getUnit() : targetUnit;
             // 分配量换算到 targetUnit (通常 allocUnit==targetUnit → 恒等), 统一在发货单位记账。
             BigDecimal allocQtyInTarget = FgQuantityUnitConverter
@@ -5735,9 +5740,11 @@ public class SalesServiceImpl implements SalesService {
             remaining = remaining.subtract(shipInTarget);
         }
         if (!shortBatches.isEmpty()) {
+            var held = HeldFinishedGoods.explain(finishedGoodsBatchRepository, warehouseResolver,
+                    reservationLedgerService, factoryId, salesOrder, item.getProductTypeId(), item.getSourceWarehouseCode());
             throw new BusinessException(409, ShipmentStockShortage.message("inventory.shipmentStockShortfall",
                     salesOrder, item.getDeliveryRecord(), item, shortBatches, missingFromAllocatedBatches,
-                    targetUnit, gramsPerUnit))
+                    targetUnit, gramsPerUnit) + HeldFinishedGoods.text(held)).withHeldBatches(held)
                     .withHint(ErrorMessages.text("inventory.shipmentDeductionShortfallHint"))
                     .withHintTarget("finishedGoodsBatchId");
         }

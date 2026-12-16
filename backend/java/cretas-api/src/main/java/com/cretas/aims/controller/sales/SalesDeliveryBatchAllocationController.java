@@ -94,11 +94,22 @@ public class SalesDeliveryBatchAllocationController {
             @RequestParam(required = false) String unit,
             @RequestParam(required = false) String sourceWarehouseCode,
             @RequestParam(defaultValue = "false") boolean skipPackagingMismatch) {
-        return ApiResponse.success("FIFO 推荐 (按生产日期升序)", skipPackagingMismatch
+        var rows = skipPackagingMismatch
                 ? service.recommendFifoSkippingPackagingMismatch(
                         factoryId, deliveryItemId, productTypeId, requiredQty, unit, sourceWarehouseCode)
                 : service.recommendFifo(
-                        factoryId, deliveryItemId, productTypeId, requiredQty, unit, sourceWarehouseCode));
+                        factoryId, deliveryItemId, productTypeId, requiredQty, unit, sourceWarehouseCode);
+        var response = ApiResponse.success("FIFO 推荐 (按生产日期升序)", rows);
+        BigDecimal total = rows.stream().map(row -> (BigDecimal) row.get("recommendedQuantity"))
+                .filter(java.util.Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (total.compareTo(requiredQty) < 0) {
+            var notices = service.heldStockReason(factoryId, deliveryItemId, productTypeId, sourceWarehouseCode);
+            if (!notices.isEmpty()) {
+                response.setHeldBatches(notices);
+                response.setActionHint(com.cretas.aims.service.sales.HeldFinishedGoods.text(notices));
+            }
+        }
+        return response;
     }
 
     @GetMapping("/stock-warehouses")

@@ -134,6 +134,9 @@ export interface SalesDeliveryItem {
  * ⛔ 改这里的字段名之前, 先拿真实响应核一遍键名。
  */
 export interface FinishedGoodsBatch {
+  ownership?: string;
+  status?: string;
+  notice?: import('../../components/warehouse/FinishedGoodsNotice').HeldBatch;
   id: string;
   factoryId: string;
   batchNumber: string;
@@ -403,7 +406,7 @@ class SalesApiClient {
   // ==================== 成品库存 ====================
 
   /** 获取成品库存列表 */
-  async getFinishedGoods(params?: { page?: number; size?: number }, factoryId?: string): Promise<{ success: boolean; data: PageResponse<FinishedGoodsBatch> }> {
+  async getFinishedGoods(params?: { page?: number; size?: number }, factoryId?: string): Promise<{ success: boolean; data: PageResponse<FinishedGoodsBatch>; heldBatches?: import('../../components/warehouse/FinishedGoodsNotice').HeldBatch[] }> {
     return apiClient.get(this.getPath(factoryId) + '/finished-goods', { params });
   }
 

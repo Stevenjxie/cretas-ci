@@ -1489,6 +1489,51 @@
     },
     {
       "tools": [
+        "report_finished_goods_stock"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "group_leader",
+        "operations_coordinator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_inspector",
+        "quality_manager",
+        "sales_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "group_leader",
+        "operations_coordinator",
+        "permission_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_inspector",
+        "quality_manager",
+        "sales_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor"
+      ]
+    },
+    {
+      "tools": [
         "report_labor_cost_share"
       ],
       "granted": [

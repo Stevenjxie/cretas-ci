@@ -69,6 +69,7 @@ export interface WarehouseReceiptConfirmResult {
 }
 
 export interface ApiEnvelope<T> {
+  heldBatches?: import('../../components/warehouse/FinishedGoodsNotice').HeldBatch[];
   success: boolean;
   data: T;
   message?: string;

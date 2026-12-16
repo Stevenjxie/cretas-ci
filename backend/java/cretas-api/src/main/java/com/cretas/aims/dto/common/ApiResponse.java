@@ -40,6 +40,11 @@ public class ApiResponse<T> implements Serializable {
     @Schema(description = "行动提示 (用户下一步建议)")
     private String actionHint;
 
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+    private java.util.List<com.cretas.aims.dto.inventory.HeldBatchNotice> heldBatches;
+    public java.util.List<com.cretas.aims.dto.inventory.HeldBatchNotice> getHeldBatches() { return heldBatches; }
+    public void setHeldBatches(java.util.List<com.cretas.aims.dto.inventory.HeldBatchNotice> rows) { heldBatches = rows; }
+
     @Schema(description = "错误严重度 BLOCKING 用 ElMessageBox 阻塞; 空/NORMAL 用 ElMessage")
     private String severity;
 
