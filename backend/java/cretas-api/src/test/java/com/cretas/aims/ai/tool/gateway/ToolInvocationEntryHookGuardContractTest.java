@@ -52,7 +52,7 @@ class ToolInvocationEntryHookGuardContractTest {
 
     @Test
     void shadowAfterPreservesIdentityAndLogsOnce() throws Exception {
-        doThrow(new IllegalStateException("scan")).when(hook).afterRead(GOVERNED_GATEWAY, tool, context, raw);
+        doThrow(new IllegalStateException("scan ¥40,000.00", new IllegalArgumentException("¥40,000.00"))).when(hook).afterRead(GOVERNED_GATEWAY, tool, context, raw);
         Logger logger = (Logger) LoggerFactory.getLogger(ToolInvocationEntry.class);
         ListAppender<ILoggingEvent> events = new ListAppender<>();
         events.start();
@@ -64,7 +64,9 @@ class ToolInvocationEntryHookGuardContractTest {
             assertEquals(1, errors.size());
             assertEquals(Level.ERROR, errors.get(0).getLevel());
             assertNull(errors.get(0).getThrowableProxy());
-            assertEquals("AI_READ_PERM_GATE_ERROR phase=after tool=lookup site=GOVERNED_GATEWAY java.lang.IllegalStateException: scan",
+            assertFalse(errors.get(0).getFormattedMessage().contains("¥40,000.00"));
+            assertEquals("AI_READ_PERM_GATE_ERROR phase=after tool=lookup site=GOVERNED_GATEWAY "
+                            + "exception=java.lang.IllegalStateException cause=java.lang.IllegalArgumentException",
                     errors.get(0).getFormattedMessage());
         } finally {
             logger.detachAppender(events);
@@ -111,6 +113,25 @@ class ToolInvocationEntryHookGuardContractTest {
         doReturn("filtered").when(hook).afterRead(GOVERNED_GATEWAY, tool, context, raw);
         assertEquals("filtered", invoke());
         verifyNoInteractions(modes);
+    }
+
+    @Test
+    void modeFailureLogsOnlyExceptionClasses() {
+        when(modes.mode("F1")).thenThrow(new IllegalStateException("¥40,000.00", new RuntimeException("¥40,000.00")));
+        Logger logger = (Logger) LoggerFactory.getLogger(ToolReadPermissionGate.class);
+        ListAppender<ILoggingEvent> events = new ListAppender<>();
+        events.start();
+        logger.addAppender(events);
+        try {
+            assertFalse(hook.failClosed(context));
+            assertEquals(1, events.list.size());
+            assertNull(events.list.getFirst().getThrowableProxy());
+            assertEquals("AI_READ_PERM_MODE_ERROR exception=java.lang.IllegalStateException cause=java.lang.RuntimeException",
+                    events.list.getFirst().getFormattedMessage());
+        } finally {
+            logger.detachAppender(events);
+            events.stop();
+        }
     }
 
     @Test

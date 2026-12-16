@@ -39,6 +39,10 @@ import com.cretas.aims.security.CounterpartyAmountWriteGate;
 import com.cretas.aims.security.DataScopeResolver;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.cretas.aims.security.PriceVisibility;
+import com.cretas.aims.ai.tool.gateway.readperm.ToolReadPermissionGate;
+import com.cretas.aims.ai.tool.gateway.readperm.ReadPermModeResolver;
+import com.cretas.aims.ai.tool.gateway.ToolInvocationEntry;
+import com.cretas.aims.service.finance.StatementAmountAccess;
 import com.cretas.aims.service.CustomerService;
 import com.cretas.aims.service.MobileService;
 import com.cretas.aims.service.PermissionService;
@@ -277,6 +281,38 @@ class CounterpartyAmountWritePostgresContractTest {
                 .addFilters(new PriceSensitiveContextFilter())
                 .addInterceptors(permissionInterceptor)
                 .build();
+    }
+
+    @Test
+    void readGateFollowsSalesOverridesIndependentlyOfStatements() throws Exception {
+        seedOrders();
+        var env = new org.springframework.mock.env.MockEnvironment().withProperty(ReadPermModeResolver.PROPERTY, "enforce");
+        var statements = new StatementAmountAccess(permissions, users);
+        var gate = new ToolReadPermissionGate(new ReadPermModeResolver(env, null), null, users, permissions,
+                new PriceVisibility(permissions), statements, mapper);
+        var config = configs.findByFactoryIdAndConfigVersion(FACTORY, 1).get(0);
+        var site = ToolInvocationEntry.Site.GOVERNED_GATEWAY;
+        for (String level : List.of("-", "r", "-")) {
+            config.setRoleModuleOverride(Map.of(sales.role(), Map.of("sales", "r", "finance", "-"),
+                    finance.role(), Map.of("finance", "r", "sales", level)));
+            config = configs.saveAndFlush(config);
+            permissions.invalidateCache();
+            assertThat(statements.canView(FACTORY, sales.id())).isFalse();
+            assertThat(permissions.hasPermission(users.findById(finance.id()).orElseThrow(), "finance:read")).isTrue();
+            String raw = history(sales, "C1");
+            assertThat(raw).contains("718.23", "2154.69");
+            for (var actor : List.of(sales, finance)) {
+                var ctx = Map.<String, Object>of("factoryId", FACTORY, "userId", actor.id(), "userRole", actor.role());
+                boolean visible = actor == sales || "r".equals(level);
+                String result = gate.afterRead(site, new CustomerPurchaseHistoryTool(), ctx, raw);
+                assertThat(result.contains("718.23")).isEqualTo(visible);
+                assertThat(result.contains("2154.69")).isEqualTo(visible);
+                String stats = gate.afterRead(site, new CustomerStatsTool(), ctx,
+                        "{\"contractAmount\":2986.24,\"averageOrderValue\":1493.12,\"totalSales\":2986.24}");
+                assertThat(stats.contains("2986.24")).isEqualTo(visible);
+                assertThat(stats.contains("1493.12")).isEqualTo(visible);
+            }
+        }
     }
 
     @Test
