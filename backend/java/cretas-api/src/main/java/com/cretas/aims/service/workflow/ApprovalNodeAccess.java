@@ -14,13 +14,9 @@ import java.util.Map;
 public final class ApprovalNodeAccess {
     private ApprovalNodeAccess() {}
 
-    static boolean running(ApprovalWorkflowInstance instance) {
-        return instance.getStatus() == ApprovalWorkflowInstance.InstanceStatus.RUNNING;
-    }
-
-    public static boolean open(ApprovalWorkflowInstance instance, String nodeId) {
-        return running(instance) && instance.getCurrentNodeIds() != null
-                && instance.getCurrentNodeIds().contains(nodeId);
+    public static List<String> openNodeIds(ApprovalWorkflowInstance instance) {
+        if (instance.getStatus() != ApprovalWorkflowInstance.InstanceStatus.RUNNING) return List.of();
+        return instance.getCurrentNodeIds() == null ? List.of() : instance.getCurrentNodeIds();
     }
 
     public static boolean assigned(ApprovalWorkflowNode node, Long actorId, String actorRole) {
@@ -43,11 +39,12 @@ public final class ApprovalNodeAccess {
                                               Map<String, Map<String, ApprovalWorkflowNode>> cache,
                                               ApprovalWorkflowService definitions) {
         if (canViewPrices) return true;
-        if (!running(instance) || instance.getCurrentNodeIds() == null || instance.getCurrentNodeIds().isEmpty()
+        List<String> current = openNodeIds(instance);
+        if (current.isEmpty()
                 || instance.getWorkflowId() == null || role == null || role.isBlank()) return false;
         var nodes = cache.computeIfAbsent(instance.getWorkflowId(),
                 id -> loadNodes(definitions, instance.getFactoryId(), id));
-        return instance.getCurrentNodeIds().stream()
+        return current.stream()
                 .anyMatch(id -> id != null && !id.isBlank() && assigned(nodes.get(id), actorId, role));
     }
 

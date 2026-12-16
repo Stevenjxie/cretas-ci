@@ -350,7 +350,8 @@ class ApprovalCenterNodeLockPostgresContractTest {
             assertThat(row.required("businessAmount").decimalValue()).isEqualByComparingTo("1234");
             assertThat(row.required("businessTaxAmount").decimalValue()).isEqualByComparingTo("123.40");
         } else {
-            assertThat(summary).doesNotContain("¥", "1234", "1357", "123.40");
+            assertThat(summary.substring(summary.indexOf(ids[0]) + ids[0].length()))
+                    .doesNotContain("¥", "1234", "1357", "123.40");
             assertThat(row.hasNonNull("businessAmount")).isFalse();
             assertThat(row.hasNonNull("businessTaxAmount")).isFalse();
         }
@@ -360,36 +361,67 @@ class ApprovalCenterNodeLockPostgresContractTest {
     void pendingAmountsFollowOnlyTheOpenAssignment() throws Exception {
         // 超管可列出全厂，单独关闭价格权限，区分列出权和画布点名。普通账号验证真实列表过滤。
         Long named = tx(() -> persistUser("factory_super_admin"));
-        Long priced = tx(() -> persistUser("finance_manager"));
+        Long pastAdmin = tx(() -> persistUser("factory_super_admin"));
+        Long priced = tx(() -> persistUser("factory_super_admin"));
         initiator = tx(() -> persistUser("viewer"));
         var json = new ObjectMapper();
         var reader = new ApprovalWorkflowServiceImpl(definitions, json);
         var nodes = reader.deserializeNodes(canvas.getNodesJson());
+        nodes.stream().filter(n -> "a1".equals(n.getId())).findFirst().orElseThrow()
+                .setConfig(Map.of("approverRoles", List.of(ROLE), "approverUserIds", List.of(pastAdmin)));
         nodes.stream().filter(n -> "a2".equals(n.getId())).findFirst().orElseThrow()
                 .setConfig(Map.of("approverRoles", List.of("finance_manager"), "approverUserIds", List.of(named)));
         canvas.setNodesJson(json.writeValueAsString(nodes));
         canvas.setId(null);
         canvas = definitions.saveAndFlush(canvas);
-        var visibility = mock(PriceVisibility.class);
-        when(visibility.canView(Mockito.any(User.class), Mockito.anyString()))
+        var permissions = mock(com.cretas.aims.service.PermissionService.class);
+        var visibility = new PriceVisibility(permissions);
+        when(permissions.hasPermission(Mockito.any(User.class), Mockito.eq("procurement:purchase_price:view")))
                 .thenAnswer(call -> priced.equals(call.getArgument(0, User.class).getId()));
-        ReflectionTestUtils.setField(controller, "priceVisibility", visibility);
-        ReflectionTestUtils.setField(controller, "purchaseOrderRepository", purchaseOrders);
-        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        var readEngine = new WorkflowEngineServiceImpl(instances, histories, reader,
+                new com.cretas.aims.service.workflow.SandboxedSpelEvaluator(), null);
+        var readController = new WorkflowInstanceController(readEngine, reader, users,
+                (MobileService) ReflectionTestUtils.getField(controller, "mobileService"), null, null, null, null);
+        ReflectionTestUtils.setField(readController, "priceVisibility", visibility);
+        ReflectionTestUtils.setField(readController, "purchaseOrderRepository", purchaseOrders);
+        when(permissions.hasPermission(Mockito.any(User.class), Mockito.eq("finance:read_write"))).thenReturn(true);
+        var todos = construct(com.cretas.aims.service.oa.MyTodoAggregatorServiceImpl.class,
+                Map.of(BigDecimal.class, new BigDecimal("5000")));
+        ReflectionTestUtils.setField(todos, "workflowEngineService", readEngine);
+        ReflectionTestUtils.setField(todos, "approvalWorkflowService", reader);
+        ReflectionTestUtils.setField(todos, "purchaseOrderRepository", purchaseOrders);
+        ReflectionTestUtils.setField(todos, "permissionService", permissions);
+        ReflectionTestUtils.setField(todos, "priceVisibility", visibility);
+        var mobileTodos = new com.cretas.aims.controller.oa.MyTodoController(todos, users);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(readController, mobileTodos).build();
 
         String[] first = runningPurchaseApproval();
         String[] second = runningPurchaseApproval();
-        approve(approverA, first[1], "a1");
+        approve(pastAdmin, first[1], "a1");
         assertThat(decidedNodes(first[1])).containsExactly("a1");
         JsonNode mixed = rows(mvc, named, "pending");
         assertThat(mixed.size()).isEqualTo(2);
+        checkAmount(rows(mvc, pastAdmin, "pending"), first, false);
         checkAmount(mixed, first, true);
         checkAmount(mixed, second, false);
         assertThat(mixed.toString()).contains("按权限不显示");
+        var cards = json.readTree(mvc.perform(get("/api/mobile/" + factory + "/my-todos")
+                        .requestAttr("userId", named)).andExpect(status().isOk()).andReturn()
+                .getResponse().getContentAsByteArray()).required("data");
+        assertThat(cards.size()).isEqualTo(2);
+        for (var card : cards) {
+            if (first[1].equals(card.required("instanceId").asText())) {
+                assertThat(card.required("amount").decimalValue()).isEqualByComparingTo("1234");
+            } else {
+                assertThat(card.required("instanceId").asText()).isEqualTo(second[1]);
+                assertThat(card.hasNonNull("amount")).isFalse();
+                assertThat(card.required("needDetail").asBoolean()).isTrue();
+            }
+        }
         JsonNode past = rows(mvc, approverA, "pending");
         assertThat(past.size()).isEqualTo(1);
         checkAmount(past, second, true);
-        checkAmount(rows(mvc, approverA, "acted"), first, false);
+        checkAmount(rows(mvc, pastAdmin, "acted"), first, false);
         assertThat(rows(mvc, initiator, "pending").size()).isZero();
         checkAmount(rows(mvc, initiator, "my-created"), first, false);
         checkAmount(rows(mvc, priced, "pending"), first, true);

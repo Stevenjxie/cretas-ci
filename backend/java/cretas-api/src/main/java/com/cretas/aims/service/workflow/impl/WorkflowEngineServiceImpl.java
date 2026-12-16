@@ -1617,7 +1617,7 @@ public class WorkflowEngineServiceImpl implements WorkflowEngineService {
                 || actorRole == null || actorRole.isBlank()) {
             return false;
         }
-        if (!ApprovalNodeAccess.open(instance, nodeId)) {
+        if (!ApprovalNodeAccess.openNodeIds(instance).contains(nodeId)) {
             return false;
         }
         try {

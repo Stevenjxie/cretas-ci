@@ -267,7 +267,8 @@ public class WorkflowInstanceController {
             WorkflowInstancePendingDTO dto = partial.get(inst.getId());
 
             boolean purchase = "PURCHASE_ORDER".equals(inst.getModuleCode());
-            boolean show = purchase && ApprovalNodeAccess.showPurchaseAmounts(inst, user.getId(), userRole,
+            boolean show = purchase && ApprovalNodeAccess.showPurchaseAmounts(inst,
+                    factoryId.equals(user.getFactoryId()) ? user.getId() : null, userRole,
                     canViewPrices, wfNodesCache, approvalWorkflowService);
             dto.setBusinessSummary(buildBusinessSummary(inst, poById, soById, warehouseNameById, stocktakeById, show, corrById));
             if (purchase && !show) {

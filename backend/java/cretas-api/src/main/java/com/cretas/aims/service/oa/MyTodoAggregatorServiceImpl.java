@@ -108,7 +108,7 @@ public class MyTodoAggregatorServiceImpl implements MyTodoAggregatorService {
     @Autowired(required = false)
     private PermissionService permissionService;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     private PriceVisibility priceVisibility;
 
     /**
