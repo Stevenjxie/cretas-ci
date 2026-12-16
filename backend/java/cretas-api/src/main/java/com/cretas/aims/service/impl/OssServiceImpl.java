@@ -160,6 +160,22 @@ public class OssServiceImpl implements OssService {
     }
 
     @Override
+    public String uploadInvoicePdf(MultipartFile file, String factoryId, String invoiceId) {
+        try (var input = file.getInputStream()) {
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            digest.update(invoiceId.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            digest.update((byte) 0);
+            try (var stream = new java.security.DigestInputStream(input, digest)) {
+                stream.transferTo(java.io.OutputStream.nullOutputStream());
+            }
+            String key = factoryId + "/files/invoices/" + java.util.HexFormat.of().formatHex(digest.digest()) + ".pdf";
+            return uploadToOss(ossConfig.getMediaBucket(), key, file);
+        } catch (java.io.IOException | java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("无法计算发票附件摘要", e);
+        }
+    }
+
+    @Override
     public String uploadFile(MultipartFile file, String category, String factoryId) {
         String contentType = file.getContentType();
 
