@@ -7,6 +7,7 @@ import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.workflow.RestartWorkflowBindingRequest;
 import com.cretas.aims.dto.workflow.WorkflowInstancePendingDTO;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.config.ApprovalWorkflow;
 import com.cretas.aims.entity.config.ApprovalWorkflowNode;
 import com.cretas.aims.entity.inventory.PurchaseOrder;
 import com.cretas.aims.entity.inventory.SalesOrder;
@@ -56,6 +57,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -266,6 +268,9 @@ public class WorkflowInstanceController {
         for (ApprovalWorkflowInstance inst : instances.getContent()) {
             WorkflowInstancePendingDTO dto = partial.get(inst.getId());
 
+            Map<String, ApprovalWorkflowNode> byId = inst.getCurrentNodeIds() == null
+                    || inst.getCurrentNodeIds().isEmpty() ? Map.of()
+                    : wfNodesCache.computeIfAbsent(inst.getWorkflowId(), wid -> loadNodes(factoryId, wid));
             boolean purchase = "PURCHASE_ORDER".equals(inst.getModuleCode());
             boolean show = purchase && ApprovalNodeAccess.showPurchaseAmounts(inst,
                     factoryId.equals(user.getFactoryId()) ? user.getId() : null, userRole,
@@ -285,9 +290,6 @@ public class WorkflowInstanceController {
                 String nodeId = inst.getCurrentNodeIds().get(0);
                 dto.setCurrentNodeId(nodeId);
 
-                Map<String, ApprovalWorkflowNode> byId = wfNodesCache.computeIfAbsent(
-                        inst.getWorkflowId(),
-                        wid -> ApprovalNodeAccess.loadNodes(approvalWorkflowService, factoryId, wid));
                 ApprovalWorkflowNode node = byId.get(nodeId);
                 if (node != null) {
                     dto.setCurrentNodeLabel(node.getLabel() != null
@@ -1140,7 +1142,7 @@ public class WorkflowInstanceController {
                 dto.setCurrentNodeId(nodeId);
                 Map<String, ApprovalWorkflowNode> byId = wfNodesCache.computeIfAbsent(
                         inst.getWorkflowId(),
-                        wid -> ApprovalNodeAccess.loadNodes(approvalWorkflowService, factoryId, wid));
+                        wid -> loadNodes(factoryId, wid));
                 ApprovalWorkflowNode node = byId.get(nodeId);
                 if (node != null) {
                     dto.setCurrentNodeLabel(node.getLabel() != null
@@ -1435,6 +1437,22 @@ public class WorkflowInstanceController {
             }
         }
         return soById;
+    }
+
+    private Map<String, ApprovalWorkflowNode> loadNodes(String factoryId, String workflowId) {
+        try {
+            Optional<ApprovalWorkflow> wf = approvalWorkflowService.getById(factoryId, workflowId);
+            if (wf.isEmpty()) return Map.of();
+            List<ApprovalWorkflowNode> nodes = approvalWorkflowService.deserializeNodes(
+                    wf.get().getNodesJson());
+            Map<String, ApprovalWorkflowNode> byId = new HashMap<>();
+            for (ApprovalWorkflowNode n : nodes) byId.put(n.getId(), n);
+            return byId;
+        } catch (Exception e) {
+            log.warn("loadNodes 失败 (currentNodeLabel 退化为 nodeId) — workflowId={}, error={}",
+                    workflowId, e.getMessage());
+            return Map.of();
+        }
     }
 
     private Long extractUserId(String authorization) {
