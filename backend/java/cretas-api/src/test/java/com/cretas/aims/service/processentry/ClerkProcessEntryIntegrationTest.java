@@ -102,6 +102,26 @@ class ClerkProcessEntryIntegrationTest {
     private String matBatchAId;
     private String matBatchBId;
 
+    private boolean installedJsonAlias;
+
+    @org.springframework.test.context.transaction.BeforeTransaction
+    void prepareH2() {
+        // PendingProductionCost reads PostgreSQL JSON even for orders without settlements.
+        installedJsonAlias = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM INFORMATION_SCHEMA.ROUTINES WHERE UPPER(ROUTINE_NAME) = 'JSONB_EXTRACT_PATH_TEXT'",
+                Integer.class) == 0;
+        if (installedJsonAlias) {
+            jdbcTemplate.execute("CREATE ALIAS jsonb_extract_path_text FOR "
+                    + "'com.cretas.aims.repository.inventory.ShipmentCostRepositoryQueryValidationTest.jsonText'");
+        }
+    }
+
+    @org.springframework.test.context.transaction.AfterTransaction
+    void restoreH2() {
+        jdbcTemplate.execute("SET REFERENTIAL_INTEGRITY TRUE");
+        if (installedJsonAlias) jdbcTemplate.execute("DROP ALIAS jsonb_extract_path_text");
+    }
+
     @BeforeEach
     void setUp() {
         // 0. Disable H2 FK constraints so we can seed fixtures without full dependency tree
@@ -434,7 +454,8 @@ class ClerkProcessEntryIntegrationTest {
         assertThat(dto.getRawMaterialCost())
                 .as("菱形测试: 100kg @ ¥6 = ¥600, 两锅各 50kg 占比 0.5 → 300+300=600 (不是 ¥1200)")
                 .isNotNull()
-                .isEqualByComparingTo(new BigDecimal("600.00"));
+                .isEqualByComparingTo(new BigDecimal("600.00"))
+                .isNotEqualByComparingTo("1200.00");
     }
 
     // ─────────────────────────────────────────────────────────────
