@@ -72,6 +72,7 @@ class FinanceConcurrencyPostgresContractTest {
     @Autowired InvoiceService invoiceService;
     @Autowired PaymentRecordService payments;
     @Autowired ArApService arAp;
+    @Autowired com.cretas.aims.repository.finance.ArApTransactionRepository ledger;
     @MockBean OssService oss;
     private String orderId;
 
@@ -229,8 +230,10 @@ class FinanceConcurrencyPostgresContractTest {
     }
 
     @Test
-    void cachedOnlyReservesBalance() {
+    void cachedOnlyReservesBalanceAfterMigration() throws Exception {
         cache(30);
+        migrate();
+        received("30", 1);
         assertLimit(catchThrowable(() -> pay(71)));
         assertThat(catchThrowable(() -> pay(70))).isNull();
     }
@@ -291,10 +294,174 @@ class FinanceConcurrencyPostgresContractTest {
     @Test
     void verifiedAndPendingCountTogether() {
         PaymentRecord verified = pay(30);
-        verified.setStatus(PaymentRecordStatus.VERIFIED);
-        records.saveAndFlush(verified);
+        payments.verifyPayment(FACTORY, verified.getId(), 22L);
         pay(50);
         assertLimit(catchThrowable(() -> pay(21)));
         pay(20);
+    }
+
+    private void quick(int amount) {
+        arAp.recordArPayment(FACTORY, "QA-C", orderId, BigDecimal.valueOf(amount),
+                PaymentMethod.BANK_TRANSFER, null, 11L, "快速收款");
+    }
+
+    private void received(String sum, int rows) {
+        assertThat(orders.findById(orderId).orElseThrow().getPaidAmount()).isEqualByComparingTo(sum);
+        assertThat(jdbc.queryForObject("select count(*) from ar_ap_transactions where factory_id=? "
+                + "and sales_order_id=? and transaction_type='AR_PAYMENT' and deleted_at is null",
+                Integer.class, FACTORY, orderId)).isEqualTo(rows);
+    }
+
+    @Test
+    void mixedReceiptsSettle() {
+        quick(40);
+        payments.verifyPayment(FACTORY, pay(60).getId(), 22L);
+        received("100", 2);
+        assertThat(orders.findById(orderId).orElseThrow().getSettlementFlag()).isTrue();
+    }
+
+    @Test
+    void retryHasOneLinkedReceipt() {
+        String id = pay(35).getId();
+        payments.verifyPayment(FACTORY, id, 22L);
+        assertThat(catchThrowable(() -> payments.verifyPayment(FACTORY, id, 22L)))
+                .isInstanceOf(IllegalStateException.class);
+        received("35", 1);
+        assertThat(jdbc.queryForObject("select count(*) from ar_ap_transactions where factory_id=? "
+                + "and sales_order_id=? and source_type='PAYMENT_RECORD' and source_id=?",
+                Integer.class, FACTORY, orderId, id)).isOne();
+    }
+
+    @Test
+    void legacyVerificationKeepsOwnerAndIsNotPostedTwice() throws Exception {
+        var record = payments.verifyPayment(FACTORY, pay(35).getId(), 22L);
+        String id = jdbc.queryForObject("select id from ar_ap_transactions where sales_order_id=?", String.class, orderId);
+        jdbc.update("update ar_ap_transactions set source_type=null,source_id=null where id=?", id);
+        cache(0);
+        migrate();
+        migrate();
+        received("35", 1);
+        assertThat(ledger.findById(id).orElseThrow().getSourceId()).isEqualTo(record.getId());
+        assertThat(ledger.verifiedReceiptOwner(FACTORY, id)).isEqualTo(11L);
+        jdbc.update("update ar_ap_transactions set source_id='wrong' where id=?", id);
+        assertThat(ledger.verifiedReceiptOwner(FACTORY, id)).isNull();
+    }
+
+    @Test
+    void registrationLocksOutQuick() throws Exception {
+        assertLimit(overlap(() -> pay(60), () -> quick(55)));
+        assertThat(records.countLiveBySalesOrder(FACTORY, orderId)).isOne();
+        assertThat(jdbc.queryForObject("select count(*) from ar_ap_transactions where sales_order_id=?",
+                Integer.class, orderId)).isZero();
+    }
+
+    @Test
+    void quickLocksOutQuick() throws Exception {
+        assertLimit(overlap(() -> quick(60), () -> quick(55)));
+        received("60", 1);
+    }
+
+    @Test
+    void pendingReservesAgainstQuick() {
+        pay(60);
+        assertLimit(catchThrowable(() -> quick(41)));
+        quick(40);
+        received("40", 1);
+    }
+
+    private void credit(String type, int amount, String source, String salesOrder) {
+        String id = UUID.randomUUID().toString();
+        jdbc.update("""
+                insert into ar_ap_transactions(id,factory_id,transaction_number,transaction_type,counterparty_type,
+                    counterparty_id,sales_order_id,amount,balance_after,transaction_date,approval_status,
+                    self_approved,version,created_at,updated_at,source_type,source_id)
+                values (?,'QA-FIN',?,?,'CUSTOMER','QA-C',?,?,0,current_date,'APPROVED',false,0,now(),now(),?,?)
+                """, id, id, type, salesOrder, amount, source, orderId);
+    }
+
+    private void checkCredit() {
+        assertLimit(catchThrowable(() -> pay(71)));
+        assertLimit(catchThrowable(() -> quick(71)));
+        quick(70);
+        received("70", 1);
+    }
+
+    @Test
+    void creditNoteReducesBalance() {
+        credit("AR_CREDIT_NOTE", 30, null, orderId);
+        checkCredit();
+    }
+
+    @Test
+    void approvedAdjustmentReducesBalance() {
+        credit("AR_ADJUSTMENT", -30, null, orderId);
+        credit("AR_ADJUSTMENT", 10, null, orderId);
+        // A cash refund and its reversal cancel each other, not a second return.
+        credit("AR_REFUND", 10, "RETURN_REFUND", orderId);
+        credit("AR_ADJUSTMENT", -10, "RETURN_REFUND_REVERSAL", orderId);
+        checkCredit();
+    }
+
+    @Test
+    void returnLinkedBySourceReducesBalance() {
+        jdbc.update("""
+                insert into return_orders(id,factory_id,return_number,return_type,status,counterparty_id,
+                    source_order_id,return_date,tax_amount,with_goods,created_by,vflag,created_at,updated_at,version)
+                values (?,'QA-FIN',?,'SALES_RETURN','DRAFT','QA-C',?,current_date,0,true,11,'UNCREATED',now(),now(),0)
+                """, orderId, orderId, orderId);
+        credit("AR_ADJUSTMENT", -30, "RETURN_ORDER", null);
+        checkCredit();
+    }
+
+    private void migrate() throws Exception {
+        jdbc.execute(java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/resources/db/flyway/V20261216_6795__order_receipt_ledger.sql")));
+    }
+
+    @Test
+    void historicalDifferenceAndUnpostedVerificationAreBackfilledOnce() throws Exception {
+        quick(10);
+        PaymentRecord legacy = pay(20);
+        legacy.setStatus(PaymentRecordStatus.VERIFIED);
+        records.saveAndFlush(legacy);
+        cache(55);
+        received("55", 1);
+        migrate();
+        received("55", 3);
+        migrate();
+        received("55", 3);
+        assertThat(jdbc.queryForObject("select amount from ar_ap_transactions where factory_id=? "
+                + "and sales_order_id=? and remark='B795_HISTORICAL_BACKFILL'",
+                BigDecimal.class, FACTORY, orderId)).isEqualByComparingTo("-25");
+        assertThat(jdbc.queryForObject("select amount from ar_ap_transactions where factory_id=? "
+                + "and sales_order_id=? and source_type='PAYMENT_RECORD' and source_id=?",
+                BigDecimal.class, FACTORY, orderId, legacy.getId())).isEqualByComparingTo("-20");
+    }
+
+    @Test
+    void duplicateSourceIsRejectedByDatabase() throws Exception {
+        migrate();
+        credit("AR_PAYMENT", -10, "PAYMENT_RECORD", orderId);
+        assertThat(catchThrowable(() -> credit("AR_PAYMENT", -10, "PAYMENT_RECORD", orderId)))
+                .isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
+    }
+
+    @Test
+    void paidAmountHasOneWriter() throws Exception {
+        var calls = java.util.regex.Pattern.compile("\\bsetPaidAmount\\s*\\(|::\\s*setPaidAmount\\b");
+        try (var files = java.nio.file.Files.walk(java.nio.file.Path.of("src/main/java"))) {
+            int count = 0;
+            for (var file : files.filter(f -> f.toString().endsWith(".java")).toList()) {
+                String text = java.nio.file.Files.readString(file);
+                var matcher = calls.matcher(text);
+                while (matcher.find()) {
+                    assertThat(file.getFileName().toString()).isEqualTo("ArApServiceImpl.java");
+                    assertThat(text.substring(0, matcher.start()).substring(text.lastIndexOf("\n    private ", matcher.start())))
+                            .startsWith("\n    private void recomputePaidAmount(").doesNotContain("\n    }");
+                    count++;
+                }
+            }
+            assertThat(count).isOne();
+        }
     }
 }

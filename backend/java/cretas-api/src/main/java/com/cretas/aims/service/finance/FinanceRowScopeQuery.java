@@ -165,6 +165,9 @@ public class FinanceRowScopeQuery {
     public Long resolveOwner(ArApTransaction transaction) {
         if (transaction == null || transaction.getFactoryId() == null) return null;
         String factoryId = transaction.getFactoryId();
+        if ("PAYMENT_RECORD".equals(transaction.getSourceType())) {
+            return transactionRepository.verifiedReceiptOwner(factoryId, transaction.getId());
+        }
         if ("SALES_DELIVERY".equals(transaction.getSourceType())) {
             if (!hasText(transaction.getSourceId())) return null;
             return deliveryRepository.findByIdAndFactoryId(transaction.getSourceId(), factoryId)
