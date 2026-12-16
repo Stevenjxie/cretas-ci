@@ -298,7 +298,9 @@ class CleanupFailures(ProxyIntegration):
                 except OSError:pass
         self.rt.stop_child.side_effect=stop
         with mock.patch.object(m,'REQUEST_SECONDS',.15):
-            start=time.monotonic();status,body=self.call();self.assertLess(time.monotonic()-start,1)
+            # B819: the stream never ends on its own; the bound only has to prove the 0.15 s wall deadline
+            # ended it. 3 s leaves headroom for slow hosted runners (1.199 s seen in r487).
+            start=time.monotonic();status,body=self.call();self.assertLess(time.monotonic()-start,3)
         self.assertEqual(status,200);self.assertIn(b'"error"',body);self.assertNotIn(b'"done": true',body);self.assertFalse(self.rt.request_lock.locked())
     def test_resource_watch_covers_initial_model_loading(self):
         import threading,time
