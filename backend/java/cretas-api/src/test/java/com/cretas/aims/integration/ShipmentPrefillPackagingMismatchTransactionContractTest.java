@@ -469,6 +469,11 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
     private final com.cretas.aims.service.PermissionService permissions =
             org.mockito.Mockito.mock(com.cretas.aims.service.PermissionService.class);
 
+    @org.junit.jupiter.api.AfterEach
+    void clearMockMvcRequest() {
+        org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+    }
+
     private MockMvc shipmentApi() {
         MobileService mobile = org.mockito.Mockito.mock(MobileService.class);
         UserDTO actor = org.mockito.Mockito.mock(UserDTO.class);

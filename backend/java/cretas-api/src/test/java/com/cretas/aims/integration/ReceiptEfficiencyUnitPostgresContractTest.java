@@ -128,6 +128,12 @@ class ReceiptEfficiencyUnitPostgresContractTest {
     @MockBean com.cretas.aims.service.finance.ProductionCostConsistency productionCostConsistency;
     @MockBean com.cretas.aims.service.finance.ReturnedCostSynchronizationService returnedCostSynchronizationService;
     @MockBean PermissionService permissionService;
+    @MockBean com.cretas.aims.security.BusinessRowScope rowScope;
+
+    @org.junit.jupiter.api.AfterEach
+    void clearMockMvcRequest() {
+        org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+    }
     @MockBean UserRepository userRepository;
 
     @Autowired JdbcTemplate jdbc;
@@ -197,6 +203,7 @@ class ReceiptEfficiencyUnitPostgresContractTest {
                 + "WHERE contype = 'f' AND connamespace = 'public'::regnamespace LOOP "
                 + "EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.t, r.conname); END LOOP; END $$");
         when(ownershipGuard.ofClerkAnchor(any(), any())).thenReturn(IntermediateOwnershipGuard.Owner.COMPANY);
+        when(rowScope.creatorIds(F)).thenReturn(java.util.List.of(OPERATOR));
         when(permissionService.hasPermission(any(), anyString())).thenReturn(true);
         when(userRepository.findById(any())).thenReturn(Optional.of(new User()));
         when(warehouseResolver.resolveFinishedGoodsId(anyString())).thenReturn("WH-FG-DW01");
