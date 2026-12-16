@@ -259,6 +259,8 @@ def test_every_paid_pair_has_a_probe_reading_and_vision_slots_use_verified_pairs
 
 
 def test_vl_env_cannot_pick_unverified_disabled_or_unenabled_paid_pairs(monkeypatch):
+    # 模拟历史授权，验证视觉能力与付费开关独立于白名单。
+    monkeypatch.setitem(llm_router._ALIYUN_FREE_QUOTA, ("aliyun_a_vl", "kimi-k3.1-pro"), llm_router._FAR_FUTURE)
     chain = [("openai", "gpt-5.4-nano"),          # 未登记识图
              ("aliyun_a_vl", "kimi-k3.1-pro"),     # 合格(阿里云)
              ("openai", "gpt-4.1-mini")]           # 登记了识图, 但付费: 只在可选启用时可选

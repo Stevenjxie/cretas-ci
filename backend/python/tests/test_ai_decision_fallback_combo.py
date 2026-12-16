@@ -841,7 +841,7 @@ def test_combo_logprobs_only_send_to_free_ac_pairs(monkeypatch, _isolate, config
     allowed_a, allowed_c = llm_router._LOGPROB_ORDER[:2]
     assert ("aliyun_b_vl", "qwen4-max") not in llm_router._LOGPROB_ORDER
     assert ("aliyun_b_vl", "deepseek-v4.1-flash-1017") not in llm_router._LOGPROB_ORDER
-    unverified = ("aliyun_c_vl", "kimi-k3.1-pro")
+    unverified = ("aliyun_b_vl", "kimi-k3.1-pro")
     pool = llm_router._build_chain(slot)
     assert {paid, anthropic} <= set(pool)
     assert {allowed_a, allowed_c} <= set(llm_router._action_logprob_chain())
@@ -905,7 +905,7 @@ def test_combo_logprobs_only_send_to_free_ac_pairs(monkeypatch, _isolate, config
         # DECISION call can still send to the paid candidate, so zero combo sends
         # cannot be explained by an unconfigured provider or a broken fixture.
         asyncio.run(DecisionMatcher().choose_qwen("查询订单", "operator", ROWS))
-        # 缺省池里 C kimi(白名单内、未做读概率实测)排在付费之前 (AI-DECISION-HOTFIX-1130)
+        # 缺省池里 B kimi(白名单内、未做读概率实测)排在付费之前 (AI-DECISION-HOTFIX-1130)
         assert sent == [((*paid, "intent") if configured else (*unverified, "intent"))]
 
 

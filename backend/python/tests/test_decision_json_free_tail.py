@@ -107,4 +107,4 @@ def test_tail_pairs_pass_the_billing_gate_and_a_is_excluded():
         assert llm_router._slot_refuse_reason(SLOT.DECISION, *pair, datetime.date(2026, 12, 11)) is None
         assert llm_router._slot_refuse_reason(SLOT.DECISION, *pair, datetime.date(2027, 3, 5)) == "expired"
     assert llm_router._slot_refuse_reason(SLOT.DECISION, "aliyun_c_vl", "qwen3.8-max-0902",
-                                          datetime.date(2026, 12, 11)) == "expired"
+                                          datetime.date(2026, 12, 11)) == "not_allowlisted"

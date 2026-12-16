@@ -666,7 +666,7 @@ async def test_level_chain_cannot_send_aliyun_models_outside_the_slot(monkeypatc
     monkeypatch.setattr(llm_router, "_refuse_reason", _REAL_REFUSE)
     monkeypatch.setattr(llm_router, "_today", lambda: dt.date(2026, 11, 25))
     monkeypatch.setitem(llm_router._SAFE_MODELS, banned, None)  # 就算有人同时登记了
-    admitted = ("aliyun_a_vl", "kimi-k3.1-pro")
+    admitted = ("aliyun_b_vl", "kimi-k3.1-pro")
     monkeypatch.setitem(llm_router._SLOT_POOLS, llm_router.SLOT.CHAT, [admitted])
     with enrolled() as turn:
         turn.route = LevelRoute("fixture", "fixture", (("test", "decision"),), (banned,))

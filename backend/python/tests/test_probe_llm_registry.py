@@ -383,6 +383,10 @@ def _run_probe_over(monkeypatch, pairs, today, key="k", account=None):
                   lambda **kw: real(**{**kw, "transport": httpx.MockTransport(handle)}))
         m.setattr(llm_router, "_today", lambda: today)
         m.setattr(llm_router, "_registry_stale", lambda *a, **k: False)
+        # 这些用例重放 11 月的 A/C 授权，只给合成注册表中的历史型号补相应策略。
+        for (account_name, model), expiry in pairs.items():
+            if model in {"kimi-k3.1-pro", "qwen3.8-max-0902"}:
+                m.setitem(llm_router.DECISION_ALIYUN_ALLOWLIST[account_name], model, ("compatible", expiry))
         m.setattr(llm_router, "_SAFE_MODELS", pairs)
         m.setattr(llm_router, "_provider_config", lambda name: (
             "https://llm.test/v1", key.get(name, "") if isinstance(key, dict) else key))
