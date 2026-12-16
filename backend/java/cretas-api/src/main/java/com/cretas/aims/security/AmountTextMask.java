@@ -43,6 +43,11 @@ public final class AmountTextMask {
     private static final Pattern LABEL = Pattern.compile("总额|金额|合计|含税|未税");
     private static final Pattern VALUE = Pattern.compile(NUMBER);
 
+    /** Unclassified notifications may contain quantities, even grouped or following a label. */
+    static String maskCurrencyAmounts(String text) {
+        return text == null ? null : MONEY.matcher(text).replaceAll(HIDDEN);
+    }
+
     /** Historical approval prose can include a second amount in the trigger reason. */
     public static String maskPurchaseAmounts(String text) {
         if (text == null) return null;
@@ -50,6 +55,6 @@ public final class AmountTextMask {
         if (label.find()) {
             text = text.substring(0, label.end()) + VALUE.matcher(text.substring(label.end())).replaceAll(HIDDEN);
         }
-        return AMOUNT_PATTERN.matcher(MONEY.matcher(text).replaceAll(HIDDEN)).replaceAll(HIDDEN);
+        return AMOUNT_PATTERN.matcher(maskCurrencyAmounts(text)).replaceAll(HIDDEN);
     }
 }

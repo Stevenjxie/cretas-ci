@@ -42,6 +42,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class PurchaseApprovalAmountContractTest {
     private static final String F = "B825";
+    private static final List<String> APPROVAL_TITLES = List.of("采购单待审", "采购单待财审",
+                "Purchase order awaiting approval", "Purchase order awaiting finance review",
+                "Ordine di acquisto in attesa di approvazione", "Ordine di acquisto in attesa di revisione finanziaria");
     private static final String OLD = "PO-17 总额 ¥40,000.00";
     private final ObjectMapper json = new ObjectMapper();
     private final UserRepository users = mock(UserRepository.class);
@@ -126,6 +129,7 @@ class PurchaseApprovalAmountContractTest {
         for (String lang : SupportedLocale.languages()) {
             for (String key : List.of("purchase.pendingApproval", "purchase.financeReview")) {
                 row.setTitle(NotificationText.of(key).title(lang));
+                assertThat(APPROVAL_TITLES).contains(row.getTitle());
                 for (var result : List.of(read("/notifications").required("content").required(0),
                         read("/notifications/recent").required(0), read("/notifications/1"),
                         read("/notifications/1/read"))) {
@@ -140,7 +144,15 @@ class PurchaseApprovalAmountContractTest {
         assertThat(read("/notifications/1").required("title").asText())
                 .isEqualTo(visible ? row.getTitle() : "按权限不显示");
         row.setTitle("库存提醒");
-        assertThat(read("/notifications/1").required("content").asText()).isEqualTo(OLD);
+        row.setContent("总额 ¥40,000.00");
+        var unknown = read("/notifications/1");
+        assertThat(unknown.required("title").asText()).isEqualTo("库存提醒");
+        assertThat(unknown.required("content").asText()).isEqualTo(visible ? "总额 ¥40,000.00" : "总额 按权限不显示");
+        assertThat(row.getContent()).isEqualTo("总额 ¥40,000.00");
+        for (String plain : List.of("批次 12 共 300 箱", "合计 40,000 件", "库存充足")) {
+            row.setContent(plain);
+            assertThat(read("/notifications/1").required("content").asText()).isEqualTo(plain);
+        }
         verify(rows, times(1)).save(row);
     }
 
@@ -149,11 +161,9 @@ class PurchaseApprovalAmountContractTest {
         setup("warehouse_manager", null);
         var row = Notification.builder().id(1L).factoryId(F).source("SYSTEM").content(OLD).build();
         when(rows.findByFactoryIdAndId(F, 1L)).thenReturn(Optional.of(row));
-        for (String title : List.of("采购单待审", "采购单待财审",
-                "Purchase order awaiting approval", "Purchase order awaiting finance review",
-                "Ordine di acquisto in attesa di approvazione", "Ordine di acquisto in attesa di revisione finanziaria",
+        for (String title : java.util.stream.Stream.concat(APPROVAL_TITLES.stream(), List.of(
                 "通知文案暂不可用 [notification/purchase.pendingApproval.title]",
-                "通知文案暂不可用 [notification/purchase.financeReview.title]")) {
+                "通知文案暂不可用 [notification/purchase.financeReview.title]").stream()).toList()) {
             row.setTitle(title + " / 40000");
             assertThat(read("/notifications/1").toString()).doesNotContain("40000", "40,000").contains("按权限不显示");
         }

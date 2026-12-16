@@ -100,6 +100,16 @@ class NotificationAmountPostgresContractTest {
         var mvc = MockMvcBuilders.standaloneSetup(controller).build();
         var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, user.getId(), "B825", user.getRoleCode());
         String base = "/api/mobile/B825/notifications";
+        Long unknownId = rows.saveAndFlush(Notification.builder().factoryId("B825").userId(user.getId())
+                .source("SYSTEM").title("库存提醒").content("总额 ¥40,000.00").build()).getId();
+        var original = jdbc.queryForMap(sql, unknownId);
+        var responseBytes = mvc.perform(get(base + "/" + unknownId)
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        assertThat(new ObjectMapper().readTree(responseBytes).required("data").required("content").asText())
+                .isEqualTo("总额 按权限不显示");
+        assertThat(jdbc.queryForMap(sql, unknownId)).isEqualTo(original);
+
         String detail = base + "/" + id;
         for (var request : List.of(get(base), get(base + "/recent"), get(detail), put(detail + "/read"))) {
             var response = mvc.perform(request.requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor))
