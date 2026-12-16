@@ -252,8 +252,7 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
                     } else {
                         after.put("availableQuantity", available.add(quantity));
                         if (batch.getStatus() == MaterialBatchStatus.DEPLETED && available.add(quantity).signum() > 0) {
-                            after.put("status", com.cretas.aims.service.quality.release.MaterialQcRejectionGuard
-                                    .statusWhenRestored(qcReleaseRecordRepository, processTimeLimitEventRepository, batch));
+                            after.put("status", releaseStatus(batch));
                         }
                     }
                     productionPlanBatchUsageRepository.findByProductionPlanIdAndMaterialBatchId(planId, batchId)
@@ -2749,7 +2748,7 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
 
         // 如果剩余量为0，更新状态为DEPLETED
         // 注意: getRemainingQuantity() 现在是计算属性
-        batch.setStatus(reservationStatus(batch.getStatus(), batch.getRemainingQuantity(), BigDecimal.ZERO));
+        batch.applyReservationStatus(reservationStatus(batch.getStatus(), batch.getRemainingQuantity(), BigDecimal.ZERO));
 
         materialBatchRepository.save(batch);
         publishStockChangedEventIfApplicable(factoryId, batch, "RESERVE");
@@ -2765,6 +2764,11 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
         usage.setUsedQuantity(BigDecimal.ZERO);
         usage.setPlannedQuantity(quantity); // 设置计划数量
         productionPlanBatchUsageRepository.save(usage);
+    }
+
+    private MaterialBatchStatus releaseStatus(MaterialBatch batch) {
+        return batch.statusAfterRelease(com.cretas.aims.service.quality.release.MaterialQcRejectionGuard
+                .statusWhenRestored(qcReleaseRecordRepository, processTimeLimitEventRepository, batch));
     }
 
     @Override
@@ -2797,13 +2801,12 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
         // 释放预留数量 (remainingQuantity 会自动增加)
         batch.setReservedQuantity(batch.getReservedQuantity().subtract(quantity));
 
-        // 如果之前是DEPLETED状态，恢复为AVAILABLE
+        // 耗尽后首次恢复正余量时，优先保留质检结论，其次还原冻品状态。
         // 注意: getRemainingQuantity() 现在是计算属性
         if (batch.getStatus() == MaterialBatchStatus.DEPLETED &&
             batch.getRemainingQuantity().compareTo(BigDecimal.ZERO) > 0) {
             // 判过不合格的批次释放预留后仍是不良品 (交接单 11-11 二.1)
-            batch.setStatus(com.cretas.aims.service.quality.release.MaterialQcRejectionGuard.statusWhenRestored(
-                    qcReleaseRecordRepository, processTimeLimitEventRepository, batch));
+            batch.setStatus(releaseStatus(batch));
         }
 
         materialBatchRepository.save(batch);
@@ -2878,7 +2881,7 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
         // 🔒 全局兜底: 预留转消耗后断言 used+reserved≤receipt (净额不变, 误伤-proof 后置校验)
         batch.assertConsumptionInvariant();
 
-        batch.setStatus(reservationStatus(batch.getStatus(), batch.getRemainingQuantity(), batch.getReservedQuantity()));
+        batch.applyReservationStatus(reservationStatus(batch.getStatus(), batch.getRemainingQuantity(), batch.getReservedQuantity()));
 
         materialBatchRepository.save(batch);
         log.info("消耗批次材料成功: batchId={}, quantity={}, reservedRemaining={}, usedTotal={}",
