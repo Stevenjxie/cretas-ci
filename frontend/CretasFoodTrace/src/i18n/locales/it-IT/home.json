@@ -286,6 +286,13 @@
     "yieldOperator": "Addetto alla registrazione della produzione",
     "warehouseWorker": "Magazziniere"
   },
+  "batchCost": {
+    "title": "Costi lotto",
+    "select": "Seleziona un lotto per l’analisi dei costi con AI",
+    "empty": "Nessun lotto",
+    "retry": "Caricamento non riuscito. Riprova",
+    "more": "Carica altri"
+  },
   "navigation": {
     "clockIn": "Timbratura",
     "workHoursStats": "Riepilogo ore",

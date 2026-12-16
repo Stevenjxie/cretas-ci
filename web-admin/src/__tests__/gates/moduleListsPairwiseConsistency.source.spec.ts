@@ -25,6 +25,7 @@ import { sidebarModuleAxis } from '@/views/system/permission-matrix/moduleAxis';
  * 1. 餐饮码 (`restaurant`, `restaurant*`): Steve 2026-09-06 「餐饮不管」—— 不动不删不补, 单独登记「餐饮侧待定」。
  * 2. 内部码: `production_report_correction` (L1 无行, 但有 2 处后端闸 + F006 的 L2 伪行; 写白名单要认它
  *    才能维护那些 L2 行), `__permissions__` (L2 寄生伪 module)。owner 裁定「降为内部码并登记」。
+ *    B793 临时登记 `batch_cost_analysis` (仅 RN, 无 Web 页面)。
  * 3. 侧边栏是**菜单的投影**: L1 有而侧边栏没有 = 那个模块没有 web 页面 (work_report / report / operations
  *    是 RN 报工/报表/运营的模块), 登记不算漂; 侧边栏有而 L1 没有 仍然算 (那才是清单漂了)。
  *
@@ -158,7 +159,13 @@ const APPROVAL_CODES = ['approval_report_reversal', 'approval_stocktake', 'appro
   'approval_price_adjustment', 'approval_refund', 'approval_bom_price_adjustment'];
 
 /** 内部码: owner 裁定「降为内部码并登记」, 不参与收敛比对 */
-const INTERNAL_CODES = new Set(['production_report_correction', '__permissions__', ...APPROVAL_CODES]);
+const INTERNAL_CODES = new Set([
+  'production_report_correction', '__permissions__', ...APPROVAL_CODES,
+  // B793 (42's ruling, 12-16): RN-only module, no web page (Boss/Finance batch-cost AI entry).
+  // Role defaults are unchanged. Follow-up A: seed platform_role_permissions L1 rows via migration,
+  // refresh the snapshot with gen-permission-l1-snapshot.js, then remove this entry.
+  'batch_cost_analysis',
+]);
 
 const L1_ALL = new Set(Object.values(SNAPSHOT.levels).flatMap((row) => Object.keys(row)));
 const L1_RESTAURANT = [...L1_ALL].filter(isRestaurantCode).sort();
