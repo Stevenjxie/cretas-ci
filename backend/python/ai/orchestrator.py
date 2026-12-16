@@ -64,7 +64,7 @@ def multi_read_limit(config) -> int:
 CANCEL_REPLY = reply_text("cancel", DEFAULT_LANGUAGE)
 
 # REPORT-WORK-CLARIFY-1201: 「判断用户目的」这一步不可用 (失败 / 空 / 超时 / 坏 JSON, purpose is None) 时,
-# 只有这些已选中的报工写意图照常交给 Java, 其余意图仍按受限处理 (fail closed: 写意图压成澄清, 读意图只读)。
+# 只有主路径选中的报工写意图照常交给 Java, 其余意图仍按受限处理 (写意图压成澄清, 读意图只读)。
 # 判断依据是决策层已选定的意图码, 不看原句 (⛔ 不是句子规则, 不加正则 / 关键词)。
 # 出处: Java IntentKnowledgeBase phraseToIntentMapping「我要报工 / 我想报工 / 报工，产量」一组 → WORK_PROCESS_TASK_COMPLETE
 #      (Steve 2026-11-14 一线报工); 一线默认开放写 FrontlineAiWriteGrantService.PRODUCTION_LINE;
@@ -749,11 +749,25 @@ class Orchestrator:
             return self._purpose_result(None, query, timing, t0)
 
         # purpose None = 目的这一步没出结果 (失败/空/超时/坏 JSON), 不是「判成不是当前任务」。
-        # 只有已选中的报工写意图 (PURPOSE_UNAVAILABLE_WRITE_PASS_INTENTS) 不压成澄清, 交给 Java 写确认;
-        # 其余意图 (含读意图) 照旧受限: 读走 purposeReadOnly, 写压成澄清, 没选中时保守追问。
-        unavailable_write_pass = (purpose_enabled and purpose is None
-                                  and selected in PURPOSE_UNAVAILABLE_WRITE_PASS_INTENTS
-                                  and _is_write_row(by_code[selected]))
+        unavailable_report = (purpose_enabled and purpose is None
+                              and selected in PURPOSE_UNAVAILABLE_WRITE_PASS_INTENTS
+                              and _is_write_row(by_code[selected]))
+        # B855: fallback_combo scores cannot authorize a write handoff without purpose.
+        unavailable_write_pass = unavailable_report and fallback is None
+        if unavailable_report:
+            from common.llm_router import ALIYUN_B_DECISION_PAIR, ALIYUN_DECISION_PAIR, DECISION_CHOICE_PAIR
+            if fallback is not None:
+                account = getattr(fallback.choice_probs, "account", None)
+                provider = {"b": ALIYUN_B_DECISION_PAIR[0], "c": ALIYUN_DECISION_PAIR[0]}.get(
+                    account, fallback.intent_source)
+                model = fallback.intent_model
+                timing.pop("fallbackWriteToJava", None)
+            elif merged is None and self.config.decision_fallback == "combo":
+                provider, model = DECISION_CHOICE_PAIR
+            else:
+                provider, model = ("merged" if merged else "legacy"), None
+            logger.info("purposeUnavailableWriteToConfirm=%d provider=%s model=%s",
+                        int(unavailable_write_pass), provider, model)
         restricted = (purpose_enabled and purpose != RequestPurpose.CURRENT
                       and not unavailable_write_pass)
         if unavailable_write_pass:
