@@ -461,6 +461,20 @@ class FinanceStatementReplyContractTest {
         verifyNoInteractions(ReflectionTestUtils.getField(tool, "balanceSheetService"));
     }
 
+    @Test
+    void invalidIncomePeriodCarriesAnInternalAuditCodeBeforeToolInvocation() throws Exception {
+        var tool = positiveIncomeTool();
+        bindTool(tool, Caller.FINANCE_MANAGER);
+        var intent = statementIntent(tool.getToolName());
+        var request = IntentExecuteRequest.builder().intentCode(intent.getIntentCode())
+                .userInput("查询2026年13月的利润表").build();
+        var reply = dispatcher.executeWithTool(tool, FACTORY, request, intent, FINANCE, "finance_manager", null);
+        assertThat(reply.getStatus()).isEqualTo("FAILED");
+        assertThat(reply.getAuditFailureCode()).isEqualTo("period.invalid");
+        assertThat(mapper.writeValueAsString(reply)).doesNotContain("auditFailureCode", "period.invalid");
+        verifyNoInteractions(ReflectionTestUtils.getField(tool, "incomeStatementService"));
+    }
+
     private void assertStatementPeriod(Entry entry, AbstractBusinessTool tool, String question, String appliedPeriod)
             throws Exception {
         bindTool(tool, Caller.FINANCE_MANAGER);
