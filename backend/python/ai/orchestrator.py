@@ -422,13 +422,16 @@ class Orchestrator:
                     codes.append(c)
                 if len(codes) >= self.config.decision_k:
                     break
-        if not codes and llm_visible and getattr(self.config, "decision_fallback", "legacy") == "combo":
-            # Same request-filtered rows as shortlist, never reload the global catalog.
-            visible_codes = list(dict.fromkeys(row["intent_code"] for row in llm_visible))
-            codes = visible_codes[:self.config.decision_k]
-            timing["emptyCandidatesFallback"] = 1
-            logger.info("emptyCandidatesFallback=1 count=%d visible=%d cap=%d order=visible_first",
-                        len(codes), len(visible_codes), self.config.decision_k)
+            if (short is None and not codes and llm_visible
+                    and getattr(self.config, "decision_fallback", "legacy") == "combo"):
+                # Reuse the scoped shortlist rows. A valid [] is not an outage.
+                visible_codes = list(dict.fromkeys(row["intent_code"] for row in llm_visible))
+                codes = visible_codes[:self.config.decision_k]
+                timing["emptyCandidatesFallback"] = 1
+                logger.info("emptyCandidatesFallback=1 count=%d visible=%d cap=%d order=visible_first "
+                            "visibleBeforeScope=%d visibleAfterScope=%d",
+                            len(codes), len(visible_codes), self.config.decision_k,
+                            len(visible_intents), len(llm_visible))
         if phrase_hints:
             limit = self.config.decision_k
             hint_limit = min(3, max(1, limit - 1))

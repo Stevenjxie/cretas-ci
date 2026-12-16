@@ -469,6 +469,7 @@ _DECISION_ALIYUN_ORDER: List[Tuple[str, str]] = [
 _B_ACCOUNT_NAMES: frozenset = frozenset({"aliyun_b", "aliyun_b_vl"})
 _CHOICE_PAIR: ContextVar[Optional[Tuple[str, str]]] = ContextVar("choice_pair", default=None)
 _ACTION_LOGPROB_CONTEXT: ContextVar[bool] = ContextVar("action_logprob_pool", default=False)
+REQUEST_PURPOSE_CALL: ContextVar[bool] = ContextVar("request_purpose_call", default=False)
 
 
 def _in_decision_allowlist(pair: Tuple[str, str]) -> bool:
@@ -3640,7 +3641,8 @@ async def _call_chain_attempts(
     # Only validated JSON generation gets the new tail. Preserve standalone local mode.
     if slot is SLOT.DECISION and _LOCAL_PAIR in slot_chain:
         slot_chain = [p for p in slot_chain if p != _LOCAL_PAIR]
-        if ((content_validator is not None or not _cloud_enabled(slot.value)) and not free_decision_logprobs_only
+        allow_local = not _cloud_enabled(slot.value) or (content_validator is not None and not REQUEST_PURPOSE_CALL.get())
+        if (allow_local and not free_decision_logprobs_only
                 and not payload.get("logprobs") and not payload.get("top_logprobs")):
             slot_chain.append(_LOCAL_PAIR)
     if slot is SLOT.DECISION and payload.get("logprobs") and not _ACTION_LOGPROB_CONTEXT.get():
