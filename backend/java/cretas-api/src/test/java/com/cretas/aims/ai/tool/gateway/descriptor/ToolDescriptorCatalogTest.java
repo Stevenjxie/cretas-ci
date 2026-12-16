@@ -78,12 +78,12 @@ class ToolDescriptorCatalogTest {
 
         assertThat(catalog.inventory().schemaVersion()).isEqualTo(1);
         // 2026-12-14 B728: hr_leave_withdraw adds one explicit WRITE/MEDIUM tool with preview.
-        assertThat(catalog.inventory().expectedToolCount()).isEqualTo(514);
-        assertThat(catalog.inventory().expectedLegacyCount()).isEqualTo(461);
+        assertThat(catalog.inventory().expectedToolCount()).isEqualTo(515);
+        assertThat(catalog.inventory().expectedLegacyCount()).isEqualTo(462);
         // Existing factory analysis adds one explicit, approved ANALYZE/LOW tool.
-        assertThat(statistics.total()).isEqualTo(514);
+        assertThat(statistics.total()).isEqualTo(515);
         // 2026-10-29 S6-04: alert_rule_toggle declares UPDATE/MEDIUM/v2/roles and gets the first SCHEDULER write policy.
-        assertThat(statistics.legacy()).isEqualTo(461);
+        assertThat(statistics.legacy()).isEqualTo(462);
         // 2026-09-15: #815 新增 source_individual_query，EXPLICIT/READ/LOW/REVIEW_REQUIRED；
         // 总数 584 → 585，LEGACY_INFERRED 不变。
         // 2026-08-27: 579 → 584 (+5, legacy 计数不变 — 全部落在 EXPLICIT 一侧)。

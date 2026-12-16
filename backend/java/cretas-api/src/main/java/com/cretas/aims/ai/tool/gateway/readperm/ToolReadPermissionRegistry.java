@@ -260,6 +260,7 @@ public final class ToolReadPermissionRegistry {
             Map.entry("return_order_detail", EnumSet.of(SensitiveField.AMOUNT, SensitiveField.UNIT_PRICE)),
             Map.entry("return_order_statistics", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("smartbi_factory_analysis", EnumSet.of(SensitiveField.AMOUNT, SensitiveField.COST)),
+            Map.entry("report_finished_goods_stock", EnumSet.of(SensitiveField.UNIT_PRICE, SensitiveField.COST)),
             Map.entry("report_inventory", EnumSet.of(SensitiveField.AMOUNT, SensitiveField.COST)),
             Map.entry("customer_stats", EnumSet.of(SensitiveField.SALES, SensitiveField.RECEIVABLE)),
             Map.entry("supplier_price_comparison", EnumSet.of(SensitiveField.UNIT_PRICE)));

@@ -55,8 +55,8 @@ class ToolDescriptorInventoryDriftTest {
         // factory/common tools were added, and the existing supply-impact tool
         // was restored to the source-derived inventory. 483 + 8 + 1 = 493; 2026-11-15 +1 report_batch_yield_rank = 494; +3 (AI 问答 BI 第 2 段: report_bom_cost_rank / report_labor_cost_share / report_sales_margin_summary) = 497.
         // 2026-12-14 B728: hr_leave_withdraw adds one explicit WRITE/MEDIUM tool with preview.
-        assertThat(sourceTools).hasSize(514);
-        assertThat(inventory.expectedToolCount()).isEqualTo(514);
+        assertThat(sourceTools).hasSize(515);
+        assertThat(inventory.expectedToolCount()).isEqualTo(515);
         assertThat(inventoryByClass.keySet()).isEqualTo(sourceTools.keySet());
         assertThat(sourceTools.values())
                 .extracting(SourceTool::toolName)
