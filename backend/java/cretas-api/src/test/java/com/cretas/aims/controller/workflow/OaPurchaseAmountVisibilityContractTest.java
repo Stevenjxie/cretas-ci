@@ -42,8 +42,8 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 /**
- * S5-12 (B6): OA 列表里采购单的金额 (摘要「含税¥ / 未税¥」) 只给审批人原样看;
- * 抄送、发起、参与等视图走价格可见性 (配置的采购读) —— 被抄送不等于能看采购价。
+ * S5-12 (B6): OA 列表里采购单的金额 (摘要「含税¥ / 未税¥」) 已办与抄送同样按采购价权限判断。
+ * 实际处理过审批也不额外授予采购价权限。
  * 直调控制器 (同 {@link OaApprovalSummaryTaxBasisContractTest} 的理由: 中文断言不经 HTTP 编码)。
  */
 @ExtendWith(MockitoExtension.class)
@@ -117,7 +117,16 @@ class OaPurchaseAmountVisibilityContractTest {
     }
 
     @Test
-    void approverWhoActed_keepsTheAmounts() {
+    void actedWithoutPurchasePricePermission_hidesAmounts() {
+        var dto = only(controller.getActed(F, AUTH, 1, 20));
+        assertThat(dto.getBusinessSummary()).isEqualTo("PO-S512-1");
+        assertThat(dto.getBusinessAmount()).isNull();
+        assertThat(dto.getBusinessTaxAmount()).isNull();
+    }
+
+    @Test
+    void actedWithPurchasePricePermission_keepsTheAmounts() {
+        when(permissionService.hasPermission(sales, "procurement:purchase_price:view")).thenReturn(true);
         String summary = only(controller.getActed(F, AUTH, 1, 20)).getBusinessSummary();
         assertThat(summary).contains("含税¥847.50").contains("未税¥750.00");
     }
