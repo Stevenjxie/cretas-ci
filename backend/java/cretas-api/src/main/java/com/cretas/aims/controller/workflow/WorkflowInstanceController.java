@@ -1,5 +1,6 @@
 package com.cretas.aims.controller.workflow;
 
+import com.cretas.aims.service.workflow.ApprovalNodeAccess;
 import com.cretas.aims.config.RequireRole;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.common.PageResponse;
@@ -260,17 +261,28 @@ public class WorkflowInstanceController {
 
         Map<String, Map<String, Object>> corrById = correctionSummaries(factoryId, instances.getContent());
 
+        boolean canViewPrices = !poIds.isEmpty() && priceVisibility != null
+                && priceVisibility.canView(user, com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE);
         // 4. 构造 final DTO list
         List<WorkflowInstancePendingDTO> dtos = new ArrayList<>();
         for (ApprovalWorkflowInstance inst : instances.getContent()) {
             WorkflowInstancePendingDTO dto = partial.get(inst.getId());
 
-            // businessSummary
-            dto.setBusinessSummary(buildBusinessSummary(inst, poById, soById, warehouseNameById, stocktakeById, true, corrById));
+            Map<String, ApprovalWorkflowNode> byId = inst.getCurrentNodeIds() == null
+                    || inst.getCurrentNodeIds().isEmpty() ? Map.of()
+                    : wfNodesCache.computeIfAbsent(inst.getWorkflowId(), wid -> loadNodes(factoryId, wid));
+            boolean purchase = "PURCHASE_ORDER".equals(inst.getModuleCode());
+            boolean show = purchase && ApprovalNodeAccess.showPurchaseAmounts(inst,
+                    factoryId.equals(user.getFactoryId()) ? user.getId() : null, userRole,
+                    canViewPrices, wfNodesCache, approvalWorkflowService);
+            dto.setBusinessSummary(buildBusinessSummary(inst, poById, soById, warehouseNameById, stocktakeById, show, corrById));
+            if (purchase && !show) {
+                dto.setBusinessSummary(dto.getBusinessSummary() + " 按权限不显示");
+            }
 
             // M-12: 除了那句拼好的摘要, 再把单号/金额/往来单位**分开**下发。
             // 前端要拆成三列(金额得能右对齐+排序), ⛔ 不许它从 businessSummary 正则反解。
-            fillStructuredBusinessFields(dto, inst, poById, soById, stocktakeById, warehouseNameById, true);
+            fillStructuredBusinessFields(dto, inst, poById, soById, stocktakeById, warehouseNameById, show);
             fillReportCorrectionDetails(dto, inst, factoryId, corrById);
 
             // currentNodeId + label
@@ -278,9 +290,6 @@ public class WorkflowInstanceController {
                 String nodeId = inst.getCurrentNodeIds().get(0);
                 dto.setCurrentNodeId(nodeId);
 
-                Map<String, ApprovalWorkflowNode> byId = wfNodesCache.computeIfAbsent(
-                        inst.getWorkflowId(),
-                        wid -> loadNodes(factoryId, wid));
                 ApprovalWorkflowNode node = byId.get(nodeId);
                 if (node != null) {
                     dto.setCurrentNodeLabel(node.getLabel() != null
