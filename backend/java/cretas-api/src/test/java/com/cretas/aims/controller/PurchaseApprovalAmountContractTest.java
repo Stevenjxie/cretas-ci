@@ -149,6 +149,11 @@ class PurchaseApprovalAmountContractTest {
         assertThat(unknown.required("title").asText()).isEqualTo("库存提醒");
         assertThat(unknown.required("content").asText()).isEqualTo(visible ? "总额 ¥40,000.00" : "总额 按权限不显示");
         assertThat(row.getContent()).isEqualTo("总额 ¥40,000.00");
+        String scaled = "预计支出5万元，采购5万件、3千克";
+        row.setContent(scaled);
+        assertThat(read("/notifications/1").required("content").asText())
+                .isEqualTo(visible ? scaled : "预计支出按权限不显示，采购5万件、3千克");
+        assertThat(row.getContent()).isEqualTo(scaled);
         for (String plain : List.of("批次 12 共 300 箱", "合计 40,000 件", "库存充足")) {
             row.setContent(plain);
             assertThat(read("/notifications/1").required("content").asText()).isEqualTo(plain);
