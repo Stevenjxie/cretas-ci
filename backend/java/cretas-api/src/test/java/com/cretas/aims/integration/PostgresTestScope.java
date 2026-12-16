@@ -12,6 +12,9 @@ import java.util.UUID;
 import org.springframework.beans.factory.support.DefaultSingletonBeanRegistry;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.TestContext;
+import org.springframework.test.context.TestExecutionListener;
 import org.springframework.test.context.MergedContextConfiguration;
 import org.springframework.test.context.ContextCustomizer;
 import org.springframework.test.context.ContextCustomizerFactory;
@@ -61,6 +64,19 @@ public final class PostgresTestScope implements AutoCloseable {
                 return null;
             }
             return testClass.isAnnotationPresent(RequiresPublic.class) ? Mode.DATABASE : Mode.SCHEMA;
+        }
+    }
+
+    // Spring's configurable-object aspect is JVM-wide. Otherwise a later slice without
+    // auditing can capture the previous context's handler just before cache eviction.
+    public static final class AuditingCleanup implements TestExecutionListener {
+        @Override
+        public void afterTestClass(TestContext test) {
+            if ("true".equals(System.getenv("CRETAS_WORKFLOW_PG_VERIFY"))
+                    && test.hasApplicationContext()
+                    && test.getApplicationContext().containsBean("jpaAuditingHandler")) {
+                test.markApplicationContextDirty(DirtiesContext.HierarchyMode.CURRENT_LEVEL);
+            }
         }
     }
 

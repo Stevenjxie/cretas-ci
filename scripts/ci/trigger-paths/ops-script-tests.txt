@@ -45,6 +45,7 @@ backend/java/cretas-api/src/main/resources/application-pg-prod.properties
 #    2 分 53 秒的跑批, 而新增/改名测试类必须。
 # The filename/declaration check scans test sources in every Java module.
 backend/java/*/src/test/java/**
+backend/java/cretas-api/src/test/resources/META-INF/spring.factories
 # 三个用例现在断言 ci.yml / java-artifact.yml 的结构(打包住在哪、push paths
 # 覆不覆盖整棵 backend 树、制品保留几天), 所以改这两个文件也要跑一遍。
 .github/workflows/ci.yml
