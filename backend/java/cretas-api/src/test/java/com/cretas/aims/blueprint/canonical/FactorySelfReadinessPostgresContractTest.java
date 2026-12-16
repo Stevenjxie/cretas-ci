@@ -55,7 +55,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 @EnableJpaRepositories(basePackages = "com.cretas.aims.repository")
 @Import({FactorySelfReadinessController.class, CanonicalBlueprintActorAuthority.class,
         CanonicalFactoryBlueprintService.class, FactoryReadinessService.class, FactoryFormalRuntimeReadback.class,
-        FactoryBusinessReadinessReader.class, WarehouseResolver.class, JacksonAutoConfiguration.class})
+        FactoryBusinessReadinessReader.class, WarehouseResolver.class, JacksonAutoConfiguration.class,
+        com.cretas.aims.service.unit.impl.UnitContractServiceImpl.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 class FactorySelfReadinessPostgresContractTest {
@@ -78,6 +79,8 @@ class FactorySelfReadinessPostgresContractTest {
     @MockBean FactoryBlueprintCapabilityCatalog capabilityCatalog;
     @MockBean FactoryIndicatorApplicabilityService indicators;
     @MockBean ProductWorkflowResolutionService resolution;
+    // Only business staffing checks consult this collaborator. Actor authorization uses the real user table.
+    @MockBean com.cretas.aims.service.PermissionService permissions;
 
     @Autowired FactorySelfReadinessController controller;
     @Autowired EntityManager entityManager;
@@ -137,7 +140,7 @@ class FactorySelfReadinessPostgresContractTest {
         assertThat(answer.state()).isEqualTo(FactorySelfReadinessController.READY_TO_READ);
         assertThat(answer.blueprint()).isEqualTo(
                 new FactorySelfReadinessController.BlueprintRef(blueprintId, 1, rowVersion, "DRAFT"));
-        assertThat(answer.readiness().factoryId()).isEqualTo(factoryId);
+        assertThat(answer.readiness().factoryId()).isEqualTo(factoryId).isNotEqualTo(otherFactoryId);
         assertThat(answer.readiness().blueprintId()).isEqualTo(blueprintId);
         assertThat(answer.readiness().businessAcceptanceState()).isEqualTo("UNVERIFIED");
         assertThat(answer.readiness().businessWriteCount()).isZero();
