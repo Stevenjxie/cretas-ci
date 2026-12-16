@@ -72,6 +72,9 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @SpringBootTest(classes = FinishedGoodsPackagingInheritancePostgresContractTest.Runtime.class,
@@ -133,6 +136,8 @@ class FinishedGoodsPackagingInheritancePostgresContractTest {
     @MockBean InventoryLowStockEventPublisher lowStockPublisher;
     @MockBean WarehouseResolver warehouseResolver;
     @MockBean AccountingPeriodService accountingPeriodService;
+    // Open period in this packaging slice. FinishedInboundCostPostgresContractTest exercises real period locks.
+    @MockBean com.cretas.aims.service.finance.PendingFinishedCostService inboundCosts;
     @MockBean ArApService arApService;
     @Autowired TransferService transfers;
     @Autowired ReturnOrderService returns;
@@ -286,6 +291,10 @@ class FinishedGoodsPackagingInheritancePostgresContractTest {
 
         assertThat(completed.getStatus()).isEqualTo(ReturnOrderStatus.COMPLETED);
         var received = batches.findByFactoryIdAndReturnOrderItemId(factory, returnLine.getId());
+        verify(inboundCosts).holdClosedReturn(argThat(batch ->
+                factory.equals(batch.getFactoryId()) && received.getFirst().getId().equals(batch.getId())
+                        && source.getUnitCost().compareTo(batch.getUnitCost()) == 0),
+                eq(completed.getReturnNumber()));
         assertThat(received).singleElement().satisfies(batch -> {
             assertThat(batch.getProducedQuantity()).isEqualByComparingTo("1");
             assertThat(batch.getStatus()).isEqualTo("DEFECTIVE");

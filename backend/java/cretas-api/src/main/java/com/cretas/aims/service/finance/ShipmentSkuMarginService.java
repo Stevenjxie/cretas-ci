@@ -31,6 +31,29 @@ public class ShipmentSkuMarginService {
     private final ShipmentNetRevenueService netRevenue;
     private final PendingProductionCost pendingProductionCost;
 
+    public static String displayMonth(String month) {
+        if ("zh-CN".equals(com.cretas.aims.i18n.RequestLocaleContext.currentLanguage())) {
+            return java.time.YearMonth.parse(month).format(java.time.format.DateTimeFormatter.ofPattern("yyyy年M月"));
+        }
+        return month;
+    }
+
+    /** Original reporting months, not the month in which the adjustment was posted. */
+    public String costAdjustmentMessage(String factoryId, LocalDate start, LocalDate end) {
+        var months = jdbc.queryForList("""
+                SELECT DISTINCT to_char(posting_date, 'YYYY-MM') AS posting_month
+                FROM cost_period_adjustments
+                WHERE factory_id = ? AND original_month BETWEEN ? AND ?
+                ORDER BY posting_month
+                """, String.class, factoryId, start, end);
+        return months.isEmpty() ? null : String.join(" / ", months.stream()
+                .map(ShipmentSkuMarginService::adjustedMessage).toList());
+    }
+
+    private static String adjustedMessage(String month) {
+        return com.cretas.aims.i18n.ErrorMessages.text("fgCost.ADJUSTED","month",displayMonth(month));
+    }
+
     static final String CONFIRMED_LINE_FILTER = """
         COALESCE(r.record_role,'LEGACY')<>'MASTER' AND r.status IN ('SHIPPED','DELIVERED')
           AND i.deleted_at IS NULL AND r.deleted_at IS NULL AND i.delivered_quantity>0
@@ -51,9 +74,11 @@ public class ShipmentSkuMarginService {
         validatePeriod(factoryId, start, end);
         // Serialize against shipment, cost correction and closing, as the existing cost/indicator queries do.
         ProductionCostConsistency.lockFactory(entityManager, factoryId);
+        Map<Long,String> adjusted = new HashMap<>();
         Set<Long> pendingLines = new HashSet<>();
         for (var pending : pendingProductionCost.findPendingShipmentLines(factoryId, start, end)) {
             pendingLines.add(pending.shipmentLineId());
+            if (pending.adjustedMonth()!=null) adjusted.put(pending.shipmentLineId(),adjustedMessage(pending.adjustedMonth()));
         }
         // Keep the original set for wording. Missing batch prices also block totals,
         // but only a production marker means the line is awaiting production cost.
@@ -66,6 +91,15 @@ public class ShipmentSkuMarginService {
         }
         Core core = margin(start, end, lines, movements, pendingLines, productionPending);
         ShipmentSkuMarginDTO result = core.result();
+        for (var row : result.getRows()) {
+            for (var source : row.getSources()) {
+                String message = adjusted.get(source.getShipmentLineId());
+                if (message!=null) {
+                    source.setUnavailableReason(message);
+                    row.setUnavailableReason(message);
+                }
+            }
+        }
         int pendingCount = pendingProductionCost.countStoppedPlans(factoryId, start, end) + pendingLines.size();
         result.setPendingProductionCostCount(pendingCount);
         if (pendingCount > 0) {
@@ -76,7 +110,7 @@ public class ShipmentSkuMarginService {
                 result.setRoundingAdjustment(null);
             }
             if (!pendingLines.isEmpty()) {
-                String reason = costReason(productionPending.size());
+                String reason = adjusted.isEmpty() ? costReason(productionPending.size()) : String.join(" / ",new java.util.TreeSet<>(adjusted.values()));
                 result.setPendingShipmentLineCount(pendingLines.size());
                 result.setPendingProductionCostMessage(reason);
                 result.setReconciliationStatus(productionPending.isEmpty()
@@ -115,7 +149,8 @@ public class ShipmentSkuMarginService {
                     .unavailableReason(FinanceReportText.say("shipped.unavailable.noShipment"))
                     .build();
         }
-        int pendingCount = pendingProductionCost.findPendingShipmentLines(factoryId, start, end).size();
+        var pending = pendingProductionCost.findPendingShipmentLines(factoryId, start, end);
+        int pendingCount = pending.size();
         out.pendingProductionCostCount(pendingCount);
         long missingPrice = lines.stream().filter(l -> l.price == null).count();
         if (missingPrice > 0) {
@@ -138,7 +173,9 @@ public class ShipmentSkuMarginService {
         out.revenue(revenue);
         if (pendingCount > 0) {
             return out.status(ShippedGrossProfitDTO.COST_PENDING)
-                    .unavailableReason(FinanceReportText.pendingShipmentCost(pendingCount))
+                    .unavailableReason(pending.stream().map(PendingProductionCost.PendingShipmentLine::adjustedMonth)
+                            .filter(Objects::nonNull).map(ShipmentSkuMarginService::adjustedMessage).findFirst()
+                            .orElseGet(() -> FinanceReportText.pendingShipmentCost(pendingCount)))
                     .build();
         }
         BigDecimal cost;
