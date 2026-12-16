@@ -5,6 +5,7 @@ import pytest
 import yaml
 
 import java_nightly as nightly
+import nightly_pg
 
 
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/java-full-nightly.yml"
@@ -41,6 +42,80 @@ def test_diagnostics_after_verdict():
     assert UPLOAD["with"]["name"] == "java-full-surefire-xml-${{ matrix.shard }}"
     assert UPLOAD["with"]["retention-days"] == 7
     assert UPLOAD["with"]["compression-level"] > 0
+
+
+def test_maven_retries():
+    runs = [s.get("run", "") for s in JOB["steps"]]
+    calls = [line for run in runs for line in run.splitlines() if '"$MVN"' in line and "-B" in line]
+    assert len(calls) == 4 and "validate" in calls[0]
+    for call in calls:
+        assert "-Daether.connector.http.retryHandler.count=3" in call
+        assert "-Daether.connector.http.connectionMaxTtl=60" in call
+    assert "nightly_pg.py" in calls[-1]
+    assert SUMMARY["env"]["PG_OUTCOME"] == "${{ steps.pg-suite.outcome }}"
+
+
+def test_discovery():
+    assert nightly.declared_name("class ProcessTimeLimitControllerViewTest {",
+                                 "ProcessTimeLimitControllerViewContractTest") == "ProcessTimeLimitControllerViewTest"
+    assert nightly.PG_GATE.search('@EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches="true")')
+    assert nightly.PG_GATE.search('Assumptions.assumeTrue("true".equals(System.getenv("CRETAS_WORKFLOW_PG_VERIFY")),')
+    assert nightly.PG_GATE.search('assumeTrue(System.getenv("CRETAS_WORKFLOW_PG_VERIFY") != null,')
+    assert not nightly.PG_GATE.search('boolean verify = "true".equals(System.getenv("CRETAS_WORKFLOW_PG_VERIFY"));')
+
+
+@pytest.mark.parametrize("mode", ["nested", "missing", "empty", "skipped", "skip-count"])
+def test_pg_coverage(tmp_path, mode):
+    (tmp_path / "TEST-a.Unit.xml").write_text(
+        '<testsuite tests="1"><testcase classname="a.Unit" name="u"><skipped/></testcase></testsuite>')
+    if mode != "missing":
+        (tmp_path / "TEST-a.Pg.xml").write_text('<testsuite tests="0"/>')
+    if mode not in ("missing", "empty"):
+        skip = "<skipped/>" if mode == "skipped" else ""
+        count = int(mode == "skip-count")
+        (tmp_path / "TEST-a.Pg$Inner.xml").write_text(
+            f'<testsuite tests="1" skipped="{count}"><testcase classname="a.Pg$Inner" name="p">{skip}</testcase></testsuite>')
+    row = nightly.measure(1, ["a.Unit", "a.Pg"], "tree", tmp_path,
+                          "Maximum resident set size (kbytes): 123", True, {"a.Pg"})
+    assert row["rc"] == (0 if mode == "nested" else 2)
+
+
+def test_pg_step(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    reports = Path("target/surefire-reports")
+    reports.mkdir(parents=True)
+    (reports / "TEST-a.Unit.xml").touch()
+    calls = []
+
+    def fake_run(args, check):
+        assert check and args[1].name == "run-with-test-postgres.sh"
+        calls.append(args[-1])
+        (reports / "TEST-a.Pg.xml").touch()
+
+    monkeypatch.setattr(nightly_pg.subprocess, "run", fake_run)
+    nightly_pg.run(["mvn"], {"a.Pg"})
+    assert calls == ["-Dtest=a.Pg"]
+    with pytest.raises(ValueError, match="already present"):
+        nightly_pg.run(["mvn"], {"a.Pg"})
+    with pytest.raises(ValueError, match="coverage mismatch"):
+        nightly_pg.run(["mvn"], {"a.Missing"})
+
+
+def test_restore_uses_owned_cluster_once(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    special = "a.Restore"
+    calls = []
+
+    def owned(pg_bin, *, nightly_command):
+        calls.append(nightly_command)
+        path = Path("target/surefire-reports/TEST-a.Restore.xml")
+        path.parent.mkdir(parents=True)
+        path.touch()
+
+    monkeypatch.setattr(nightly_pg.runpy, "run_path", lambda path: {"TEST_CLASS": special, "run": owned})
+    monkeypatch.setattr(nightly_pg.subprocess, "run", lambda args, check: calls.append(args[2]))
+    nightly_pg.run(["mvn", "-B", "test"], {special})
+    assert calls == ["pip", ["mvn", "-B", "test"]]
 
 
 def test_partition():
@@ -137,7 +212,12 @@ def test_cli_round_trip(tmp_path, monkeypatch, capsys):
     import sys
 
     parts = [[f"a.T{i}"] for i in range(nightly.N)]
-    monkeypatch.setattr(nightly, "plan", lambda: (parts, 5))
+    def plan(pg=None):
+        if pg is not None:
+            pg.add("a.Pg")
+        return [part + ["a.Pg"] if i == 0 else part for i, part in enumerate(parts)], 5
+
+    monkeypatch.setattr(nightly, "plan", plan)
     monkeypatch.setattr(nightly, "digest", lambda _: "tree")
     monkeypatch.setattr(nightly, "ROOT", tmp_path)
     monkeypatch.setattr(nightly, "BASELINE", tmp_path / "known.txt")
@@ -149,12 +229,19 @@ def test_cli_round_trip(tmp_path, monkeypatch, capsys):
     for key, value in dict(GITHUB_OUTPUT=output, GITHUB_STEP_SUMMARY=summary, RUNNER_TEMP=tmp_path,
                            MATRIX_RESULT="success", GATE_STATUS="success", SUITE_OUTCOME="success").items():
         monkeypatch.setenv(key, str(value))
-    (tmp_path / "java-full-resources.txt").write_text("Maximum resident set size (kbytes): 123")
+    monkeypatch.setenv("PG_OUTCOME", "success")
+    for lane in ("full", "pg"):
+        (tmp_path / f"java-{lane}-resources.txt").write_text("Maximum resident set size (kbytes): 123")
     for i, (name,) in enumerate(parts):
         monkeypatch.setenv("SHARD", str(i))
         monkeypatch.setattr(sys, "argv", ["nightly", "select"])
         assert nightly.main() == 0
-        assert capsys.readouterr().out.strip() == f"NIGHTLY_TESTS={name}"
+        pg = "a.Pg" if i == 0 else ""
+        assert capsys.readouterr().out.splitlines() == [f"NIGHTLY_TESTS={name}", f"NIGHTLY_PG_TESTS={pg}"]
+        monkeypatch.setenv("NIGHTLY_PG_TESTS", pg)
+        pg_xml = reports / "TEST-a.Pg.xml"
+        if pg:
+            pg_xml.write_text('<testsuite tests="1"><testcase classname="a.Pg" name="ok"/></testsuite>')
         monkeypatch.setenv("NIGHTLY_TESTS", name)
         xml = reports / f"TEST-{name}.xml"
         xml.write_text('<testsuite tests="20">' + "".join(
@@ -162,13 +249,14 @@ def test_cli_round_trip(tmp_path, monkeypatch, capsys):
         monkeypatch.setattr(sys, "argv", ["nightly", "measure"])
         assert nightly.main() == 0
         xml.unlink()
+        pg_xml.unlink(missing_ok=True)
         assert "**OK**" in capsys.readouterr().out
     for line in output.read_text().splitlines():
         key, value = line.split("=", 1)
         monkeypatch.setenv(key.upper(), value)
     monkeypatch.setattr(sys, "argv", ["nightly", "aggregate"])
     assert nightly.main() == 0
-    assert "Total 120" in summary.read_text(encoding="utf8")
+    assert "Total 121" in summary.read_text(encoding="utf8")
     monkeypatch.delenv("S2")
     assert nightly.main() == 2
     assert "missing shard 2" in summary.read_text(encoding="utf8")

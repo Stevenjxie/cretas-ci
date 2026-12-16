@@ -46,7 +46,7 @@ def verify_report(path: Path) -> None:
     print(f"CLI_SUITE {TEST_CLASS} tests={counts['tests']} skipped=0 failures=0 errors=0")
 
 
-def run(pg_bin: Path) -> None:
+def run(pg_bin: Path, *, nightly_command=None) -> None:
     version = subprocess.check_output([pg_bin / "pg_config", "--version"], text=True).strip()
     if not version.startswith("PostgreSQL 17."):
         raise ValueError(f"PostgreSQL 17 is required: {version}")
@@ -86,6 +86,11 @@ def run(pg_bin: Path) -> None:
         if not vector:
             raise ValueError("pgvector is unavailable on the owned PostgreSQL 17 cluster")
         print(f"CLI_POSTGRES {version} pgvector={vector} auth=scram-sha-256", flush=True)
+
+        if nightly_command is not None:
+            # Nightly runs the entire class and evaluates the XML with its global ratchet.
+            subprocess.run([*nightly_command, f"-Dtest={TEST_CLASS}"], cwd=MODULE, env=env, check=True)
+            return
 
         maven = subprocess.check_output(["bash", ROOT / "scripts/ci/resolve-maven.sh"], cwd=MODULE, text=True).strip()
         report = MODULE / "target/surefire-reports" / f"TEST-{TEST_CLASS}.xml"
