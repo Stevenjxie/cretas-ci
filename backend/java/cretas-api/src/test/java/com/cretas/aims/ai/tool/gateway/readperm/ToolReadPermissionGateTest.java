@@ -493,12 +493,15 @@ class ToolReadPermissionGateTest {
     @Test
     void visibleAmountDisablesQualityTextExemptions() throws Exception {
         assertRestricted("quality_stats_query", """
-                {"amount":12,"averagePassRate":"98.00%","message":"今日完成10次检验","summary":"共完成 10 次检验，合格率98%"}""",
+                {"amount":12,"totalSampleSize":100,"totalPassCount":98,"totalFailCount":2,
+                 "averagePassRate":"98.00%","message":"今日完成10次检验","summary":"共完成 10 次检验，合格率98%"}""",
                 "{\"amount\":12}");
     }
 
     @Test
     void qualityStatsKeepOnlyWholeTemplatesAndIntegralInspectionCounts() throws Exception {
+        // Fractional total* values fall back to AMOUNT, so deny it to exercise the integer-only exception.
+        when(statements.canView(FACTORY, 7L)).thenReturn(false);
         assertRestricted("quality_stats_query", """
                 {"totalSampleSize":100,"totalPassCount":98,"totalFailCount":2,"averagePassRate":"98.00%",
                  "message":"今日完成10次检验","summary":"共完成 10 次检验，合格率98%",
