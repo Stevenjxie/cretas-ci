@@ -118,7 +118,28 @@ public class ToolDispatchService {
     static final String UNSUPPORTED_CHECK_UNAVAILABLE =
             "暂时没能确认这句话里的筛选条件本查询是否都支持，没有执行查询。请稍后再试。";
     private static final java.util.Set<String> GUARDED_OPTIONAL_TOOLS = java.util.Set.of(
-            "quality_stats_query", "report_production", "material_low_stock_alert", "production_progress_dashboard");
+            "quality_stats_query", "report_production", "material_low_stock_alert", "production_progress_dashboard",
+            "production_plan_open_list", "report_kpi");
+
+    // Extraction-only when the business schema has no week field. Never make a numbered
+    // week look like the relative period "week" by extending the executable enum.
+    private static final Map<String, Object> WEEK_FILTER = Map.of("type", "string",
+            "description", "仅当用户明确指定带编号的周次（如 W41、week 41、第41周）时按原文填写，不要改为相对周期或默认周期。"
+                    + "本周、这周、上周、下周、近一周、最近7天等相对时间由已有时间参数处理，绝不填入 week。未指定编号周次时省略此字段。");
+
+    private static List<String> unsupportedPeriods(Map<String, Object> schema, Map<String, Object> arguments) {
+        Map<?, ?> properties = ReadTurnParameters.properties(schema);
+        List<String> unsupported = new ArrayList<>();
+        for (String key : List.of("week", "period", "startDate", "endDate")) {
+            Object value = arguments.get(key);
+            if (isBlankParam(value)) continue;
+            if (!(properties.get(key) instanceof Map<?, ?> field)
+                    || (field.get("enum") instanceof Collection<?> allowed && !allowed.contains(value))) {
+                unsupported.add(String.valueOf(value));
+            }
+        }
+        return unsupported;
+    }
 
     static final String PARAM_EGRESS_SITE = "tool-param-extraction";
     private static final java.util.Set<String> ROW_SCOPED_READ_TOOLS = java.util.Set.of(
@@ -972,6 +993,10 @@ public class ToolDispatchService {
 
             // ARCH-LLM-TOOLS-P2 读工具新路径: 参数已由模型经工具 schema 填好 (在 context 里), 不再跑意图层抽参。
             boolean modelSuppliedArguments = readTurn && request.isModelSuppliedToolArguments();
+            if (modelSuppliedArguments && request.getContext() != null) {
+                List<String> unsupported = unsupportedPeriods(parametersSchema, request.getContext());
+                if (!unsupported.isEmpty()) return unsupportedReadFilter(intent, unsupported);
+            }
             Map<String, Object> ruleExtractedParams = new HashMap<>();
             if (!boundConfirmation && !modelSuppliedArguments && requiredParams != null && !requiredParams.isEmpty()) {
                 List<String> missingParams = requiredParams.stream()
@@ -1046,7 +1071,11 @@ public class ToolDispatchService {
                         .message(failure.userMessage())
                         .executedAt(LocalDateTime.now()).build();
             }
-            if (readTurn) llmExtractedParams = withoutModelPaging(llmExtractedParams, readSources);
+            if (readTurn) {
+                List<String> unsupported = unsupportedPeriods(parametersSchema, llmExtractedParams);
+                if (!unsupported.isEmpty()) return unsupportedReadFilter(intent, unsupported);
+                llmExtractedParams = withoutModelPaging(llmExtractedParams, readSources);
+            }
             llmExtractedParams = new HashMap<>(llmExtractedParams);
             if ("production_progress_dashboard".equals(tool.getToolName()) && params.containsKey(TimeRangeFilter.SAID)
                     && params.containsKey("date")) llmExtractedParams.remove("date");
@@ -1824,6 +1853,10 @@ public class ToolDispatchService {
                 if (tool instanceof LeaveRequestWithdrawTool withdrawal
                         && withdrawal.conflictingSubject(factoryId, llmExtractedParams, userId)) {
                     return withdrawalSubjectRefused(intent);
+                }
+                if (tool.getAccessMode() == ToolExecutor.AccessMode.READ) {
+                    List<String> unsupported = unsupportedPeriods(tool.getParametersSchema(), llmExtractedParams);
+                    if (!unsupported.isEmpty()) return unsupportedReadFilter(intent, unsupported);
                 }
                 Object unsupportedValue = llmExtractedParams.remove(UNSUPPORTED_CONDITIONS);
                 if (unsupportedConditionsEnabled && tool.getAccessMode() == ToolExecutor.AccessMode.READ
@@ -3205,19 +3238,20 @@ public class ToolDispatchService {
                 parametersSchema = new java.util.LinkedHashMap<>(parametersSchema);
                 parametersSchema.put("properties", properties);
             }
-            boolean extractOptional = (Boolean.TRUE.equals(parametersSchema.get(EXTRACT_OPTIONAL_FLAG)) || !onlyNames.isEmpty())
-                    && (!guardedOptional || unsupportedConditionsEnabled);
+            boolean addUnsupported = tool.getAccessMode() == ToolExecutor.AccessMode.READ
+                    && guardedOptional && unsupportedConditionsEnabled;
+            boolean extractOptional = addUnsupported || ((Boolean.TRUE.equals(parametersSchema.get(EXTRACT_OPTIONAL_FLAG))
+                    || !onlyNames.isEmpty()) && !guardedOptional);
             boolean hasAnyOfGroups = !ToolParameterGroups.groups(parametersSchema).isEmpty();
             if (optionalOnly && !extractOptional && !hasAnyOfGroups) {
                 if (strictMaterial) throw new MaterialParameterExtractionException();
                 if (strictCustomer) throw new CustomerParameterExtractionException();
                 return extractedParams;
             }
-            boolean addUnsupported = tool.getAccessMode() == ToolExecutor.AccessMode.READ
-                    && guardedOptional && unsupportedConditionsEnabled;
             if (addUnsupported) {
                 parametersSchema = new java.util.LinkedHashMap<>(parametersSchema);
                 properties = new java.util.LinkedHashMap<>(properties);
+                properties.putIfAbsent("week", WEEK_FILTER);
                 properties.put(QUERY_SUBJECT, QUERY_SUBJECT_PROPERTY);
                 properties.put(UNSUPPORTED_CONDITIONS, UNSUPPORTED_CONDITIONS_PROPERTY);
                 parametersSchema.put("properties", properties);
@@ -3491,6 +3525,7 @@ public class ToolDispatchService {
                     ? new java.util.LinkedHashMap<>((Map<String, Object>) p) : new java.util.LinkedHashMap<>();
             properties.put(QUERY_SUBJECT, QUERY_SUBJECT_PROPERTY);
             properties.put(UNSUPPORTED_CONDITIONS, UNSUPPORTED_CONDITIONS_PROPERTY);
+            properties.putIfAbsent("week", WEEK_FILTER);
             schema.put("type", "object");
             schema.put("properties", properties);
             // 这一次只要这个字段: 标成必填, 没有条件时模型也要明确回空数组
@@ -3518,6 +3553,8 @@ public class ToolDispatchService {
             // 没回这个字段 = 没判出来 (不是「没有条件」): 没有条件时模型应明确回空数组
             if (!(reported instanceof Collection<?> items)
                     || items.stream().anyMatch(item -> !(item instanceof String))) return null;
+            List<String> unsupported = unsupportedPeriods(base, args);
+            if (!unsupported.isEmpty()) return unsupported;
             // 只认本次真正要执行的参数带不带得走这些条件; 这次抽出的其他参数不执行, 也不算「带走了」
             return remainingUnsupportedConditions(
                     rowNarrowingConditions(factoryId, userInput, tool, reported, args.get(QUERY_SUBJECT)),
