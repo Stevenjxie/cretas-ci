@@ -109,9 +109,10 @@ public final class PostgresTestScope implements AutoCloseable {
                 if (!scope.database && !query.isEmpty()) {
                     query = "&" + query.substring(1);
                 }
-                env.getPropertySources().addFirst(new MapPropertySource("postgresTestScope", Map.of(
-                        "spring.datasource.url", scope.url() + query,
-                        "spring.jpa.properties.hibernate.default_schema", scope.database ? "public" : scope.name)));
+                // Let Hibernate inherit JDBC currentSchema. Explicit default_schema would
+                // qualify UPDATEs and change conflict detection and lock-wait assertions.
+                env.getPropertySources().addFirst(new MapPropertySource("postgresTestScope",
+                        Map.of("spring.datasource.url", scope.url() + query)));
             });
         }
     }
