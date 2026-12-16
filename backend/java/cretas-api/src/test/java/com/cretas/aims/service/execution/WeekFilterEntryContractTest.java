@@ -4,6 +4,8 @@ import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.Tool;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.ai.tool.impl.processing.ProcessTaskAnalysisTool;
+import com.cretas.aims.service.workprocess.WorkProcessTaskService;
 import com.cretas.aims.ai.tool.impl.production.ProductionPlanOpenListTool;
 import com.cretas.aims.ai.tool.impl.report.ReportKpiTool;
 import com.cretas.aims.ai.tool.impl.report.ReportProductionTool;
@@ -31,6 +33,84 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class WeekFilterEntryContractTest {
+    private RuntimeException extractionFailure;
+
+    @Test void timeoutKeepsOriginalRead() throws Exception {
+        extractionFailure = new IllegalStateException(new java.net.SocketTimeoutException());
+        assertProbe("timeout", Map.of());
+    }
+
+    @Test void errorKeepsOriginalRead() throws Exception {
+        extractionFailure = new IllegalStateException("gateway unavailable");
+        assertProbe("error", Map.of());
+    }
+
+    @Test void countsEmptyAndFilledOnceEach() throws Exception {
+        assertProbe("empty", Map.of());
+        assertProbe("filled", Map.of("week", "W50"));
+    }
+
+    private void assertProbe(String outcome, Map<String, String> args) throws Exception {
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(ToolDispatchService.class);
+        var sink = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        sink.start();
+        logger.addAppender(sink);
+        try {
+            var data = execute(analysis, "W50 计划达成率多少", args, true);
+            if (args.isEmpty()) {
+                assertThat(data.path("status").asText()).as(data.toString()).isEqualTo("SUCCESS");
+                assertThat(data.toString()).contains("总体完成率 0%").doesNotContain("unsupportedReadFilter", "NEED_MORE_INFO");
+                verify(tasks).list(anyString(), any(), any(), any(), any());
+            }
+            assertThat(sink.list.stream().map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage)
+                    .filter(line -> line.startsWith("weekExtraction.triggered ")))
+                    .containsExactly("weekExtraction.triggered tool=process_task_analysis outcome=" + outcome);
+        } finally {
+            logger.detachAppender(sink);
+            sink.stop();
+        }
+    }
+    private final WorkProcessTaskService tasks = mock(WorkProcessTaskService.class);
+    private final ProcessTaskAnalysisTool analysis = new ProcessTaskAnalysisTool(tasks);
+
+    @Test void numberedWeekCannotFallThroughToAllActiveTasks() throws Exception {
+        refuse(analysis, "W50 计划达成率多少", "week", "W50");
+        refuse(analysis, "9月20号和第十周的工序任务完成率", "week", "第十周");
+        refuse(analysis, "task progress in week 41", "week", "week 41");
+        verifyNoInteractions(tasks);
+    }
+
+    @org.junit.jupiter.api.BeforeEach void emptyActiveTasks() {
+        var page = new com.cretas.aims.dto.common.PageResponse<com.cretas.aims.dto.WorkProcessTaskDTO>();
+        page.setContent(List.of());
+        when(tasks.list(anyString(), any(), any(), any(), any())).thenReturn(page);
+    }
+
+    @Test void ordinaryAndRelativeTaskQuestionsKeepZeroExtractions() throws Exception {
+        var inputs = List.of("本周工序任务完成率", "上周工序任务完成率", "this week task progress",
+                "工序任务完成率", "批次123的工序任务完成率", "9月20号的工序任务完成率");
+        for (String input : inputs) {
+            var data = execute(analysis, input, Map.of());
+            assertThat(data.path("status").asText()).as(data.toString()).isEqualTo("SUCCESS");
+            assertThat(data.toString()).doesNotContain("unsupportedReadFilter");
+        }
+        verify(tasks, times(inputs.size())).list(anyString(), any(), any(), any(), any());
+    }
+
+    @Test void overlappingBatchNumberIsNotAWeek() throws Exception {
+        // A week-only probe must never smuggle a business argument into the query.
+        var data = execute(analysis, "有42个工序任务吗", Map.of("productionRunId", "42"));
+        assertThat(data.path("status").asText()).as(data.toString()).isEqualTo("SUCCESS");
+        assertThat(data.toString()).doesNotContain("unsupportedReadFilter");
+        verify(tasks).list(anyString(), any(), any(), any(), any());
+    }
+
+    @Test void relativeWeekKeepsDashboardSingleDayExplanation() throws Exception {
+        var dashboard = new com.cretas.aims.ai.tool.impl.production.ProductionProgressDashboardTool();
+        var data = execute(dashboard, "本周生产进度", Map.of());
+        assertThat(data.toString()).contains("单日").doesNotContain("unsupportedReadFilter");
+    }
+
     private final ReportService reports = mock(ReportService.class);
     private final ProductionPlanService plans = mock(ProductionPlanService.class);
     private final ProductionPlanOpenListTool open = new ProductionPlanOpenListTool(plans, mock(FactoryModuleAccess.class));
@@ -95,6 +175,11 @@ class WeekFilterEntryContractTest {
 
     private com.fasterxml.jackson.databind.JsonNode execute(ToolExecutor tool, String input, Map<String, String> args)
             throws Exception {
+        return execute(tool, input, args, false);
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode execute(ToolExecutor tool, String input, Map<String, String> args,
+                                                            boolean expectProbe) throws Exception {
         var h = new IntentRetest1124EntryContractTest().harness();
         try {
             var mapper = new ObjectMapper().findAndRegisterModules();
@@ -111,7 +196,10 @@ class WeekFilterEntryContractTest {
             h.recognizerAnswers(IntentMatchResult.builder().userInput(input).questionType(QuestionType.OPERATIONAL_COMMAND)
                     .confidence(0.99).matchMethod(IntentMatchResult.MatchMethod.LLM).bestMatch(intent).build());
             var completion = mock(ChatCompletionResponse.class);
-            when(h.llm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(completion);
+            when(h.llm.chatWithTools(anyString(), anyString(), anyList())).thenAnswer(call -> {
+                if (extractionFailure != null) throw extractionFailure;
+                return completion;
+            });
             when(h.llm.hasToolCalls(completion)).thenReturn(true);
             when(h.llm.getFirstToolCall(completion)).thenReturn(ToolCall.of("1", "extract_parameters",
                     mapper.writeValueAsString(args)));
@@ -125,7 +213,18 @@ class WeekFilterEntryContractTest {
                             .header("Authorization", "Bearer test-only").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
                             .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsBytes(Map.of("userInput", input))))
                     .andExpect(status().isOk()).andReturn().getResponse();
+            if (tool == analysis && args.containsKey("productionRunId")) {
+                verify(h.llm, times(1)).chatWithTools(anyString(), anyString(), anyList());
+            }
+            if (expectProbe) {
+                verify(h.llm).chatWithTools(anyString(), anyString(), anyList());
+            } else if (tool == analysis && args.isEmpty()) {
+                verify(h.llm, never()).chatWithTools(anyString(), anyString(), anyList());
+                verify(h.llm, never()).chatWithTools(anyString(), anyString(), anyList(), any());
+            }
             if (args.containsKey("week")) {
+                var data = mapper.readTree(response.getContentAsByteArray()).path("data");
+                assertThat(data.path("resultData").path("unsupportedReadFilter").asBoolean()).as(data.toString()).isTrue();
                 var calls = org.mockito.ArgumentCaptor.forClass(List.class);
                 verify(h.llm).chatWithTools(anyString(), anyString(), calls.capture());
                 Tool extraction = (Tool) calls.getValue().get(0);

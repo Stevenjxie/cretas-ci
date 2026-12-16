@@ -390,6 +390,19 @@ class ReadToolPathEntryContractTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"/execute", "/execute/stream"})
+    void numberedWeekStopsBeforeBatchCountWithoutSecondCall(String endpoint) throws Exception {
+        wire("on", "");
+        modelAnswers(() -> call("production_batch_count", "{\"week\":\"W50\",\"measure\":\"batch_count\"}"));
+        JsonNode result = httpTurn(endpoint, "production_manager", "W50 创建了多少生产批次");
+        assertThat(result.path("status").asText()).as(result.toString()).isEqualTo("NEED_MORE_INFO");
+        assertThat(result.path("resultData").path("unsupportedReadFilter").asBoolean()).as(result.toString()).isTrue();
+        verify(batches, never()).countVisibleCreatedBatches(anyString(), any(), any());
+        assertThat(modelCalls()).isOne();
+        assertThat(conditionCheckCalls()).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/execute", "/execute/stream"})
     @DisplayName("生产批次数: 模型选工具并填 period=today → 经统一执行入口查仓库 (今天的起止), 不走旧识别、不跑旧抽参")
     void batchCountRunsThroughTheUnifiedDispatchWithModelFilledPeriod(String endpoint) throws Exception {
         wire("on", "");
