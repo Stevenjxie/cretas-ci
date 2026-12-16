@@ -943,7 +943,7 @@ public class SalesController {
             @PathVariable @NotBlank String factoryId,
             @PathVariable @NotBlank String deliveryId) {
         SalesDeliveryRecord record = salesService.getDeliveryRecordById(factoryId, deliveryId);
-        return ApiResponse.success("查询成功", SalesDeliveryResponseCopies.namedRecords(factoryId, productTypeRepository, List.of(record)).get(0));
+        return ApiResponse.success("查询成功", SalesDeliveryResponseCopies.namedRecord(factoryId, productTypeRepository, record));
     }
 
     @GetMapping("/deliveries/{deliveryId}/signature-photos/{index}/download-url")

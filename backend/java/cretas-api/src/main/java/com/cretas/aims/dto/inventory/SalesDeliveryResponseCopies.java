@@ -54,6 +54,11 @@ public final class SalesDeliveryResponseCopies {
         return copy;
     }
 
+    public static SalesDeliveryRecord namedRecord(String factoryId, ProductTypeRepository products,
+                                                   SalesDeliveryRecord source) {
+        return source == null ? null : namedRecords(factoryId, products, List.of(source)).get(0);
+    }
+
     /** Enrich detached read responses only. One factory-scoped lookup per page, preserving snapshots. */
     public static List<SalesDeliveryRecord> namedRecords(String factoryId, ProductTypeRepository products,
                                                           List<SalesDeliveryRecord> source) {
