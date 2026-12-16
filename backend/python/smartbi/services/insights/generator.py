@@ -38,6 +38,16 @@ INSIGHT_PROMPT_VERSION = "smartbi-insight-v2-direction"
 INSIGHT_MODEL_VERSION = "insights-routing-v1"
 
 
+def _conclusion_frame(data):
+    """Keep both verified and retained totals out of project comparisons and model facts."""
+    from smartbi.services.upload_summary_rows import summary_rows
+
+    frame = pd.DataFrame(data)
+    found = summary_rows(frame)
+    excluded = frame.index.take(list(found.positions)).union(found.retained_index(frame))
+    return frame.drop(index=excluded).reset_index(drop=True) if len(excluded) else frame
+
+
 class InsightGenerator:
     """AI-powered insight generation service."""
 
@@ -104,16 +114,20 @@ class InsightGenerator:
 
     def _result_key(self, scope, surface, data, metrics, context, types, limit, info, upload, sheet):
         columns = list(dict.fromkeys(key for row in data for key in row)) if scope is not None else None
+        # Keep the original upload fingerprint and reuse v2 unless the conclusion lost rows.
+        prompt_version = INSIGHT_PROMPT_VERSION
+        if scope is not None and len(_conclusion_frame(data)) < len(data):
+            prompt_version += ":detail-rows-v1"
         return result_key(scope, surface, (data, columns, metrics, types, limit, upload, sheet,
                                           info.to_prompt_text() if info else None, self._active_model),
-                          prompt_version=INSIGHT_PROMPT_VERSION, model_version=INSIGHT_MODEL_VERSION,
+                          prompt_version=prompt_version, model_version=INSIGHT_MODEL_VERSION,
                           question=context or "")
 
     async def _generate_insights(self, data, metrics, analysis_context, insight_types, max_insights, context_info,
                                  *, locale=DEFAULT_AI_LOCALE):
         """Generate business insights from *data*."""
         try:
-            df = pd.DataFrame(data)
+            df = _conclusion_frame(data)
 
             if df.empty:
                 return {
@@ -202,7 +216,7 @@ class InsightGenerator:
                                insight_types, max_insights, context_info, upload_id, sheet_index)
         if cache_scope is not None and data:
             # The client can render verified rules before the model finishes.
-            frame = pd.DataFrame(data)
+            frame = _conclusion_frame(data)
             preview = Directions(frame).checked(generate_statistical_insights(frame, metrics))
             if insight_types:
                 preview = [item for item in preview if item.get("type") in insight_types]
@@ -245,7 +259,7 @@ class InsightGenerator:
             return
 
         try:
-            df = pd.DataFrame(data)
+            df = _conclusion_frame(data)
             if df.empty:
                 yield {
                     "event": "done",
