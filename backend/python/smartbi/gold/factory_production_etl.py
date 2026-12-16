@@ -468,8 +468,8 @@ async def prune_soft_deleted_fact_batches(
 
 # ── Stage 1b: Silver — sync_fact_production_report ───────────────────────────
 
-# Pinned to ProcessWorkReportingServiceImpl's approved worker total.
-_REPORT_APPROVAL = "APPROVED"
+# Pinned to ProductionReportRepository.findForLaborReview (CostLaborReport).
+_COST_REPORT_STATUSES = frozenset({"SUBMITTED", "APPROVED"})
 
 
 async def sync_fact_production_report(
@@ -477,9 +477,9 @@ async def sync_fact_production_report(
     smartbi_pool: asyncpg.Pool,
     factory_id: str,
 ) -> int:
-    """Mirror approved YIELD reports into Silver, read directly by Gold process-cost.
+    """Mirror cost-eligible YIELD reports into Silver, read directly by Gold process-cost.
 
-    Full snapshot before approval filtering:
+    Full snapshot before status filtering:
         report_type = 'YIELD'
         AND deleted_at IS NULL
 
@@ -505,7 +505,7 @@ async def sync_fact_production_report(
                 batch_id,
                 process_order,
                 process_category,
-                approval_status,
+                status,
                 report_date,
                 report_kind,
                 input_quantity,
@@ -525,14 +525,14 @@ async def sync_fact_production_report(
         )
 
     # One unbounded fetch supplies both keys and payload. An empty source is
-    # inconclusive, whereas a nonempty snapshot can prove every approval revoked.
+    # inconclusive, whereas a nonempty snapshot can prove no reports qualify.
     if not rows:
         logger.warning(
             "[factory-etl] empty YIELD snapshot for factory=%s, keeping report facts", factory_id
         )
         return 0
 
-    rows = [r for r in rows if r["approval_status"] == _REPORT_APPROVAL]
+    rows = [r for r in rows if r["status"] in _COST_REPORT_STATUSES]
     # Build parallel arrays for UNNEST bulk upsert
     source_pks = [str(r["id"]) for r in rows]
     batch_ids = [str(r["batch_id"]) if r["batch_id"] is not None else None for r in rows]
