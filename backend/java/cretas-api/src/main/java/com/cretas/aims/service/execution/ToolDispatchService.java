@@ -124,7 +124,8 @@ public class ToolDispatchService {
     // Extraction-only when the business schema has no week field. Never make a numbered
     // week look like the relative period "week" by extending the executable enum.
     private static final Map<String, Object> WEEK_FILTER = Map.of("type", "string",
-            "description", "用户指定的具体周次，按原文填写。不要改为相对周期或默认周期。未指定时省略。");
+            "description", "仅当用户明确指定带编号的周次（如 W41、week 41、第41周）时按原文填写，不要改为相对周期或默认周期。"
+                    + "本周、这周、上周、下周、近一周、最近7天等相对时间由已有时间参数处理，绝不填入 week。未指定编号周次时省略此字段。");
 
     private static List<String> unsupportedPeriods(Map<String, Object> schema, Map<String, Object> arguments) {
         Map<?, ?> properties = ReadTurnParameters.properties(schema);

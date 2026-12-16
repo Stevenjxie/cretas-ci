@@ -68,6 +68,18 @@ class WeekFilterEntryContractTest {
         verify(reports).getKPIMetrics(anyString(), any());
     }
 
+    @Test void relativeDayWithoutWeekReachesSingleDayDashboard() throws Exception {
+        var service = mock(com.cretas.aims.service.production.ProductionProgressDashboardService.class);
+        var dashboard = new com.cretas.aims.ai.tool.impl.production.ProductionProgressDashboardTool();
+        ReflectionTestUtils.setField(dashboard, "dashboardService", service);
+        when(service.getDashboard(anyString(), any())).thenAnswer(inv ->
+                Map.of("date", inv.getArgument(1).toString(), "summary", Map.of()));
+
+        var data = execute(dashboard, "昨天的生产进度", Map.of());
+        assertThat(data.path("status").asText()).as(data.toString()).isEqualTo("SUCCESS");
+        verify(service).getDashboard(anyString(), eq(LocalDate.of(2026, 12, 15)));
+    }
+
     @Test void declaredPeriodReachesBusinessQuery() throws Exception {
         var data = execute(production, "查看生产报表", Map.of("period", "year"));
         assertThat(data.path("status").asText()).as(data.toString()).isEqualTo("SUCCESS");
@@ -90,8 +102,9 @@ class WeekFilterEntryContractTest {
             ReflectionTestUtils.setField(tool, "objectMapper", mapper);
             ReflectionTestUtils.setField(kpi, "reportService", reports);
             ReflectionTestUtils.setField(production, "reportService", reports);
-            ReflectionTestUtils.setField(production, "clock", java.time.Clock.fixed(
-                    java.time.Instant.parse("2026-12-16T04:00:00Z"), java.time.ZoneOffset.UTC));
+            var clock = java.time.Clock.fixed(java.time.Instant.parse("2026-12-16T04:00:00Z"), java.time.ZoneOffset.UTC);
+            ReflectionTestUtils.setField(production, "clock", clock);
+            ReflectionTestUtils.setField(h.toolDispatch, "factoryDateClock", clock);
             String code = tool.getToolName().toUpperCase(java.util.Locale.ROOT);
             var intent = h.intent(code, code, tool.getToolName(), ToolExecutor.AccessMode.READ);
             when(h.toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
