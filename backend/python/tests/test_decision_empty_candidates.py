@@ -56,7 +56,8 @@ def turn(monkeypatch, target, *, factory=WM, locale="it-IT", permissions=(), loc
     monkeypatch.setattr(api, "get_current_snapshot", lambda: SimpleNamespace(rows=rows))
     req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ai_orchestrator=orch)),
                           headers={"Accept-Language": locale})
-    body = IntentMatchRequest(query="Elimina il lotto" if target == WRITE else "W41 计划完成了多少品项",
+    query = "Elimina il lotto" if target == WRITE else "W41 计划完成了多少品项"
+    body = IntentMatchRequest(query="Qual è lo stato dell'ordine?" if local else query,
                               factoryId=factory, userId="7", role="department_admin", businessType="FACTORY",
                               mode="OPERATE", userPermissions=list(permissions))
     result = asyncio.run(api._do_match(req, body))
