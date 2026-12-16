@@ -34,8 +34,18 @@ from .statistical import generate_statistical_insights
 from .direction import CheckedStream, Directions
 
 logger = logging.getLogger(__name__)
-INSIGHT_PROMPT_VERSION = "smartbi-insight-v2-direction"
+INSIGHT_PROMPT_VERSION = "smartbi-insight-v3-detail-rows"
 INSIGHT_MODEL_VERSION = "insights-routing-v1"
+
+
+def _conclusion_frame(data):
+    """Keep both verified and retained totals out of project comparisons and model facts."""
+    from smartbi.services.upload_summary_rows import summary_rows
+
+    frame = pd.DataFrame(data)
+    found = summary_rows(frame)
+    excluded = frame.index.take(list(found.positions)).union(found.retained_index(frame))
+    return frame.drop(index=excluded).reset_index(drop=True) if len(excluded) else frame
 
 
 class InsightGenerator:
@@ -113,7 +123,7 @@ class InsightGenerator:
                                  *, locale=DEFAULT_AI_LOCALE):
         """Generate business insights from *data*."""
         try:
-            df = pd.DataFrame(data)
+            df = _conclusion_frame(data)
 
             if df.empty:
                 return {
@@ -202,7 +212,7 @@ class InsightGenerator:
                                insight_types, max_insights, context_info, upload_id, sheet_index)
         if cache_scope is not None and data:
             # The client can render verified rules before the model finishes.
-            frame = pd.DataFrame(data)
+            frame = _conclusion_frame(data)
             preview = Directions(frame).checked(generate_statistical_insights(frame, metrics))
             if insight_types:
                 preview = [item for item in preview if item.get("type") in insight_types]
@@ -245,7 +255,7 @@ class InsightGenerator:
             return
 
         try:
-            df = pd.DataFrame(data)
+            df = _conclusion_frame(data)
             if df.empty:
                 yield {
                     "event": "done",
