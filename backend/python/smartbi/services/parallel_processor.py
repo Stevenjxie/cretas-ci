@@ -60,6 +60,8 @@ class SheetResult:
     data_types: Optional[Dict[str, str]] = None
     statistics: Optional[Dict[str, Dict[str, Any]]] = None
 
+    possible_total_columns: list[str] = field(default_factory=list)
+
     # Context
     context: Optional[Dict[str, Any]] = None
 
@@ -755,6 +757,11 @@ class ParallelProcessor:
             result.headers = extracted.headers
             result.row_count = extracted.row_count
             result.column_count = extracted.column_count
+            if calculate_stats and extracted.statistics:
+                from smartbi.services.upload_summary_rows import affected_total_columns
+
+                result.possible_total_columns = sorted(affected_total_columns(
+                    pd.DataFrame(extracted.rows), extracted.statistics))
             result.preview_data = extracted.rows[:100]
             result.data_types = extracted.data_types
             result.statistics = extracted.statistics if calculate_stats else None

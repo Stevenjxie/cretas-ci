@@ -563,3 +563,20 @@ async def test_redis_feedback_does_not_depend_on_corpus_capture(entry):
     assert answer(response)["invalidated"] is True
     assert answer(await client.post(PATH, json=payload(), headers=headers()))["cacheHit"] is False
     assert model.await_count == 2
+
+
+async def test_total_flag_separates_cached_answers(entry):
+    client, model, _, _ = entry
+    body = payload()
+    clean = answer(await client.post(PATH, json=body, headers=headers()))
+    flagged = dict(body, possible_total_row=True)
+    first = answer(await client.post(PATH, json=flagged, headers=headers()))
+    again = answer(await client.post(PATH, json=flagged, headers=headers()))
+    note = "表里可能有合计行，未剔除，合计数可能偏大。"
+    assert first["finding"] == note + " " + clean["finding"]
+    assert first["cacheHit"] is False and again == {**first, "cacheHit": True}
+    assert model.await_count == 2
+    grouped = dict(flagged, total_indices=[0])
+    detail = answer(await client.post(PATH, json=grouped, headers=headers()))
+    assert "乙" in detail["finding"] and "甲" not in detail["finding"]
+    assert model.await_args.args[0].series_values == [40]

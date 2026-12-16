@@ -10,6 +10,7 @@
         <div v-for="kpi in kpis.slice(0, 3)" :key="kpi.title" class="inline-kpi">
           <span class="inline-kpi-label">{{ kpi.title }}</span>
           <span class="inline-kpi-value">{{ kpi.value }}{{ kpi.unit }}</span>
+          <small v-if="kpi.possibleTotalRow" role="status">{{ t('common.chartInsightStatus.possibleTotalRow') }}</small>
           <span v-if="kpi.trendValue" class="inline-kpi-trend" :class="kpi.trend">{{ kpi.trendValue }}</span>
         </div>
       </div>
@@ -32,6 +33,10 @@
 <script setup lang="ts">
 import type { SmartKPI } from '@/api/smartbi';
 import type { AIInsight } from '@/components/smartbi/AIInsightPanel.vue';
+
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
 
 defineProps<{
   summary: string;

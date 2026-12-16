@@ -695,7 +695,7 @@ export function buildComparisonInsight(
   permissions: UserPermissions,
   locale = defaultLocale,
 ): InsightResult | null {
-  if (!chart?.meta) return null;
+  if (!chart?.meta || chart.config?.possibleTotalRow === true) return null;
   void permissions;
 
   const series = chart.config?.series;
@@ -931,8 +931,8 @@ export function buildChartInsight(
   permissions: UserPermissions,
   locale = defaultLocale,
 ): InsightResult | null {
-  // Guard: meta must exist
-  if (!chart?.meta) return null;
+  // A retained total is not a category we can rank or compare.
+  if (!chart?.meta || chart.config?.possibleTotalRow === true) return null;
 
   const ct = chart.chartType?.toLowerCase() ?? '';
   const first = chart.config?.series?.[0]?.data?.[0];
@@ -1242,6 +1242,8 @@ export function computeDataPattern(
 // ============================================================
 
 interface Tier2Request {
+  possible_total_row?: boolean;
+  total_indices?: number[];
   chart_type: string;
   x_dim: string;
   y_metric: string;
@@ -1323,6 +1325,11 @@ export function chartFactRequest(
   }
   if (values.length !== labels.length || !hasDistinctLabels(labels) || !values.some(value => value !== null)) return null;
   return {
+    ...(config?.possibleTotalRow === true && {
+      possible_total_row: true,
+      total_indices: labels.flatMap((label, i) =>
+        Array.isArray(config.possibleTotalLabels) && config.possibleTotalLabels.includes(label) ? [i] : []),
+    }),
     chart_type: chartType,
     x_dim: meta.xDim,
     y_metric: 'other',
