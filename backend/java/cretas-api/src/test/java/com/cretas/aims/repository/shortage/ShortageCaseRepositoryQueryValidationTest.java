@@ -29,7 +29,6 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * 缺料实例的 JPQL 在真实映射上跑 (H2; 设了 CRETAS_WORKFLOW_PG_URL 时在 PG 上跑)。
@@ -66,9 +65,30 @@ class ShortageCaseRepositoryQueryValidationTest {
     @Autowired ShortageCaseLineRepository lines;
     @Autowired ShortageSupplyQueryRepository supply;
 
-    private static boolean onH2() {
+    // The supply fixtures omit unrelated parents. PostgreSQL rolls back this DDL
+    // with the test transaction. Never detach constraints outside this context.
+    private void prepareSupplyFixtures() {
         String url = System.getenv("CRETAS_WORKFLOW_PG_URL");
-        return url == null || url.isBlank();
+        if (url == null || url.isBlank()) {
+            em.getEntityManager().createNativeQuery("SET REFERENTIAL_INTEGRITY FALSE").executeUpdate();
+            return;
+        }
+        em.getEntityManager().unwrap(org.hibernate.Session.class).doWork(connection -> {
+            try (var statement = connection.createStatement()) {
+                statement.execute("""
+                    DO $$ DECLARE r record; BEGIN
+                      IF current_schema() = 'public' THEN RAISE EXCEPTION 'isolated schema required'; END IF;
+                      FOR r IN SELECT conrelid::regclass AS t, conname FROM pg_constraint
+                        WHERE contype = 'f' AND connamespace = current_schema()::regnamespace
+                          AND conrelid IN ('material_batches'::regclass, 'purchase_orders'::regclass,
+                                           'purchase_order_items'::regclass)
+                      LOOP
+                        EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.t, r.conname);
+                      END LOOP;
+                    END $$
+                    """);
+            }
+        });
     }
 
     private ShortageCase newCase(String factoryId, String source, boolean closed) {
@@ -126,8 +146,7 @@ class ShortageCaseRepositoryQueryValidationTest {
 
     @Test
     void inspectingCountsOnlyThisFactorysCompanyOwnedInspectingStock() {
-        assumeTrue(onH2(), "seeds bypass FK parents; H2 only (PG covers the schema in the migration test)");
-        em.getEntityManager().createNativeQuery("SET REFERENTIAL_INTEGRITY FALSE").executeUpdate();
+        prepareSupplyFixtures();
         batch("F1", "M1", MaterialBatchStatus.INSPECTING, InventoryOwnership.COMPANY_OWNED, "5");
         batch("F1", "M1", MaterialBatchStatus.AVAILABLE, InventoryOwnership.COMPANY_OWNED, "7");
         batch("F1", "M1", MaterialBatchStatus.INSPECTING, InventoryOwnership.CUSTOMER_OWNED, "11");
@@ -140,8 +159,7 @@ class ShortageCaseRepositoryQueryValidationTest {
 
     @Test
     void openOrdersAreSubmittedOrLaterAndNotFullyReceivedInThisFactory() {
-        assumeTrue(onH2(), "seeds bypass FK parents; H2 only (PG covers the schema in the migration test)");
-        em.getEntityManager().createNativeQuery("SET REFERENTIAL_INTEGRITY FALSE").executeUpdate();
+        prepareSupplyFixtures();
         item(order("F1", PurchaseOrderStatus.APPROVED), "M1", "kg", "10", "4");          // 未收 6 ✓
         item(order("F1", PurchaseOrderStatus.PARTIAL_RECEIVED), "M1", "箱", "3", "0");   // 未收 3 箱 ✓ (单位另算)
         item(order("F1", PurchaseOrderStatus.DRAFT), "M1", "kg", "50", "0");             // 草稿不算

@@ -109,7 +109,7 @@ class IntentFlywheelTurnPostgresContractTest {
 
     @Test
     void migrationColumnsMatchTheEntityMapping() throws Exception {
-        Map<String, String> hibernate = columns(null);
+        Map<String, String> hibernate = columns(jdbc.queryForObject("select current_schema()", String.class));
         Map<String, String>[] migrated = new Map[1];
         inFreshSchema((st, schema) -> {
             st.execute(new ClassPathResource(MIGRATION).getContentAsString(StandardCharsets.UTF_8));
@@ -339,7 +339,7 @@ class IntentFlywheelTurnPostgresContractTest {
                 + "', " + raw + ", " + export + ", 'LUNA', 'DIRECT', 'COMPLETED', " + reaction + ", " + reactedAt + ")";
     }
 
-    /** 列名 → 类型 (udt_name, 字符型带长度); schema 为 null = Hibernate 建在 public 里的那张。 */
+    /** 列名 → 类型 (udt_name, 字符型带长度)。 */
     private Map<String, String> columns(String schema) {
         Map<String, String> out = new TreeMap<>();
         jdbc.query("SELECT column_name, udt_name, character_maximum_length, is_nullable FROM information_schema.columns"
@@ -347,7 +347,7 @@ class IntentFlywheelTurnPostgresContractTest {
                 (ResultSet rs) -> {
                     Object len = rs.getObject(3);
                     out.put(rs.getString(1), rs.getString(2) + (len == null ? "" : "(" + len + ")") + " " + rs.getString(4));
-                }, schema == null ? "public" : schema);
+                }, schema);
         return out;
     }
 

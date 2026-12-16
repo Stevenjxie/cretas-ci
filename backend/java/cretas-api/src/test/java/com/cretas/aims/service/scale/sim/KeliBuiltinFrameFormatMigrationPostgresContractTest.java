@@ -40,6 +40,7 @@ import org.springframework.test.context.DynamicPropertySource;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 @EnableJpaRepositories(basePackageClasses = ScaleProtocolConfigRepository.class)
+@com.cretas.aims.integration.PostgresTestScope.RequiresPublic // V20261114_71 checks public.scale_protocol_configs.
 class KeliBuiltinFrameFormatMigrationPostgresContractTest {
 
     private static final Path MIGRATION = Path.of("src/main/resources/db/flyway",
