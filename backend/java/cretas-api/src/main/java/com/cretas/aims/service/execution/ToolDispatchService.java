@@ -855,7 +855,10 @@ public class ToolDispatchService {
                         normalizedPeriod = explicitPeriod.getStartDate() + "~" + explicitPeriod.getEndDate();
                     }
                 } catch (java.time.format.DateTimeParseException invalidPeriod) {
-                    return readTurnRefusal(intent, "FAILED", com.cretas.aims.i18n.ChatReadMessages.text("period.invalid"));
+                    String code = "period.invalid";
+                    var refusal = readTurnRefusal(intent, "FAILED", com.cretas.aims.i18n.ChatReadMessages.text(code));
+                    refusal.setAuditFailureCode(code);
+                    return refusal;
                 }
             }
             ReportBatchYieldRankTool lossAnomalyTool = !writeOperation && !boundConfirmation
@@ -2758,6 +2761,7 @@ public class ToolDispatchService {
                     .intentCategory(intent.getIntentCategory())
                     .status(status)
                     .message(message)
+                    .auditFailureCode("FAILED".equals(status) ? toolFailureCode(result.get("errorCode")) : null)
                     .clarificationQuestions(questions)
                     .missingParameters(missing)
                     .resultData(data)
@@ -2784,6 +2788,11 @@ public class ToolDispatchService {
                     .executedAt(LocalDateTime.now())
                     .build();
         }
+    }
+
+    private static String toolFailureCode(Object code) {
+        // AbstractTool supplies integer business codes. Never copy arbitrary strings or identifiers.
+        return code instanceof Integer n && n >= 100 && n <= 99999 ? "TOOL_ERROR_" + n : "TOOL_FAILED";
     }
 
     // ==================== 内部方法 ====================

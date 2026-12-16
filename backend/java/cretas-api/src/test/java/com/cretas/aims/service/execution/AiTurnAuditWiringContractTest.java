@@ -86,6 +86,10 @@ class AiTurnAuditWiringContractTest {
         when(tool.execute(any(), any())).thenAnswer(call -> {
             Map<?, ?> context = call.getArgument(1);
             if (context.containsKey("toolResult")) return JSON.writeValueAsString(context.get("toolResult"));
+            if (context.containsKey("failure")) {
+                return JSON.writeValueAsString(Map.of("success", false, "errorCode", context.get("failure"),
+                        "error", "invalid period, private@example.test"));
+            }
             return Boolean.TRUE.equals(context.get("deny"))
                     ? JSON.writeValueAsString(Map.of("success", false, "errorCode", 403, "error", DENIAL))
                     : READ_RESULT;
@@ -167,6 +171,7 @@ class AiTurnAuditWiringContractTest {
                 {"model":"deepseek-v4.1-flash","usage":{"prompt_tokens":588,"completion_tokens":42,"total_tokens":630}}
                 """);
         AIAuditLog row = execute(sse, Map.of(), "SUCCESS");
+        assertThat(row.getErrorMessage()).isNull();
         assertThat(row.getIsSuccess()).isTrue();
         assertThat(row.getToolCalls()).contains("\"status\":\"OK\"");
         assertThat(row.getInputTokens()).isEqualTo(588);
@@ -183,6 +188,7 @@ class AiTurnAuditWiringContractTest {
                 {"model":"deepseek-v4.1-flash"}
                 """);
         AIAuditLog row = execute(sse, Map.of(), "SUCCESS");
+        assertThat(row.getErrorMessage()).isNull();
         assertThat(row.getIsSuccess()).isTrue();
         assertThat(row.getInputTokens()).isNull();
         assertThat(row.getOutputTokens()).isNull();
@@ -309,6 +315,24 @@ class AiTurnAuditWiringContractTest {
         assertThat(calls.size()).isEqualTo(1);
         assertThat(calls.get(0).path("status").asText()).isEqualTo(expected);
         assertThat(row.getIsSuccess()).isEqualTo("OK".equals(expected));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void failedToolRecordsOnlyBusinessCode(boolean sse) throws Exception {
+        enqueueCompletion("{\"model\":\"test\"}");
+        AIAuditLog row = execute(sse, Map.of("failure", 400), "FAILED");
+        assertThat(row.getIsSuccess()).isFalse();
+        assertThat(row.getErrorMessage()).isEqualTo("TOOL_ERROR_400");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void untrustedErrorCodeCannotLeakIntoAudit(boolean sse) throws Exception {
+        enqueueCompletion("{\"model\":\"test\"}");
+        AIAuditLog row = execute(sse, Map.of("failure", "private@example.test"), "FAILED");
+        assertThat(row.getIsSuccess()).isFalse();
+        assertThat(row.getErrorMessage()).isEqualTo("TOOL_FAILED");
     }
 
     private void enqueueCompletion(String body) {
