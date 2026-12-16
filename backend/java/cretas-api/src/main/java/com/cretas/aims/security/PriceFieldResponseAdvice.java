@@ -411,20 +411,36 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
     /** 遍历中当前子树被 {@link PriceSpecOverride} 覆盖成的默认口径 (栈顶)。 */
     private static final ThreadLocal<Deque<String>> SPEC_OVERRIDES = ThreadLocal.withInitial(ArrayDeque::new);
 
+    private static final Set<String> MATERIAL_LINE_AMOUNTS = Set.of("unitPrice", "unitCost", "cost");
+    private static final Set<String> MATERIAL_DERIVED_AMOUNTS = Set.of(
+            "materialCost", "totalMaterialCost", "rawMaterialCost", "totalCost", "unitCost",
+            "materialCostRatio", "laborCostRatio", "equipmentCostRatio", "otherCostRatio",
+            "rawMaterialPercentage", "laborPercentage", "equipmentPercentage");
+
     private static void maskMaterialPurchaseAmounts(Object body) {
         if (!(body instanceof ApiResponse<?> response)
-                || !(response.getData() instanceof Map<?, ?> analysis)
-                || !(analysis.get("materialConsumptions") instanceof List<?> rows)) return;
+                || !(response.getData() instanceof Map<?, ?> analysis)) return;
 
-        for (Object item : rows) {
-            if (!(item instanceof Map<?, ?> row)) continue;
-            // 无消耗记录时服务只放一条批次汇总，保留其合计。
-            if (row.size() == 2 && row.containsKey("cost") && "from batch summary cost".equals(row.get("note"))) continue;
-            for (var field : row.entrySet()) {
-                if ("unitPrice".equals(field.getKey()) || "unitCost".equals(field.getKey())
-                        || "cost".equals(field.getKey())) {
-                    field.setValue(null);
-                }
+        // 单原料批次的汇总和占比也可能还原采购价。保留独立的人工、设备费用。
+        clearBatchAmounts(analysis, MATERIAL_DERIVED_AMOUNTS);
+        clearBatchAmounts(analysis.get("costSummary"), MATERIAL_DERIVED_AMOUNTS);
+        clearBatchAmounts(analysis.get("costBreakdown"), MATERIAL_DERIVED_AMOUNTS);
+        if (analysis.get("materialConsumptions") instanceof List<?> rows) {
+            rows.forEach(row -> clearBatchAmounts(row, MATERIAL_LINE_AMOUNTS));
+        }
+        if (analysis.get("risks") instanceof List<?> risks) {
+            // ProcessingServiceImpl 同时把原料占比写进风险文案。保留预警及条数。
+            @SuppressWarnings("unchecked")
+            List<String> messages = (List<String>) risks;
+            messages.replaceAll(message -> message != null && message.startsWith("原材料成本占比过高（")
+                    ? "原材料成本占比过高，建议优化采购" : message);
+        }
+    }
+
+    private static void clearBatchAmounts(Object value, Set<String> keys) {
+        if (value instanceof Map<?, ?> map) {
+            for (var field : map.entrySet()) {
+                if (field.getKey() instanceof String key && keys.contains(key)) field.setValue(null);
             }
         }
     }
