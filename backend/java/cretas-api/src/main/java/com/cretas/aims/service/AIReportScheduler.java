@@ -200,6 +200,20 @@ public class AIReportScheduler {
         }
     }
 
+    // Share the daily lock. A long first pass skips a tick instead of competing for the model.
+    @Scheduled(cron = "0 10,20,30 20 * * *")
+    @SchedulerLock(name = "AIReportScheduler.generateDailyReportsForAllFactories", lockAtMostFor = "PT30M", lockAtLeastFor = "PT1M")
+    public void retryBusyDailyReports() {
+        LocalDate day = LocalDate.now();
+        for (Factory factory : reportableFactories(factoryRepository.findByIsActiveTrue(), "日报重试")) {
+            try (var locale = RequestLocaleContext.bind(localeResolver.factoryLanguage(factory.getId()))) {
+                aiEnterpriseService.retryBusyDailyReport(factory.getId(), day);
+            } catch (Exception e) {
+                log.warn("工厂 {} 日报重试失败", factory.getId(), e);
+            }
+        }
+    }
+
     /**
      * 每月1日早上6点生成月报告
      * Cron表达式: 0 0 6 1 * *

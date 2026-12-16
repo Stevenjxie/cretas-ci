@@ -62,7 +62,7 @@ public class OperatingReportGenerator {
         Factory authorizedFactory=factories.findById(factoryId).orElseThrow(()->new com.cretas.aims.exception.BusinessException(403,"Factory capability unavailable"));
         OperatingReportContext context=OperatingReportContext.scheduled(authorizedFactory,MDC.get("correlationId"));
         validatePeriod(type,start,end);
-        AIAnalysisResult report=generate(context,type,start,end,true);
+        AIAnalysisResult report=generate(context,type,start,end,true,null);
         if(codec.decode(report.getAnalysisText()).orElseThrow().status()==OperatingReportSnapshot.Status.FAILED)
             throw new IllegalStateException("Scheduled operating report failed; reason saved in report history");
         return report;
@@ -71,9 +71,22 @@ public class OperatingReportGenerator {
         OperatingReportContext context=OperatingReportContext.manual(factoryId,actor,permissions,MDC.get("correlationId"));
         if(!isFactory(factoryId))throw new com.cretas.aims.exception.BusinessException(403,"Operating report factory scope required");
         validatePeriod(type,start,end);
-        return generate(context,type,start,end,false);
+        return generate(context,type,start,end,false,null);
     }
-    private AIAnalysisResult generate(OperatingReportContext context,String type,LocalDate start,LocalDate end,boolean automatic){
+
+    public java.util.Optional<Long> busyDailyId(String factoryId, LocalDate day) {
+        return store.busyDailyId(factoryId, day);
+    }
+
+    public void retryBusyDaily(String factoryId, LocalDate day, long target) {
+        var context = OperatingReportContext.scheduled(factories.findById(factoryId).orElseThrow(), MDC.get("correlationId"));
+        validatePeriod("daily", day, day);
+        var row = generate(context, "daily", day, day, true, target);
+        var result = codec.decode(row.getAnalysisText()).orElseThrow();
+        log.info("Daily report retry factory={}, id={}, status={}, reason={}", factoryId, row.getId(), result.status(), result.failure());
+    }
+
+    private AIAnalysisResult generate(OperatingReportContext context,String type,LocalDate start,LocalDate end,boolean automatic,Long retryId){
         String language = RequestLocaleContext.currentLanguage();
         OperatingReportSnapshot.Failure stage=OperatingReportSnapshot.Failure.SOURCE_UNAVAILABLE;
         try {
@@ -126,6 +139,7 @@ public class OperatingReportGenerator {
             }
             snapshot=snapshot.withInsights(insights).withAudit(context.audit("SUCCESS"));
             stage=OperatingReportSnapshot.Failure.GENERATION_FAILED;
+            if (retryId != null) return store.replaceBusyDaily(context.factoryId(), retryId, snapshot);
             return store.save(context.factoryId(),snapshot,automatic);
         } catch(Exception exception){
             if (exception instanceof com.cretas.aims.exception.BusinessException error) {
@@ -140,6 +154,8 @@ public class OperatingReportGenerator {
                 log.warn("Operating report retry rejected: check={}", rejectionCode(rejected));
             }
             log.warn("Operating report failed: factory={}, run={}, code={}",context.factoryId(),context.audit("FAILED").runId(),stage);
+            if (retryId != null) return store.replaceBusyDaily(context.factoryId(), retryId,
+                    OperatingReportStore.failedSnapshot(type, start, end, stage, context.audit("FAILED")));
             return store.failure(context.factoryId(),type,start,end,stage,automatic,context.audit("FAILED"));
         }
     }
