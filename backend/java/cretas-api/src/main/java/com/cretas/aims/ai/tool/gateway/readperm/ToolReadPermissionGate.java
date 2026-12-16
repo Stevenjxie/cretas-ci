@@ -102,8 +102,8 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
             Object factoryId = context == null ? null : context.get("factoryId");
             return modes.mode(factoryId == null ? null : factoryId.toString()) == ReadPermModeResolver.Mode.ENFORCE;
         } catch (RuntimeException | StackOverflowError ex) {
-            log.error("AI_READ_PERM_MODE_ERROR {}: {}", ex.getClass().getName(), ex.getMessage());
-            log.debug("Read permission mode lookup failed", ex);
+            log.error("AI_READ_PERM_MODE_ERROR exception={} cause={}", ex.getClass().getName(),
+                    ex.getCause() == null ? "-" : ex.getCause().getClass().getName());
             return false;
         }
     }

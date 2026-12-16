@@ -285,9 +285,10 @@ public final class ToolInvocationEntry {
     }
 
     private static void logGateError(String phase, ToolExecutor tool, Site site, Throwable ex) {
-        log.error("AI_READ_PERM_GATE_ERROR phase={} tool={} site={} {}: {}",
-                phase, tool.getToolName(), site, ex.getClass().getName(), ex.getMessage());
-        log.debug("Read permission hook failed", ex);
+        // Exception messages and stack traces can include raw tool output.
+        log.error("AI_READ_PERM_GATE_ERROR phase={} tool={} site={} exception={} cause={}",
+                phase, tool.getToolName(), site, ex.getClass().getName(),
+                ex.getCause() == null ? "-" : ex.getCause().getClass().getName());
     }
 
     private static Optional<String> writeRefusal(Invocation inv, String toolName) {
