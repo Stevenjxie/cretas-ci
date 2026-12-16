@@ -48,7 +48,23 @@ def check_coverage(parts, classes, required):
         raise ValueError("unselected baseline or R10 coverage mismatch")
 
 
-def plan():
+PG_GATE = re.compile(
+    r'EnabledIfEnvironmentVariable\(\s*named\s*=\s*"CRETAS_WORKFLOW_PG_VERIFY"'
+    r'|assumeTrue\(\s*(?:"true"\.equals\(\s*)?System\.getenv\("CRETAS_WORKFLOW_PG_VERIFY"'
+)
+
+
+def declared_name(src, stem):
+    # Package-private tests need not match the file name.
+    if re.search(r"\bclass\s+" + re.escape(stem) + r"\b", src):
+        return stem
+    declarations = re.findall(r"(?m)^(?:public\s+)?(?:final\s+)?class\s+(\w+)", src)
+    if len(declarations) != 1:
+        raise ValueError(f"ambiguous test declaration: {stem}")
+    return declarations[0]
+
+
+def plan(pg=None):
     # Include inherited tests with no annotations of their own (Surefire pom includes).
     paths = set(selector.test_classes("."))
     names = {}
@@ -60,7 +76,9 @@ def plan():
         if re.search(r"\babstract\s+class\s+" + re.escape(path.stem) + r"\b", src):
             continue
         package = re.search(r"(?m)^\s*package\s+([\w.]+)\s*;", src)
-        names[key] = package[1] + "." + path.stem
+        names[key] = package[1] + "." + declared_name(src, path.stem)
+        if pg is not None and PG_GATE.search(src):
+            pg.add(names[key])
     classes = set(names.values())
     if len(classes) != len(names):
         raise ValueError("duplicate fully qualified test name")
@@ -81,9 +99,10 @@ def section(title, rows):
         print("    " + " ".join(row.splitlines()))
 
 
-def measure(index, assigned, fingerprint, reports, resources, success):
+def measure(index, assigned, fingerprint, reports, resources, success, pg=frozenset()):
     files = sorted(reports.glob("TEST-*.xml"))
     seen, invalid = set(), []
+    skipped_pg = set()
     counts, failures = Counter(), defaultdict(list)
     for path in files:
         try:
@@ -94,7 +113,12 @@ def measure(index, assigned, fingerprint, reports, resources, success):
         except (ET.ParseError, OSError, ValueError):
             invalid.append(path.name)
             continue
-        seen.add(path.stem.removeprefix("TEST-").split("$")[0])
+        outer = path.stem.removeprefix("TEST-").split("$")[0]
+        # Only a nonempty report credits a class, including its $Nested reports.
+        if cases:
+            seen.add(outer)
+        if outer in pg and (suite.get("skipped", "0") != "0" or suite.find(".//skipped") is not None):
+            skipped_pg.add(outer)
         for case in cases:
             cls = case.get("classname") or suite.get("name") or path.stem[5:]
             state = next((label for tag, label in [("error", "errored"), ("failure", "failed"),
@@ -104,12 +128,12 @@ def measure(index, assigned, fingerprint, reports, resources, success):
                 failures[cls].append(f"{case.get('name', '?')} ({state})")
 
     missing = sorted(set(assigned) - seen)
-    rss = re.search(r"Maximum resident set size \(kbytes\):\s*(\d+)", resources)
-    peak = int(rss[1]) if rss else 0
+    rss = re.findall(r"Maximum resident set size \(kbytes\):\s*(\d+)", resources)
+    peak = max(map(int, rss), default=0)
     failing, total, executed = ratchet.collect(reports) if not invalid else (set(), 0, set())
     known = ratchet.read_baseline(BASELINE)
     rc = int(bool(failing - known))
-    if not success or missing or invalid or not total or not peak or seen - set(assigned):
+    if skipped_pg or not success or missing or invalid or not total or not peak or seen - set(assigned):
         rc = 2
     print(f"## Java full suite · shard {index} · **{VERDICT.get(rc, 'NOT MEASURED')}**")
     print(f"Head {os.getenv('HEAD_SHA')} · suite {os.getenv('SUITE_OUTCOME')} · gates {os.getenv('GATE_STATUS')}")
@@ -117,6 +141,8 @@ def measure(index, assigned, fingerprint, reports, resources, success):
     print(f"\nReports {len(files)} · total {sum(counts.values())} · passed {counts['passed']} · "
           f"failed {counts['failed']} · errored {counts['errored']} · skipped {counts['skipped']}")
     section("Failing classes and methods", [c + " — " + ", ".join(failures[c]) for c in sorted(failures)])
+    print(f"\nPG assigned {len(pg)} · reported {len(pg & seen)} · classes with skips {len(skipped_pg)}")
+    section("PG classes with skipped tests", sorted(skipped_pg))
     section("Assigned classes without a readable report", missing)
     if invalid or seen - set(assigned):
         section("Invalid or unexpected reports", invalid + sorted(seen - set(assigned)))
@@ -182,17 +208,24 @@ def main():
             print(f"\n**{VERDICT.get(rc, 'NOT MEASURED')}**")
         print(Path(env["GITHUB_STEP_SUMMARY"]).read_text(encoding="utf8"))
         return rc
-    parts, _ = plan()
+    gated = set()
+    parts, _ = plan(gated)
     fingerprint = digest(parts)
     i = int(env["SHARD"])
-    selected = ",".join(c for c in parts[i] if c != R10)
+    pg = gated.intersection(parts[i])
+    pg_tests = ",".join(sorted(pg))
+    selected = ",".join(c for c in parts[i] if c != R10 and c not in pg)
     if args.action == "select":
         print("NIGHTLY_TESTS=" + selected)
+        print("NIGHTLY_PG_TESTS=" + pg_tests)
         return 0
     path = Path(env["RUNNER_TEMP"]) / "java-full-resources.txt"
     ok = env["SUITE_OUTCOME"] == env["GATE_STATUS"] == "success" and env.get("NIGHTLY_TESTS") == selected
+    ok = ok and env.get("PG_OUTCOME") == "success" and env.get("NIGHTLY_PG_TESTS") == pg_tests
+    pg_path = path.with_name("java-pg-resources.txt")
+    resources = "\n".join(p.read_text() for p in (path, pg_path) if p.exists())
     row = measure(i, parts[i], fingerprint, ROOT / "target/surefire-reports",
-                  path.read_text() if path.exists() else "", ok)
+                  resources, ok and path.exists() and pg_path.exists(), pg)
     with open(env["GITHUB_OUTPUT"], "a") as out:
         print(f"s{i}={encode(row)}", file=out)
     return 2 if row["rc"] == 2 else 0
