@@ -114,6 +114,25 @@ class PermissionServiceImplResolveModuleLevelsContractTest {
         return matrix.getOrDefault(role, Collections.emptyMap());
     }
 
+    @Test
+    void batchCostEntryUsesLoginPayloadAndFactoryOverride() {
+        String module = "batch_cost_analysis";
+        for (FactoryUserRole role : FactoryUserRole.values()) {
+            Map<String, String> payload = service.resolveModuleLevels(user(role, "F006"));
+            switch (role) {
+                case finance_manager -> assertThat(payload).containsEntry(module, "r");
+                case factory_super_admin, platform_admin, permission_admin ->
+                        assertThat(payload).containsEntry(module, "rw");
+                default -> assertThat(payload).as(role.name()).doesNotContainKey(module);
+            }
+        }
+        fakeL2.put("F006", Map.of("finance_manager", Map.of(module, "-")));
+        assertThat(service.resolveModuleLevels(user(FactoryUserRole.finance_manager, "F006")))
+                .containsEntry(module, "-");
+        assertThat(service.resolveModuleLevels(user(FactoryUserRole.finance_manager, "F007")))
+                .containsEntry(module, "r");
+    }
+
     private static boolean levelReads(String level) {
         return "rw".equals(level) || "r".equals(level);
     }
