@@ -4,6 +4,14 @@ import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.impl.material.MaterialBatchConsumeTool;
 import com.cretas.aims.ai.tool.impl.material.MaterialBatchReserveTool;
 import com.cretas.aims.entity.MaterialBatch;
+import com.cretas.aims.entity.enums.MaterialBatchStatus;
+import com.cretas.aims.entity.quality.QcReleaseRecord;
+import com.cretas.aims.service.MaterialBatchService;
+import com.cretas.aims.service.factory.impl.FactoryMaterialRequisitionServiceImpl;
+import com.cretas.aims.ai.tool.impl.material.MaterialUpdateTool;
+import com.cretas.aims.dto.material.UpdateMaterialBatchRequest;
+import org.springframework.test.util.ReflectionTestUtils;
+import static com.cretas.aims.entity.enums.MaterialBatchStatus.*;
 import com.cretas.aims.integration.DisposablePostgresTargetGuard;
 import com.cretas.aims.repository.*;
 import com.cretas.aims.service.PreviewTokenService;
@@ -67,11 +75,133 @@ class MaterialPreviewDispatchPostgresContractTest {
     @Autowired MaterialConsumptionRepository consumption;
     @Autowired ProductionPlanBatchUsageRepository usages;
     @Autowired PreviewTokenService tokens;
+    @Autowired com.cretas.aims.repository.quality.QcReleaseRecordRepository qc;
+    @Autowired com.cretas.aims.repository.foodsafety.ProcessTimeLimitEventRepository timeLimits;
+
+    private static final String KEY = "statusBeforeDepleted";
+
+    private MaterialBatchService service(MaterialBatchStatus initial) {
+        seed(initial);
+        var fixture = new MaterialPreviewDispatchContractTest();
+        fixture.setUp();
+        var tool = new MaterialUpdateTool();
+        fixture.wireDatabase(tool, stocks, consumption, usages, tokens);
+        var service = (MaterialBatchService) ReflectionTestUtils.getField(tool, "materialBatchService");
+        wireQc(service);
+        return service;
+    }
+
+    private void wireQc(Object service) {
+        ReflectionTestUtils.setField(service, "qcReleaseRecordRepository", qc);
+        ReflectionTestUtils.setField(service, "processTimeLimitEventRepository", timeLimits);
+    }
+
+    private MaterialBatch read(MaterialBatchStatus status, boolean marked) {
+        em.flush();
+        em.clear();
+        var batch = stocks.findById("B").orElseThrow();
+        assertThat(batch.getStatus()).isEqualTo(status);
+        assertThat(batch.getCustomFields()).containsEntry("other", "keep");
+        if (marked) assertThat(batch.getCustomFields()).containsEntry(KEY, "FROZEN");
+        else assertThat(batch.getCustomFields()).doesNotContainKey(KEY);
+        return batch;
+    }
+
+    private void roundTrip(MaterialBatchStatus initial, boolean reject) {
+        var service = service(initial);
+        var update = new UpdateMaterialBatchRequest();
+        if (initial == AVAILABLE) {
+            update.setCustomFields(Map.of(KEY, "FROZEN"));
+            service.updateMaterialBatch("F006", "B", update);
+            read(AVAILABLE, false);
+        }
+        service.reserveBatchMaterial("F006", "B", BigDecimal.TEN, "P");
+        read(DEPLETED, initial == FROZEN);
+        update.setCustomFields(Map.of());
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.updateMaterialBatch("F006", "B", update))
+                .isInstanceOf(com.cretas.aims.exception.BusinessException.class)
+                .hasMessageContaining("只能修改可用状态的批次");
+        read(DEPLETED, initial == FROZEN);
+        if (reject) {
+            var record = new QcReleaseRecord();
+            record.setFactoryId("F006");
+            record.setTargetType(QcReleaseRecord.TargetType.RAW_MATERIAL_BATCH);
+            record.setTargetId("B");
+            record.setDecision(QcReleaseRecord.Decision.REJECTED);
+            record.setConclusion("failed");
+            record.setReleasedBy(42L);
+            record.setReleasedAt(java.time.LocalDateTime.now());
+            em.persist(record);
+            em.flush();
+        }
+        var preview = service.previewChange("F006", "B", MaterialBatchService.PreviewOperation.RELEASE,
+                BigDecimal.TEN, "P", 42L, null, null);
+        read(DEPLETED, initial == FROZEN);
+        service.releaseBatchReservation("F006", "B", BigDecimal.TEN, "P");
+        var restored = read(reject ? DEFECTIVE : initial, false);
+        assertThat(((Map<?, ?>) preview.get("newValues")).get("status")).isEqualTo(restored.getStatus());
+        assertStock(0, 0, 0);
+    }
+
+    @Test void frozenRelease() { roundTrip(FROZEN, false); }
+    @Test void availableRelease() { roundTrip(AVAILABLE, false); }
+    @Test void rejectionOverridesFrozen() { roundTrip(FROZEN, true); }
+
+    @Test
+    void finalConsumptionCanItselfDepleteFrozenStock() {
+        var service = service(FROZEN);
+        // Fully reserved before the consumption call, still carrying the physical status.
+        read(FROZEN, false).setReservedQuantity(BigDecimal.TEN);
+        service.consumeBatchMaterial("F006", "B", BigDecimal.TEN, "P", 42L);
+        assertThat(read(DEPLETED, true).getUsedQuantity()).isEqualByComparingTo("10");
+    }
+
+    @Test
+    void consumptionAndPartialReturn() {
+        var service = service(FROZEN);
+        service.reserveBatchMaterial("F006", "B", BigDecimal.TEN, "P");
+        service.consumeBatchMaterial("F006", "B", BigDecimal.TEN, "P", 42L);
+        var depleted = read(DEPLETED, true);
+        assertThat(depleted.getUsedQuantity()).isEqualByComparingTo("10");
+        var returns = new FactoryMaterialRequisitionServiceImpl(null, null, null, null, null, stocks, null, null);
+        wireQc(returns);
+        ReflectionTestUtils.invokeMethod(returns, "restoreBatchUsedQuantity", "F006", depleted, null, BigDecimal.ONE);
+        assertThat(read(FROZEN, false).getUsedQuantity()).isEqualByComparingTo("9");
+    }
+
+    @Test
+    void manualExitClearsMarker() {
+        var service = service(FROZEN);
+        service.reserveBatchMaterial("F006", "B", BigDecimal.TEN, "P");
+        read(DEPLETED, true).setStatus(AVAILABLE);
+        read(AVAILABLE, false);
+    }
 
     @Test
     void reserveThenConsume() {
-        // Plan, actor and type are test doubles. Stock, usages, consumption and token transitions are real.
+        seed(AVAILABLE);
+        assertStock(0, 0, 0);
+        execute(new MaterialBatchReserveTool(), 3, 0, 0);
+        assertStock(3, 0, 0);
+        execute(new MaterialBatchConsumeTool(), 2, 3, 0);
+        assertStock(1, 2, 1);
+        var plan = usages.findByProductionPlanIdAndMaterialBatchId("P", "B").orElseThrow();
+        assertThat(plan.getReservedQuantity()).isEqualByComparingTo("1");
+        assertThat(plan.getUsedQuantity()).isEqualByComparingTo("2");
+    }
+
+    private void seed(MaterialBatchStatus initial) {
+        // The update DTO resolves lazy type and actor associations. The plan is a test double.
         jdbc.execute("set local session_replication_role = replica");
+        jdbc.update("INSERT INTO users (id, factory_id, username, password_hash, is_active, created_at, updated_at) "
+                + "VALUES (42, 'F006', 'batch-test', 'unused', true, now(), now())");
+        var type = new com.cretas.aims.entity.RawMaterialType();
+        type.setId("M");
+        type.setFactoryId("F006");
+        type.setCode("M");
+        type.setName("牛肉");
+        type.setUnit("kg");
+        em.persist(type);
         var stock = new MaterialBatch();
         stock.setId("B");
         stock.setBatchNumber("LOT-798");
@@ -83,15 +213,11 @@ class MaterialPreviewDispatchPostgresContractTest {
         stock.setQuantityUnit("kg");
         stock.setReceiptQuantity(BigDecimal.TEN);
         stock.setUnitPrice(BigDecimal.ONE);
+        stock.setStatus(initial);
+        stock.getCustomFields().put("other", "keep");
         em.persist(stock);
-        assertStock(0, 0, 0);
-        execute(new MaterialBatchReserveTool(), 3, 0, 0);
-        assertStock(3, 0, 0);
-        execute(new MaterialBatchConsumeTool(), 2, 3, 0);
-        assertStock(1, 2, 1);
-        var plan = usages.findByProductionPlanIdAndMaterialBatchId("P", "B").orElseThrow();
-        assertThat(plan.getReservedQuantity()).isEqualByComparingTo("1");
-        assertThat(plan.getUsedQuantity()).isEqualByComparingTo("2");
+        em.flush();
+        em.clear();
     }
 
     private void execute(ToolExecutor tool, int quantity, int reserved, int used) {

@@ -156,8 +156,30 @@ public class MaterialBatch extends BaseEntity {
     @Column(name = "hold_prior_status", length = 32)
     private MaterialBatchStatus holdPriorStatus;
 
-    /** 见 {@link #holdPriorStatus} 的不变式: 离开质检中就清掉扣留前状态。 */
+    private static final String BEFORE_DEPLETED = "statusBeforeDepleted";
+
+    /** 预留或预留转消耗才记录冻品状态。已耗尽的预留转消耗时保留原标记。 */
+    public void applyReservationStatus(MaterialBatchStatus next) {
+        if (status == MaterialBatchStatus.FROZEN && next == MaterialBatchStatus.DEPLETED) {
+            customFields = customFields == null ? new HashMap<>() : new HashMap<>(customFields);
+            customFields.put(BEFORE_DEPLETED, MaterialBatchStatus.FROZEN.name());
+        }
+        setStatus(next);
+    }
+
+    /** 释放预留或退料后沿用质检结论。预览和写入共用，读取不消耗标记。 */
+    public MaterialBatchStatus statusAfterRelease(MaterialBatchStatus qcStatus) {
+        return qcStatus == MaterialBatchStatus.AVAILABLE && status == MaterialBatchStatus.DEPLETED
+                && customFields != null && MaterialBatchStatus.FROZEN.name().equals(customFields.get(BEFORE_DEPLETED))
+                ? MaterialBatchStatus.FROZEN : qcStatus;
+    }
+
+    /** 离开耗尽或质检中时清除对应的原状态。 */
     public void setStatus(MaterialBatchStatus status) {
+        if (status != MaterialBatchStatus.DEPLETED && customFields != null && customFields.containsKey(BEFORE_DEPLETED)) {
+            customFields = new HashMap<>(customFields);
+            customFields.remove(BEFORE_DEPLETED);
+        }
         this.status = status;
         if (status != MaterialBatchStatus.INSPECTING) {
             this.holdPriorStatus = null;
