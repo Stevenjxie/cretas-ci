@@ -42,6 +42,9 @@ class OrderQueryTodayStreamNoSessionContractTest {
     }
 
     private static JsonNode run(com.cretas.aims.ai.tool.AbstractTool tool, String name, String args) throws Exception {
+        var visibility = org.mockito.Mockito.mock(com.cretas.aims.security.PriceFieldResponseAdvice.class);
+        org.mockito.Mockito.when(visibility.showsSpec(42L, "sales_amount:view")).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "priceView", visibility);
         ReflectionTestUtils.setField(tool, "objectMapper", MAPPER);
         ReflectionTestUtils.setField(tool, "businessRowScope", com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
         ToolCall call = new ToolCall();

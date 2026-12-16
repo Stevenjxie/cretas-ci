@@ -125,9 +125,11 @@ class PurchasePriceDefaultsContractTest {
         var entries = (Map<?, ?>) ReflectionTestUtils.getField(PermissionServiceImpl.class, "CONFIGURABLE_PERMISSIONS");
         var defaults = String.join(",", expected.stream().map(Enum::name).sorted().toList());
         assertThat(ReflectionTestUtils.getField(entries.get("procurement:price:view"), "defaultRoles")).isEqualTo(defaults);
-        // B765 introduces a separate sales entry after this base. Check its list when present.
+        // B765 requires a separate sales entry with the same pinned defaults.
         var sales = entries.entrySet().stream()
-                .filter(e -> e.getKey().toString().endsWith(":sales_amount:view")).findFirst();
+                .filter(e -> e.getKey().toString().equals("sales_amount:view")
+                        || e.getKey().toString().endsWith(":sales_amount:view")).findFirst();
+        assertThat(sales.isPresent()).isTrue();
         if (sales.isPresent()) {
             assertThat(ReflectionTestUtils.getField(sales.get().getValue(), "defaultRoles")).isEqualTo(defaults);
         } else {

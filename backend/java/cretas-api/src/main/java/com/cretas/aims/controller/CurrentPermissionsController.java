@@ -27,6 +27,17 @@ public class CurrentPermissionsController {
     @GetMapping("/price-visibility")
     public ApiResponse<Boolean> priceVisibility(@PathVariable String factoryId, HttpServletRequest request,
                                                  jakarta.servlet.http.HttpServletResponse response) {
+        return visibility(factoryId, request, response, "procurement:price:view");
+    }
+
+    @GetMapping("/sales-amount-visibility")
+    public ApiResponse<Boolean> salesAmountVisibility(@PathVariable String factoryId, HttpServletRequest request,
+                                                      jakarta.servlet.http.HttpServletResponse response) {
+        return visibility(factoryId, request, response, com.cretas.aims.security.PriceSensitive.SALES);
+    }
+
+    private ApiResponse<Boolean> visibility(String factoryId, HttpServletRequest request,
+                                            jakarta.servlet.http.HttpServletResponse response, String spec) {
         response.setHeader("Cache-Control", "no-store");
         AuthenticatedActor actor = AuthenticatedActor.current(request)
                 .orElseThrow(() -> new BusinessException(401, "无法获取已认证操作者"));
@@ -40,7 +51,7 @@ public class CurrentPermissionsController {
                 .filter(u -> factoryId.equals(u.getFactoryId()) && Boolean.TRUE.equals(u.getIsActive())
                         && u.getDeletedAt() == null && actor.role() != null && actor.role().equalsIgnoreCase(u.getRoleCode()))
                 .orElseThrow(() -> new BusinessException(403, "当前工厂账号不可用"));
-        return ApiResponse.success(permissions.hasPermission(user, "procurement:price:view"));
+        return ApiResponse.success(new com.cretas.aims.security.PriceVisibility(permissions).canView(user, spec));
     }
 
     @GetMapping

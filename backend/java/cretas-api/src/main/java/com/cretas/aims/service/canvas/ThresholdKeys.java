@@ -258,6 +258,9 @@ public final class ThresholdKeys {
     /** 「取消已批准销售单」的岗位名单 (逗号分隔岗位码) → 默认只有厂长 (空)。 */
     public static final String SALES_PERMISSION_CANCEL_APPROVED_ORDER = "sales.permission.cancel_approved_order";
 
+    /** 销售金额可见岗位，独立于销售页面访问。 */
+    public static final String SALES_PERMISSION_AMOUNT_VIEW = "sales.permission.amount_view";
+
     /**
      * 非全厂数据范围的账号也能看到范围外客户的客户名 ({@code customer:name:view_all}, SEC-PERSON-GRANT-1202 / B563 Q2)
      * 的岗位名单 → 默认只有厂长 (空)。可再按人授权, 见 {@link #personalGrantKey(String)}。
@@ -477,6 +480,7 @@ public final class ThresholdKeys {
             PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW,
             CREDIT_PERMISSION_OVERRIDE,
             SALES_ORDER_CANCEL_AFTER_APPROVAL,
+            SALES_PERMISSION_AMOUNT_VIEW,
             SALES_PERMISSION_CANCEL_APPROVED_ORDER,
             INVENTORY_PERMISSION_SOURCE_INDIVIDUAL_UNLINK_CONSUMED,
             SALES_PERMISSION_CUSTOMER_NAME_VIEW_ALL,
@@ -496,6 +500,7 @@ public final class ThresholdKeys {
             PROCUREMENT_PERMISSION_PRICE_VIEW,
             PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW,
             CREDIT_PERMISSION_OVERRIDE,
+            SALES_PERMISSION_AMOUNT_VIEW,
             SALES_PERMISSION_CANCEL_APPROVED_ORDER,
             INVENTORY_PERMISSION_SOURCE_INDIVIDUAL_UNLINK_CONSUMED,
             SALES_PERMISSION_CUSTOMER_NAME_VIEW_ALL,

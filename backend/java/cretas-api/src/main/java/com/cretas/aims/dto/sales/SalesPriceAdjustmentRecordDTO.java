@@ -2,6 +2,7 @@ package com.cretas.aims.dto.sales;
 
 import com.cretas.aims.entity.inventory.SalesPriceAdjustmentRecord;
 
+import com.cretas.aims.security.PriceSensitive;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
@@ -12,10 +13,10 @@ public record SalesPriceAdjustmentRecordDTO(
         String id,
         Long salesOrderLineId,
         String salesOrderId,
-        BigDecimal oldUnitPrice,
-        BigDecimal newUnitPrice,
+        @PriceSensitive(permission = PriceSensitive.SALES) BigDecimal oldUnitPrice,
+        @PriceSensitive(permission = PriceSensitive.SALES) BigDecimal newUnitPrice,
         /** 价格变动百分比, 正数=涨价, 负数=降价 */
-        BigDecimal changePct,
+        @PriceSensitive(permission = PriceSensitive.SALES) BigDecimal changePct,
         SalesPriceAdjustmentRecord.ReasonType adjustmentReasonType,
         String adjustmentReasonDetail,
         Long adjustedBy,

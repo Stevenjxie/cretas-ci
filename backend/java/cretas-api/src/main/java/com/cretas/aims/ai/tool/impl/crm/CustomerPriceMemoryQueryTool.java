@@ -167,14 +167,18 @@ public class CustomerPriceMemoryQueryTool extends AbstractBusinessTool {
         data.put("customerCode", customer.getCustomerCode());
         data.put("productTypeId", productTypeId);
         data.put("productName", productName);
-        data.put("unitPrice", row.getUnitPrice());
+        boolean showPrice = replyShowsPriceSpec(context, com.cretas.aims.security.PriceSensitive.SALES);
+        if (showPrice) {
+            data.put("unitPrice", row.getUnitPrice());
+            com.cretas.aims.security.PriceSensitiveContext.recordVisibleKeys(java.util.Set.of("unitPrice"));
+        }
         data.put("sourceOrderNumber", row.getSourceOrderNumber());
         data.put("sourceSalesOrderId", row.getSourceSalesOrderId());
         data.put("orderDate", row.getOrderDate().toString());
         data.put("hasHistory", true);
 
         // 文字与 unitPrice 字段同进同出 (ERP-S6-MSG-TEXT-PRICE-LEAK-001)
-        String priceText = replyShowsAmount(context, "unitPrice")
+        String priceText = showPrice && row.getUnitPrice() != null
                 ? "单价 ¥" + row.getUnitPrice().toPlainString() : "单价按权限不显示";
         return buildSimpleResult(
                 String.format("客户 %s 上次购 %s %s (订单 %s, %s)",

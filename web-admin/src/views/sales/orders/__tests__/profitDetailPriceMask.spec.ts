@@ -11,6 +11,10 @@ const mockGet = vi.fn();
 vi.mock('@/api/request', () => ({ get: (...a: unknown[]) => mockGet(...a) }));
 vi.mock('@/utils/errorToast', () => ({ handleCatchError: vi.fn() }));
 const canViewPriceRef = ref(true);
+vi.mock('@/views/sales/useSalesAmountVisibility', () => ({
+  useSalesAmountVisibility: () => canViewSalesRef,
+}));
+const canViewSalesRef = ref(true);
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F999' }) }));
 vi.mock('@/store/modules/permission', () => ({
   usePermissionStore: () => ({
@@ -56,6 +60,7 @@ describe('profit-detail 价格列权限', () => {
   });
 
   it('无权限: 只剩 产品/数量, 价格不进 DOM, 显示隐藏提示', async () => {
+    canViewSalesRef.value = false;
     canViewPriceRef.value = false;
     const w = mount(ProfitDetail, { global: { stubs } });
     await flushPromises();
@@ -68,6 +73,7 @@ describe('profit-detail 价格列权限', () => {
   });
 
   it('有权限: 价格列全部出现, 金额渲染, 无隐藏提示', async () => {
+    canViewSalesRef.value = true;
     canViewPriceRef.value = true;
     const w = mount(ProfitDetail, { global: { stubs } });
     await flushPromises();
@@ -78,6 +84,7 @@ describe('profit-detail 价格列权限', () => {
   });
 
   it('空值统一显示「—」, 不出现单个「-」', async () => {
+    canViewSalesRef.value = true;
     canViewPriceRef.value = true;
     mockGet.mockImplementation((url: string) =>
       url.includes('profit-detail')
@@ -89,5 +96,16 @@ describe('profit-detail 价格列权限', () => {
     const cells = w.findAll('.row span, .row strong').map((e) => e.text());
     expect(cells.filter((t) => t === '—').length).toBeGreaterThanOrEqual(7);
     expect(cells.filter((t) => t === '-')).toEqual([]);
+  });
+
+  it.each([true, false])('separates sales and cost columns (sales=%s)', async (sales) => {
+    canViewPriceRef.value = !sales;
+    canViewSalesRef.value = sales;
+    const w = mount(ProfitDetail, { global: { stubs } });
+    await flushPromises();
+    const ids = w.find('.col-ids').text().split(',');
+    expect(ids.includes('unitPrice')).toBe(sales);
+    expect(ids.includes('taxAmount')).toBe(sales);
+    expect(ids.includes('costUnitPrice')).toBe(!sales);
   });
 });

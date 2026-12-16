@@ -30,14 +30,18 @@ public class FactoryThresholdValueWriter {
     private final FactoryThresholdRepository rows;
     private final ThresholdResolverService resolver;
 
+    public static int valueMaxLength(String key) {
+        return ThresholdKeys.SALES_PERMISSION_AMOUNT_VIEW.equals(key) ? 512 : 100;
+    }
+
     public void validate(String factoryId, String key, String value) {
         if (factoryId == null || factoryId.isBlank() || "*".equals(factoryId)) {
             throw new BusinessException(403, "建厂阈值必须限定到目标工厂，不能修改全局标准");
         }
         ThresholdKeyCatalog.validateAndCategorize(key);
-        if (value == null || value.isBlank() || value.length() > 100) {
-            throw new BusinessException(400, "阈值必须填写，且不能超过100字")
-                    .withHint("请填写一个不超过 100 字的值后再保存")
+        if (value == null || value.isBlank() || value.length() > valueMaxLength(key)) {
+            throw new BusinessException(400, "阈值必须填写，且不能超过" + valueMaxLength(key) + "字")
+                    .withHint("请填写一个不超过 " + valueMaxLength(key) + " 字的值后再保存")
                     .withSeverity("warning")
                     .withHintTarget(key);
         }

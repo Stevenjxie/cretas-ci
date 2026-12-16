@@ -103,15 +103,15 @@ public class SalesOrder extends BaseEntity {
     @Column(name = "delivery_address")
     private String deliveryAddress;
 
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     @Column(name = "total_amount", precision = 15, scale = 2)
     private BigDecimal totalAmount = BigDecimal.ZERO;
 
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     @Column(name = "discount_amount", precision = 15, scale = 2)
     private BigDecimal discountAmount = BigDecimal.ZERO;
 
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     @Column(name = "tax_amount", precision = 15, scale = 2)
     private BigDecimal taxAmount = BigDecimal.ZERO;
 
@@ -218,7 +218,7 @@ public class SalesOrder extends BaseEntity {
     private Boolean shippingIncluded;
 
     /** 运费 */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     @Column(name = "shipping_fee", precision = 15, scale = 2)
     private BigDecimal shippingFee;
 
@@ -229,7 +229,7 @@ public class SalesOrder extends BaseEntity {
     private List<ExtraFeeItem> extraFees;
 
     /** 实际发货金额 */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     @Column(name = "actual_shipped_amount", precision = 15, scale = 2)
     private BigDecimal actualShippedAmount;
 
@@ -261,7 +261,7 @@ public class SalesOrder extends BaseEntity {
 
     /** 单据级默认税率 (%) — SO 创建时 prefill 自 Customer.defaultTaxRate, 再下放到 Item.taxRate.
      *  Item 创建时若未显式指定 taxRate, 则继承此 SO default. 用户可改单据级 default 临时覆盖客户级. */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     @Column(name = "default_tax_rate", precision = 5, scale = 2)
     private BigDecimal defaultTaxRate;
 
@@ -277,7 +277,7 @@ public class SalesOrder extends BaseEntity {
     private String invoiceStatus;
 
     /** 已开票金额 */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     @Column(name = "invoiced_amount", precision = 15, scale = 2)
     private BigDecimal invoicedAmount;
 
@@ -286,7 +286,7 @@ public class SalesOrder extends BaseEntity {
     private Boolean settlementFlag;
 
     /** 已收款金额 */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     @Column(name = "paid_amount", precision = 15, scale = 2)
     private BigDecimal paidAmount;
 
@@ -297,7 +297,7 @@ public class SalesOrder extends BaseEntity {
      * 仅供展示 — 不替代 Commission.amount 的结算逻辑.
      * price-sensitive: 仅特权角色可见.
      */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     @Column(name = "commission_preview", precision = 12, scale = 2)
     private BigDecimal commissionPreview;
 
@@ -305,7 +305,7 @@ public class SalesOrder extends BaseEntity {
      * SP5: 套用的提成费率 (百分比, 0-100, scale=4).
      * price-sensitive: 仅特权角色可见.
      */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     @Column(name = "commission_rate_pct", precision = 6, scale = 4)
     private BigDecimal commissionRatePct;
 
@@ -462,7 +462,7 @@ public class SalesOrder extends BaseEntity {
     }
 
     @Transient
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     public BigDecimal getPayableAmount() {
         // PR #423 hardening: PriceFieldResponseAdvice strips totalAmount to null for
         // roles without procurement:price:view (e.g. warehouse_manager). Derived getter

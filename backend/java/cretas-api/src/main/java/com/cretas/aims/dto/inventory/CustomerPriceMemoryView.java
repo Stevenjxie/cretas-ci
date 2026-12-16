@@ -12,7 +12,7 @@ import java.math.BigDecimal;
 @NoArgsConstructor
 @AllArgsConstructor
 public class CustomerPriceMemoryView {
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     private BigDecimal unitPrice;
     private String sourceOrderNumber;
     private String sourceSalesOrderId;
