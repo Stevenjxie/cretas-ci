@@ -143,7 +143,8 @@ class IncomeStatementQueryToolPriceVisibilityContractTest {
         var incomes = service();
         when(incomes.generate("F1", 2026, 11, 2026, 11, null)).thenAnswer(
                 call -> incomes.generate("F1", 2026, 11, 2026, 11));
-        var controller = new FinanceReportController(null, incomes, null, null);
+        var controller = new FinanceReportController(null, incomes, null,
+                mock(com.cretas.aims.service.finance.ShipmentSkuMarginService.class));
         ReflectionTestUtils.setField(controller, "statementAmountAccess", viewsFor(held).access());
         var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER_ID, "F1", "finance_manager");
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {

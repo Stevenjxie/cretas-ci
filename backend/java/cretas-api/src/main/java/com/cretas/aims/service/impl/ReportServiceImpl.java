@@ -331,14 +331,24 @@ public class ReportServiceImpl implements ReportService {
         }
 
         Map<Long, Integer> pending = new HashMap<>();
+        Map<Long, java.util.SortedSet<String>> adjusted = new HashMap<>();
         for (var line : pendingProductionCost.findPendingShipmentLinesByOrderDate(factoryId, endDate, endDate)) {
             if (line.salesOrderItemId() != null) {
                 pending.merge(line.salesOrderItemId(), 1, Integer::sum);
+                if (line.adjustedMonth()!=null) {
+                    adjusted.computeIfAbsent(line.salesOrderItemId(),ignored -> new java.util.TreeSet<>())
+                            .add(com.cretas.aims.service.finance.ShipmentSkuMarginService.displayMonth(line.adjustedMonth()));
+                }
             }
         }
         List<SalesProductProfitRowDTO> result = new ArrayList<>(items.size());
         for (SalesOrderItem item : items) {
-            result.add(buildProfitRow(item, avgByProduct.get(item.getProductTypeId()), pending.getOrDefault(item.getId(), 0)));
+            var row = buildProfitRow(item, avgByProduct.get(item.getProductTypeId()), pending.getOrDefault(item.getId(), 0));
+            if (adjusted.containsKey(item.getId())) {
+                row.setPendingProductionCostMessage(com.cretas.aims.i18n.ErrorMessages.text(
+                        "fgCost.ADJUSTED","month",String.join(", ",adjusted.get(item.getId()))));
+            }
+            result.add(row);
         }
         return result;
     }

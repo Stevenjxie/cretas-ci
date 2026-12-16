@@ -9,6 +9,16 @@ import java.util.*;
 final class ShipmentCostRows {
     private ShipmentCostRows() {}
 
+    // A later adjustment already posted these costs. Only closing uses zero, never the historical ledger.
+    static List<Object[]> forCarryover(List<Object[]> source) {
+        return movements(source.stream().map(row -> {
+            if (row[21] == null) return row;
+            Object[] adjusted = row.clone();
+            adjusted[2] = BigDecimal.ZERO;
+            return adjusted;
+        }).toList());
+    }
+
     static List<Object[]> movements(List<Object[]> source) {
         List<Object[]> result = new ArrayList<>();
         Map<Object, BigDecimal> quantities = new HashMap<>();

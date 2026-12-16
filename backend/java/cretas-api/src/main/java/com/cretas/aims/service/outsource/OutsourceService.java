@@ -89,6 +89,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class OutsourceService {
+    @org.springframework.context.annotation.Lazy
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.finance.PendingFinishedCostService inboundCosts;
 
     public static final String DOC_ISSUE = "OUTSOURCE_ISSUE";
     public static final String DOC_RECEIVE = "OUTSOURCE_RECEIVE";
@@ -649,12 +652,18 @@ public class OutsourceService {
 
         // ---- 2. 产出批次 ----
         String goodBatchId = null;
+        if ((req.unitCost()!=null && newGood.signum()<=0) || (req.defectUnitCost()!=null && d.signum()<=0)
+                || (req.reworkUnitCost()!=null && rework.signum()<=0)
+                || (req.documentRef()!=null && req.unitCost()==null && req.defectUnitCost()==null && req.reworkUnitCost()==null)) {
+            throw com.cretas.aims.service.finance.PendingFinishedCostService.invalidInbound();
+        }
         if (newGood.signum() > 0) {
             BigDecimal unitCost = costKnown
                     ? consumedCost.multiply(newGood).divide(newTotal, 8, RoundingMode.HALF_UP)
                             .add(newGood.multiply(line.getUnitFee())).divide(newGood, 4, RoundingMode.HALF_UP)
                     : null;
-            goodBatchId = createOutput(order, line, newGood, unitCost, false, ownership, ownerCustomer, bizDate, userId);
+            goodBatchId = createOutput(order, line, newGood, unitCost, false, ownership, ownerCustomer, bizDate, userId,
+                    req.unitCost(),req.documentRef());
             linkConsumedLineage(factoryId, line, consumedBatches, consumedQty, newGood, newTotal, goodBatchId, userId,
                     header.getId());
             header.setTargetBatchId(goodBatchId);
@@ -663,7 +672,8 @@ public class OutsourceService {
         }
         if (d.signum() > 0) {
             BigDecimal unitCost = costKnown ? consumedCost.divide(newTotal, 4, RoundingMode.HALF_UP) : null;
-            String defectBatchId = createOutput(order, line, d, unitCost, true, ownership, ownerCustomer, bizDate, userId);
+            String defectBatchId = createOutput(order, line, d, unitCost, true, ownership, ownerCustomer, bizDate, userId,
+                    req.defectUnitCost(),req.documentRef());
             linkConsumedLineage(factoryId, line, consumedBatches, consumedQty, d, newTotal, defectBatchId, userId,
                     header.getId());
             OutsourceMovement dm = movement(order, line, OutsourceMovement.Type.RECEIVE, bizDate, userId);
@@ -680,7 +690,7 @@ public class OutsourceService {
         }
         if (rework.signum() > 0) {
             receiveRework(factoryId, order, line, header, rework, ownership, ownerCustomer, bizDate, userId,
-                    goodBatchId == null);
+                    goodBatchId == null, req);
         }
 
         // ---- 3. 耗用流水 (⛔ 不填 productionPlanId: 成本随产出单价传递, 填了会被计划成本再算一次) ----
@@ -722,7 +732,7 @@ public class OutsourceService {
     /** 返工回货: 按被退回的收货批次先进先出抵扣, 不耗料; 产出单价沿用被退批次的单价。 */
     private void receiveRework(String factoryId, OutsourceOrder order, OutsourceOrderLine line, OutsourceMovement header,
                                BigDecimal rework, InventoryOwnership ownership, String ownerCustomer,
-                               LocalDate bizDate, Long userId, boolean headerTarget) {
+                               LocalDate bizDate, Long userId, boolean headerTarget, ReceiveRequest req) {
         List<OutsourceMovement> lineMovements = movementRepository.findByFactoryIdAndLineIdOrderByCreatedAtAsc(line.getFactoryId(), line.getId());
         Map<String, BigDecimal> plan = planRework(lineMovements, line, rework);
         BigDecimal cost = ZERO;
@@ -738,7 +748,8 @@ public class OutsourceService {
             }
         }
         BigDecimal unitCost = known ? cost.divide(rework, 4, RoundingMode.HALF_UP) : null;
-        String batchId = createOutput(order, line, rework, unitCost, false, ownership, ownerCustomer, bizDate, userId);
+        String batchId = createOutput(order, line, rework, unitCost, false, ownership, ownerCustomer, bizDate, userId,
+                req.reworkUnitCost(),req.documentRef());
         String targetType = line.getOutputKind() == OutsourceOrderLine.OutputKind.FINISHED
                 ? LineageEdgeRecorder.NODE_FINISHED_BATCH : LineageEdgeRecorder.NODE_MATERIAL_BATCH;
         for (int i = 0; i < srcIds.size(); i++) {
@@ -1134,7 +1145,13 @@ public class OutsourceService {
     /** 建产出批次: FINISHED → 成品仓成品批次; SEMI → 车间仓半成品物料批次。返回批次 id。 */
     private String createOutput(OutsourceOrder order, OutsourceOrderLine line, BigDecimal qty, BigDecimal unitCost,
                                 boolean defect, InventoryOwnership ownership, String ownerCustomer,
-                                LocalDate bizDate, Long userId) {
+                                LocalDate bizDate, Long userId, BigDecimal supplied, String document) {
+        if (supplied!=null && line.getOutputKind()!=OutsourceOrderLine.OutputKind.FINISHED) {
+            throw com.cretas.aims.service.finance.PendingFinishedCostService.invalidInbound();
+        }
+        if (supplied!=null && (unitCost!=null || line.getProductionPlanId()!=null)) {
+            throw com.cretas.aims.service.finance.PendingFinishedCostService.knownCost();
+        }
         String factoryId = order.getFactoryId();
         ProductType pt = productTypeRepository.findByIdAndFactoryId(line.getProductTypeId(), factoryId)
                 .orElseThrow(() -> new ResourceNotFoundException("产出产品不存在: " + line.getProductTypeId()));
@@ -1168,6 +1185,7 @@ public class OutsourceService {
             // B291: 委外收货建成品批次, 单列为委外收货, 不算生产入库。
             com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.recordVia(finishedGoodsInboundLedger, savedFg, qty,
                     com.cretas.aims.entity.inventory.FinishedGoodsInboundLedger.SourceType.OUTSOURCE_RECEIPT, "OUTSOURCE_ORDER", order.getOrderNo(), userId);
+            if (supplied!=null) inboundCosts.atInbound(savedFg,supplied,document);
             return savedFg.getId();
         }
         MaterialBatch mb = new MaterialBatch();
