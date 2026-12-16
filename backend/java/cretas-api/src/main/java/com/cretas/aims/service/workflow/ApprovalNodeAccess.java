@@ -38,7 +38,13 @@ public final class ApprovalNodeAccess {
                                               boolean canViewPrices,
                                               Map<String, Map<String, ApprovalWorkflowNode>> cache,
                                               ApprovalWorkflowService definitions) {
-        if (canViewPrices) return true;
+        return canViewPrices || isCurrentApprover(instance, actorId, role, cache, definitions);
+    }
+
+    /** 只认当前开放的审批节点。actorId 为空时只按岗位匹配，保留 canTransition 的原有口径。 */
+    public static boolean isCurrentApprover(ApprovalWorkflowInstance instance, Long actorId, String role,
+                                            Map<String, Map<String, ApprovalWorkflowNode>> cache,
+                                            ApprovalWorkflowService definitions) {
         List<String> current = openNodeIds(instance);
         if (current.isEmpty()
                 || instance.getWorkflowId() == null || role == null || role.isBlank()) return false;

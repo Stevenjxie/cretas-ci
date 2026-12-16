@@ -1543,7 +1543,6 @@ public class WorkflowEngineServiceImpl implements WorkflowEngineService {
      * @return true 当且仅当 user 角色在 active approval 节点的 approverRoles 中, 或是 super_admin
      * @since 2026-05-18 (Phase 2 issue #13)
      */
-    @SuppressWarnings("unchecked")
     @Override
     public boolean canTransition(ApprovalWorkflowInstance instance, User user) {
         if (instance == null || user == null) {
@@ -1555,60 +1554,9 @@ public class WorkflowEngineServiceImpl implements WorkflowEngineService {
             return true;
         }
 
-        // 仅 RUNNING 实例可推进.
-        if (instance.getStatus() != InstanceStatus.RUNNING) {
-            return false;
-        }
-        List<String> currentNodes = instance.getCurrentNodeIds();
-        if (currentNodes == null || currentNodes.isEmpty()) {
-            return false;
-        }
-
-        String userRole = user.getRoleCode();
-        if (userRole == null || userRole.isBlank()) {
-            return false;
-        }
-
-        try {
-            // 取 active node 的 approverRoles 配置.
-            ApprovalWorkflow workflow = workflowService
-                    .getById(instance.getFactoryId(), instance.getWorkflowId())
-                    .orElse(null);
-            if (workflow == null) {
-                log.warn("canTransition: workflow config 不存在 — instanceId={}, workflowId={}",
-                        instance.getId(), instance.getWorkflowId());
-                return false;
-            }
-            List<ApprovalWorkflowNode> nodes = workflowService
-                    .deserializeNodes(workflow.getNodesJson());
-            Map<String, ApprovalWorkflowNode> byId = new HashMap<>();
-            for (ApprovalWorkflowNode n : nodes) byId.put(n.getId(), n);
-
-            // 检查任一 active approval 节点的 approverRoles 包含 user.roleCode.
-            // 一般 currentNodeIds 只有 1 个 (mirror transitionNode 简化), 但 parallel 场景
-            // 可能有多个 — 任一节点放行即可 (caller 之后只 advance 自己那个).
-            for (String nodeId : currentNodes) {
-                ApprovalWorkflowNode node = byId.get(nodeId);
-                if (node == null || !"approval".equals(node.getType())) {
-                    continue;
-                }
-                Map<String, Object> config = node.getConfig() == null ? Map.of() : node.getConfig();
-                Object roles = config.get("approverRoles");
-                if (!(roles instanceof List<?> roleList)) continue;
-                for (Object roleRaw : roleList) {
-                    if (roleRaw == null) continue;
-                    if (userRole.equals(String.valueOf(roleRaw))) {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        } catch (Exception e) {
-            // Fail-closed — config/deser 错误等同 deny.
-            log.warn("canTransition 评估失败 (fail-closed): instanceId={}, userId={}, error={}",
-                    instance.getId(), user.getId(), e.getMessage());
-            return false;
-        }
+        // 本入口原来只匹配岗位，按人点名由 canActAtNode 处理。
+        return ApprovalNodeAccess.isCurrentApprover(instance, null, user.getRoleCode(),
+                new HashMap<>(), workflowService);
     }
 
     @Override
