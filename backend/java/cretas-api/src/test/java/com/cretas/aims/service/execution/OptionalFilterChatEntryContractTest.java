@@ -19,6 +19,9 @@ import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.conversation.ConversationContext;
 import com.cretas.aims.dto.material.MaterialBatchListFilter;
 import com.cretas.aims.entity.config.AIIntentConfig;
+import com.cretas.aims.entity.ShipmentRecord;
+import com.cretas.aims.repository.ShipmentRecordRepository;
+import com.cretas.aims.service.impl.ResultFormatterServiceImpl;
 import com.cretas.aims.entity.enums.PurchaseOrderStatus;
 import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.service.ConversationMemoryService;
@@ -46,6 +49,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -142,6 +146,67 @@ class OptionalFilterChatEntryContractTest {
         assertThat(String.valueOf(response.getMessage())).contains("冻结").contains("没有按状态查询")
                 .contains("能查的状态").contains("已确认(CONFIRMED)").contains("已取消(CANCELLED)");
         verifyNoInteractions(sales);
+    }
+
+    private static final String NUMBER = "DEMO-20261105-DLV-024";
+
+    private IntentExecuteResponse shipmentQuery(ShipmentRecordRepository records, String question,
+                                                Map<String, String> arguments) throws Exception {
+        var response = mock(com.cretas.aims.ai.dto.ChatCompletionResponse.class);
+        when(llm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(response);
+        when(llm.hasToolCalls(response)).thenReturn(true);
+        when(llm.getFirstToolCall(response)).thenReturn(com.cretas.aims.ai.dto.ToolCall.of(
+                "test", "extract_parameters", mapper.writeValueAsString(arguments)));
+        var tool = withMapper(new ShipmentQueryTool());
+        ReflectionTestUtils.setField(tool, "shipmentRecordService",
+                new ShipmentRecordService(records, mock(com.cretas.aims.repository.CustomerRepository.class)));
+        when(records.searchFiltered(eq(F), any(), any(), any(), any(), any()))
+                .thenReturn(new PageImpl<>(List.of()));
+        var intent = AIIntentConfig.builder().intentCode("SHIPMENT_QUERY").intentCategory("SHIPMENT")
+                .intentName("查询出货").toolName(tool.getToolName()).build();
+        return dispatch.executeWithTool(tool, F, IntentExecuteRequest.builder().userInput(question).build(),
+                intent, 1L, "factory_super_admin", null);
+    }
+
+    @Test
+    void shipmentNumberReachesFactoryScopedLookup() throws Exception {
+        var records = mock(ShipmentRecordRepository.class);
+        var record = new ShipmentRecord();
+        record.setFactoryId(F);
+        record.setShipmentNumber(NUMBER);
+        record.setStatus("delivered");
+        when(records.findByShipmentNumberAndFactoryId(NUMBER, F)).thenReturn(Optional.of(record));
+        var reply = shipmentQuery(records, "查询出货，出货单号 " + NUMBER + "，列出单价和金额",
+                Map.of("shipmentNumber", NUMBER));
+        verify(records).findByShipmentNumberAndFactoryId(NUMBER, F);
+        verify(records, never()).searchFiltered(any(), any(), any(), any(), any(), any());
+        var data = mapper.valueToTree(reply.getResultData());
+        assertThat(data.path("shipment").path("shipmentNumber").asText()).isEqualTo(NUMBER);
+        assertThat(data.has("content")).isFalse();
+        assertThat(new ResultFormatterServiceImpl().format(reply)).contains("1 条出货记录", NUMBER);
+    }
+
+    @Test
+    void otherFactoryShipmentIsNotFoundWithoutListing() throws Exception {
+        var records = mock(ShipmentRecordRepository.class);
+        var other = new ShipmentRecord();
+        other.setFactoryId("OTHER");
+        other.setShipmentNumber(NUMBER);
+        when(records.findByShipmentNumberAndFactoryId(NUMBER, "OTHER")).thenReturn(Optional.of(other));
+        var reply = shipmentQuery(records, "查询出货单号 " + NUMBER, Map.of("shipmentNumber", NUMBER));
+        verify(records).findByShipmentNumberAndFactoryId(NUMBER, F);
+        verify(records, never()).searchFiltered(any(), any(), any(), any(), any(), any());
+        assertThat(new ResultFormatterServiceImpl().format(reply)).contains("未找到", NUMBER);
+    }
+
+    @Test
+    void absentShipmentNumberKeepsDefaultPage() throws Exception {
+        var records = mock(ShipmentRecordRepository.class);
+        var reply = shipmentQuery(records, "查询出货", Map.of());
+        assertThat(reply.getStatus()).isEqualTo("SUCCESS");
+        verify(records).searchFiltered(eq(F), isNull(), isNull(), isNull(), isNull(),
+                eq(org.springframework.data.domain.PageRequest.of(0, 20)));
+        verify(records, never()).findByShipmentNumberAndFactoryId(any(), any());
     }
 
     @Test

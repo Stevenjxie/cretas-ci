@@ -302,6 +302,10 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
     }
 
     private String formatShipmentList(Map<String, Object> data, boolean showPrices) {
+        if (Boolean.FALSE.equals(data.get("found"))) {
+            String message = getString(data, "message");
+            return message == null || message.isBlank() ? "未找到该出货单。" : message;
+        }
         StringBuilder sb = new StringBuilder();
 
         List<Map<String, Object>> content = getList(data, "content");

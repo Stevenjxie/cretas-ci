@@ -2,8 +2,8 @@
  "version": 3,
  "batch": "INTENT-DISTILL-20261111",
  "generated_by": "scripts/finetune/build_clarify_rubric.py",
- "source_head": "06b54b7298f09518605451259569da708c7a95a3",
- "fingerprint": "00084c4ea9007408c3319691347a095c3fa11b0ba8b83c46853bbc4097a1cf49",
+ "source_head": "66d72484273fe3658f0de68e3ad4d00d3f853c1b",
+ "fingerprint": "98ea2f5b4f8ced6ca76e465eafd543a5cafb80638c48aaccd3b54f14fee3b3a2",
  "purpose": "v3（Steve 口径）：只有缺了必填且无合理默认、或对象确实指不定时才 NEED_CLARIFY，其余按默认执行；老师一致仍只是银标。",
  "rules": [
   {
@@ -5937,13 +5937,13 @@
     {
      "param": "page",
      "description": "页码，从0开始",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:111",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:113",
      "default": "0"
     },
     {
      "param": "size",
      "description": "每页记录数",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:120",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:122",
      "default": "10"
     }
    ],
@@ -5971,11 +5971,11 @@
     {
      "param": "shipmentId",
      "description": "出货单ID，用于精确查询单个出货单",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:103"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:105"
     },
     {
      "param": "shipmentNumber",
-     "description": "出货单号，用于精确查询单个出货单",
+     "description": "用户提供的完整出货单号，原样保留字母、数字和连接符。未提供时留空。",
      "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:97"
     },
     {
@@ -5993,7 +5993,7 @@
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:55"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:129"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:131"
    ],
    "confusions": [
     "C_SHIPMENT"
