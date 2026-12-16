@@ -126,9 +126,35 @@ public class ToolDispatchService {
 
     // Extraction-only when the business schema has no week field. Never make a numbered
     // week look like the relative period "week" by extending the executable enum.
-    private static final Map<String, Object> WEEK_FILTER = Map.of("type", "string",
+    static final Map<String, Object> WEEK_FILTER = Map.of("type", "string",
             "description", "仅当用户明确指定带编号的周次（如 W41、week 41、第41周）时按原文填写，不要改为相对周期或默认周期。"
                     + "本周、这周、上周、下周、近一周、最近7天等相对时间由已有时间参数处理，绝不填入 week。未指定编号周次时省略此字段。");
+
+    // Only budget an otherwise absent extraction for a possible ISO week number.
+    // Numeric evidence is not a classification (a batch number can overlap). Only the
+    // model can assign the week field. Include embedded digits, e.g. alphanumeric IDs.
+    private static boolean mayNeedWeekExtraction(String input) {
+        if (input == null) return false;
+        // Already resolved calendar days are not unbound numbers. Keep the rest
+        // of the utterance intact so a date cannot hide a separate week.
+        for (var day : com.cretas.aims.service.FormRelativeDateResolver.findAll(
+                input, LlmParameterGrounding.relativeDateToday())) {
+            input = input.replace(day.phrase(), " ");
+        }
+        int number = 0;
+        for (int i = 0; i < input.length(); i++) {
+            int digit = Character.digit(input.charAt(i), 10);
+            if (digit >= 0) {
+                number = Math.min(54, number * 10 + digit);
+            } else {
+                if (number > 0 && number <= 53) return true;
+                number = 0;
+            }
+        }
+        return (number > 0 && number <= 53) || LlmParameterGrounding.numberMentions(input).stream()
+                .map(LlmParameterGrounding.Evidence::value)
+                .anyMatch(n -> n.signum() > 0 && n.scale() <= 0 && n.compareTo(java.math.BigDecimal.valueOf(53)) <= 0);
+    }
 
     private static List<String> unsupportedPeriods(Map<String, Object> schema, Map<String, Object> arguments) {
         Map<?, ?> properties = ReadTurnParameters.properties(schema);
@@ -3172,16 +3198,6 @@ public class ToolDispatchService {
         @Override String userMessage() { return "客户查询条件暂时无法识别，未执行查询，请稍后重试。"; }
     }
 
-    /**
-     * 原话里已有确定的客户名 (档案目标 / 明确点名): 由工具自己的按名档案读取 (NamedReadQuery) 负责,
-     * 不再让大模型抽 keyword —— 抽出的 keyword 会把档案读取换成模糊搜索, 丢掉「名称正好是」的口径。
-     */
-    private static boolean customerNameAlreadyStructured(String userInput) {
-        // 与 NamedReadQuery.resolve 同一判据: 只有查不到也会如实回「没有」的名字才算已结构化;
-        // canReportMissing 为假的档案句式查不到时 resolve 给空目标, 工具会拿空 keyword 列全表, 必须走严格抽取。
-        return com.cretas.aims.ai.tool.NamedReadQuery.reportsMissingTarget(userInput, NamedReadPhrases.Domain.CUSTOMER);
-    }
-
     /** 严格客户抽取给出的 keyword (规整后) 必须是用户原话的子串, 否则是模型编的, 视为抽取失败。 */
     private static boolean customerKeywordGrounded(String keyword, String userInput) {
         if (userInput == null) return false;
@@ -3243,15 +3259,24 @@ public class ToolDispatchService {
         boolean strictMaterial = "material_batch_query".equals(tool.getToolName());
         boolean blankCustomerSearch = "customer_search".equals(tool.getToolName())
                 && (existingParams.get("keyword") == null || existingParams.get("keyword").toString().isBlank());
-        if (blankCustomerSearch && customerNameAlreadyStructured(userInput)) {
-            // 已点名 → 工具按名档案读取, 不需要模型。
-            return extractedParams;
-        }
-        boolean strictCustomer = blankCustomerSearch;
+        // 已点名时保留按名档案读取，不能让抽出的 keyword 把它换成模糊搜索。
+        Optional<String> target = blankCustomerSearch
+                ? com.cretas.aims.ai.tool.NamedReadQuery.structuredTargetInput(userInput, NamedReadPhrases.Domain.CUSTOMER)
+                : Optional.empty();
+        boolean structuredCustomer = target.isPresent();
+        boolean strictCustomer = blankCustomerSearch && !structuredCustomer;
         boolean extractedSuccessfully = false;
+        String probeOutcome = null;
         try {
             Map<String, Object> parametersSchema = schemaOverride == null ? tool.getParametersSchema() : schemaOverride;
-            if (parametersSchema == null || parametersSchema.isEmpty()) {
+            boolean guardedOptional = tool.getToolName() != null && GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName());
+            boolean checkWeek = schemaOverride == null && tool.getAccessMode() == ToolExecutor.AccessMode.READ
+                    && (unsupportedConditionsEnabled || !guardedOptional)
+                    && !ReadTurnParameters.properties(parametersSchema).containsKey("week")
+                    && mayNeedWeekExtraction(target.orElse(userInput));
+            if (structuredCustomer && !checkWeek) return extractedParams;
+            if (checkWeek && parametersSchema == null) parametersSchema = Map.of();
+            if (!checkWeek && (parametersSchema == null || parametersSchema.isEmpty())) {
                 if (strictMaterial) throw new MaterialParameterExtractionException();
                 if (strictCustomer) throw new CustomerParameterExtractionException();
                 return extractedParams;
@@ -3265,7 +3290,6 @@ public class ToolDispatchService {
             // ⛔ 只对显式声明 x-llm-extract-optional=true 的工具抽可选参数 (organizer 审 #967):
             // 这里每次工具执行都会进来, 不加开关等于给所有只有可选参数的读工具每次多一次大模型调用 (延迟 + 费用)。
             boolean optionalOnly = requiredParams == null || requiredParams.isEmpty();
-            boolean guardedOptional = GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName());
             List<String> onlyNames = optionalOnlyNames(parametersSchema, properties, optionalOnly);
             if (!onlyNames.isEmpty()) {
                 properties = new java.util.LinkedHashMap<>(properties);
@@ -3278,7 +3302,7 @@ public class ToolDispatchService {
             boolean extractOptional = addUnsupported || ((Boolean.TRUE.equals(parametersSchema.get(EXTRACT_OPTIONAL_FLAG))
                     || !onlyNames.isEmpty()) && !guardedOptional);
             boolean hasAnyOfGroups = !ToolParameterGroups.groups(parametersSchema).isEmpty();
-            if (optionalOnly && !extractOptional && !hasAnyOfGroups) {
+            if (!checkWeek && optionalOnly && !extractOptional && !hasAnyOfGroups) {
                 if (strictMaterial) throw new MaterialParameterExtractionException();
                 if (strictCustomer) throw new CustomerParameterExtractionException();
                 return extractedParams;
@@ -3311,11 +3335,23 @@ public class ToolDispatchService {
             }
 
             if (addUnsupported && !missingParams.contains(UNSUPPORTED_CONDITIONS)) missingParams.add(UNSUPPORTED_CONDITIONS);
-            if (missingParams.isEmpty()) {
+            boolean weekOnly = checkWeek && (structuredCustomer || missingParams.isEmpty());
+            if (weekOnly) {
+                // No business extraction was pending. Preserve the existing bound
+                // arguments even if this optional probe returns no tool call.
+                strictMaterial = false;
+                strictCustomer = false;
+                parametersSchema = Map.of("type", "object", "properties", Map.of("week", WEEK_FILTER));
+            } else if (checkWeek && !addUnsupported) {
+                parametersSchema = new java.util.LinkedHashMap<>(parametersSchema);
+                properties = new java.util.LinkedHashMap<>(properties);
+                properties.put("week", WEEK_FILTER);
+                parametersSchema.put("properties", properties);
+            } else if (missingParams.isEmpty()) {
                 return extractedParams;
             }
 
-            log.info("工具 {} 缺少参数 {}，启动 LLM 参数提取", tool.getToolName(), missingParams);
+            log.info("工具 {} 启动 LLM 参数提取: {}", tool.getToolName(), weekOnly ? List.of("week") : missingParams);
 
             Tool extractionTool = Tool.of(
                     "extract_parameters",
@@ -3341,11 +3377,17 @@ public class ToolDispatchService {
                 return extractedParams;
             }
             // 严格抽取必须强制调用抽取工具: 不强制时「模型没调工具」既可能是没参数也可能是失败, 分不清。
+            // Count only an additional call, never a field piggybacking on business extraction.
+            if (weekOnly) probeOutcome = "empty";
             ChatCompletionResponse response = strictMaterial || strictCustomer || schemaOverride != null
                     ? dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1), List.of(extractionTool),
                             Map.of("type", "function", "function", Map.of("name", "extract_parameters")))
                     : dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1), List.of(extractionTool));
 
+            if (weekOnly && (response == null || response.hasError())) {
+                if (response != null) probeOutcome = "error";
+                return Map.of();
+            }
             if (dashScopeClient.hasToolCalls(response)) {
                 ToolCall toolCall = dashScopeClient.getFirstToolCall(response);
                 if (toolCall != null && toolCall.getFunction() != null) {
@@ -3361,6 +3403,12 @@ public class ToolDispatchService {
                                     raw.put(entry.getKey(), entry.getValue());
                                 }
                             }
+                            // Check before optional-name filtering, grounding or entity lookups.
+                            if (checkWeek && !isBlankParam(raw.get("week"))) {
+                                if (weekOnly) probeOutcome = "filled";
+                                return Map.of("week", raw.get("week"));
+                            }
+                            if (weekOnly) return Map.of();
                             if (!onlyNames.isEmpty()) raw.keySet().retainAll(onlyNames);
                             if (structuredDates && !onlyNames.isEmpty()) {
                                 // ISO dates are validated at dispatch. Never derive dates from the utterance.
@@ -3455,15 +3503,30 @@ public class ToolDispatchService {
                             }
                             log.info("LLM 参数提取成功: tool={}, extracted={}", tool.getToolName(), extractedParams.keySet());
                         } catch (JsonProcessingException e) {
+                            if (weekOnly) {
+                                probeOutcome = "error";
+                                return Map.of();
+                            }
                             log.warn("解析 LLM 返回的参数失败: {}", e.getMessage());
                         }
                     }
                 }
             }
         } catch (Exception e) {
+            if (probeOutcome != null) {
+                Throwable cause = org.springframework.core.NestedExceptionUtils.getMostSpecificCause(e);
+                probeOutcome = cause instanceof java.net.SocketTimeoutException
+                        || cause instanceof java.util.concurrent.TimeoutException
+                        || cause instanceof java.net.http.HttpTimeoutException ? "timeout" : "error";
+                return Map.of();
+            }
             if (strictMaterial) throw new MaterialParameterExtractionException();
             if (strictCustomer) throw new CustomerParameterExtractionException();
             log.error("LLM 参数提取异常: tool={}, error={}", tool.getToolName(), e.getMessage(), e);
+        } finally {
+            if (probeOutcome != null) {
+                log.info("weekExtraction.triggered tool={} outcome={}", tool.getToolName(), probeOutcome);
+            }
         }
         if (strictMaterial && !extractedSuccessfully) throw new MaterialParameterExtractionException();
         if (strictCustomer && !extractedSuccessfully) throw new CustomerParameterExtractionException();

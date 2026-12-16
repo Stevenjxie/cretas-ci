@@ -438,6 +438,17 @@ class ReadToolPathContractTest {
 
     // ------------------------------------------------------------------ 选中: 筛选条件由模型经工具参数填
 
+    @Test void numberedWeekIsOfferedAndCarriedOnlyForDispatchRefusal() {
+        var schema = tools.get("production_batch_count").getParametersSchema();
+        var offered = ReadToolPath.offeredSchema("production_batch_count", schema);
+        assertThat(ReadTurnParameters.properties(offered).get("week")).isEqualTo(ToolDispatchService.WEEK_FILTER);
+        assertThat(ReadTurnParameters.properties(schema).containsKey("week")).isFalse();
+        modelAnswers(call("production_batch_count", "{\"week\":\"W50\",\"measure\":\"batch_count\"}"));
+        var decision = decide(path("on", ""), "W50 创建了多少生产批次");
+        assertThat(decision.selected()).isTrue();
+        assertThat(decision.arguments()).isEqualTo(Map.of("week", "W50"));
+    }
+
     @Test
     @DisplayName("选中: 枚举周期 / 日期区间 / 用户原话里的原料名进参数; 分页参数不由模型定; 空值丢掉")
     void validSelectionsCarryModelFilledFilters() {
