@@ -1,5 +1,9 @@
 package com.cretas.aims.service.oa;
 
+import com.cretas.aims.service.workflow.ApprovalNodeAccess;
+import com.cretas.aims.entity.User;
+import com.cretas.aims.security.PriceVisibility;
+import com.cretas.aims.security.PriceSensitive;
 import com.cretas.aims.dto.oa.TodoItemDTO;
 import com.cretas.aims.dto.oa.TodoItemDTO.TodoType;
 import com.cretas.aims.dto.inventory.PaymentRequestApprovedDTO;
@@ -103,6 +107,9 @@ public class MyTodoAggregatorServiceImpl implements MyTodoAggregatorService {
     /** 按权限出数用; 同上是字段注入 (本类多构造器, 不动构造器参数)。缺失 = 所有人都没有待办, 不放开。 */
     @Autowired(required = false)
     private PermissionService permissionService;
+
+    @Autowired(required = false)
+    private PriceVisibility priceVisibility;
 
     /**
      * 「能办哪些待办」判强制插单时要看本厂启用中的插单审批画布点没点名这个岗位 (B4)。
@@ -327,7 +334,7 @@ public class MyTodoAggregatorServiceImpl implements MyTodoAggregatorService {
 
     @Override
     public List<TodoItemDTO> listTodos(String factoryId, String callerRole) {
-        return collect(factoryId, callerRole, typesFor(factoryId, callerRole));
+        return collect(factoryId, callerRole, null, typesFor(factoryId, callerRole));
     }
 
     @Override
@@ -335,7 +342,7 @@ public class MyTodoAggregatorServiceImpl implements MyTodoAggregatorService {
         if (user == null) {
             return Collections.emptyList();
         }
-        return collect(factoryId, user.getRoleCode(), typesForUser(factoryId, user));
+        return collect(factoryId, user.getRoleCode(), user, typesForUser(factoryId, user));
     }
 
     @Override
@@ -343,7 +350,7 @@ public class MyTodoAggregatorServiceImpl implements MyTodoAggregatorService {
         return listTodosForUser(factoryId, user).size();
     }
 
-    private List<TodoItemDTO> collect(String factoryId, String callerRole, Set<TodoType> types) {
+    private List<TodoItemDTO> collect(String factoryId, String callerRole, User user, Set<TodoType> types) {
         if (types.isEmpty()) {
             return Collections.emptyList();
         }
@@ -351,7 +358,7 @@ public class MyTodoAggregatorServiceImpl implements MyTodoAggregatorService {
         List<TodoItemDTO> all = new ArrayList<>();
         for (TodoType type : types) {
             try {
-                List<TodoItemDTO> items = fetchByType(factoryId, callerRole, type);
+                List<TodoItemDTO> items = fetchByType(factoryId, callerRole, user, type);
                 all.addAll(items);
             } catch (Exception e) {
                 log.warn("[MyTodoAggregator] fan-out failed for type={} factoryId={}: {}",
@@ -374,9 +381,9 @@ public class MyTodoAggregatorServiceImpl implements MyTodoAggregatorService {
 
     // ─── Per-type fan-out ─────────────────────────────────────────────────
 
-    private List<TodoItemDTO> fetchByType(String factoryId, String callerRole, TodoType type) {
+    private List<TodoItemDTO> fetchByType(String factoryId, String callerRole, User user, TodoType type) {
         return switch (type) {
-            case PURCHASE_FINANCE_REVIEW -> fetchPurchaseFinanceReview(factoryId, callerRole);
+            case PURCHASE_FINANCE_REVIEW -> fetchPurchaseFinanceReview(factoryId, callerRole, user);
             case SALES_FINANCE_REVIEW    -> fetchSalesFinanceReview(factoryId);
             case PRICE_ANOMALY           -> fetchPriceAnomaly(factoryId);
             case STOCKTAKE_APPROVAL      -> fetchStocktakeApproval(factoryId);
@@ -464,7 +471,7 @@ public class MyTodoAggregatorServiceImpl implements MyTodoAggregatorService {
      * <p>现在改成问 OA：{@code findPendingForRole} 返回「当前活动节点的 approverRoles
      * 含调用方角色」的 RUNNING 实例，这才是「等我审批」的权威定义。
      */
-    private List<TodoItemDTO> fetchPurchaseFinanceReview(String factoryId, String callerRole) {
+    private List<TodoItemDTO> fetchPurchaseFinanceReview(String factoryId, String callerRole, User user) {
         if (workflowEngineService == null || purchaseOrderRepository == null
                 || callerRole == null || callerRole.isBlank()) {
             return Collections.emptyList();
@@ -480,6 +487,11 @@ public class MyTodoAggregatorServiceImpl implements MyTodoAggregatorService {
                 .filter(id -> id != null && !id.isBlank())
                 .distinct()
                 .collect(Collectors.toList());
+        boolean canViewPrices = user != null
+                ? priceVisibility != null && priceVisibility.canView(user, PriceSensitive.PURCHASE_PRICE)
+                : permissionService != null && permissionService.roleHasPermission(
+                        factoryId, callerRole, "procurement:purchase_price:view");
+        Map<String, Map<String, ApprovalWorkflowNode>> cache = new HashMap<>();
         Map<String, PurchaseOrder> byId = new HashMap<>();
         purchaseOrderRepository.findAllById(orderIds).forEach(po -> byId.put(po.getId(), po));
 
@@ -488,7 +500,9 @@ public class MyTodoAggregatorServiceImpl implements MyTodoAggregatorService {
             PurchaseOrder po = byId.get(inst.getBusinessEntityId());
             // 查不到业务单就跳过 —— 不伪造一张卡片让人点进去 404
             if (po == null) continue;
-            TodoItemDTO dto = mapPurchaseOrder(po);
+            boolean show = ApprovalNodeAccess.showPurchaseAmounts(inst, user == null ? null : user.getId(),
+                    callerRole, canViewPrices, cache, approvalWorkflowService);
+            TodoItemDTO dto = mapPurchaseOrder(po, show);
             dto.setInstanceId(inst.getId());
             dto.setExpectedNodeId(inst.getCurrentNodeIds() == null || inst.getCurrentNodeIds().isEmpty()
                     ? null : inst.getCurrentNodeIds().get(0));
@@ -499,8 +513,8 @@ public class MyTodoAggregatorServiceImpl implements MyTodoAggregatorService {
         return todos;
     }
 
-    private TodoItemDTO mapPurchaseOrder(PurchaseOrder po) {
-        BigDecimal amount = po.getTotalAmount();
+    private TodoItemDTO mapPurchaseOrder(PurchaseOrder po, boolean show) {
+        BigDecimal amount = show ? po.getTotalAmount() : null;
         String supplierName = po.getSupplierName();
         String title = "采购财审 — " + (supplierName != null ? supplierName : po.getOrderNumber());
 
