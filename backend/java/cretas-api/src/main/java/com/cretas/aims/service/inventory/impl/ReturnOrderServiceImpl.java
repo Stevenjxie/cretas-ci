@@ -1669,6 +1669,10 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         if (withGoods && order.getReturnType() == ReturnType.SALES_RETURN) {
             validateExistingSalesReturnShipmentEvidence(factoryId, order);
             resolvedSalesReturnLines = resolveSalesReturnSources(factoryId, order);
+            // Every validated return line references a stock batch. Its price is owned by that source.
+            if (!remaining.isEmpty()) {
+                throw com.cretas.aims.service.finance.PendingFinishedCostService.knownCost();
+            }
         }
         if (withGoods) {
             // Deferred AR/AP冲减 from approve.
@@ -1772,8 +1776,9 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
                         com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.recordVia(finishedGoodsInboundLedger, savedReturn, item.getQuantity(),
                                 com.cretas.aims.entity.inventory.FinishedGoodsInboundLedger.SourceType.SALES_RETURN_IN, "RETURN_ORDER", order.getReturnNumber(),
                                 order.getApprovedBy());
-                        var supplied = remaining.remove(item.getId());
-                        if (supplied!=null) inboundCosts.atInbound(savedReturn,supplied.unitCost(),supplied.documentRef());
+                        if (savedReturn.getUnitCost()!=null && inboundCosts!=null) {
+                            inboundCosts.holdClosedReturn(savedReturn,order.getReturnNumber());
+                        }
                         savedCount++;
                     }
                 } catch (BusinessException e) {

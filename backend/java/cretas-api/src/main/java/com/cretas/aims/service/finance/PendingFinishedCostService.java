@@ -41,8 +41,62 @@ public class PendingFinishedCostService {
             FROM finished_goods_batches b
             WHERE b.factory_id=? AND b.production_plan_id IS NULL AND b.unit_cost IS NULL
               AND b.deleted_at IS NULL AND NOT EXISTS (
-                SELECT 1 FROM pending_finished_cost_entries a WHERE a.factory_id=b.factory_id AND a.batch_id=b.id)
+                SELECT 1 FROM pending_finished_cost_entries a WHERE a.factory_id=b.factory_id AND a.batch_id=b.id AND a.rejected_at IS NULL)
             """;
+
+    private static final String HAS_SOURCE = """
+            EXISTS (SELECT 1 FROM finished_cost_sources s WHERE s.factory_id=b.factory_id AND s.batch_id=b.id)
+            """;
+
+    public record Waiting(String stockId, String batch, String sourceId, boolean ready) {}
+
+    @Transactional(readOnly = true)
+    public List<Waiting> waiting(String factory) {
+        actor(factory);
+        return jdbc.query("""
+                SELECT b.id,b.batch_number,s.source_id,coalesce(src.unit_cost>0 AND src.unit=b.unit,false)
+                FROM finished_goods_batches b
+                JOIN finished_cost_sources s ON s.factory_id=b.factory_id AND s.batch_id=b.id
+                LEFT JOIN finished_goods_batches src ON src.factory_id=b.factory_id AND src.id=s.source_id
+                    AND src.deleted_at IS NULL AND src.product_type_id=b.product_type_id
+                WHERE b.factory_id=? AND b.unit_cost IS NULL AND b.deleted_at IS NULL AND b.production_plan_id IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM pending_finished_cost_entries a WHERE a.factory_id=b.factory_id
+                    AND a.batch_id=b.id AND a.rejected_at IS NULL)
+                ORDER BY b.id,s.source_id
+                """,(rs,n) -> new Waiting(rs.getString(1),rs.getString(2),rs.getString(3),rs.getBoolean(4)),factory);
+    }
+
+    // Only a server-resolved source can price a descendant. In particular, a rejected
+    // return adjustment can be resubmitted without opening the batch to manual pricing.
+    @Transactional
+    public PendingSemiCostService.Result inherit(String factory,String id) {
+        long author = actor(factory);
+        ProductionCostConsistency.lockFactory(em,factory);
+        record Source(Pool row,String source,BigDecimal price) {}
+        var sources = jdbc.query("""
+                SELECT b.id,b.batch_number,b.product_type_id,b.produced_quantity,b.unit,b.version,
+                       src.id,src.unit_cost
+                FROM finished_goods_batches b JOIN finished_cost_sources s
+                  ON s.factory_id=b.factory_id AND s.batch_id=b.id
+                JOIN finished_goods_batches src ON src.factory_id=b.factory_id AND src.id=s.source_id
+                  AND src.deleted_at IS NULL AND src.product_type_id=b.product_type_id
+                WHERE b.factory_id=? AND b.id=? AND b.deleted_at IS NULL AND b.unit_cost IS NULL
+                  AND b.production_plan_id IS NULL AND src.unit_cost>0 AND src.unit=b.unit
+                  AND NOT EXISTS (SELECT 1 FROM pending_finished_cost_entries a WHERE a.factory_id=b.factory_id
+                    AND a.batch_id=b.id AND a.rejected_at IS NULL)
+                FOR UPDATE OF b,src
+                """,(rs,n) -> new Source(new Pool(rs.getString(1),rs.getString(2),rs.getString(3),
+                        rs.getBigDecimal(4),rs.getString(5),rs.getLong(6),0),rs.getString(7),rs.getBigDecimal(8)),factory,id);
+        if (sources.size()!=1) throw error(409,"STALE");
+        var source = sources.getFirst();
+        var row = source.row();
+        return record(factory,id,new PendingSemiCostService.Entry(source.price(),source.source(),null,
+                row.version(),"inherit-"+UUID.randomUUID(),row.unit()),author,row);
+    }
+
+    public static BusinessException knownCost() {
+        return error(409,"KNOWN");
+    }
 
     public static BusinessException invalidInbound() {
         return error(400,"INVALID");
@@ -65,7 +119,7 @@ public class PendingFinishedCostService {
     }
 
     private List<Pool> pools(String factory, String id) {
-        return jdbc.query(POOL + (id == null ? " ORDER BY b.id" : " AND b.id=? FOR UPDATE OF b"),
+        return jdbc.query(POOL + " AND NOT " + HAS_SOURCE + (id == null ? " ORDER BY b.id" : " AND b.id=? FOR UPDATE OF b"),
                 (rs,n) -> new Pool(rs.getString(1),rs.getString(2),rs.getString(3),rs.getBigDecimal(4),
                         rs.getString(5),rs.getLong(6),rs.getLong(7)),
                 id == null ? new Object[]{factory} : new Object[]{factory,id});
@@ -80,7 +134,11 @@ public class PendingFinishedCostService {
     // The caller owns the receipt transaction. Use the actual persisted stock unit and version.
     @Transactional
     public void atInbound(FinishedGoodsBatch batch, BigDecimal cost, String document) {
+        actor(batch.getFactoryId());
+        if (batch.getUnitCost()!=null || batch.getProductionPlanId()!=null) throw knownCost();
         em.flush();
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM finished_cost_sources WHERE factory_id=? AND batch_id=?)",
+                Boolean.class,batch.getFactoryId(),batch.getId()))) throw knownCost();
         enter(batch.getFactoryId(),batch.getId(),new PendingSemiCostService.Entry(
                 cost,document,null,batch.getVersion(),"inbound-"+UUID.randomUUID(),batch.getUnit()));
         if (em.contains(batch)) em.refresh(batch);
@@ -97,42 +155,116 @@ public class PendingFinishedCostService {
                 || (input.attachmentRef()!=null && input.attachmentRef().length()>500)) throw error(400,"INVALID");
         ProductionCostConsistency.lockFactory(em,factory);
         String key = input.idempotencyKey().trim();
-        if (Boolean.TRUE.equals(jdbc.queryForObject("""
-                SELECT EXISTS(SELECT 1 FROM pending_finished_cost_entries WHERE factory_id=? AND idempotency_key=?)
-                """,Boolean.class,factory,key))) throw error(409,"DUPLICATE");
+        var replay = jdbc.query("""
+                SELECT id,effective_version,workflow_id,
+                    batch_id=? AND unit_cost=? AND document_ref=? AND attachment_ref IS NOT DISTINCT FROM ?
+                    AND effective_version=? AND request_unit=? AND entered_by=? AS identical
+                FROM pending_finished_cost_entries WHERE factory_id=? AND idempotency_key=?
+                """,(rs,n) -> {
+                    if (!rs.getBoolean("identical")) throw error(409,"DUPLICATE");
+                    String workflowId = rs.getString("workflow_id");
+                    return new PendingSemiCostService.Result(rs.getString("id"),rs.getLong("effective_version"),
+                            workflowId==null ? 1 : 0,workflowId,List.of());
+                },id,price,input.documentRef().trim(),input.attachmentRef(),input.version()+1,input.unit(),author,factory,key);
+        if (!replay.isEmpty()) return replay.getFirst();
         var candidates = pools(factory,id);
         if (candidates.size()!=1 || candidates.getFirst().version()!=input.version()) throw error(409,"STALE");
         Pool row = candidates.getFirst();
         if (row.quantity()==null || row.quantity().signum()<=0 || row.unit()==null || row.unit().isBlank()
-                || input.unit()==null || !units.areEquivalent(factory,row.unit(),input.unit())) throw error(409,"UNIT");
+                || input.unit()==null || input.unit().length()>16 || !units.areEquivalent(factory,row.unit(),input.unit())) throw error(409,"UNIT");
 
+        return record(factory,id,input,author,row);
+    }
+
+    // A return carries the source price. No warehouse operator can select a different price.
+    // If its inventory period is frozen, hold that inherited value for approval.
+    @Transactional
+    public void holdClosedReturn(FinishedGoodsBatch batch,String reference) {
+        String factory = batch.getFactoryId();
+        ProductionCostConsistency.lockFactory(em,factory);
+        em.flush();
+        if (!closed(factory,batch.getId())) return;
+        long author = AuthenticatedActor.fromCurrentExecution()
+                .filter(a -> !a.isPlatformAdmin() && factory.equals(a.factoryId()))
+                .orElseThrow(() -> error(403,"DENIED")).id();
+        BigDecimal price = batch.getUnitCost();
+        batch.setUnitCost(null);
+        em.flush();
+        var row = new Pool(batch.getId(),batch.getBatchNumber(),batch.getProductTypeId(),
+                batch.getProducedQuantity(),batch.getUnit(),batch.getVersion(),0);
+        record(factory,batch.getId(),new PendingSemiCostService.Entry(price,reference,null,
+                row.version(),"return-"+UUID.randomUUID(),row.unit()),author,row);
+    }
+
+    private PendingSemiCostService.Result record(String factory,String id,PendingSemiCostService.Entry input,
+                                                  long author,Pool row) {
+        BigDecimal price = input.unitCost();
+        String key = input.idempotencyKey().trim();
         String entry = "FC-"+UUID.randomUUID();
         long version = row.version()+1;
         jdbc.update("""
                 INSERT INTO pending_finished_cost_entries(id,factory_id,batch_id,unit,quantity,unit_cost,
-                  document_ref,attachment_ref,effective_version,idempotency_key,entered_by)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                  document_ref,attachment_ref,effective_version,idempotency_key,entered_by,request_unit)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
                 """,entry,factory,id,row.unit(),row.quantity(),price,input.documentRef().trim(),
-                input.attachmentRef(),version,key,author);
-        if (closed(factory,id)) {
+                input.attachmentRef(),version,key,author,input.unit());
+        var posted = PendingSemiCostService.postedShipment(jdbc,factory,id,true);
+        if (posted!=null || closed(factory,id)) {
             var instance = workflow.startWorkflowIfConfigured(factory,"INVENTORY_ADJUSTMENT",entry,
                     Map.of("requestType","FINISHED_COST_ADJUSTMENT","batch",row.batch(),"batchId",id,
                             "unit",row.unit(),"quantity",row.quantity()),author)
                     .filter(w -> w.getStatus()==ApprovalWorkflowInstance.InstanceStatus.RUNNING && w.getId()!=null)
-                    .orElseThrow(() -> error(409,"APPROVAL"));
+                    .orElseThrow(() -> posted==null ? error(409,"APPROVAL") : posted.unavailable());
             jdbc.update("UPDATE pending_finished_cost_entries SET workflow_id=? WHERE factory_id=? AND id=?",
                     instance.getId(),factory,entry);
             return new PendingSemiCostService.Result(entry,version,0,instance.getId(),List.of());
         }
+        apply(factory,entry,id,price,row.version());
+        return new PendingSemiCostService.Result(entry,version,1,null,List.of());
+    }
+
+    // Called inside the OA idempotency transaction. Intermediate nodes have no financial effect.
+    @Transactional
+    public void decide(ApprovalWorkflowInstance instance,long reviewer,
+                       com.cretas.aims.entity.workflow.ApprovalHistory.HistoryAction action,
+                       String role,String notes,String node) {
+        if (instance.getInitiatedBy().equals(reviewer)) throw error(403,"SELF_APPROVAL");
+        String factory = instance.getFactoryId();
+        String entry = instance.getBusinessEntityId();
+        ProductionCostConsistency.lockFactory(em,factory);
+        var requests = jdbc.query("""
+                SELECT a.batch_id,a.unit_cost,a.quantity,a.unit FROM pending_finished_cost_entries a
+                WHERE a.factory_id=? AND a.id=? AND a.workflow_id=? AND a.entered_by=? AND a.rejected_at IS NULL
+                FOR UPDATE
+                """,(rs,n) -> new Request(rs.getString(1),rs.getBigDecimal(2),rs.getBigDecimal(3),rs.getString(4)),
+                factory,entry,instance.getId(),instance.getInitiatedBy());
+        if (requests.size()!=1) throw error(409,"STALE");
+        var decision = workflow.transitionNode(instance.getId(),reviewer,role,action,notes,node);
+        if (decision.getStatus()==ApprovalWorkflowInstance.InstanceStatus.REJECTED) {
+            jdbc.update("UPDATE pending_finished_cost_entries SET rejected_at=now() WHERE factory_id=? AND id=?",factory,entry);
+        } else if (decision.getStatus()==ApprovalWorkflowInstance.InstanceStatus.APPROVED) {
+            var request = requests.getFirst();
+            // Shipping can advance the stock version during review. Revalidate the cost basis under lock.
+            var versions = jdbc.queryForList("""
+                    SELECT version FROM finished_goods_batches WHERE factory_id=? AND id=?
+                    AND produced_quantity=? AND unit=? FOR UPDATE
+                    """,Long.class,factory,request.id(),request.quantity(),request.unit());
+            if (versions.size()!=1) throw error(409,"STALE");
+            apply(factory,entry,request.id(),request.price(),versions.getFirst());
+        }
+    }
+
+    private record Request(String id,BigDecimal price,BigDecimal quantity,String unit) {}
+
+    private void apply(String factory,String entry,String id,BigDecimal price,long version) {
         if (jdbc.update("""
                 UPDATE finished_goods_batches SET unit_cost=?,version=version+1,updated_at=now()
                 WHERE factory_id=? AND id=? AND version=? AND deleted_at IS NULL
                   AND production_plan_id IS NULL AND unit_cost IS NULL
-                """,price,factory,id,row.version())!=1) throw error(409,"STALE");
+                """,price,factory,id,version)!=1) throw error(409,"STALE");
         jdbc.update("INSERT INTO pending_finished_cost_effects VALUES(?,'FINISHED',?,NULL,?)",entry,id,price);
         PendingSemiCostService.refreshOrderItems(jdbc,factory,entry,true);
         consistency.invalidateCostIndicators(factory);
-        return new PendingSemiCostService.Result(entry,version,1,null,List.of());
     }
 
     private boolean closed(String factory,String id) {

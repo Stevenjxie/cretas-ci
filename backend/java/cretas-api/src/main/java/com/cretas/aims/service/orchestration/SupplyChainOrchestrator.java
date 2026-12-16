@@ -540,7 +540,8 @@ public class SupplyChainOrchestrator {
 
             // ⑦a 独立提交成品入库，仓储写入失败也能继续推进计划。
             boolean finishedGoodsStepSucceeded = true;
-            if (!settlementMode && batch.getGoodQuantity() != null && batch.getGoodQuantity().signum() > 0) {
+            BigDecimal output = outputQuantity(batch);
+            if (!settlementMode && output != null && output.signum() > 0) {
                 finishedGoodsStepSucceeded = receiveFinishedGoods(batch);
             }
             // ⑦b 累加产量，独立判断这一计划是否完工。
@@ -999,6 +1000,8 @@ public class SupplyChainOrchestrator {
 
         ProductType productType = findBatchProduct(batch);
         String fgUnit = productType.getUnit();
+        BigDecimal nativeQty = outputQuantity(batch);
+        if (nativeQty==null || nativeQty.signum()<=0) return null;
         BigDecimal producedQty;
         BusinessException unitIssue = null;
         try {
@@ -1007,11 +1010,11 @@ public class SupplyChainOrchestrator {
             if (!"PRODUCT_UOM_UNCONFIGURED".equals(issue.getErrorCode())
                     || batch.getUnit() == null || batch.getUnit().isBlank()) throw issue;
             fgUnit = batch.getUnit();
-            producedQty = batch.getGoodQuantity();
+            producedQty = nativeQty;
             unitIssue = issue;
         }
         String conversionRemark = "kg".equals(batch.getUnit()) && "盒".equals(fgUnit)
-                ? "[P4]原kg=" + batch.getGoodQuantity().toPlainString()
+                ? "[P4]原kg=" + nativeQty.toPlainString()
                     + ", gramsPerUnit=" + productType.getGramsPerUnit().toPlainString()
                     + ", 换算=" + producedQty.toPlainString() + "盒"
                 : null;
@@ -1024,7 +1027,7 @@ public class SupplyChainOrchestrator {
         // Unplanned outputs can change stock units (e.g. kg to boxes). Preserve the total value.
         if (batch.getProductionPlanId()==null && batch.getUnitCost()!=null
                 && batch.getUnitCost().signum()>0 && producedQty.signum()>0) {
-            fg.setUnitCost(batch.getUnitCost().multiply(batch.getGoodQuantity())
+            fg.setUnitCost(batch.getUnitCost().multiply(nativeQty)
                     .divide(producedQty,4,java.math.RoundingMode.HALF_UP));
         }
         fg.setBatchNumber(fgBatchNumber);
@@ -1094,9 +1097,14 @@ public class SupplyChainOrchestrator {
 
     private BigDecimal convertOutput(ProductionBatch batch, String targetUnit, BigDecimal gramsPerUnit) {
         String sourceUnit = batch.getUnit();
-        BigDecimal converted = convertQuantity(batch.getGoodQuantity(), sourceUnit, targetUnit, gramsPerUnit);
+        BigDecimal converted = convertQuantity(outputQuantity(batch), sourceUnit, targetUnit, gramsPerUnit);
         return "kg".equals(sourceUnit) && "盒".equals(targetUnit)
                 ? converted.setScale(2, RoundingMode.HALF_UP) : converted;
+    }
+
+    private static BigDecimal outputQuantity(ProductionBatch batch) {
+        return batch.getGoodQuantity()==null && batch.getProductionPlanId()==null
+                ? batch.getActualQuantity() : batch.getGoodQuantity();
     }
 
     private ProductType findBatchProduct(ProductionBatch batch) {

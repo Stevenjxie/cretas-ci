@@ -86,6 +86,9 @@ public class WorkflowInstanceController {
     private com.cretas.aims.security.InsightPriceAccess salesAccess;
 
 
+    @Autowired
+    private com.cretas.aims.service.finance.PendingFinishedCostService finishedCosts;
+
     private final WorkflowEngineService workflowEngine;
     private final ApprovalWorkflowService approvalWorkflowService;
     private final UserRepository userRepository;
@@ -710,6 +713,12 @@ public class WorkflowInstanceController {
                             notes);
             businessEntityId = transfer.getId();
             businessStatus = transfer.getStatus().name();
+        } else if ("INVENTORY_ADJUSTMENT".equals(instance.getModuleCode())
+                && instance.getBusinessEntityId() != null && instance.getBusinessEntityId().startsWith("FC-")
+                && "FINISHED_COST_ADJUSTMENT".equals(instance.getContextJson().get("requestType"))) {
+            finishedCosts.decide(instance,user.getId(),action,user.getRoleCode(),notes,expectedNodeId);
+            businessEntityId = instance.getBusinessEntityId();
+            businessStatus = workflowEngine.getInstance(factoryId,instanceId).orElseThrow().getStatus().name();
         } else if ("INVENTORY_ADJUSTMENT".equals(instance.getModuleCode())
                 && instance.getBusinessEntityId() != null && instance.getBusinessEntityId().startsWith("SC-")
                 && "SEMI_COST_ADJUSTMENT".equals(instance.getContextJson().get("requestType"))) {

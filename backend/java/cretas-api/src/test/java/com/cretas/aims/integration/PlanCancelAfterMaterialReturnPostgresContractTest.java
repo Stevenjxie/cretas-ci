@@ -539,6 +539,33 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
         verifyCostEntry(anchor,day,orderId);
     }
 
+    private void costDocument(String scenario,String factory,java.time.LocalDate date) {
+        if (scenario.equals("INCOME_STATEMENT") || scenario.equals("SEQUENTIAL_LEDGER")) {
+            jdbc.update("""
+                    INSERT INTO voucher_export_records(id,factory_id,export_type,period_start,period_end,row_count,exported_by,created_at,updated_at)
+                    VALUES ('export858',?,?,?,?,1,7,now(),now())
+                    """,factory,scenario,date,date);
+            return;
+        }
+        String state = switch (scenario) {
+            case "VOID","REVERSED","DRAFT" -> scenario;
+            default -> "POSTED";
+        };
+        jdbc.update("""
+                INSERT INTO vouchers(id,factory_id,voucher_number,voucher_type,voucher_date,source_business_type,
+                      source_business_id,total_debit,total_credit,status,created_at,updated_at)
+                VALUES ('voucher858',?,'V858',?,?,'COST_CARRYOVER','cost-858',10,10,?,now(),now())
+                """,scenario.equals("OTHER") ? "OTHER858" : factory,
+                scenario.equals("REVENUE") ? "SALES_RECEIPT" : "COST_CARRYOVER",date,state);
+        if (scenario.equals("REVERSED")) {
+            jdbc.update("""
+                    INSERT INTO vouchers(id,factory_id,voucher_number,voucher_type,voucher_date,source_business_type,
+                          source_business_id,total_debit,total_credit,status,original_voucher_id,created_at,updated_at)
+                    VALUES ('mirror858',?,'R858','COST_CARRYOVER',?,'VOUCHER_REVERSAL','voucher858',10,10,'POSTED','voucher858',now(),now())
+                    """,factory,date);
+        }
+    }
+
     private void verifyCostEntry(String anchor, LocalDate day, String orderId) {
         new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
                 new org.springframework.core.io.ClassPathResource("db/flyway/V20261215_6791__pending_semi_cost_entry.sql"))
@@ -606,6 +633,23 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
                         entityManager.flush();
                         return java.util.Optional.of(instance);
                     });
+            for (String scenario : List.of("POSTED","VOID","REVERSED","DRAFT","OTHER","REVENUE","INCOME_STATEMENT","SEQUENTIAL_LEDGER")) {
+                tx.executeWithoutResult(status -> {
+                    costDocument(scenario,F,day);
+                    var result = controller.enter(F,stock,entry).getData();
+                    boolean frozen = List.of("POSTED","INCOME_STATEMENT","SEQUENTIAL_LEDGER").contains(scenario);
+                    assertThat(result.updatedBatches()).as(scenario).isEqualTo(frozen ? 0 : 1);
+                    assertThat(result.workflowId()!=null).as(scenario).isEqualTo(frozen);
+                    if (frozen) {
+                        assertThat(jdbc.queryForObject("SELECT unit_cost FROM semi_finished_inventory WHERE factory_id=? AND id=?",
+                                BigDecimal.class,F,stock)).isNull();
+                        assertThat(jdbc.queryForObject("SELECT cost_unit_price FROM sales_order_items WHERE sales_order_id=?",
+                                BigDecimal.class,orderId)).isEqualByComparingTo("3");
+                        assertThat(shipmentMargin.generate(F,day,day).getGrossProfit()).isNull();
+                    } else assertThat(shipmentMargin.generate(F,day,day).getGrossProfit()).isEqualByComparingTo("106");
+                    status.setRollbackOnly();
+                });
+            }
             tx.executeWithoutResult(status -> {
                 jdbc.update("""
                         INSERT INTO accounting_periods(id,factory_id,year,month,status,created_at,updated_at)

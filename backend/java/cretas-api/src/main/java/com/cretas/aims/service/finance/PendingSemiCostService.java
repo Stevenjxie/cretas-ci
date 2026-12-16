@@ -153,7 +153,10 @@ public class PendingSemiCostService {
                 input.documentRef().trim(),input.attachmentRef(),version,input.idempotencyKey().trim(),author);
 
         List<String> frozen = new ArrayList<>();
-        boolean sourceClosed = closed(factory,pool.planId());
+        // Freeze the entire replay before updating even the semi stock. A single anchor
+        // may feed multiple plans and order items with different shipment months.
+        var posted = postedShipment(jdbc,factory,pool.batch(),false);
+        boolean sourceClosed = posted!=null || closed(factory,pool.planId());
         if (sourceClosed) frozen.add(pool.planId());
         else if (jdbc.update("""
                 UPDATE semi_finished_inventory SET unit_cost=?, accumulated_cost=round(produced_quantity*?,2),
@@ -183,7 +186,7 @@ public class PendingSemiCostService {
         List<PendingOutput> pending = new ArrayList<>();
         // Several pending pools may feed one output. Only the last price completes it.
         for (Output out : outputs) {
-            if (closed(factory,out.plan())) {
+            if (posted!=null || closed(factory,out.plan())) {
                 frozen.add(out.id());
                 continue;
             }
@@ -217,7 +220,7 @@ public class PendingSemiCostService {
                     Map.of("requestType","SEMI_COST_ADJUSTMENT","batch",pool.batch(),"planId",pool.planId(),
                             "frozenTargets",frozen,"unit",pool.unit(),"quantity",pool.quantity()),author)
                     .filter(w -> w.getStatus()==ApprovalWorkflowInstance.InstanceStatus.RUNNING && w.getId()!=null)
-                    .orElseThrow(() -> conflict("APPROVAL"));
+                    .orElseThrow(() -> posted==null ? conflict("APPROVAL") : posted.unavailable());
             workflowId = instance.getId();
             jdbc.update("UPDATE pending_semi_cost_entries SET workflow_id=? WHERE factory_id=? AND id=?",
                     workflowId,factory,entry);
@@ -264,6 +267,49 @@ public class PendingSemiCostService {
                   ON period.year=extract(year FROM d) AND period.month=extract(month FROM d)
                   WHERE period.factory_id=? AND period.deleted_at IS NULL AND period.status<>'OPEN')
                 """,Boolean.class,factory,plan,factory,plan,factory,plan,factory));
+    }
+
+    record PostedShipment(String period,String reference) {
+        BusinessException unavailable() {
+            return new BusinessException(409,ErrorMessages.text("fgCost.POSTED","period",period,"reference",reference))
+                    .withCode("COST_POSTED_APPROVAL_REQUIRED").withHint(ErrorMessages.text("fgCost.POSTED.hint"));
+        }
+    }
+
+    // CostCarryoverService books by delivery date. A reversal mirror is itself
+    // POSTED but cancels the original. Revenue-only receipts have no COGS leg.
+    static PostedShipment postedShipment(JdbcTemplate jdbc,String factory,String source,boolean finished) {
+        String target = finished ? "SELECT CAST(? AS text) batch_id" : """
+                SELECT o.batch_id FROM pending_semi_outputs o JOIN finished_goods_batches b
+                  ON b.factory_id=o.factory_id AND b.id=o.batch_id AND b.unit_cost IS NULL AND b.deleted_at IS NULL
+                WHERE o.anchor=? AND o.factory_id=?
+                """;
+        var hits = jdbc.query("""
+                WITH targets AS (%s), affected AS (
+                    SELECT m.item_id,m.delivery_date FROM semi_cost_shipments m
+                    JOIN targets t ON t.batch_id=m.batch_id WHERE m.factory_id=?
+                ), dates AS (
+                    SELECT delivery_date d FROM affected
+                    UNION SELECT delivery_date FROM semi_cost_shipments
+                    WHERE factory_id=? AND item_id IN (SELECT item_id FROM affected)
+                ), documents AS (
+                    SELECT d,v.voucher_number ref FROM dates JOIN vouchers v
+                      ON v.factory_id=? AND v.voucher_date>=date_trunc('month',d)
+                      AND v.voucher_date<date_trunc('month',d)+interval '1 month'
+                    WHERE v.deleted_at IS NULL AND v.status='POSTED' AND v.original_voucher_id IS NULL
+                      AND v.source_business_type<>'VOUCHER_REVERSAL' AND v.voucher_type='COST_CARRYOVER'
+                    UNION ALL
+                    SELECT d,x.id FROM dates JOIN voucher_export_records x
+                      ON x.factory_id=? AND d BETWEEN x.period_start AND x.period_end
+                    WHERE x.deleted_at IS NULL AND x.export_type IN ('INCOME_STATEMENT','SEQUENTIAL_LEDGER',
+                        'CHRONOLOGICAL_LEDGER','GENERAL_LEDGER','SUBSIDIARY_LEDGER','KINGDEE_IMPORT_TEMPLATE',
+                        'VOUCHER','VOUCHERS')
+                )
+                SELECT to_char(d,'YYYY-MM'),ref FROM documents ORDER BY d,ref LIMIT 1
+                """.formatted(target),(rs,n) -> new PostedShipment(rs.getString(1),rs.getString(2)),
+                finished ? new Object[]{source,factory,factory,factory,factory}
+                        : new Object[]{source,factory,factory,factory,factory,factory});
+        return hits.isEmpty() ? null : hits.getFirst();
     }
 
     private void refreshOrderItems(String factory,String entry) {

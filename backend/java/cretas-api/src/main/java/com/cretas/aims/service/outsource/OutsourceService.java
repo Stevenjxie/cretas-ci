@@ -1149,6 +1149,9 @@ public class OutsourceService {
         if (supplied!=null && line.getOutputKind()!=OutsourceOrderLine.OutputKind.FINISHED) {
             throw com.cretas.aims.service.finance.PendingFinishedCostService.invalidInbound();
         }
+        if (supplied!=null && (unitCost!=null || line.getProductionPlanId()!=null)) {
+            throw com.cretas.aims.service.finance.PendingFinishedCostService.knownCost();
+        }
         String factoryId = order.getFactoryId();
         ProductType pt = productTypeRepository.findByIdAndFactoryId(line.getProductTypeId(), factoryId)
                 .orElseThrow(() -> new ResourceNotFoundException("产出产品不存在: " + line.getProductTypeId()));
