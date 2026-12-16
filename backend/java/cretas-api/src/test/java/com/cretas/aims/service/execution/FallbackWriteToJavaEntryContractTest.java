@@ -394,7 +394,8 @@ class FallbackWriteToJavaEntryContractTest {
                 .thenReturn(new BusinessRowScope.RecordAccess(null, "operator", true));
         ReflectionTestUtils.setField(tool, "rowScope", rows);
         ReflectionTestUtils.setField(tool, "purchaseService", purchases);
-        ReflectionTestUtils.setField(tool, "objectMapper", json);
+        ReflectionTestUtils.setField(tool, "objectMapper", json.copy().registerModule(
+                new com.cretas.aims.config.PriceSensitiveJacksonConfig().priceSensitiveJacksonModule()));
         doReturn(Map.of()).when(dispatch).extractParametersWithLLM(eq(F), anyString(), eq(tool), anyMap());
 
         // Exercise the last check independently: the earlier RBAC snapshot admits the request.
@@ -425,6 +426,7 @@ class FallbackWriteToJavaEntryContractTest {
         ReflectionTestUtils.setField(advice, "permissionService", permissions);
         ReflectionTestUtils.setField(advice, "userRepository", users);
         ReflectionTestUtils.setField(advice, "objectMapper", json);
+        ReflectionTestUtils.setField(tool, "priceView", advice);
         ReflectionTestUtils.setField(dispatch, "toolPriceAdvice", advice);
         var formatter = new ResultFormatterServiceImpl();
         ReflectionTestUtils.setField(formatter, "priceView", advice);
@@ -467,6 +469,7 @@ class FallbackWriteToJavaEntryContractTest {
                     assertThat(result.toString()).doesNotContain("876.54");
                     assertThat(text).doesNotContain("¥", "下单金额");
                 } else {
+                    assertThat(data.findValue("totalAmount")).as(result.toString()).isNotNull();
                     assertThat(data.findValue("totalAmount").asDouble()).isEqualTo(876.54);
                     assertThat(text).contains("876.54");
                 }
@@ -477,6 +480,7 @@ class FallbackWriteToJavaEntryContractTest {
             verify(gate).beforeRead(eq(ToolInvocationEntry.Site.TOOL_DISPATCH_B), eq(tool), anyMap());
         } finally {
             AiTurnToolTrace.clear();
+            com.cretas.aims.security.PriceSensitiveContext.clear();
             ToolInvocationEntry.installReadPermissionHook(previous);
         }
     }
