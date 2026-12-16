@@ -1,6 +1,5 @@
 """Offline ExcelParser → migrated PostgreSQL readback and quick-summary API."""
 import json
-from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -134,12 +133,24 @@ class TestQuickSummaryAccuracy:
         from fastapi import FastAPI
         from httpx import ASGITransport, AsyncClient
         from smartbi.api import insight
+        from tests.java_price_policy_stub import install_price_policy
 
         app = FastAPI()
         app.include_router(insight.router, prefix="/api/insight")
-        monkeypatch.setattr(insight, "can_view_insight_prices", AsyncMock(return_value=True))
+
+        @app.middleware("http")
+        async def set_identity(request, call_next):
+            request.state.auth_method = "jwt"
+            request.state.factory_id = "F_ACCURACY"
+            request.state.role = "viewer"
+            request.state.user_id = 42
+            request.state.upload_price_scope = False
+            return await call_next(request)
+
+        policy = install_price_policy(monkeypatch, {"UPLOAD": True})
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             response = await client.post("/api/insight/quick-summary", json=sample_quick_summary_data)
+        assert policy.asked == ["UPLOAD"]
         assert response.status_code == 200
         body = response.json()
         assert body["success"] is True
