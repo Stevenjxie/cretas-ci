@@ -411,6 +411,24 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
     /** 遍历中当前子树被 {@link PriceSpecOverride} 覆盖成的默认口径 (栈顶)。 */
     private static final ThreadLocal<Deque<String>> SPEC_OVERRIDES = ThreadLocal.withInitial(ArrayDeque::new);
 
+    private static void maskMaterialPurchaseAmounts(Object body) {
+        if (!(body instanceof ApiResponse<?> response)
+                || !(response.getData() instanceof Map<?, ?> analysis)
+                || !(analysis.get("materialConsumptions") instanceof List<?> rows)) return;
+
+        for (Object item : rows) {
+            if (!(item instanceof Map<?, ?> row)) continue;
+            // 无消耗记录时服务只放一条批次汇总，保留其合计。
+            if (row.size() == 2 && row.containsKey("cost") && "from batch summary cost".equals(row.get("note"))) continue;
+            for (var field : row.entrySet()) {
+                if ("unitPrice".equals(field.getKey()) || "unitCost".equals(field.getKey())
+                        || "cost".equals(field.getKey())) {
+                    field.setValue(null);
+                }
+            }
+        }
+    }
+
     @Override
     public boolean supports(MethodParameter returnType, Class<? extends HttpMessageConverter<?>> converterType) {
         // Only intercept JSON-serializable responses (skip binary streams, file uploads).
@@ -496,6 +514,10 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
                 : scope != null && !scope.purchase().isBlank() ? scope.purchase() : PriceSensitive.PURCHASE;
         MaskDecision decision = decide(currentUser, defaultSpec, purchaseSpec);
         java.util.function.Predicate<String> visible = decision.visible();
+        if (returnType != null && returnType.hasMethodAnnotation(BatchCostResponse.class)
+                && !visible.test(PriceSensitive.PURCHASE)) {
+            maskMaterialPurchaseAmounts(body);
+        }
         boolean canViewPrices = decision.canViewPrices();
         List<String> hiddenSpecs = decision.hiddenSpecs();
         boolean canViewFinance = decision.canViewFinance()

@@ -21,6 +21,7 @@ import com.cretas.aims.service.quality.InspectionStageService;
 import com.cretas.aims.entity.enums.ProcessingStageType;
 import com.cretas.aims.repository.QualityInspectionRepository;
 import com.cretas.aims.security.ActorIdentityGuard;
+import com.cretas.aims.security.BatchCostResponse;
 import com.cretas.aims.security.QualityReadAccess;
 import com.cretas.aims.service.AIEnterpriseService;
 import com.cretas.aims.service.MobileService;
@@ -900,6 +901,7 @@ public class ProcessingController {
      * 获取批次成本分析
      */
     @GetMapping("/batches/{batchId}/cost-analysis")
+    @BatchCostResponse
     @Operation(summary = "批次成本分析", description = "获取批次成本详细分析")
     public ApiResponse<Map<String, Object>> getBatchCostAnalysis(
             @PathVariable @Parameter(description = "工厂ID", example = "F001") String factoryId,
@@ -914,6 +916,7 @@ public class ProcessingController {
      * 返回完整的成本分解结构，包含原材料、人工、设备详情
      */
     @GetMapping("/batches/{batchId}/cost-analysis/enhanced")
+    @BatchCostResponse
     @Operation(summary = "增强版批次成本分析", description = "获取包含costBreakdown的完整成本分析")
     public ApiResponse<Map<String, Object>> getEnhancedBatchCostAnalysis(
             @PathVariable @Parameter(description = "工厂ID", example = "F001") String factoryId,
