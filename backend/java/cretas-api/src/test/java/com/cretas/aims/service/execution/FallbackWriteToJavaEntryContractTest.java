@@ -281,6 +281,7 @@ class FallbackWriteToJavaEntryContractTest {
         python.verify();
         assertThat(result.path("intentCode").asText()).isEqualTo(INTENT);
         assertThat(result.path("status").asText()).as(result.toString()).isEqualTo("WRITE_CONFIRM_REQUIRED");
+        assertThat(result.path("metadata").path("previewParams").path("taskId").asText()).isEqualTo("101");
         verify(taskService, never()).complete(anyString(), anyLong(), anyLong(), any());
     }
 
