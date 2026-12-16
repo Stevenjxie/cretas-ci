@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { useFinishedGoodsDisplay } from '@/utils/finishedGoodsDisplay';
+const { stockLabel, stockHelp } = useFinishedGoodsDisplay();
+import HeldBatchLinks from '@/components/HeldBatchLinks.vue';
+import { heldBatches, type HeldBatch } from '@/utils/finishedGoodsDisplay';
+const stockNotices = ref<HeldBatch[]>([]);
 import { finishedGoodsAvailable } from '@/utils/finishedGoodsBalance';
 import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
@@ -471,6 +476,7 @@ async function loadData() {
       { params },
     );
     if (res.success && res.data) {
+      stockNotices.value = heldBatches(res);
       const rows = res.data.content || [];
       await loadOwnerCustomers(rows);
       tableData.value = rows;
@@ -503,7 +509,7 @@ function isPendingInspection(row: TableRow): boolean {
   return String((row as Record<string, unknown>).status || '').toUpperCase() === 'PENDING_INSPECTION';
 }
 function statusType(row: TableRow) {
-  if (isDefective(row)) return 'danger';
+  if (isDefective(row) || ['FROZEN', 'EXPIRED', 'REVERSED'].includes(String(row.status))) return 'danger';
   if (isPendingInspection(row)) return 'warning';
   const avail = availableQty(row);
   if (avail <= 0) return 'danger';
@@ -511,8 +517,7 @@ function statusType(row: TableRow) {
   return 'success';
 }
 function statusLabel(row: TableRow) {
-  if (isDefective(row)) return '不良品(已隔离)';
-  if (isPendingInspection(row)) return '待检(质检放行后可发货)';
+  if (isPendingInspection(row) || (row.status && row.status !== 'AVAILABLE')) return stockLabel(row.status);
   const avail = availableQty(row);
   if (avail <= 0) return '已售罄';
   if (avail < (Number(row.producedQuantity) || 1) * 0.2) return '库存低';
@@ -598,11 +603,13 @@ function statusLabel(row: TableRow) {
         <el-table-column prop="productionDate" label="生产日期" width="120" />
         <el-table-column prop="expireDate" label="过期日期" width="120" />
         <el-table-column prop="storageLocation" label="库位" width="120" />
-        <el-table-column label="状态" width="100" align="center">
+        <el-table-column label="状态" min-width="200">
           <template #default="{ row }">
             <el-tag :type="statusType(row)" size="small">
               {{ statusLabel(row) }}
             </el-tag>
+            <div>{{ stockHelp(row.status) }}</div>
+            <HeldBatchLinks :rows="stockNotices.filter(b => b.batchId === row.id)" />
           </template>
         </el-table-column>
         <el-table-column label="操作" width="120" align="center" fixed="right">

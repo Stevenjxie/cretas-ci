@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { useFinishedGoodsDisplay } from '@/utils/finishedGoodsDisplay';
+const { stockLabel, stockHelp } = useFinishedGoodsDisplay();
+import HeldBatchLinks from '@/components/HeldBatchLinks.vue';
+import { heldBatches, type HeldBatch } from '@/utils/finishedGoodsDisplay';
+const stockNotices = ref<HeldBatch[]>([]);
 /**
  * 分仓库存查询 (PR #309 B2=B, 2026-05-11)
  *
@@ -262,7 +267,7 @@ async function exportFinishedSummary() {
       columns.map(column => t(`warehouse.finishedSummaryExport.${column}`)),
       ...rows.map(row => [
         row.factoryId, snapshot.warehouseCode, row.name ?? row.itemId, localizedUnit(row.unit),
-        row.status, row.ownership, row.ownerCustomerId, row.batchCount, row.quantity, row.available,
+        stockLabel(row.status), stockLabel(row.ownership), row.ownerCustomerId, row.batchCount, row.quantity, row.available,
         ...(canViewPrice ? [row.value] : []),
       ]),
     ]);
@@ -302,6 +307,7 @@ async function loadInventory() {
         || !isCompleteInventory(resp.data.products, resp.data.productCount)) {
         throw new Error('库存响应范围不一致或批次数据不完整，无法显示仓库汇总，请刷新重试');
       }
+      stockNotices.value = heldBatches(resp);
       data.value = resp.data;
     } else if (resp.success === false) {
       inventoryError.value = resp.message || '查询库存失败';
@@ -614,12 +620,13 @@ onMounted(async () => {
           <el-table-column prop="code" label="物料编码" width="140" />
           <el-table-column prop="name" label="物品名称" min-width="160" />
           <el-table-column prop="itemId" label="物品ID" min-width="140" />
-          <el-table-column label="归属" min-width="150"><template #default="{ row }">{{ row.ownerCustomerId ? `客户 ${row.ownerCustomerId}` : row.ownership || '未提供' }}</template></el-table-column>
+          <el-table-column label="归属" min-width="150"><template #default="{ row }">{{ row.ownerCustomerId ? `客户 ${row.ownerCustomerId}` : stockLabel(row.ownership) }}</template></el-table-column>
           <el-table-column prop="batchCount" label="批次数" width="90" />
           <el-table-column label="账面合计" width="130"><template #default="{ row }">{{ row.quantity == null ? '—' : fmtQty(row.quantity) }}</template></el-table-column>
           <el-table-column label="扣减后余量" width="130"><template #default="{ row }">{{ row.available == null ? '—' : fmtQty(row.available) }}</template></el-table-column>
           <el-table-column label="单位" width="80"><template #default="{ row }">{{ localizedUnit(row.unit) || '—' }}</template></el-table-column>
-          <el-table-column label="状态" width="110"><template #default="{ row }">{{ getStatusText(row.status) }}</template></el-table-column>
+          <el-table-column label="状态" width="110"><template #default="{ row }">{{ activeTab === 'products' ? stockLabel(row.status) : getStatusText(row.status) }}
+            <div v-if="activeTab === 'products'">{{ stockHelp(row.status) }}</div></template></el-table-column>
           <el-table-column v-if="priceVisible" label="库存成本估值" width="140"><template #default="{ row }">{{ row.value == null ? '—' : formatAmount(row.value) }}</template></el-table-column>
         </el-table>
       </template>
@@ -758,9 +765,12 @@ onMounted(async () => {
                 <span :class="getExpireDateClass(row)">{{ row.expireDate || '-' }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="状态" width="100" align="center">
+            <el-table-column label="状态" min-width="210">
               <template #default="{ row }">
-                <el-tag :type="getStatusType(row.status)" size="small">{{ getStatusText(row.status) }}</el-tag>
+                <el-tag :type="getStatusType(row.status)" size="small">{{ stockLabel(row.status) }}</el-tag>
+                <div>{{ stockLabel(row.ownership) }}</div>
+                <div v-if="stockHelp(row.status)">{{ stockHelp(row.status) }}</div>
+                <HeldBatchLinks :rows="stockNotices.filter(b => b.batchId === row.id)" />
               </template>
             </el-table-column>
           </el-table>

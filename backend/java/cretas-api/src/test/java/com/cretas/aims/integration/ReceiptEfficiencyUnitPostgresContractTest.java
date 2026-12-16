@@ -97,7 +97,7 @@ class ReceiptEfficiencyUnitPostgresContractTest {
     @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({FinishedGoodsRecallGuard.class,
+    @Import({FinishedGoodsRecallGuard.class, com.cretas.aims.service.quality.release.QcInspectionPolicy.class,
             ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class, SecondaryPlanFeedService.class,
             SettlementSemiStockingService.class, FinishedGoodsFeedServiceImpl.class,
             CustomerSuppliedSettlementCoverageGuard.class, UnitContractServiceImpl.class,
@@ -128,6 +128,12 @@ class ReceiptEfficiencyUnitPostgresContractTest {
     @MockBean com.cretas.aims.service.finance.ProductionCostConsistency productionCostConsistency;
     @MockBean com.cretas.aims.service.finance.ReturnedCostSynchronizationService returnedCostSynchronizationService;
     @MockBean PermissionService permissionService;
+    @MockBean com.cretas.aims.security.BusinessRowScope rowScope;
+
+    @org.junit.jupiter.api.AfterEach
+    void clearMockMvcRequest() {
+        org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+    }
     @MockBean UserRepository userRepository;
 
     @Autowired JdbcTemplate jdbc;
@@ -139,6 +145,54 @@ class ReceiptEfficiencyUnitPostgresContractTest {
     @Autowired ProductTypeRepository productTypes;
     @Autowired com.cretas.aims.service.processentry.ClerkProcessEntryService clerkEntry;
 
+    @Autowired com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository finishedGoods;
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void productionCompletionOnlyReportsActualPendingReceipt(boolean required) throws Exception {
+        Fixture sample = fixture("100", "kg", "100", "kg", "kg", null);
+        var product = productTypes.findById(plans.findById(sample.planId()).orElseThrow().getProductTypeId()).orElseThrow();
+        product.setInspectionRequired(required);
+        productTypes.saveAndFlush(product);
+        var mobile = org.mockito.Mockito.mock(com.cretas.aims.service.MobileService.class);
+        var actor = org.mockito.Mockito.mock(com.cretas.aims.dto.user.UserDTO.class);
+        when(actor.getId()).thenReturn(OPERATOR);
+        when(mobile.getUserFromToken(anyString())).thenReturn(actor);
+        var constructor = com.cretas.aims.controller.ProductionPlanController.class.getConstructors()[0];
+        var controller = (com.cretas.aims.controller.ProductionPlanController) constructor.newInstance(
+                java.util.Arrays.stream(constructor.getParameterTypes()).map(type ->
+                        type == ProductionPlanService.class ? (Object) planService
+                                : type == com.cretas.aims.service.MobileService.class ? mobile : null).toArray());
+        var feedback = new com.cretas.aims.controller.FinishedGoodsFeedback(finishedGoods, userRepository, permissionService);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "finishedGoodsFeedback", feedback);
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(feedback).build();
+        String base = "/api/mobile/" + F + "/production-plans/" + sample.planId();
+        var settle = ProductionSettlementRequest.builder().confirm(true).idempotencyKey("settle-" + sample.planId())
+                .actualSemiFinishedQuantity(BigDecimal.ZERO).materialVarianceReason("无原料领用").build();
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(base + "/settle")
+                        .header("Authorization", "Bearer test").contentType("application/json").content(JSON.writeValueAsBytes(settle)))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.heldBatches").doesNotExist());
+        var receipt = new ProductionWarehouseReceiptRequest();
+        receipt.setIdempotencyKey("receipt-" + sample.planId());
+        receipt.setReceivedQuantity(new BigDecimal("100"));
+        receipt.setQuantityUnit("kg");
+        var result = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(base + "/warehouse-receipt")
+                        .header("Authorization", "Bearer test").contentType("application/json").content(JSON.writeValueAsBytes(receipt)))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk()).andReturn();
+        var body = JSON.readTree(result.getResponse().getContentAsByteArray());
+        assertThat(finishedGoodsOf(sample.planId())).isOne();
+        if (required) {
+            assertThat(body.path("message").asText()).contains("100 kg", "待质检放行");
+            assertThat(body.at("/heldBatches/0/status").asText()).isEqualTo("PENDING_INSPECTION");
+            assertThat(body.at("/heldBatches/0/releasePath").isMissingNode()).isTrue();
+        } else {
+            assertThat(body.has("heldBatches")).isFalse();
+            assertThat(body.path("message").asText()).doesNotContain("待质检放行");
+        }
+    }
+
     private TransactionTemplate tx;
 
     @BeforeEach
@@ -149,6 +203,7 @@ class ReceiptEfficiencyUnitPostgresContractTest {
                 + "WHERE contype = 'f' AND connamespace = 'public'::regnamespace LOOP "
                 + "EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.t, r.conname); END LOOP; END $$");
         when(ownershipGuard.ofClerkAnchor(any(), any())).thenReturn(IntermediateOwnershipGuard.Owner.COMPANY);
+        when(rowScope.creatorIds(F)).thenReturn(java.util.List.of(OPERATOR));
         when(permissionService.hasPermission(any(), anyString())).thenReturn(true);
         when(userRepository.findById(any())).thenReturn(Optional.of(new User()));
         when(warehouseResolver.resolveFinishedGoodsId(anyString())).thenReturn("WH-FG-DW01");
