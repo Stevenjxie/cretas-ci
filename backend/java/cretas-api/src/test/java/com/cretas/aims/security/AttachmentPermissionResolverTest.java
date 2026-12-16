@@ -161,10 +161,22 @@ class AttachmentPermissionResolverTest {
     @DisplayName("✅ 报损附件已迁到 inventory，仓储角色可读写")
     void wastageRecord_usesInventoryPermissions() {
         User warehouseWorker = userWithRole(104L, FactoryUserRole.warehouse_worker);
-        String[] expected = {"inventory:read_write"};
-        when(permissionService.hasAnyPermission(eq(warehouseWorker), eq(expected))).thenReturn(true);
-        assertDoesNotThrow(() -> resolver.requireWrite(warehouseWorker, EntityType.WASTAGE_RECORD));
-        verify(permissionService).hasAnyPermission(eq(warehouseWorker), eq(expected));
+        java.util.Set<String> grants = new java.util.HashSet<>();
+        when(permissionService.hasAnyPermission(eq(warehouseWorker), any(String[].class)))
+                .thenAnswer(call -> {
+                    String[] requested = (String[]) call.getRawArguments()[1];
+                    assertEquals(java.util.Set.of("inventory:read_write", "warehouse:read_write"),
+                            java.util.Set.of(requested));
+                    return java.util.Arrays.stream(requested).anyMatch(grants::contains);
+                });
+        grants.add("inventory:read");
+        assertThrows(BusinessException.class, () -> resolver.requireWrite(warehouseWorker, EntityType.WASTAGE_RECORD));
+        for (String grant : java.util.List.of("inventory:read_write", "warehouse:read_write")) {
+            grants.clear();
+            grants.add(grant);
+            assertDoesNotThrow(() -> resolver.requireWrite(warehouseWorker, EntityType.WASTAGE_RECORD));
+        }
+        verify(permissionService, times(3)).hasAnyPermission(eq(warehouseWorker), any(String[].class));
     }
 
     @Test

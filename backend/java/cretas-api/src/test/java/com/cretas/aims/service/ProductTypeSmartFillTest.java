@@ -35,7 +35,7 @@ import static org.mockito.Mockito.when;
  *
  * <p>覆盖:
  * <ul>
- *   <li>Part A — 自动生成编号撞唯一约束 → 重新生成重试; 手输重复编号 → 友好 409 不重试;</li>
+ *   <li>Part A — 自动生成编号加锁取号，冲突返回 409; 手输重复编号 → 友好 409 不重试;</li>
  *   <li>Part B — suggestDefaults 名称匹配返回历史产品属性 / 无匹配→关键词大类+其余 null / 完全无把握→全 null;
  *       T150 扩展: 匹配时带温区/规格/标准克重/出成率; 历史产品字段为 null 时透传 null (禁假数据).</li>
  *   <li>Part C — T151/T152 LCS 公共子串信号: LCS ≥ 2 中文字即匹配 (T152 简化去占比限制).</li>
@@ -64,8 +64,8 @@ class ProductTypeSmartFillTest {
     // ==================== Part A: 编号去重健壮性 ====================
 
     @Test
-    @DisplayName("A1: 自动生成编号撞唯一约束 → 重新生成下一序号重试成功")
-    void create_generatedCodeCollision_retriesAndSucceeds() {
+    @DisplayName("A1: 加锁后取下一序号，冲突时由用户重新提交")
+    void create_generatedCodeCollision_requiresFreshSubmission() {
         ProductTypeDTO dto = baseDto();
         dto.setCode(null); // 自动生成
         dto.setProductCategory("FINISHED_PRODUCT");
@@ -77,16 +77,30 @@ class ProductTypeSmartFillTest {
                 .thenThrow(new DataIntegrityViolationException("duplicate code"))
                 .thenAnswer(inv -> inv.getArgument(0));
 
-        ProductTypeDTO result = service.createProductType("F001", dto);
+        assertThatThrownBy(() -> service.createProductType("F001", dto))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getCode()).isEqualTo(409));
+        var order = org.mockito.Mockito.inOrder(productTypeRepository);
+        order.verify(productTypeRepository).lockGeneratedCodeSequence("product_code:F001");
+        order.verify(productTypeRepository).findCodesByFactoryIdAndGeneratedPrefix("F001", "CPF001");
+        order.verify(productTypeRepository).save(any(ProductType.class));
 
+        verify(productTypeRepository, times(1)).save(any(ProductType.class));
+
+        ProductTypeDTO fresh = baseDto();
+        fresh.setCode(null);
+        fresh.setProductCategory("FINISHED_PRODUCT");
+        ProductTypeDTO result = service.createProductType("F001", fresh);
         assertThat(result).isNotNull();
-        assertThat(result.getCode()).isEqualTo("CPF0010014"); // 重试后的新序号
+        assertThat(result.getCode()).isEqualTo("CPF0010014");
+        verify(productTypeRepository, times(2)).lockGeneratedCodeSequence("product_code:F001");
+        verify(productTypeRepository).flush();
         verify(productTypeRepository, times(2)).save(any(ProductType.class));
     }
 
     @Test
-    @DisplayName("A2: 自动生成编号一直撞约束 → 重试上限后抛 409 (不裸 500)")
-    void create_generatedCodeAlwaysCollides_throws409AfterRetries() {
+    @DisplayName("A2: 自动生成编号撞约束 → 直接抛 409 (不裸 500)")
+    void create_generatedCodeCollision_throws409WithoutRetry() {
         ProductTypeDTO dto = baseDto();
         dto.setCode(null);
         dto.setProductCategory("FINISHED_PRODUCT");
