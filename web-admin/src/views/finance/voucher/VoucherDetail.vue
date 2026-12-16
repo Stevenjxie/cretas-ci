@@ -13,6 +13,7 @@
  */
 import { ref, computed, watch, onActivated, onDeactivated, onBeforeUnmount } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { i18n } from '@/i18n';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { ElMessage } from 'element-plus';
@@ -29,6 +30,7 @@ import {
   sumDebit,
   sumCredit,
   isBalanced,
+  hasMaskedEntry,
   VOUCHER_STATUS_LABEL,
   AUXILIARY_TYPE_LABEL,
   SOURCE_BUSINESS_TYPE_LABEL as EXISTING_SOURCE_LABEL,
@@ -90,19 +92,18 @@ function errorText(error: unknown, fallback: string): string {
 // ============================================================
 // Computed: 借/贷 合计 + 平衡 status (Rule 1 预先边界)
 // ============================================================
-const totalDebit = computed(() => {
-  return voucher.value ? sumDebit(voucher.value.entries) : 0;
+const maskedText = computed(() => i18n.global.t('common.dashboard.procurement.amountsHidden'));
+const balanced = computed<boolean | null>(() => {
+  const entries = voucher.value?.entries;
+  return !entries?.length || hasMaskedEntry(entries) ? null : isBalanced(entries);
 });
-
-const totalCredit = computed(() => {
-  return voucher.value ? sumCredit(voucher.value.entries) : 0;
-});
-
-const difference = computed(() => totalDebit.value - totalCredit.value);
-
-const balanced = computed(() => {
-  return voucher.value ? isBalanced(voucher.value.entries) : false;
-});
+const totalDebit = computed(() => voucher.value && balanced.value !== null ? sumDebit(voucher.value.entries) : null);
+const totalCredit = computed(() => voucher.value && balanced.value !== null ? sumCredit(voucher.value.entries) : null);
+const difference = computed(() => totalDebit.value == null || totalCredit.value == null
+  ? null : Math.abs(totalDebit.value - totalCredit.value));
+function displayAmount(value: number | null) {
+  return value == null ? maskedText.value : `¥${fmtAmount(value)}`;
+}
 
 const isDraft = computed(() => voucher.value?.status === 'DRAFT');
 const isPosted = computed(() => voucher.value?.status === 'POSTED');
@@ -127,7 +128,7 @@ const linkedVoucherId = computed(() => {
 
 // 过账 button 启用条件 (Rule 1 precondition):
 //   有写权限 + 是 DRAFT + 平衡 ✓
-const canPost = computed(() => canWrite.value && isDraft.value && balanced.value);
+const canPost = computed(() => canWrite.value && isDraft.value && balanced.value === true);
 
 // 作废 button: 任何非 VOID 状态都可作废
 const canVoid = computed(() => canWrite.value && !isVoid.value && !isReversed.value && !isProtectedRefundVoucher.value);
@@ -312,7 +313,7 @@ async function loadVoucher() {
 // Actions
 // ============================================================
 async function onPost() {
-  if (!voucher.value) return;
+  if (!voucher.value || !canPost.value) return;
   const context = captureContext();
   const currentVoucher = voucher.value;
   // Rule 2 context: 二次确认携带凭证号 + 金额
@@ -513,22 +514,22 @@ onBeforeUnmount(() => { pageActive.value = false; ++requestSequence; });
       <div class="vd-balance-grid">
         <div class="vd-balance-cell">
           <div class="vd-balance-label">借方合计</div>
-          <div class="vd-balance-value vd-debit">¥{{ fmtAmount(totalDebit) }}</div>
+          <div class="vd-balance-value vd-debit">{{ displayAmount(totalDebit) }}</div>
         </div>
         <div class="vd-balance-cell">
           <div class="vd-balance-label">贷方合计</div>
-          <div class="vd-balance-value vd-credit">¥{{ fmtAmount(totalCredit) }}</div>
+          <div class="vd-balance-value vd-credit">{{ displayAmount(totalCredit) }}</div>
         </div>
         <div class="vd-balance-cell">
           <div class="vd-balance-label">差额</div>
           <div
             class="vd-balance-value"
-            :class="{ 'vd-unbalanced': !balanced, 'vd-balanced': balanced }"
+            :class="{ 'vd-unbalanced': balanced === false, 'vd-balanced': balanced === true }"
           >
-            {{ balanced ? '¥0.00' : `¥${fmtAmount(Math.abs(difference))}` }}
+            {{ balanced ? '¥0.00' : displayAmount(difference) }}
           </div>
         </div>
-        <div class="vd-balance-cell vd-balance-status">
+        <div v-if="balanced !== null" class="vd-balance-cell vd-balance-status">
           <UBadge v-if="balanced" color="success" size="lg" icon="i-lucide-check">借贷平衡</UBadge>
           <UBadge v-else color="error" size="lg" icon="i-lucide-x">借贷不平衡</UBadge>
         </div>
@@ -580,11 +581,11 @@ onBeforeUnmount(() => { pageActive.value = false; ++requestSequence; });
           凭证已过账, 不可编辑. 如需修改请联系财务管理员先反结账.
         </span>
         <span v-else-if="isVoid" class="vd-hint-danger">凭证已作废, 不可恢复.</span>
-        <span v-else-if="!balanced" class="vd-hint-warning">
-          凭证借贷不平衡, 差额 ¥{{ fmtAmount(Math.abs(difference)) }}, 不可过账.
+        <span v-else-if="balanced === false" class="vd-hint-warning">
+          凭证借贷不平衡, 差额 ¥{{ fmtAmount(difference) }}, 不可过账.
         </span>
         <span v-else-if="!canWrite" class="vd-hint-warning">您没有财务写入权限, 无法操作.</span>
-        <span v-else class="vd-hint-success">凭证已平衡, 可过账.</span>
+        <span v-else-if="balanced" class="vd-hint-success">凭证已平衡, 可过账.</span>
       </div>
       <div class="vd-actions-buttons">
         <UButton v-if="isDraft" :disabled="!canPost" data-testid="voucher-post" @click="onPost">过账</UButton>
@@ -614,7 +615,7 @@ onBeforeUnmount(() => { pageActive.value = false; ++requestSequence; });
             <strong>凭证号:</strong> {{ voucher.voucherNumber }} ({{ voucherTypeLabel }})
           </p>
           <p>
-            <strong>金额:</strong> ¥{{ fmtAmount(totalDebit) }}
+            <strong>金额:</strong> {{ displayAmount(totalDebit) }}
           </p>
           <p>
             <strong>状态:</strong>

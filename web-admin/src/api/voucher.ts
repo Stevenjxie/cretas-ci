@@ -81,8 +81,8 @@ export interface Voucher {
   voucherDate: string;  // ISO date "YYYY-MM-DD"
   sourceBusinessType: string;
   sourceBusinessId: string;
-  totalDebit: number;
-  totalCredit: number;
+  totalDebit: number | null;
+  totalCredit: number | null;
   status: VoucherStatus;
   createdBy?: number | null;
   approvedBy?: number | null;
@@ -317,6 +317,11 @@ export const AUXILIARY_TYPE_LABEL: Record<AuxiliaryType, string> = {
   INVENTORY: '存货',
   OUTSOURCER: '委外商',
 };
+
+// VoucherEntrySpec allows null on the unused side. Masking removes both sides.
+export function hasMaskedEntry(entries: VoucherEntry[]): boolean {
+  return entries.some(e => e.debit == null && e.credit == null);
+}
 
 /** 计算 sum(debit) — number-safe (null → 0). */
 export function sumDebit(entries: VoucherEntry[]): number {
