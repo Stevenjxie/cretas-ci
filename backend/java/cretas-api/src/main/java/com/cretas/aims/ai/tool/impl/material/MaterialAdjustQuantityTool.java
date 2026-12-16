@@ -175,4 +175,22 @@ public class MaterialAdjustQuantityTool extends AbstractBusinessTool {
     public AccessMode getAccessMode() {
         return AccessMode.WRITE;
     }
+
+    @Override
+    public boolean supportsPreview() {
+        return true;
+    }
+
+    @Override
+    public boolean requiresPermissionForPreview() {
+        return true;
+    }
+
+    @Override
+    protected Map<String, Object> doPreview(String factoryId, Map<String, Object> params, Map<String, Object> context) {
+        Long actor = com.cretas.aims.security.ActorIdentityGuard.requireFactoryToolActor(factoryId, context);
+        return MaterialWritePreview.checked(materialBatchService.previewChange(factoryId, getString(params, "batchId"),
+                MaterialBatchService.PreviewOperation.ADJUST, getBigDecimal(params, "quantity"), null,
+                actor, getString(params, "reason"), null));
+    }
 }

@@ -71,7 +71,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringJUnitConfig(MaterialBatchLowStockProxyContractTest.Config.class)
-@MockBean({MaterialBatchAdjustmentRepository.class, MaterialConsumptionRepository.class,
+@MockBean({com.cretas.aims.repository.UserRepository.class, com.cretas.aims.service.PermissionService.class,
+        MaterialBatchAdjustmentRepository.class, MaterialConsumptionRepository.class,
         ProductionPlanBatchUsageRepository.class, MaterialBatchMapper.class, ExcelUtil.class,
         FuturePlanMatchingService.class, SupplierRepository.class, MaterialBatchDateCorrectionRepository.class,
         MaterialBatchCostCorrectionRepository.class, QcReleaseRecordRepository.class,
@@ -98,7 +99,8 @@ class MaterialBatchLowStockProxyContractTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableAspectJAutoProxy
-    @Import({DataScopeAspect.class, MaterialBatchServiceImpl.class, MaterialBatchController.class,
+    @Import({com.cretas.aims.service.material.MaterialPreviewPrices.class,
+            com.cretas.aims.security.PriceVisibility.class, DataScopeAspect.class, MaterialBatchServiceImpl.class, MaterialBatchController.class,
             MaterialLowStockAlertTool.class})
     static class Config {
         @Bean
