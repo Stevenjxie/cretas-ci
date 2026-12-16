@@ -1,5 +1,6 @@
 package com.cretas.aims.service.finance;
 
+import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import com.cretas.aims.dto.finance.report.IncomeStatementDTO;
 import com.cretas.aims.dto.finance.report.ShippedRevenueBasis;
 import com.cretas.aims.entity.FactorySettings;
@@ -24,6 +25,8 @@ class ShipmentSkuMarginRecoveryContractTest {
     IncomeStatementService financial; SalesReturnCostService salesReturnCosts; ShipmentSkuMarginService service;
     FactorySettingsRepository factorySettings;
     ShipmentNetRevenueService netRevenue;
+    final com.cretas.aims.service.production.PendingProductionCost pendingCosts =
+            mock(com.cretas.aims.service.production.PendingProductionCost.class);
     @BeforeEach void setup() {
         db=new EmbeddedDatabaseBuilder().generateUniqueName(true).setType(EmbeddedDatabaseType.H2).build();
         jdbc=new JdbcTemplate(db);
@@ -38,7 +41,7 @@ class ShipmentSkuMarginRecoveryContractTest {
         netRevenue = mock(ShipmentNetRevenueService.class);
         service=new ShipmentSkuMarginService(repo,jdbc,financial,em,salesReturnCosts,
                 factorySettings, netRevenue,
-                mock(com.cretas.aims.service.production.PendingProductionCost.class));
+                pendingCosts);
         lenient().when(salesReturnCosts.returnedRevenue(anyString(),any(),any())).thenReturn(BigDecimal.ZERO);
         lenient().when(salesReturnCosts.returnedCost(anyString(),any(),any())).thenReturn(BigDecimal.ZERO);
         when(financial.generate(F,2026,10,2026,10)).thenReturn(statement("720","346.12",0));
@@ -106,6 +109,28 @@ class ShipmentSkuMarginRecoveryContractTest {
         movements(m(1,"A","a","1","7"));var result=service.generate(F,START,END);
         money("15",result.getTotalRevenue());money("1",result.getRows().get(0).getQuantity());
     }
+    @Test void productionPendingUsesOneReasonAcrossReportsAndChat() {
+        record("s", F, "SHIPMENT", "SHIPPED");
+        line(1, "s", "A", "box", "1", "15");
+        movements(m(1, "A", "a", "1", null));
+        when(pendingCosts.findPendingShipmentLines(F, START, END)).thenReturn(List.of(
+                new com.cretas.aims.service.production.PendingProductionCost.PendingShipmentLine(1L, 5L)));
+        for (String language : List.of("zh-CN", "en-US", "it-IT")) {
+            try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind(language)) {
+                var sku = service.generate(F, START, END);
+                var summary = service.summarize(F, START, END);
+                String reason = FinanceReportText.say("shipped.unavailable.costPending", 1);
+                assertEquals(ShippedGrossProfitDTO.COST_PENDING, sku.getReconciliationStatus());
+                assertEquals(ShippedGrossProfitDTO.COST_PENDING, summary.getStatus());
+                assertEquals(reason, summary.getUnavailableReason());
+                assertEquals(reason, sku.getPendingProductionCostMessage());
+                assertEquals(reason, sku.getRows().getFirst().getUnavailableReason());
+                assertEquals(reason, sku.getRows().getFirst().getSources().getFirst().getUnavailableReason());
+                assertTrue(new ShippedGrossProfitChatQuery(service, null, null, null).answer(summary).contains(reason));
+            }
+        }
+    }
+
     @Test void missingCostLocalizesTheSourceReasonAndPreservesStrictSummary() {
         record("s", F, "SHIPMENT", "SHIPPED");
         line(1, "s", "A", "盒", "1", "15");
@@ -113,12 +138,23 @@ class ShipmentSkuMarginRecoveryContractTest {
         for (String language : List.of("zh-CN", "en-US", "it-IT")) {
             try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind(language)) {
                 var result = service.generate(F, START, END);
-                assertEquals("COST_PENDING", result.getReconciliationStatus());
-                assertEquals(com.cretas.aims.i18n.InterfaceMessages.text("shipment.cost"),
+                assertEquals(ShippedGrossProfitDTO.COST_INCOMPLETE, result.getReconciliationStatus());
+                String reason = FinanceReportText.say("shipped.unavailable.costIncomplete",
+                        com.cretas.aims.i18n.InterfaceMessages.text("shipment.cost"));
+                assertEquals(reason,
                         result.getRows().get(0).getSources().get(0).getUnavailableReason());
-                assertEquals(FinanceReportText.say("shipped.unavailable.costPending", 1),
+                assertEquals(reason,
                         result.getRows().get(0).getUnavailableReason());
-                assertEquals("COST_INCOMPLETE", service.summarize(F, START, END).getStatus());
+                var summary = service.summarize(F, START, END);
+                assertEquals(ShippedGrossProfitDTO.COST_INCOMPLETE, summary.getStatus());
+                assertEquals(reason, summary.getUnavailableReason());
+                assertEquals(reason, result.getReconciliationMessage());
+                String localized = FinanceReportText.incompleteBatchCost("");
+                assertTrue(new ShippedGrossProfitChatQuery(service, null, null, null).answer(summary).contains(localized));
+                if (!language.equals("zh-CN")) {
+                    assertFalse(reason.matches(".*\\p{IsHan}.*"));
+                    assertFalse(FinanceReportText.pendingShipmentCost(1).matches(".*\\p{IsHan}.*"));
+                }
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.cretas.aims.ai.tool.impl.report;
 
+import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope;
@@ -89,7 +90,9 @@ class ReportSalesMarginSummaryToolContractTest {
         assertEquals(2, data.path("pendingProductionCostCount").asInt());
         assertFalse(data.hasNonNull("grossProfit"));
         assertFalse(data.hasNonNull("marginRate"));
-        assertTrue(result.path("message").asText().contains("成本待补，毛利和毛利率未知"));
+        assertEquals(ShippedGrossProfitDTO.COST_PENDING, data.path("costStatus").asText());
+        assertTrue(result.path("message").asText().contains(
+                com.cretas.aims.service.finance.FinanceReportText.say("shipped.unavailable.costPending", 2)));
     }
 
     private JsonNode run() throws Exception {

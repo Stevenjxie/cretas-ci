@@ -55,8 +55,13 @@ public class ShippedGrossProfitChatQuery {
                         ? "shippedProfit.net" : "shippedProfit.gross"),
                 amount(result.getRevenue()), amount(result.getCost()), amount(result.getGrossProfit()),
                 result.getMarginRate() == null ? amount(null) : result.getMarginRate().toPlainString() + "%",
-                ShippedGrossProfitDTO.OK.equals(result.getStatus())
-                        ? "" : ChatReadMessages.text("shippedProfit.status." + result.getStatus(), result.getPendingProductionCostCount()));
+                switch (result.getStatus()) {
+                    case ShippedGrossProfitDTO.OK -> "";
+                    case ShippedGrossProfitDTO.COST_PENDING ->
+                            FinanceReportText.pendingShipmentCost(result.getPendingProductionCostCount());
+                    case ShippedGrossProfitDTO.COST_INCOMPLETE -> FinanceReportText.incompleteBatchCost("");
+                    default -> ChatReadMessages.text("shippedProfit.status." + result.getStatus());
+                });
     }
 
     private static String amount(BigDecimal value) {

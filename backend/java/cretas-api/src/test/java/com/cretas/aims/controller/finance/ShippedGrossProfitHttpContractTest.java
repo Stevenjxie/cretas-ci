@@ -1,5 +1,6 @@
 package com.cretas.aims.controller.finance;
 
+import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.config.PriceSensitiveJacksonConfig;
@@ -192,12 +193,12 @@ class ShippedGrossProfitHttpContractTest {
         when(repo.findShippedMovementsForLedger(F, START, END)).thenThrow(new BusinessException(409,
                 "出货批次扣库记录或单位不完整，本次未结转，请核对实际出货批次和数量"));
         call(true)
-                .andExpect(jsonPath("$.data.status").value("COST_INCOMPLETE"))
+                .andExpect(jsonPath("$.data.status").value(ShippedGrossProfitDTO.COST_INCOMPLETE))
                 .andExpect(jsonPath("$.data.revenue").value(143.10))
                 .andExpect(jsonPath("$.data.cost").value(nullValue()))
                 .andExpect(jsonPath("$.data.grossProfit").value(nullValue()))
                 .andExpect(jsonPath("$.data.marginRate").value(nullValue()))
-                .andExpect(jsonPath("$.data.unavailableReason", containsString("出库批次成本不完整")))
+                .andExpect(jsonPath("$.data.unavailableReason", containsString("实际批次成本不完整，请核对出库及退货回库记录")))
                 .andExpect(jsonPath("$.data.unavailableReason", containsString("出货批次扣库记录或单位不完整")));
     }
 

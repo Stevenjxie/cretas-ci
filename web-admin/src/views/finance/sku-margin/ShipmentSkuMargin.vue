@@ -174,7 +174,10 @@ function traceUrl(batchNumber: string): string {
         <template #empty>{{ t('smartbi.skuMargin.noShipmentsInThisPeriod') }}</template>
         <template #quantity-cell="{ row }">{{ row.original.quantity }} {{ unitName(row.original.unit) }}</template>
         <template #revenue-cell="{ row }">{{ fmtMoney(row.original.revenue) }}</template>
-        <template #cost-cell="{ row }">{{ fmtMoney(row.original.cost) }}</template>
+        <template #cost-cell="{ row }">
+          {{ fmtMoney(row.original.cost) }}
+          <div v-if="row.original.unavailableReason" class="basis cost-reason">{{ row.original.unavailableReason }}</div>
+        </template>
         <template #grossProfit-cell="{ row }">{{ fmtMoney(row.original.grossProfit) }}</template>
         <template #marginRate-cell="{ row }">{{ fmtPct(row.original.marginRate) }}</template>
         <template #sources-cell="{ row }">
@@ -199,7 +202,8 @@ function traceUrl(batchNumber: string): string {
           {{ t('smartbi.skuMargin.costsAreSubtractedBeforeRoundingTo', { v0: fmtMoney(reconciliationRoundingDifference) }) }}
         </p>
       </section>
-      <UAlert :title="data.reconciliationMessage" :color="data.reconciliationStatus === 'MATCH' ? 'success' : 'warning'" variant="soft"
+      <UAlert :title="data.reconciliationStatus === 'COST_PENDING' || data.reconciliationStatus === 'COST_INCOMPLETE'
+        ? data.pendingProductionCostMessage || data.reconciliationMessage : data.reconciliationMessage" :color="data.reconciliationStatus === 'MATCH' ? 'success' : 'warning'" variant="soft"
         :icon="data.reconciliationStatus === 'MATCH' ? 'i-lucide-circle-check' : 'i-lucide-triangle-alert'"
         :data-type="data.reconciliationStatus === 'MATCH' ? 'success' : 'warning'" class="reconciliation" />
       <p v-if="data.financialStatement" class="financial-values">
@@ -229,6 +233,7 @@ function traceUrl(batchNumber: string): string {
             <h4>{{ source.deliveryNumber || t('smartbi.skuMargin.shipmentNumberNotSaved') }} · {{ t('smartbi.skuMargin.line', { line: source.shipmentLineId }) }}</h4>
             <a :href="shipmentSourceUrl(factoryId, period, selected.productTypeId, source.shipmentLineId)">{{ t('smartbi.skuMargin.openThisLine') }}</a>
             <p>{{ t('smartbi.skuMargin.shippedRevenueCost', { v0: source.deliveryDate, v1: source.quantity, v2: unitName(source.unit), v3: fmtMoney(source.revenue), v4: fmtMoney(source.cost) }) }}</p>
+            <p v-if="source.unavailableReason" class="basis">{{ source.unavailableReason }}</p>
             <UTable :data="source.batches" :columns="batchColumns" class="cs-table">
               <template #batchNumber-cell="{ row }">
                 <div>{{ row.original.batchNumber || t('smartbi.skuMargin.batchNumberNotSaved') }}</div>
@@ -250,6 +255,7 @@ function traceUrl(batchNumber: string): string {
 .shipment-margin { margin-bottom: var(--cs-space-5); }
 h3 { margin: 0 0 12px; font-size: var(--cs-type-section); font-weight: 600; color: var(--cs-text); }
 .basis { color: var(--cs-muted); font-size: 13px; line-height: 1.7; margin: 10px 0; }
+.cost-reason { max-width: 24rem; white-space: normal; overflow-wrap: anywhere; }
 .totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--cs-space-3); margin: 0 0 var(--cs-space-4); }
 .totals.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .totals > div { padding: var(--cs-space-3) var(--cs-space-4); background: var(--cs-surface-subtle); border: 1px solid var(--cs-border); border-radius: var(--cs-radius-sm); }

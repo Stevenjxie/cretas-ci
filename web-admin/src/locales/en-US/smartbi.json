@@ -140,7 +140,7 @@
   "smartbi.dashboard.quick.margin": "Which product has the highest gross profit?",
   "smartbi.dashboard.quick.materialCost": "Have raw material costs increased?",
   "smartbi.dashboard.quick.topCustomer": "Which customer purchased the most this month?",
-  "smartbi.salesMargin.pending": "Production cost pending on {count} shipment line(s)",
+  "smartbi.salesMargin.pending": "Production cost pending on {count} shipment line(s). Gross profit and gross margin percentage are unavailable.",
   "smartbi.salesMargin.unavailable": "Cost data covers {coverage} of revenue. The gross margin percentage is unavailable.",
   "smartbi.shippedGp.title": "System gross profit (by shipped revenue)",
   "smartbi.shippedGp.loadFailedBackend": "Failed to load system gross profit ({reason})",
