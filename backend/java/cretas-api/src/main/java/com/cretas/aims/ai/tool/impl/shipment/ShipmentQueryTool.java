@@ -93,8 +93,10 @@ public class ShipmentQueryTool extends AbstractBusinessTool {
         // shipmentNumber: 出货单号（可选，精确查询）
         Map<String, Object> shipmentNumber = new HashMap<>();
         shipmentNumber.put("type", "string");
-        shipmentNumber.put("description", "出货单号，用于精确查询单个出货单");
+        shipmentNumber.put("description", "用户提供的完整出货单号，原样保留字母、数字和连接符。未提供时留空。");
         properties.put("shipmentNumber", shipmentNumber);
+        schema.put(com.cretas.aims.service.execution.ToolDispatchService.EXTRACT_OPTIONAL_ONLY,
+                List.of("shipmentNumber"));
 
         // shipmentId: 出货单ID（可选，精确查询）
         Map<String, Object> shipmentId = new HashMap<>();
