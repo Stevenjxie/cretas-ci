@@ -276,6 +276,12 @@
             </exclusions>
         </dependency>
 
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-csv</artifactId>
+            <version>1.8</version>
+        </dependency>
+
         <!-- Apache Commons IO - required by POI for streaming -->
         <dependency>
             <groupId>commons-io</groupId>

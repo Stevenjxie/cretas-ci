@@ -6,6 +6,9 @@ import com.cretas.aims.dto.smartbi.ExcelParseResponse;
 import com.cretas.aims.dto.smartbi.FieldMappingResult;
 import com.cretas.aims.dto.smartbi.SheetInfo;
 
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
 import java.util.Optional;
@@ -139,6 +142,9 @@ public interface ExcelDynamicParserService {
      * @return Sheet 信息列表
      */
     List<SheetInfo> listSheets(InputStream inputStream);
+
+    /** Filename-aware inventory for uploads, including single-sheet CSV files. */
+    List<SheetInfo> listSheets(MultipartFile file, boolean reconcile) throws IOException;
 
     default List<SheetInfo> listSheetsForReconciliation(InputStream inputStream) {
         return listSheets(inputStream);

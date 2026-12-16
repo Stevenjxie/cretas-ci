@@ -1733,7 +1733,7 @@ public class SmartBIUploadFlowServiceImpl implements SmartBIUploadFlowService {
         // 获取 Sheet 信息列表
         List<SheetInfo> sheetInfoList;
         try {
-            sheetInfoList = batchSheetInventory(factoryId, fileBytes);
+            sheetInfoList = batchSheetInventory(factoryId, fileName, fileBytes);
         } catch (Exception e) {
             log.error("获取 Sheet 列表失败: {}", e.getMessage(), e);
             return BatchUploadResult.builder()
@@ -1864,7 +1864,7 @@ public class SmartBIUploadFlowServiceImpl implements SmartBIUploadFlowService {
         // 获取 Sheet 信息列表
         List<SheetInfo> sheetInfoList;
         try {
-            sheetInfoList = batchSheetInventory(factoryId, fileBytes);
+            sheetInfoList = batchSheetInventory(factoryId, fileName, fileBytes);
         } catch (Exception e) {
             log.error("获取 Sheet 列表失败: {}", e.getMessage(), e);
             safeCallback.accept(UploadProgressEvent.error("获取 Sheet 列表失败: " + e.getMessage()));
@@ -1948,10 +1948,9 @@ public class SmartBIUploadFlowServiceImpl implements SmartBIUploadFlowService {
         }
     }
 
-    private List<SheetInfo> batchSheetInventory(String factoryId, byte[] bytes) {
-        var stream = new ByteArrayInputStream(bytes);
-        return importReconCapture != null && importReconCapture.configured(factoryId)
-                ? excelParserService.listSheetsForReconciliation(stream) : excelParserService.listSheets(stream);
+    private List<SheetInfo> batchSheetInventory(String factoryId, String fileName, byte[] bytes) throws IOException {
+        return excelParserService.listSheets(createMultipartFile(fileName, bytes),
+                importReconCapture != null && importReconCapture.configured(factoryId));
     }
 
     /**
@@ -2232,7 +2231,7 @@ public class SmartBIUploadFlowServiceImpl implements SmartBIUploadFlowService {
         int sheetIndex = -1;
 
         try {
-            List<SheetInfo> sheetInfoList = excelParserService.listSheets(new ByteArrayInputStream(fileBytes));
+            List<SheetInfo> sheetInfoList = excelParserService.listSheets(createMultipartFile(fileName, fileBytes), false);
             for (int i = 0; i < sheetInfoList.size(); i++) {
                 if (sheetInfoList.get(i).getName().equals(sheetName)) {
                     sheetIndex = i;
