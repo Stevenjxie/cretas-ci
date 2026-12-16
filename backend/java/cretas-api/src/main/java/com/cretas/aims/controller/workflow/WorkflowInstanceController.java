@@ -1418,7 +1418,7 @@ public class WorkflowInstanceController {
             var context = inst.getContextJson();
             if (context != null && ("FINISHED_COST_ADJUSTMENT".equals(context.get("requestType"))
                     || "SEMI_COST_ADJUSTMENT".equals(context.get("requestType")))) {
-                return bizId + " · " + com.cretas.aims.i18n.ErrorMessages.text("fgCost.APPROVAL",
+                return bizId + " · " + com.cretas.aims.i18n.ErrorMessages.text("fgCost.APPROVAL_SUMMARY",
                         "batch",String.valueOf(context.get("batch")),
                         "mode","C".equals(context.get("costMode")) ? "C" : "A");
             }
