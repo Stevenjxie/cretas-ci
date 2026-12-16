@@ -191,6 +191,7 @@ class TransferInRecallStocktakePostgresContractTest {
         FinishedGoodsBatch received = batches.findById(targetId).orElseThrow();
         assertThat(received.getFactoryId()).isEqualTo(to);
         assertThat(received.getProducedQuantity()).isEqualByComparingTo("10");
+        assertThat(received.getUnitCost()).isEqualByComparingTo("2.50");
         assertThat(received.getStatus()).as("调入后状态").isEqualTo(recalled
                 ? FinishedGoodsBatch.Status.DEFECTIVE : FinishedGoodsBatch.Status.AVAILABLE);
         if (recalled) {
