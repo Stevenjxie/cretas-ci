@@ -125,6 +125,34 @@ class IntentAskPolicyWireContractTest {
     }
 
     @Test
+    void fallbackThresholdClampsLowValuesAndDefaultsInvalidOnes() {
+        String key = ThresholdKeys.AI_INTENT_FALLBACK_ACCEPT_THRESHOLD;
+        Map.of("0.01", .7, "1.5", .9, "invalid", .9, "0.85", .85, "1.0", 1.0).forEach((raw, expected) -> {
+            String factory = "F_" + raw;
+            rows.put(factory + "|" + key, FactoryThreshold.builder().factoryId(factory).thresholdKey(key)
+                    .category(ThresholdCategory.AI).valueType(ThresholdValueType.DOUBLE).thresholdValue(raw).build());
+            sentPolicy(factory);
+            assertEquals(expected.doubleValue(), pythonBodies.get(pythonBodies.size() - 1)
+                    .path("fallbackAcceptThreshold").asDouble(), raw);
+        });
+    }
+
+    @Test
+    void missingAccessFilterRequiresConfirmationForPromotedRead() {
+        ReflectionTestUtils.setField(intentService, "accessModeFilter", null);
+        responseData = """
+                {"bestMatch":{"intentCode":"SHIPMENT_QUERY"},"confidence":0.9999,"matchMethod":"LLM",
+                 "topCandidates":[{"intentCode":"SHIPMENT_QUERY","confidence":0.9999}],
+                 "timingMs":{"fallbackUnavailableActionRead":1,"purposeReadOnly":1},"requiresConfirmation":false}
+                """;
+        IntentMatchResult held = intentService.recognizeIntentWithConfidence(
+                "q", "F_READ", 3, 7L, "warehouse_worker", null);
+        assertEquals(true, held.asksForClarification());
+        assertEquals(false, held.hasMatch());
+        assertEquals(1L, held.getTimingMs().get("purposeConfirmationOnly"));
+    }
+
+    @Test
     void fallbackThresholdUsesFactoryThenGlobal() {
         String key = "ai.intent.fallback_accept_threshold";
         rows.put("F_HIGH|" + key, FactoryThreshold.builder().factoryId("F_HIGH").thresholdKey(key)
