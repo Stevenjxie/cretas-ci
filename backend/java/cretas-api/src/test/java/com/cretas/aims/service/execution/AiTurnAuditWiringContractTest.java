@@ -115,9 +115,16 @@ class AiTurnAuditWiringContractTest {
                 var completion = llm.chatCompletionWithTools(List.of(ChatMessage.user(input.getUserInput())),
                         List.of(), "auto");
                 assertThat(completion.hasError()).isFalse();
-                String result = ToolInvocationEntry.invoke(ToolInvocationEntry.Invocation.of(
+                var invocation = ToolInvocationEntry.Invocation.of(
                                 ToolInvocationEntry.Site.TOOL_DISPATCH_B, tool, new ToolCall(), input.getContext())
-                        .readOnly(new WriteGuardService()).role(Optional::empty));
+                        .readOnly(new WriteGuardService()).role(Optional::empty);
+                String result;
+                if (Boolean.TRUE.equals(input.getContext().get("cacheHit"))) {
+                    result = ToolInvocationEntry.replayRead(invocation, "{\"success\":true,\"data\":{\"count\":58}}");
+                    org.mockito.Mockito.verify(tool, org.mockito.Mockito.never()).execute(any(), any());
+                } else {
+                    result = ToolInvocationEntry.invoke(invocation);
+                }
                 answer = dispatch.parseToolResultToResponse(result, intent);
                 if (Boolean.TRUE.equals(input.getContext().get("wrapped"))) {
                     answer.setStatus("SUCCESS");
@@ -243,8 +250,8 @@ class AiTurnAuditWiringContractTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void auditsFinalReadGateRefusal(boolean sse) throws Exception {
+    @org.junit.jupiter.params.provider.CsvSource({"false,false", "true,false", "false,true", "true,true"})
+    void auditsFinalReadGateRefusal(boolean sse, boolean cacheHit) throws Exception {
         var previous = ToolInvocationEntry.readPermissionHook();
         var hook = mock(ToolInvocationEntry.ReadPermissionHook.class);
         when(hook.beforeRead(any(), any(), any())).thenReturn(Optional.empty());
@@ -253,7 +260,10 @@ class AiTurnAuditWiringContractTest {
         ToolInvocationEntry.installReadPermissionHook(hook);
         try {
             enqueueCompletion("{\"model\":\"test\"}");
-            assertToolOutcome(execute(sse, Map.of(), "PERMISSION_DENIED"), "REFUSED_PERMISSION");
+            AIAuditLog row = execute(sse, Map.of("cacheHit", cacheHit), "PERMISSION_DENIED");
+            assertThat(row.getToolCalls()).contains("\"tool\":\"" + TOOL + "\"");
+            assertToolOutcome(row, "REFUSED_PERMISSION");
+            assertThat(row.getErrorMessage()).contains("PERMISSION_DENIED");
         } finally {
             ToolInvocationEntry.installReadPermissionHook(previous);
         }
