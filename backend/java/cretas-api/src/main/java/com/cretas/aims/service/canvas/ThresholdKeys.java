@@ -386,6 +386,7 @@ public final class ThresholdKeys {
      * ⇒ 不挡也不放行任何写动作, 不是闸门类。
      */
     public static final String AI_INTENT_ASK_POLICY = "ai.intent.ask_policy";
+    public static final String AI_INTENT_FALLBACK_ACCEPT_THRESHOLD = "ai.intent.fallback_accept_threshold";
 
     /**
      * 「问数据」单一入口 (B355-S1A): 本厂是否让流入口把已选上传表作为一个能力候选交给决策模型。
