@@ -1218,6 +1218,18 @@ def historical_inventory(dataset, can_price=False):
     """Balances across months are observations, never summed as inventory."""
     frame = dataset.frame
     gaps, notices = [], []
+    missing_periods = {}
+    if 'period_status' in frame:
+        unavailable = frame['period_status'].notna()
+        for _, row in frame.loc[unavailable].iterrows():
+            day = str(row['日期'])
+            label = row['快照状态']
+            gaps.append({'id': 'stock.history.' + row['period_status'] + '.' + day, 'title': day, 'missing': [label]})
+            if row['period_status'] == 'CLOSED_NO_SNAPSHOT':
+                missing_periods[day] = label
+        frame = frame.loc[~unavailable]
+        if frame.empty:
+            return [], gaps
     if '快照状态' in frame:
         skipped = frame['快照状态'].str.startswith('未计入', na=False)
         if skipped.any():
@@ -1272,6 +1284,14 @@ def historical_inventory(dataset, can_price=False):
             if can_price and pd.notna(last.get('期末库存金额')):
                 chart['kpis'].append({'label': '期末自有库存金额', 'unit': '元',
                                       'value': display(last['期末库存金额'])})
+        if missing_periods:
+            warnings = [f'{day} · {message}' for day, message in missing_periods.items()]
+            chart['findings']['attention'].extend(warnings)
+            chart['findings'].setdefault('limitations', []).extend(warnings)
+            latest = max(missing_periods)
+            if latest > points[-1][0]:
+                # Never present an earlier observation as the closing balance.
+                chart['kpis'] = [{'label': latest, 'value': missing_periods[latest]}]
         if not name:
             chart['findings'].setdefault('limitations', []).append('原料名称缺失，显示原料ID')
         limitation = '关账期间余额快照；不同月份余额不累加，不代表当前可用库存'
