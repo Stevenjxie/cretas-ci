@@ -8,12 +8,19 @@ import com.cretas.aims.integration.DisposablePostgresTargetGuard;
 import com.cretas.aims.repository.NotificationRepository;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.PriceSensitive;
 import com.cretas.aims.security.PriceVisibility;
 import com.cretas.aims.service.PermissionService;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
@@ -29,11 +36,11 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
-
-import java.util.List;
-
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -73,27 +80,9 @@ class NotificationAmountPostgresContractTest {
     void readCommitsOnlyReadStateAndAuditTime() throws Exception {
         String title = "采购单待审";
         String body = "PO-17 总额 ¥40,000.00";
-        var user = new User();
-        Long id = tx.execute(status -> {
-            Factory factory = new Factory();
-            factory.setId("B825");
-            factory.setName("B825");
-            factory.setType(FactoryType.FACTORY);
-            factory.setLevel(0);
-            factory.setIsActive(true);
-            factory.setManuallyVerified(false);
-            factory.setAiWeeklyQuota(20);
-            entityManager.persist(factory);
-            user.setFactoryId("B825");
-            user.setUsername("b825-reader");
-            user.setPasswordHash("test-only");
-            user.setRoleCode("warehouse_manager");
-            user.setIsActive(true);
-            entityManager.persist(user);
-            entityManager.flush();
-            return rows.saveAndFlush(Notification.builder().factoryId("B825").userId(user.getId())
-                    .source("SYSTEM").title(title).content(body).build()).getId();
-        });
+        var user = reader("B825");
+        Long id = rows.saveAndFlush(Notification.builder().factoryId("B825").userId(user.getId())
+                .source("SYSTEM").title(title).content(body).build()).getId();
         String sql = "select * from notifications where id = ?";
         var before = jdbc.queryForMap(sql, id);
         assertThat(before).containsEntry("is_read", false).containsEntry("read_at", null);
@@ -115,7 +104,12 @@ class NotificationAmountPostgresContractTest {
             var response = mvc.perform(request.requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor))
                     .andExpect(status().isOk()).andReturn().getResponse();
             var data = new ObjectMapper().readTree(response.getContentAsByteArray()).required("data");
-            assertThat(data.toString()).contains(title, "PO-17", "按权限不显示").doesNotContain("40,000", "40000");
+            // Timestamp fractions can also contain "40000". Check each returned message independently.
+            assertThat(data.findValuesAsText("title")).contains(title);
+            var messages = data.path("content").isArray() ? data.required("content") : data;
+            assertThat(messages.findValuesAsText("content"))
+                    .anySatisfy(content -> assertThat(content).contains("PO-17", "按权限不显示"))
+                    .allSatisfy(content -> assertThat(content).doesNotContain("40,000", "40000"));
         }
         // Outside the controller transaction. BaseEntity.onUpdate also refreshes updated_at.
         var after = jdbc.queryForMap(sql, id);
@@ -128,6 +122,83 @@ class NotificationAmountPostgresContractTest {
             after.remove(key);
         }
         assertThat(after).isEqualTo(before);
+    }
+
+    private User reader(String factoryId) {
+        var user = new User();
+        tx.executeWithoutResult(status -> {
+            Factory factory = new Factory();
+            factory.setId(factoryId);
+            factory.setName(factoryId);
+            factory.setType(FactoryType.FACTORY);
+            factory.setLevel(0);
+            factory.setIsActive(true);
+            factory.setManuallyVerified(false);
+            factory.setAiWeeklyQuota(20);
+            entityManager.persist(factory);
+            user.setFactoryId(factoryId);
+            user.setUsername(factoryId + "-reader");
+            user.setPasswordHash("test-only");
+            user.setRoleCode("warehouse_manager");
+            user.setIsActive(true);
+            entityManager.persist(user);
+            entityManager.flush();
+        });
+        return user;
+    }
+
+    enum Viewer { NONE, SALES, AR_AP, PURCHASE }
+
+    @ParameterizedTest
+    @EnumSource(Viewer.class)
+    void mixedPageAndIndividualReadsRespectEachGrant(Viewer viewer) throws Exception {
+        String factory = "B836" + viewer.ordinal();
+        User user = reader(factory);
+        when(permissions.hasConfiguredPermission(any(User.class), eq(PriceSensitive.SALES), eq(Set.<String>of())))
+                .thenReturn(viewer == Viewer.SALES);
+        when(permissions.hasFreshFinanceRead(any(User.class))).thenReturn(viewer == Viewer.AR_AP);
+        when(permissions.hasPermission(any(User.class), eq(PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION)))
+                .thenReturn(viewer == Viewer.AR_AP);
+        when(permissions.hasPermission(any(User.class), eq("procurement:purchase_price:view")))
+                .thenReturn(viewer == Viewer.PURCHASE);
+
+        var titles = Map.of("采购单待审", Viewer.PURCHASE,
+                "[提醒] 销售退货按发货价冲减, 与订单价不同", Viewer.SALES,
+                "[严重] 发货应收挂账失败, 需补账", Viewer.AR_AP,
+                "未分类提醒", Viewer.PURCHASE);
+        String body = "PO-17 ¥40,000.00";
+        for (String title : titles.keySet()) {
+            rows.saveAndFlush(Notification.builder().factoryId(factory).userId(user.getId())
+                    .source("SYSTEM").title(title).content(body).build());
+        }
+        var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, user.getId(), factory, user.getRoleCode());
+        String base = "/api/mobile/" + factory + "/notifications";
+        var mapper = new ObjectMapper();
+        for (String path : List.of(base, base + "/recent")) {
+            var bytes = mvc.perform(get(path).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+            var data = mapper.readTree(bytes).required("data");
+            var items = path.equals(base) ? data.required("content") : data;
+            assertThat(items.findValuesAsText("title")).containsExactlyInAnyOrderElementsOf(titles.keySet());
+            for (JsonNode item : items) {
+                String title = item.required("title").asText();
+                String expected = titles.get(title) == viewer ? body : "PO-17 按权限不显示";
+                assertThat(item.required("content").asText()).as("%s %s %s", viewer, path, title).isEqualTo(expected);
+                if (!path.equals(base)) continue;
+                long id = item.required("id").asLong();
+                String detail = base + "/" + id;
+                for (var request : List.of(get(detail), put(detail + "/read"), put(detail + "/read"))) {
+                    var result = mvc.perform(request.requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor))
+                            .andExpect(status().isOk()).andReturn();
+                    var row = mapper.readTree(result.getResponse().getContentAsByteArray()).required("data");
+                    assertThat(row.required("id").asLong()).isEqualTo(id);
+                    assertThat(row.required("content").asText())
+                            .as("%s %s %s", viewer, result.getRequest().getRequestURI(), title).isEqualTo(expected);
+                }
+                assertThat(rows.findById(id).orElseThrow().getContent()).isEqualTo(body);
+            }
+        }
     }
 
     private static String safeUrl() {

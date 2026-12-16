@@ -5,7 +5,9 @@ import com.cretas.aims.entity.enums.NotificationType;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.i18n.SupportedLocale;
+import java.util.HashMap;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -14,7 +16,26 @@ import java.util.stream.Stream;
 public final class NotificationAmountMask {
     private NotificationAmountMask() {}
 
-    // Catalog matches only strengthen redaction. Every SYSTEM info body is checked.
+    // Stored titles are rendered in the recipient's language, independent of the current request.
+    private static final Set<String> SALES_TITLES = SupportedLocale.languages().stream()
+            .map(lang -> NotificationText.of("return.priceDiff").title(lang))
+            .collect(Collectors.toUnmodifiableSet());
+    private static final List<Pattern> AR_AP_TITLES = SupportedLocale.languages().stream()
+            .flatMap(lang -> Stream.of("arPosting.failed", "reminder.paymentDue", "invoiceChase", "invoiceChaseEscalated")
+                    .map(key -> NotificationText.of(key, "{0}").title(lang)))
+            .filter(title -> !fallback(title))
+            .map(title -> Pattern.compile(Pattern.quote(title).replace("{0}", "\\E[\\p{L}\\p{N}._/-]+\\Q")))
+            .toList();
+
+    static String permissionFor(String title) {
+        if (title != null && SALES_TITLES.contains(title) && !fallback(title)) return PriceSensitive.SALES;
+        if (title != null && AR_AP_TITLES.stream().anyMatch(pattern -> pattern.matcher(title).matches())) {
+            return PriceSensitive.AR_AP_FINANCE;
+        }
+        // All other catalog entries and unknown historical rows retain the purchase-price gate.
+        return PriceSensitive.PURCHASE;
+    }
+
     private static final Set<String> APPROVAL_TITLES = SupportedLocale.languages().stream()
             .flatMap(lang -> Stream.of("purchase.pendingApproval", "purchase.financeReview")
                     .map(key -> NotificationText.of(key).title(lang)))
@@ -38,11 +59,12 @@ public final class NotificationAmountMask {
         if (rows.stream().noneMatch(NotificationAmountMask::systemInfo)) return rows;
         var viewer = AuthenticatedActor.fromCurrentExecution()
                 .flatMap(actor -> ActorIdentityGuard.resolveActingUser(users, actor.id(), factoryId));
-        if (visibility != null && visibility.canView(viewer.orElse(null), PriceSensitive.PURCHASE)) {
-            return rows;
-        }
+        var grants = new HashMap<String, Boolean>();
         return rows.stream().map(row -> {
             if (!systemInfo(row)) return row;
+            String permission = permissionFor(row.getTitle());
+            if (grants.computeIfAbsent(permission, spec ->
+                    visibility != null && visibility.canView(viewer.orElse(null), spec))) return row;
             var copy = new Notification();
             org.springframework.beans.BeanUtils.copyProperties(row, copy, "user", "factory");
             // Variant titles and catalog fallbacks can include raw positional arguments.
@@ -57,6 +79,8 @@ public final class NotificationAmountMask {
                 copy.setContent("按权限不显示");
             } else if (approval) {
                 copy.setContent(AmountTextMask.maskPurchaseAmounts(row.getContent()));
+            } else if (!PriceSensitive.PURCHASE.equals(permission)) {
+                copy.setContent(AmountTextMask.maskNotificationAmounts(row.getContent()));
             } else {
                 copy.setContent(AmountTextMask.maskCurrencyAmounts(row.getContent()));
             }
