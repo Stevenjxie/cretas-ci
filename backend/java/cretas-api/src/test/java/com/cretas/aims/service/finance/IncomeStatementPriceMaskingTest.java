@@ -31,6 +31,7 @@ class IncomeStatementPriceMaskingTest {
     @Test
     void financeReaderWithoutAmountPermissionGetsNullAmountsAndKeepsLineLabels() {
         var projected = response(false);
+        assertThat(projected.getCostAdjustmentMessage()).isNull();
 
         assertThat(projected.getFactoryId()).isEqualTo(FACTORY);
         assertThat(projected.getStartMonth()).isEqualTo(10);
@@ -48,6 +49,7 @@ class IncomeStatementPriceMaskingTest {
     @Test
     void financeReaderWithAmountPermissionGetsTheOriginalAmounts() {
         var visible = response(true);
+        assertThat(visible.getCostAdjustmentMessage()).isEqualTo("Adjusted in 2026-12");
 
         assertThat(amounts(visible)).containsExactly(
                 BigDecimal.TEN, BigDecimal.ONE, BigDecimal.TEN, BigDecimal.ONE,
@@ -70,7 +72,10 @@ class IncomeStatementPriceMaskingTest {
                 .thenReturn(canViewAmounts);
         when(reports.generate(FACTORY, 2026, 10, 2026, 10, null)).thenReturn(report);
 
-        var controller = new FinanceReportController(null, reports, null, null);
+        var margins = mock(ShipmentSkuMarginService.class);
+        when(margins.costAdjustmentMessage(FACTORY, java.time.LocalDate.of(2026,10,1),
+                java.time.LocalDate.of(2026,10,31))).thenReturn("Adjusted in 2026-12");
+        var controller = new FinanceReportController(null, reports, null, margins);
         ReflectionTestUtils.setField(controller, "statementAmountAccess", new StatementAmountAccess(permissions, users));
         var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, READER, FACTORY, "finance_manager");
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {

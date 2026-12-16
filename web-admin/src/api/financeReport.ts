@@ -66,6 +66,7 @@ export interface IncomeStatementDTO {
   costDataAvailable?: boolean;
   grossMarginStatus?: 'CALCULABLE' | 'MISSING_COST_DATA' | 'NO_REVENUE' | null;
   grossMarginStatusMessage?: string | null;
+  costAdjustmentMessage?: string | null;
 }
 
 export interface CashFlowActivity {

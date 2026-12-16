@@ -98,6 +98,23 @@ describe('profit-detail 价格列权限', () => {
     expect(cells.filter((t) => t === '-')).toEqual([]);
   });
 
+  it('shows the adjustment month only on the affected cost row with price access', async () => {
+    canViewPriceRef.value = true;
+    canViewSalesRef.value = true;
+    const message = 'Cost pending, adjusted in 2026-12';
+    mockGet.mockImplementation((url: string) => Promise.resolve({ data: url.includes('profit-detail')
+      ? [{ productName: 'A', costUnitPrice: null, pendingProductionCostMessage: message },
+         { productName: 'B', costUnitPrice: 15 }] : { orderNumber: 'SO-1' } }));
+    const w = mount(ProfitDetail, { global: { stubs } });
+    await flushPromises();
+    expect(w.findAll('.row')[0].text()).toContain(message);
+    expect(w.findAll('.row')[1].text()).not.toContain(message);
+    canViewPriceRef.value = false;
+    await flushPromises();
+    expect(w.text()).not.toContain(message);
+    w.unmount();
+  });
+
   it.each([true, false])('separates sales and cost columns (sales=%s)', async (sales) => {
     canViewPriceRef.value = !sales;
     canViewSalesRef.value = sales;

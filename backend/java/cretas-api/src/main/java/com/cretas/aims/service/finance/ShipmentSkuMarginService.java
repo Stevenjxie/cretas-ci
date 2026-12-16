@@ -38,6 +38,18 @@ public class ShipmentSkuMarginService {
         return month;
     }
 
+    /** Original reporting months, not the month in which the adjustment was posted. */
+    public String costAdjustmentMessage(String factoryId, LocalDate start, LocalDate end) {
+        var months = jdbc.queryForList("""
+                SELECT DISTINCT to_char(posting_date, 'YYYY-MM') AS posting_month
+                FROM cost_period_adjustments
+                WHERE factory_id = ? AND original_month BETWEEN ? AND ?
+                ORDER BY posting_month
+                """, String.class, factoryId, start, end);
+        return months.isEmpty() ? null : String.join(" / ", months.stream()
+                .map(ShipmentSkuMarginService::adjustedMessage).toList());
+    }
+
     private static String adjustedMessage(String month) {
         return com.cretas.aims.i18n.ErrorMessages.text("fgCost.ADJUSTED","month",displayMonth(month));
     }
