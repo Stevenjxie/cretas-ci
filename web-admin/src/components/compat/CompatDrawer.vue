@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { length } from './vnode';
+import { isLegacyOverlayEvent } from './legacyOverlay';
 const props = withDefaults(defineProps<{
   modelValue?: boolean; size?: string | number; title?: string; direction?: 'rtl' | 'ltr' | 'ttb' | 'btt';
   closeOnClickModal?: boolean; closeOnPressEscape?: boolean; showClose?: boolean; destroyOnClose?: boolean;
@@ -11,6 +12,7 @@ const side = computed(() => ({ rtl: 'right', ltr: 'left', ttb: 'top', btt: 'bott
 const vertical = computed(() => side.value === 'top' || side.value === 'bottom');
 function outside(event: Event) {
   event.preventDefault();
+  if (isLegacyOverlayEvent(event)) return;
   if (props.closeOnClickModal) update(false);
 }
 function escape(event: Event) {

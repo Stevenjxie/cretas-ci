@@ -128,3 +128,14 @@ html:root .el-popconfirm__main { font-size: var(--cs-font); color: var(--cs-text
 html:root .el-upload-dragger { border: 1px dashed var(--cs-border); border-radius: var(--cs-radius); background: var(--cs-surface-subtle); }
 html:root .el-upload-dragger:hover, html:root .el-upload-dragger.is-dragover { border-color: var(--cs-primary); background: var(--cs-primary-soft); }
 html:root .el-scrollbar__thumb { background-color: color-mix(in srgb, var(--cs-muted) 35%, transparent); }
+
+/* ── Element Plus 浮层在 Nuxt UI 弹窗/抽屉之上仍可点 ──
+ * Nuxt UI（reka）模态打开时把 body 的 pointer-events 设成 none，只给自己那层放开。
+ * 从抽屉里弹出的 ElMessageBox / 下拉 / 日期面板都挂在 body 下，会继承 none：看得见、点不到，
+ * 点击落到下面的抽屉（12-16 逐工序录入「确认正式报工」按不到，只能 ESC）。
+ * 选择器与 components/compat/legacyOverlay.ts 的 LEGACY_OVERLAY_SELECTOR 保持一致。 */
+html:root body .el-overlay,
+html:root body .el-popper,
+html:root body .el-message,
+html:root body .el-notification,
+html:root body .el-image-viewer__wrapper { pointer-events: auto; }
