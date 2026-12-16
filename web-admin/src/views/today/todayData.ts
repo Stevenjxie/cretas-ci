@@ -55,6 +55,7 @@ export interface TodayContext {
   userId: string;
   /** 任一模块有读权限即 true（与后端 @RequirePermission requireAll=false 同义）。 */
   canRead: (modules: readonly string[]) => boolean;
+  receivingAllowed: boolean;
   /** 报废审批资格：必须来自 disposalApproval store（后端 approval-permission），⛔ 不按岗位名。 */
   disposalCanApprove: () => Promise<boolean>;
 }
@@ -237,8 +238,8 @@ export function createTodayLoader(deps: TodayDeps) {
   }
 
   async function loadReceiving(ctx: TodayContext) {
-    if (!ctx.canRead(['warehouse', 'inventory'])) {
-      return na('receiving', '当前账号没有仓储 / 库存的读权限，不读取收货任务。');
+    if (!ctx.receivingAllowed) {
+      return na('receiving', '当前账号没有查看收货任务的权限。');
     }
     set('receiving', { state: 'loading' });
     try {

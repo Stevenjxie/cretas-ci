@@ -43,6 +43,7 @@ function makeGet(overrides: Record<string, Handler> = {}) {
 }
 
 const ctxOf = (patch: Partial<TodayContext> = {}): TodayContext => ({
+  receivingAllowed: true,
   factoryId: 'F1', userId: '10', canRead: () => true, disposalCanApprove: async () => false, ...patch,
 });
 
@@ -76,7 +77,7 @@ describe('今天 / 待办 数据口径', () => {
   it('权限不够的来源不发请求，标「不适用」并写原因（不是 0）', async () => {
     const a = makeGet();
     const L = createTodayLoader({ get: a.get as never });
-    await L.load(ctxOf({ canRead: (m) => !m.includes('warehouse') && !m.includes('inventory') }));
+    await L.load(ctxOf({ receivingAllowed: false, canRead: (m) => !m.includes('warehouse') && !m.includes('inventory') }));
     expect(L.T.s.expiry.state).toBe('na');
     expect(L.T.s.expiry.note).toContain('没有仓储');
     expect(L.T.s.receiving.state).toBe('na');
@@ -179,7 +180,7 @@ describe('G-2：页签角标只在读到数时画', () => {
     expect(tabBadge('work', L.T.s)).toBeNull();
     const b = makeGet();
     const L2 = createTodayLoader({ get: b.get as never });
-    await L2.load(ctxOf({ canRead: () => false }));
+    await L2.load(ctxOf({ receivingAllowed: false, canRead: () => false }));
     expect(tabBadge('work', L2.T.s)).toBeNull();
     // P4：「指派给我」多了「从发现的问题转来的」一路，它只取本人的、不看模块权限 ⇒ 没有模块权限时仍读得到 1 条；
     // 交付风险那一路不适用、不参与 ⇒ 角标 = 1（「全部不适用 ⇒ 不画」仍由上面 work 页签守着）。
