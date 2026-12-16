@@ -1,0 +1,78 @@
+{
+  "original": {
+    "report_finance": [
+      "RECEIVABLE",
+      "AMOUNT",
+      "COST"
+    ],
+    "finance_stats": [
+      "RECEIVABLE",
+      "AMOUNT"
+    ],
+    "accounts_receivable_aging": [
+      "RECEIVABLE"
+    ],
+    "income_statement_query": [
+      "AMOUNT",
+      "COST"
+    ],
+    "balance_sheet_query": [
+      "AMOUNT",
+      "COST"
+    ],
+    "cashflow_statement_query": [
+      "AMOUNT",
+      "COST"
+    ],
+    "report_kpi": [
+      "AMOUNT",
+      "COST"
+    ],
+    "report_sku_gross_margin": [
+      "AMOUNT",
+      "COST"
+    ],
+    "report_sales_margin_summary": [
+      "AMOUNT",
+      "COST"
+    ],
+    "report_shipped_gross_profit": [
+      "AMOUNT",
+      "COST"
+    ],
+    "report_cost_query": [
+      "COST"
+    ],
+    "report_cost_variance": [
+      "COST"
+    ],
+    "report_trends": [
+      "COST"
+    ],
+    "report_cost_trend_analysis": [
+      "COST"
+    ],
+    "report_bom_cost": [
+      "COST",
+      "UNIT_PRICE"
+    ],
+    "report_bom_cost_rank": [
+      "COST"
+    ],
+    "purchase_order_list": [
+      "UNIT_PRICE"
+    ],
+    "purchase_order_detail": [
+      "UNIT_PRICE"
+    ],
+    "supplier_price_alert": [
+      "UNIT_PRICE"
+    ],
+    "price_history_query": [
+      "UNIT_PRICE"
+    ],
+    "supplier_price_comparison": [
+      "UNIT_PRICE"
+    ]
+  }
+}

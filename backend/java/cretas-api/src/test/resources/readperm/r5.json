@@ -42,7 +42,6 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "operations_coordinator",
         "permission_admin",
         "procurement_manager",
@@ -72,7 +71,6 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "permission_admin",
         "procurement_manager",
         "viewer"
@@ -100,7 +98,6 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "permission_admin",
         "procurement_manager",
         "viewer"
@@ -286,7 +283,6 @@
         "department_admin",
         "dispatcher",
         "equipment_admin",
-        "finance_manager",
         "group_leader",
         "hr_admin",
         "operations_coordinator",
@@ -419,7 +415,6 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "group_leader",
         "operations_coordinator",
         "operator",
@@ -470,7 +465,6 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "operations_coordinator",
         "permission_admin",
         "procurement_manager",
@@ -528,7 +522,6 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "operations_coordinator",
         "permission_admin",
         "procurement_manager",
@@ -608,7 +601,6 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "group_leader",
         "operations_coordinator",
         "operator",
@@ -761,7 +753,6 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "operations_coordinator",
         "permission_admin",
         "production_clerk",
@@ -901,7 +892,6 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "permission_admin",
         "procurement_manager",
         "production_manager",
@@ -939,7 +929,6 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "permission_admin",
         "procurement_manager",
         "production_manager",
@@ -1071,7 +1060,6 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "group_leader",
         "operations_coordinator",
         "operator",
@@ -1188,7 +1176,6 @@
         "department_admin",
         "dispatcher",
         "equipment_admin",
-        "finance_manager",
         "group_leader",
         "hr_admin",
         "operations_coordinator",
@@ -1251,7 +1238,6 @@
         "department_admin",
         "dispatcher",
         "equipment_admin",
-        "finance_manager",
         "group_leader",
         "hr_admin",
         "operations_coordinator",
@@ -1287,8 +1273,7 @@
     },
     {
       "tools": [
-        "price_history_query",
-        "purchase_order_list"
+        "price_history_query"
       ],
       "granted": [
         "department_admin",
@@ -1304,19 +1289,13 @@
         "warehouse_manager"
       ],
       "original": [
-        "department_admin",
-        "dispatcher",
-        "finance_manager",
         "operations_coordinator",
-        "permission_admin",
-        "production_manager",
         "viewer",
         "warehouse_manager"
       ],
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "operations_coordinator",
         "permission_admin",
         "procurement_manager",
@@ -1338,7 +1317,6 @@
       ],
       "original": [],
       "restricted": [
-        "finance_manager",
         "permission_admin",
         "sales_manager"
       ]
@@ -1364,7 +1342,6 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "operations_coordinator",
         "permission_admin",
         "production_manager",
@@ -1395,13 +1372,8 @@
         "workshop_supervisor"
       ],
       "original": [
-        "department_admin",
-        "dispatcher",
-        "finance_manager",
         "operations_coordinator",
-        "permission_admin",
         "production_clerk",
-        "production_manager",
         "team_leader",
         "viewer",
         "warehouse_manager",
@@ -1411,10 +1383,8 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "operations_coordinator",
         "permission_admin",
-        "procurement_manager",
         "production_clerk",
         "production_manager",
         "team_leader",
@@ -1426,31 +1396,39 @@
     },
     {
       "tools": [
-        "report_bom_cost"
+        "purchase_order_list"
       ],
       "granted": [
         "department_admin",
         "dispatcher",
         "factory_super_admin",
         "finance_manager",
+        "operations_coordinator",
         "permission_admin",
-        "platform_admin"
+        "platform_admin",
+        "procurement_manager",
+        "production_manager",
+        "viewer",
+        "warehouse_manager"
       ],
       "original": [
-        "department_admin",
-        "dispatcher",
-        "finance_manager",
-        "permission_admin"
+        "operations_coordinator",
+        "viewer",
+        "warehouse_manager"
       ],
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
-        "permission_admin"
+        "operations_coordinator",
+        "permission_admin",
+        "production_manager",
+        "viewer",
+        "warehouse_manager"
       ]
     },
     {
       "tools": [
+        "report_bom_cost",
         "report_bom_cost_rank",
         "report_cost_query",
         "report_cost_trend_analysis"
@@ -1471,7 +1449,6 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "permission_admin"
       ]
     },
@@ -1503,7 +1480,6 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "permission_admin",
         "procurement_manager",
         "production_manager",
@@ -1527,7 +1503,6 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "permission_admin"
       ]
     },
@@ -1557,7 +1532,6 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "permission_admin",
         "procurement_manager",
         "viewer"
@@ -1588,7 +1562,6 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "operations_coordinator",
         "permission_admin",
         "procurement_manager",
@@ -1622,7 +1595,6 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "permission_admin",
         "production_manager",
         "quality_manager",
@@ -1697,7 +1669,6 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "group_leader",
         "operations_coordinator",
         "operator",
@@ -1765,17 +1736,12 @@
       ],
       "original": [
         "cashier",
-        "department_admin",
-        "dispatcher",
         "equipment_admin",
-        "finance_manager",
         "group_leader",
         "hr_admin",
         "operations_coordinator",
         "operator",
-        "permission_admin",
         "production_clerk",
-        "production_manager",
         "quality_controller",
         "quality_inspector",
         "quality_manager",
@@ -1783,7 +1749,6 @@
         "restaurant_manager",
         "restaurant_owner",
         "restaurant_purchaser",
-        "sales_manager",
         "team_leader",
         "viewer",
         "warehouse_manager",
@@ -1796,7 +1761,6 @@
         "department_admin",
         "dispatcher",
         "equipment_admin",
-        "finance_manager",
         "group_leader",
         "hr_admin",
         "operations_coordinator",
@@ -1832,12 +1796,8 @@
         "platform_admin",
         "procurement_manager"
       ],
-      "original": [
-        "finance_manager",
-        "permission_admin"
-      ],
+      "original": [],
       "restricted": [
-        "finance_manager",
         "permission_admin",
         "procurement_manager"
       ]
@@ -1888,7 +1848,6 @@
       "restricted": [
         "department_admin",
         "dispatcher",
-        "finance_manager",
         "operations_coordinator",
         "permission_admin",
         "procurement_manager",
