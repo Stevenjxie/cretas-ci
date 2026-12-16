@@ -517,6 +517,8 @@ public class AIIntentServiceImpl implements AIIntentService {
                         // 但在此之前全仓库没有任何一处给它们赋过值 —— Python 侧目录过滤一直是死的。
                         .mode(mode)
                         .userPermissions(userPermissions == null ? null : List.copyOf(userPermissions))
+                        .fallbackAcceptThreshold(askPolicyResolver == null ? null
+                                : askPolicyResolver.fallbackAcceptThreshold(factoryId))
                         .askPolicy(askPolicyResolver == null ? null : askPolicyResolver.resolve(factoryId))
                         // PR-4 业务域: 版本对上 Python 才按业务域缩小决策层候选 (只缩小给模型看的列表, 不授权任何东西)
                         .catalogVersion(com.cretas.aims.ai.catalog.IntentDomainTable.catalogVersion().orElse(null))

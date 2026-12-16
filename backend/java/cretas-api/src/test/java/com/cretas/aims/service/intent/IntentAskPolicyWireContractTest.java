@@ -58,6 +58,7 @@ class IntentAskPolicyWireContractTest {
     /** (factoryId, key) -> 行; key 不在表里 = 没有这一行 */
     private final Map<String, FactoryThreshold> rows = new HashMap<>();
     private boolean repositoryThrows;
+    private String responseData = "{\"userInput\":\"q\"}";
     private AIIntentServiceImpl intentService;
     private SimpleMeterRegistry meters;
 
@@ -69,7 +70,7 @@ class IntentAskPolicyWireContractTest {
                 .andRespond(request -> {
                     pythonBodies.add(JSON.readTree(((MockClientHttpRequest) request).getBodyAsString(StandardCharsets.UTF_8)));
                     MockClientHttpResponse r = new MockClientHttpResponse(
-                            "{\"success\":true,\"data\":{\"userInput\":\"q\"},\"message\":\"OK\"}"
+                            ("{\"success\":true,\"data\":" + responseData + ",\"message\":\"OK\"}")
                                     .getBytes(StandardCharsets.UTF_8), HttpStatus.OK);
                     r.getHeaders().setContentType(MediaType.APPLICATION_JSON);
                     return r;
@@ -115,6 +116,48 @@ class IntentAskPolicyWireContractTest {
         JsonNode body = pythonBodies.get(pythonBodies.size() - 1);
         assertEquals(factoryId, body.path("factoryId").asText());
         return body.hasNonNull("askPolicy") ? body.get("askPolicy").asText() : null;
+    }
+
+    @Test
+    void missingFallbackThresholdUsesDefault() {
+        sentPolicy("F_DEFAULT");
+        assertEquals(.9, pythonBodies.get(0).path("fallbackAcceptThreshold").asDouble());
+    }
+
+    @Test
+    void fallbackThresholdUsesFactoryThenGlobal() {
+        String key = "ai.intent.fallback_accept_threshold";
+        rows.put("F_HIGH|" + key, FactoryThreshold.builder().factoryId("F_HIGH").thresholdKey(key)
+                .category(ThresholdCategory.AI).valueType(ThresholdValueType.DOUBLE).thresholdValue("0.99999").build());
+        rows.put("*|" + key, FactoryThreshold.builder().factoryId("*").thresholdKey(key)
+                .category(ThresholdCategory.AI).valueType(ThresholdValueType.DOUBLE).thresholdValue("0.95").build());
+        sentPolicy("F_HIGH");
+        sentPolicy("F_GLOBAL");
+        assertEquals(.99999, pythonBodies.get(0).path("fallbackAcceptThreshold").asDouble());
+        assertEquals(.95, pythonBodies.get(1).path("fallbackAcceptThreshold").asDouble());
+    }
+
+    @Test
+    void fallbackScoreIsPreservedAndOnlyExplicitQuestionTriggersClarification() {
+        IntentAccessModeFilter filter = mock(IntentAccessModeFilter.class);
+        ReflectionTestUtils.setField(intentService, "accessModeFilter", filter);
+        for (boolean ask : List.of(true, false)) {
+            responseData = """
+                    {"bestMatch":{"intentCode":"SHIPMENT_QUERY"},"confidence":0.9999,"matchMethod":"LLM",
+                     "topCandidates":[{"intentCode":"SHIPMENT_QUERY","confidence":0.9999}],
+                     "timingMs":{"fallbackHop":3,"purposeReadOnly":1},"requiresConfirmation":%s}
+                    """.formatted(ask);
+            IntentMatchResult result = intentService.recognizeIntentWithConfidence(
+                    "q", "F_READ", 3, 7L, "warehouse_worker", null);
+            assertEquals("SHIPMENT_QUERY", result.getBestMatch().getIntentCode());
+            assertEquals(.9999, result.getConfidence());
+            assertEquals(ask, result.asksForClarification());
+        }
+        when(filter.isWriteIntent("F_READ", "SHIPMENT_QUERY")).thenReturn(true);
+        IntentMatchResult held = intentService.recognizeIntentWithConfidence(
+                "q", "F_READ", 3, 7L, "warehouse_worker", null);
+        assertEquals(true, held.asksForClarification());
+        assertEquals(false, held.hasMatch());
     }
 
     private double defaulted(String reason) {

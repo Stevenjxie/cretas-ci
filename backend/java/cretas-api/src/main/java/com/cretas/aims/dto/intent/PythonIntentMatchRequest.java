@@ -65,6 +65,7 @@ public class PythonIntentMatchRequest {
      * (IntentAskPolicyResolver)。null = 老调用方 / 没装配解析器: Python 按默认档并计数。
      */
     private String askPolicy;
+    private Double fallbackAcceptThreshold;
 
     /**
      * 意图蒸馏第③步 PR-4: 业务域表 {@code ai/intent-domain-table.json} 的 catalog_version

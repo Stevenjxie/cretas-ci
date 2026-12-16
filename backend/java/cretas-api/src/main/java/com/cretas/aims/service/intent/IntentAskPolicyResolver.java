@@ -67,6 +67,21 @@ public class IntentAskPolicyResolver {
         return defaulted(factoryId, "unknown", raw.length() > 40 ? raw.substring(0, 40) : raw);
     }
 
+    /** Minimum top choice probability on primary outage, independent of the ask policy. */
+    public double fallbackAcceptThreshold(String factoryId) {
+        final double standard = 0.9;
+        try {
+            double value = thresholds.getDouble(factoryId, ThresholdKeys.AI_INTENT_FALLBACK_ACCEPT_THRESHOLD, standard);
+            if (value > 0 && value <= 1) {
+                return value;
+            }
+            log.warn("Invalid fallback accept threshold for factoryId={}", factoryId);
+        } catch (RuntimeException e) {
+            log.warn("Fallback threshold unavailable for factoryId={} reason={}", factoryId, e.getClass().getSimpleName());
+        }
+        return standard;
+    }
+
     private String defaulted(String factoryId, String reason, String detail) {
         log.warn("AI 先问档位取不到, 按默认档 {}: factoryId={} reason={} detail={}",
                 DEFAULT_POLICY, factoryId, reason, detail);
