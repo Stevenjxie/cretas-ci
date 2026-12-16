@@ -255,6 +255,7 @@ function traceUrl(batchNumber: string): string {
 .shipment-margin { margin-bottom: var(--cs-space-5); }
 h3 { margin: 0 0 12px; font-size: var(--cs-type-section); font-weight: 600; color: var(--cs-text); }
 .basis { color: var(--cs-muted); font-size: 13px; line-height: 1.7; margin: 10px 0; }
+.cost-reason { max-width: 24rem; white-space: normal; overflow-wrap: anywhere; }
 .totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--cs-space-3); margin: 0 0 var(--cs-space-4); }
 .totals.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .totals > div { padding: var(--cs-space-3) var(--cs-space-4); background: var(--cs-surface-subtle); border: 1px solid var(--cs-border); border-radius: var(--cs-radius-sm); }
