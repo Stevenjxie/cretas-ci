@@ -30,11 +30,12 @@ class ProductProcessWorkflowBatchPinRepositoryPostgresIntegrationTest {
     static void postgresProperties(DynamicPropertyRegistry registry) {
         String safeUrl = DisposablePostgresTargetGuard.requireSafeUrl(
                 requiredEnv("CRETAS_WORKFLOW_PG_URL"));
-        registry.add("spring.datasource.url", () -> safeUrl);
+        registry.add("spring.datasource.url", () -> safeUrl + "?stringtype=unspecified");
         registry.add("spring.datasource.username", () -> requiredEnv("CRETAS_WORKFLOW_PG_USER"));
         registry.add("spring.datasource.password",
                 () -> System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", ""));
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        registry.add("spring.jpa.properties.hibernate.dialect", () -> "org.hibernate.dialect.PostgreSQLDialect");
         registry.add("spring.jpa.database-platform",
                 () -> "org.hibernate.dialect.PostgreSQLDialect");
     }
@@ -51,9 +52,9 @@ class ProductProcessWorkflowBatchPinRepositoryPostgresIntegrationTest {
         jdbcTemplate.update("""
                 INSERT INTO product_process_workflows
                   (factory_id, product_type_id, schema_version, status, definition_version,
-                   nodes_json, edges_json, viewport_json, lock_version, created_at, updated_at)
+                   nodes_json, edges_json, viewport_json, unit_review_required, lock_version, created_at, updated_at)
                 VALUES (?, ?, 1, 'PUBLISHED', 7, '[]', '[]',
-                        '{"x":0,"y":0,"zoom":1}', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                        '{"x":0,"y":0,"zoom":1}', FALSE, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
                 """, factory, product);
         Long workflowId = jdbcTemplate.queryForObject("""
                 SELECT id FROM product_process_workflows
@@ -79,12 +80,15 @@ class ProductProcessWorkflowBatchPinRepositoryPostgresIntegrationTest {
         batch.setPlannedQuantity(BigDecimal.ONE);
         batch.setUnit("kg");
 
+        // Stale client values must not survive the insert or substitute for a trigger readback.
+        batch.setSelectedWorkflowId(-1L);
+        batch.setSelectedWorkflowVersion(-1);
         ProductionBatch saved = batchRepository.saveAndFlush(batch);
-
-        assertEquals(ProductionBatch.WorkflowSelectionMode.WORKFLOW,
-                saved.getWorkflowSelectionMode());
+        assertEquals(ProductionBatch.WorkflowSelectionMode.WORKFLOW, saved.getWorkflowSelectionMode());
         assertEquals(workflowId, saved.getSelectedWorkflowId());
         assertEquals(7, saved.getSelectedWorkflowVersion());
+        assertEquals(workflowId, jdbcTemplate.queryForObject(
+                "SELECT selected_workflow_id FROM production_batches WHERE id = ?", Long.class, saved.getId()));
     }
 
     private void installBatchPinTrigger() {

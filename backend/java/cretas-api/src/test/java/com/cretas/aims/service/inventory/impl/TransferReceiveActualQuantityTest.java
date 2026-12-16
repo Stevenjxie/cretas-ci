@@ -82,6 +82,7 @@ class TransferReceiveActualQuantityTest {
     @ValueSource(booleans = {true, false})
     void finishedGoodsReceiptCopiesSourceCartonSnapshotOrPreservesNulls(boolean sourceHasSnapshot) {
         InternalTransfer transfer = buildFinishedGoodsTransfer();
+        assertThat(transfer.getItems().get(0).getTargetBatchId()).isNull();
         transfer.setStatus(TransferStatus.RECEIVED);
         transfer.getItems().get(0).setSourceBatchId("source-1");
         var historical = FinishedGoodsPackagingFixture.carton("F001", "PT-001", "kg");
@@ -104,6 +105,7 @@ class TransferReceiveActualQuantityTest {
         service.confirmTransfer("F006", "TRF-001", 1L);
 
         ArgumentCaptor<FinishedGoodsBatch> cap = ArgumentCaptor.forClass(FinishedGoodsBatch.class);
+        assertThat(transfer.getItems().get(0).getTargetBatchId()).isEqualTo("received-batch");
         verify(finishedGoodsBatchRepository).save(cap.capture());
         assertThat(cap.getValue().getFactoryId()).isEqualTo("F006");
         assertThat(cap.getValue().getUnit()).isEqualTo("g");
@@ -119,6 +121,7 @@ class TransferReceiveActualQuantityTest {
     @ValueSource(booleans = {true, false})
     void finishedGoodsReceiptRequiresMatchingCartonSnapshotsAcrossActualSources(boolean matching) {
         InternalTransfer transfer = buildFinishedGoodsTransfer();
+        assertThat(transfer.getItems().get(0).getTargetBatchId()).isNull();
         transfer.setSourceFactoryId("F006");
         transfer.setSourceWarehouseId("SOURCE-WAREHOUSE");
         transfer.setStatus(TransferStatus.APPROVED);
@@ -145,6 +148,7 @@ class TransferReceiveActualQuantityTest {
         assertThat(first.getProducedQuantity()).isZero();
         assertThat(second.getProducedQuantity()).isZero();
         ArgumentCaptor<FinishedGoodsBatch> cap = ArgumentCaptor.forClass(FinishedGoodsBatch.class);
+        assertThat(transfer.getItems().get(0).getTargetBatchId()).isEqualTo("received-batch");
         verify(finishedGoodsBatchRepository).save(org.mockito.ArgumentMatchers.argThat(
                 batch -> "TARGET-WAREHOUSE".equals(batch.getWarehouseId())));
         verify(finishedGoodsBatchRepository, org.mockito.Mockito.times(3)).save(cap.capture());
@@ -162,6 +166,11 @@ class TransferReceiveActualQuantityTest {
     }
 
     private InternalTransfer buildFinishedGoodsTransfer() {
+        when(finishedGoodsBatchRepository.save(any(FinishedGoodsBatch.class))).thenAnswer(inv -> {
+            FinishedGoodsBatch batch = inv.getArgument(0);
+            if ("TARGET-WAREHOUSE".equals(batch.getWarehouseId())) batch.setId("received-batch");
+            return batch;
+        });
         InternalTransfer transfer = buildShippedTransfer(71L, new BigDecimal("10"));
         transfer.setTargetWarehouseId("TARGET-WAREHOUSE");
         InternalTransferItem item = transfer.getItems().get(0);

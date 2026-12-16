@@ -69,8 +69,10 @@ class OrderLineQtyValidationTest {
 
         assertThat(violations)
                 .as("qty=0 应触发 @DecimalMin(0.01) on items[0].quantity")
-                .anyMatch(v -> v.getPropertyPath().toString().contains("quantity")
-                        && v.getMessage().contains("销售数量必须大于0"));
+                .anyMatch(v -> v.getPropertyPath().toString().equals("items[0].quantity")
+                        && v.getConstraintDescriptor().getAnnotation() instanceof jakarta.validation.constraints.DecimalMin min
+                        && min.inclusive() && new BigDecimal(min.value()).compareTo(new BigDecimal("0.01")) == 0
+                        && v.getMessage().contains("0.01"));
     }
 
     @Test
@@ -122,8 +124,10 @@ class OrderLineQtyValidationTest {
 
         assertThat(violations)
                 .as("qty=0 应触发 @DecimalMin(0.01) on items[0].quantity")
-                .anyMatch(v -> v.getPropertyPath().toString().contains("quantity")
-                        && v.getMessage().contains("采购数量不得小于 0.01"));
+                .anyMatch(v -> v.getPropertyPath().toString().equals("items[0].quantity")
+                        && v.getConstraintDescriptor().getAnnotation() instanceof jakarta.validation.constraints.DecimalMin min
+                        && min.inclusive() && new BigDecimal(min.value()).compareTo(new BigDecimal("0.01")) == 0
+                        && v.getMessage().contains("0.01"));
     }
 
     @Test

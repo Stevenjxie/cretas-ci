@@ -19,6 +19,8 @@ import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import com.cretas.aims.service.impl.ProductionPlanServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -26,12 +28,11 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -62,7 +63,7 @@ class ProductionPlanSalesBatchDateTest {
         productTypeRepository = mock(ProductTypeRepository.class);
         salesOrderRepository = mock(SalesOrderRepository.class);
         salesOrderItemRepository = mock(SalesOrderItemRepository.class);
-        mapper = new ProductionPlanMapper();
+        mapper = spy(new ProductionPlanMapper());
 
         Constructor<?> ctor = ProductionPlanServiceImpl.class.getDeclaredConstructors()[0];
         ctor.setAccessible(true);
@@ -110,14 +111,15 @@ class ProductionPlanSalesBatchDateTest {
         when(salesOrderItemRepository.findBySalesOrderId(ORDER_ID)).thenReturn(List.of(item));
         when(productTypeRepository.findByIdAndFactoryId(PRODUCT_ID, FACTORY_ID)).thenReturn(Optional.of(product));
 
-        AtomicReference<CreateProductionPlanRequest> captured = new AtomicReference<>();
-        ProductionPlanServiceImpl serviceSpy = spy(service);
-        doAnswer(invocation -> {
-            CreateProductionPlanRequest request = invocation.getArgument(1);
-            captured.set(request);
-            ProductionPlan persisted = planFrom(request);
-            return mapper.toDTO(persisted);
-        }).when(serviceSpy).createProductionPlan(any(), any(), any());
+        WorkflowAuthorityTestFixture.install(service, FACTORY_ID, PRODUCT_ID);
+        order.setStatus(com.cretas.aims.entity.enums.SalesOrderStatus.FINANCE_APPROVED);
+        order.setCustomerId("CUST-001");
+        when(salesOrderRepository.lockStatusForUpdate(ORDER_ID, FACTORY_ID))
+                .thenReturn(Optional.of(order.getStatus().name()));
+        when(salesOrderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
+        when(salesOrderItemRepository.findById(726L)).thenReturn(Optional.of(item));
+        when(productTypeRepository.existsByIdAndFactoryId(PRODUCT_ID, FACTORY_ID)).thenReturn(true);
+        when(planRepository.save(any(ProductionPlan.class))).thenAnswer(inv -> inv.getArgument(0));
 
         BatchPlanFromSalesOrderRequest request = new BatchPlanFromSalesOrderRequest();
         request.setSourceOrderId(ORDER_ID);
@@ -125,17 +127,28 @@ class ProductionPlanSalesBatchDateTest {
         request.setBatchDate(BATCH_DATE);
         request.setPlannedDate(PLANNED_DATE);
 
-        ProductionPlanDTO result = serviceSpy.createPlansFromSalesOrder(FACTORY_ID, request, 1L).get(0);
+        ProductionPlanDTO result;
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            result = service.createPlansFromSalesOrder(FACTORY_ID, request, 1L).get(0);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+        var captured = ArgumentCaptor.forClass(CreateProductionPlanRequest.class);
+        verify(mapper).toEntity(captured.capture(), eq(FACTORY_ID), eq(1L));
 
-        assertThat(captured.get().getBatchDate()).isEqualTo(BATCH_DATE);
-        assertThat(captured.get().getPlannedDate()).isEqualTo(PLANNED_DATE);
-        assertThat(captured.get().getSourceDisplayUnit()).isEqualTo("box");
-        assertThat(result.getBatchDate()).isEqualTo(BATCH_DATE);
+        assertThat(captured.getValue().getBatchDate()).isEqualTo(BATCH_DATE);
+        assertThat(captured.getValue().getPlannedDate()).isEqualTo(PLANNED_DATE);
+        assertThat(captured.getValue().getSourceDisplayUnit()).isEqualTo("box");
+        assertThat(result.getBatchDate()).isEqualTo(BATCH_DATE).isNotEqualTo(result.getPlannedDate());
         assertThat(result.getPlannedDate()).isEqualTo(PLANNED_DATE);
         // The request above still carries the canonical code (asserted a few lines up);
         // the DTO is the user-facing exit and shows the Chinese name for it.
         assertThat(result.getSourceDisplayUnit()).isEqualTo("盒");
-        assertPins(result);
+        assertThat(result.getSelectedWorkflowId()).isEqualTo(WorkflowAuthorityTestFixture.WORKFLOW_ID);
+        assertThat(result.getSelectedWorkflowVersion()).isEqualTo(WorkflowAuthorityTestFixture.WORKFLOW_VERSION);
+        assertThat(result.getSelectedBomRecipeId()).isEqualTo(WorkflowAuthorityTestFixture.RECIPE_ID);
+        assertThat(result.getSelectedBomVersion()).isEqualTo(WorkflowAuthorityTestFixture.RECIPE_VERSION);
     }
 
     @Test
@@ -236,17 +249,6 @@ class ProductionPlanSalesBatchDateTest {
         plan.setSelectedWorkflowVersion(1);
         plan.setSelectedBomRecipeId("9e2eafed-9205-4627-aa4e-8acf20c460fd");
         plan.setSelectedBomVersion(1);
-        return plan;
-    }
-
-    private ProductionPlan planFrom(CreateProductionPlanRequest request) {
-        ProductionPlan plan = existingPlan();
-        plan.setBatchDate(request.getBatchDate());
-        plan.setPlannedDate(request.getPlannedDate());
-        plan.setPlannedQuantity(request.getPlannedQuantity());
-        plan.setPlannedUnit(request.getPlannedUnit());
-        plan.setSourceDisplayQuantity(request.getSourceDisplayQuantity());
-        plan.setSourceDisplayUnit(request.getSourceDisplayUnit());
         return plan;
     }
 

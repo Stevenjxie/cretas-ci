@@ -114,12 +114,14 @@ class QualityInspectionAtomicWritebackIntegrationTest {
     }
 
     @Test void missingBatchRollsBackInspection() {
-        assertThatThrownBy(() -> service.createInspection("B04", inspection(999L, "PASS"))).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> service.createInspection("B04", inspection(999L, "PASS")))
+                .isInstanceOf(com.cretas.aims.exception.EntityNotFoundException.class);
         unchanged();
     }
 
     @Test void otherTenantBatchRollsBackInspection() {
-        assertThatThrownBy(() -> service.createInspection("OTHER", inspection(1L, "PASS"))).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> service.createInspection("OTHER", inspection(1L, "PASS")))
+                .isInstanceOf(com.cretas.aims.exception.EntityNotFoundException.class);
         unchanged();
     }
 
@@ -185,12 +187,15 @@ class QualityInspectionAtomicWritebackIntegrationTest {
             return qi;
         }); }
         ProductionBatchRepository batches() { return adapter(ProductionBatchRepository.class, (method, args) -> {
-            if (method.equals("findById")) return jdbc.query("SELECT * FROM batches WHERE id=?", (rs, row) -> {
+            boolean lock = method.equals("findByIdAndFactoryIdForUpdate");
+            if (lock || method.equals("findById")) return jdbc.query(lock
+                    ? "SELECT * FROM batches WHERE id=? AND factory_id=? FOR UPDATE"
+                    : "SELECT * FROM batches WHERE id=?", (rs, row) -> {
                 ProductionBatch batch = new ProductionBatch();
                 batch.setId(rs.getLong("id")); batch.setFactoryId(rs.getString("factory_id"));
                 batch.setProductionPlanId(rs.getString("plan_id")); batch.setQualityStatus(QualityStatus.valueOf(rs.getString("quality_status")));
                 return batch;
-            }, args[0]).stream().findFirst();
+            }, args).stream().findFirst();
             if (!method.equals("save")) throw new UnsupportedOperationException(method);
             ProductionBatch batch = (ProductionBatch) args[0];
             jdbc.update("UPDATE batches SET quality_status=? WHERE id=?", batch.getQualityStatus().name(), batch.getId());
