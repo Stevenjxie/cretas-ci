@@ -25,8 +25,11 @@ public class ReportShippedGrossProfitTool extends AbstractBusinessTool {
         supported.put("startDate", Map.of("type", "string", "format", "date", "description", "起始日期，含当天"));
         supported.put("endDate", Map.of("type", "string", "format", "date", "description", "结束日期，含当天"));
         supported.put("period", Map.of("type", "string", "description", "快捷周期 last_week、this_week、last_month、this_month；明确日期优先"));
-        // Optional extraction must stay on: it is what carries a spoken filter to the refusal below.
-        return ReportToolSchemas.withOptionalExtraction(Map.of("type", "object",
+        // Generic extraction may fill dates only. Scope belongs to the structured decision.
+        return ReportToolSchemas.withOptionalExtraction(Map.of(
+                com.cretas.aims.service.execution.ToolDispatchService.STRUCTURED_DATES, true,
+                com.cretas.aims.service.execution.ToolDispatchService.EXTRACT_OPTIONAL_ONLY, List.of("startDate", "endDate"),
+                "type", "object",
                 "properties", UnsupportedScopeFilters.withDeclared(supported, UnsupportedScopeFilters.all()),
                 "required", List.of()));
     }

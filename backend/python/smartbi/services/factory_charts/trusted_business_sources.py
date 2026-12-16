@@ -189,6 +189,7 @@ LEFT JOIN raw_material_types rmt
   ON rmt.id = pri.material_type_id AND rmt.factory_id = pr.factory_id
  AND rmt.deleted_at IS NULL
 WHERE pr.factory_id = $1 AND pri.deleted_at IS NULL
+  AND pr.status IS DISTINCT FROM 'CANCELLED'
   AND ($2::date IS NULL OR pr.receive_date >= $2::date)
   AND ($3::date IS NULL OR pr.receive_date < ($3::date + INTERVAL '1 day'))
 ORDER BY pr.receive_date, pr.id, pri.id
