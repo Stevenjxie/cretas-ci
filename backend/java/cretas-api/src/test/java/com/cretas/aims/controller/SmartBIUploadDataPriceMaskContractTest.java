@@ -586,7 +586,7 @@ class SmartBIUploadDataPriceMaskContractTest {
         ReflectionTestUtils.setField(controller, "insightPrices", access);
         var client = MockMvcBuilders.standaloneSetup(controller).build();
         for (boolean module : List.of(true, false)) {
-            when(permissions.hasConfiguredPermission(eq(user), eq("sales:read"), anySet())).thenReturn(module);
+            when(permissions.hasPermission(eq(user), eq("sales_amount:view"))).thenReturn(module);
             assertThat(access.check("F006", 9L, "viewer")).isEqualTo(module);
             for (boolean finance : List.of(false, true)) {
                 when(permissions.hasPermission(user, PriceFieldResponseAdvice.FINANCE_READ_PERMISSION)).thenReturn(finance);

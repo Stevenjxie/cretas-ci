@@ -130,4 +130,17 @@ class OrderListWorkdeskContractTest {
         assertThat(reply).startsWith("最近 7 天内没有记录；最近一次有记录是 2026-11-05");
         assertThat(reply).contains("SO-1");
     }
+    @Test
+    void noSalesReadHidesOrderRowsSummaryAndReply() {
+        when(salesService.getSalesOrdersFiltered(eq("F"), any(), any(), any(), anyInt(), anyInt()))
+                .thenReturn(page(List.of(order("SO-1", "甲", "2026-11-05", "9876"))));
+        var params = new HashMap<String,Object>(Map.of("startDate", "2026-11-01", "endDate", "2026-11-30",
+                "groupBy", "customer"));
+        var result = tool.doExecute("F", params, Map.of("userId", 43L));
+        assertThat(result).containsKeys("orders", "customerSummary");
+        assertThat(result.toString()).contains("SO-1").doesNotContain("9876");
+        String reply = new ResultFormatterServiceImpl().format(IntentExecuteResponse.builder()
+                .intentCode("ORDER_LIST").intentCategory("CRM").status("SUCCESS").resultData(result).build());
+        assertThat(reply).doesNotContain("9876", "9,876", "¥");
+    }
 }

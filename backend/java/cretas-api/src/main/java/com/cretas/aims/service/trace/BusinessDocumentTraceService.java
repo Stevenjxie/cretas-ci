@@ -45,6 +45,9 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class BusinessDocumentTraceService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.security.InsightPriceAccess salesAccess;
+
 
     /** 一张销售单最多展开的采购订单条数; 超出部分不静默截断, 会在 missingLinks 里说明。 */
     private static final int MAX_FANOUT = 200;
@@ -278,7 +281,9 @@ public class BusinessDocumentTraceService {
         if (entity instanceof SalesOrder so) {
             put(out, "客户", so.getCustomerName());
             put(out, "下单日期", text(so.getOrderDate()));
-            put(out, "订单金额", money(so.getTotalAmount()));
+            if (salesAccess != null && salesAccess.currentSales(so.getFactoryId())) {
+                put(out, "订单金额", money(so.getTotalAmount()));
+            }
             put(out, "收货地址", so.getDeliveryAddress());
             put(out, "备注", so.getRemark());
         } else if (entity instanceof PurchaseOrder po) {

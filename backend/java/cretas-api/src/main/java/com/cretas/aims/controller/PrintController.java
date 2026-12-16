@@ -800,7 +800,9 @@ public class PrintController {
         if (!hasMonetaryFields) {
             return;
         }
-        boolean mask = priceMaskResolver.shouldMaskPrice(authorization);
+        boolean mask = "sales-order".equals(docType) || "PRINT_SALES_ORDER".equals(docType)
+                ? priceMaskResolver.shouldMaskPrice(authorization, com.cretas.aims.security.PriceSensitive.SALES)
+                : priceMaskResolver.shouldMaskPrice(authorization);
         log.info("Print {} payload masking decision: docType={}, mask={}", docType, docType, mask);
         if (!mask) {
             return;

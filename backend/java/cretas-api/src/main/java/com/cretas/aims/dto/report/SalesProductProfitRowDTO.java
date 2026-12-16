@@ -32,7 +32,7 @@ public class SalesProductProfitRowDTO {
 
     private BigDecimal quantity;
 
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     private BigDecimal unitPrice;
 
     @PriceSensitive
@@ -47,11 +47,11 @@ public class SalesProductProfitRowDTO {
     private BigDecimal grossMarginPct;
 
     /** 折让金额 = lineAmount × discountRate / 100. Null when stripped. */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     private BigDecimal discountAmount;
 
     /** 税额 = lineAmount × taxRate / 100. Null when stripped. */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     private BigDecimal taxAmount;
 
     /** 净利润 (整行) = (unitPrice − costUnitPrice) × quantity × (1 − discountRate/100) − taxAmount. */
@@ -59,10 +59,10 @@ public class SalesProductProfitRowDTO {
     private BigDecimal netProfit;
 
     /** 历史均价 — same productTypeId across factory in lookback window. */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     private BigDecimal historicalAvgPrice;
 
     /** 趋势 vs historical avg: "UP" | "DOWN" | "FLAT" | null when stripped. */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     private String priceTrend;
 }

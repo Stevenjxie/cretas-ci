@@ -16,7 +16,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -154,7 +153,7 @@ class NotificationAmountPostgresContractTest {
     void mixedPageAndIndividualReadsRespectEachGrant(Viewer viewer) throws Exception {
         String factory = "B836" + viewer.ordinal();
         User user = reader(factory);
-        when(permissions.hasConfiguredPermission(any(User.class), eq(PriceSensitive.SALES), eq(Set.<String>of())))
+        when(permissions.hasPermission(any(User.class), eq(PriceSensitive.SALES)))
                 .thenReturn(viewer == Viewer.SALES);
         when(permissions.hasFreshFinanceRead(any(User.class))).thenReturn(viewer == Viewer.AR_AP);
         when(permissions.hasPermission(any(User.class), eq(PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION)))

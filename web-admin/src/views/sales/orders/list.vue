@@ -48,6 +48,7 @@ import {
   ListColumnSelector,
   useBusinessTableColumns,
 } from '@/components/list';
+import { readVisibleColumnKeys } from '@/components/list/businessTableColumns';
 // Sprint 6 W3-A — inline 3-chip link counter (文件 / 图片 / 合同).
 import LinkChipCell from '@/components/list/LinkChipCell.vue';
 import { useLinkChipCounts } from '@/composables/useLinkChipCounts';
@@ -147,7 +148,8 @@ const factoryId = computed(() => authStore.factoryId);
 const isRestaurantTenant = computed(() => authStore.factoryType === 'RESTAURANT');
 const canWrite = computed(() => permissionStore.canWrite('sales'));
 
-const canViewPrice = computed(() => permissionStore.canViewPrice);
+import { useSalesAmountVisibility } from '@/views/sales/useSalesAmountVisibility';
+const canViewPrice = useSalesAmountVisibility();
 // 财务写操作仍由 finance 权限控制；销售订单完成后系统自动生成开票待办。
 const canWriteFinance = computed(() => permissionStore.canWrite('finance'));
 // 开票待办在订单全部发货完成后自动生成；销售列表不再提供手工开票入口。
@@ -155,6 +157,7 @@ const FINANCE_WRITE_ACTIONS = new Set(['quick-payment']);
 // W6（销售订单精简，DECISIONS 第十八节 / 迁移 P7）：默认 8–9 列。
 // 固定列 订单编号、客户、订单状态、出库状态、收款状态、下一步 = 6，再加默认 3 个可选列 = 9（无看价权限时 8）。
 // 其余列仍可在列选择器里加回，不删任何一列。
+const salesColumnStorage = 'cretas:sales-orders:visible-columns:v2';
 const SALES_DEFAULT_COLUMNS = [
   'productSummary',
   'orderDate',
@@ -166,7 +169,7 @@ const {
   isVisible: salesColumnVisible,
   reset: resetSalesColumns,
 } = useBusinessTableColumns({
-  storageKey: 'cretas:sales-orders:visible-columns:v2',
+  storageKey: salesColumnStorage,
   columns: () => [
     { key: 'processingMode', label: t('sales.orders_list.label_c0c2e0296560') },
     { key: 'materialSupply', label: t('sales.orders_list.label_f2ae9e6b4870') },
@@ -188,6 +191,16 @@ const {
   defaults: SALES_DEFAULT_COLUMNS,
   max: 6,
 });
+
+// The first render precedes the permission response. Restore the user's saved
+// monetary columns once they become eligible, before the storage watcher runs.
+watch(canViewPrice, (allowed) => {
+  if (allowed) {
+    salesVisibleColumns.value = readVisibleColumnKeys(
+      salesColumnStorage, salesColumnOptions.value.map(column => column.key), SALES_DEFAULT_COLUMNS, 6,
+    );
+  }
+}, { flush: 'sync' });
 
 // T136 — 产品字典跳转权限门控: system 模块有访问权限才显示「去配置」按钮
 // (fool-proof Rule 5: dead-end → next-action navigation, gated on permission)
@@ -2815,7 +2828,7 @@ function handleMergePurchase() {
         <!--
           RBAC defense-in-depth (PR #415 Option B 2026-05-12 + P3 column-hide fix):
           backend PriceFieldResponseAdvice strips totalAmount / discountAmount /
-          taxAmount / shippingFee to null for roles lacking procurement:price:view.
+          taxAmount / shippingFee to null for roles lacking configured sales:read.
           价格列在 salesTableColumns 里受 canViewPrice 控制: 无权限时整列 (表头 + 单元格) 不进列定义,
           与旧版 el-table-column 上的 v-if 等价 (没有看价权限就不渲染总金额 / 运费 / 折扣等表头)。
         -->

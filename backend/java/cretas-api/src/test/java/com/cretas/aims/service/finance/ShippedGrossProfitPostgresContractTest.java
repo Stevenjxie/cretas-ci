@@ -145,7 +145,7 @@ class ShippedGrossProfitPostgresContractTest extends ShipmentPostgresFixture {
         String deliveryId = delivery.getId();
         flush();
         var permissions = mock(PermissionService.class);
-        when(permissions.hasConfiguredPermission(any(User.class), eq("sales:read"), anySet())).thenReturn(true);
+        when(permissions.hasPermission(any(User.class), eq("sales_amount:view"))).thenReturn(true);
         when(permissions.hasConfiguredPermission(any(User.class), eq("finance:read"), anySet())).thenReturn(true);
         when(permissions.hasPermission(any(User.class), eq("finance:read"))).thenReturn(true);
         when(permissions.hasPermission(any(User.class), eq("procurement:price:view"))).thenReturn(true);
@@ -251,6 +251,7 @@ class ShippedGrossProfitPostgresContractTest extends ShipmentPostgresFixture {
                     when(permissions.hasPermission(any(User.class), eq("procurement:purchase_price:view")))
                             .thenReturn(false);
                     when(permissions.hasConfiguredPermission(any(User.class), eq("sales:read"), anySet())).thenReturn(true);
+                    when(permissions.hasPermission(any(User.class), eq("sales_amount:view"))).thenReturn(true);
                     assertThat(gate.afterRead(site, tool, context, raw)).doesNotContain("38.00");
                     when(permissions.hasPermission(any(User.class), eq("procurement:purchase_price:view")))
                             .thenReturn(true);
@@ -259,6 +260,9 @@ class ShippedGrossProfitPostgresContractTest extends ShipmentPostgresFixture {
                     String fields = gate.afterRead(site, tool, context, "{\"revenue\":50,\"cost\":12}");
                     assertThat(fields.contains("revenue")).isEqualTo(configuredFinance);
                     assertThat(fields.contains("cost")).isEqualTo(configuredFinance);
+                    // Revoke only sales amounts. DTO prose requires every scanned permission.
+                    when(permissions.hasPermission(any(User.class), eq("sales_amount:view"))).thenReturn(false);
+                    assertThat(gate.afterRead(site, tool, context, raw)).doesNotContain("38.00");
                 }
             }
         }
@@ -341,7 +345,7 @@ class ShippedGrossProfitPostgresContractTest extends ShipmentPostgresFixture {
         shipment(own, order, "net-basis", START, item, "2", "25");
         flush();
         var permissions = mock(PermissionService.class);
-        when(permissions.hasConfiguredPermission(any(User.class), eq("sales:read"), anySet())).thenReturn(true);
+        when(permissions.hasPermission(any(User.class), eq("sales_amount:view"))).thenReturn(true);
         when(permissions.hasConfiguredPermission(any(User.class), eq("finance:read"), anySet())).thenReturn(true);
         when(permissions.hasPermission(any(User.class), eq(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION))).thenReturn(true);
         var prices = new InsightPriceAccess(users, new PriceVisibility(permissions));

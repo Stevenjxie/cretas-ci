@@ -83,9 +83,9 @@ class ChatPurchasePriceParityContractTest {
     private static final Map<String, Map<String, String>> L1 = Map.of(
             "procurement_manager", Map.of("procurement", "rw", "finance", "-"),
             "finance_manager", Map.of("procurement", "-", "finance", "rw"),
-            "sales_manager", Map.of("procurement", "-", "finance", "-"),
+            "sales_manager", Map.of("procurement", "-", "finance", "-", "sales", "rw"),
             "warehouse_manager", Map.of("procurement", "r", "finance", "-"),
-            "viewer", Map.of("procurement", "r", "finance", "-"),
+            "viewer", Map.of("procurement", "r", "finance", "-", "sales", "r"),
             "cashier", Map.of("procurement", "r", "finance", "-"),
             "department_admin", Map.of("procurement", "r", "finance", "r"));
 
@@ -278,6 +278,46 @@ class ChatPurchasePriceParityContractTest {
         assertThat(response.getStatus()).isEqualTo(200);
         assertThat(mapper.readTree(response.getContentAsByteArray()).at("/data/totalAmount").decimalValue())
                 .isEqualByComparingTo("123.45");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"viewer", "procurement_manager"})
+    void listAndDetailSeparateSalesFromCostThroughAdvice(String role) throws Exception {
+        var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+        when(thresholds.getString(F, com.cretas.aims.service.canvas.ThresholdKeys.SALES_PERMISSION_AMOUNT_VIEW, null))
+                .thenReturn("viewer");
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
+        var sales = mock(com.cretas.aims.service.inventory.SalesService.class);
+        var controller = new com.cretas.aims.controller.inventory.SalesController(
+                sales, null, permissions, users, null, null, null, null, null, null, null, null);
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller)
+                .addFilters(new com.cretas.aims.config.PriceSensitiveContextFilter())
+                .setControllerAdvice(advice)
+                .setMessageConverters(new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter(mapper))
+                .build();
+        long id = idOf.get(role);
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, id, F, role);
+        for (boolean detail : List.of(false, true)) {
+            var order = new com.cretas.aims.entity.inventory.SalesOrder();
+            order.setTotalAmount(new BigDecimal("123.45"));
+            order.setEstimatedCost(new BigDecimal("81.24"));
+            if (detail) when(sales.getSalesOrderById(F, "SO-1")).thenReturn(order);
+            else when(sales.getSalesOrders(F, (String) null, 1, 20)).thenReturn(
+                    com.cretas.aims.dto.common.PageResponse.of(List.of(order), 1, 20, 1L));
+            var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                    .get("/api/mobile/" + F + "/sales/orders" + (detail ? "/SO-1" : ""))
+                    .requestAttr("userId", id).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor))
+                    .andReturn().getResponse();
+            assertThat(response.getStatus()).isEqualTo(200);
+            var row = mapper.readTree(response.getContentAsByteArray()).at(detail ? "/data" : "/data/content/0");
+            if ("viewer".equals(role)) {
+                assertThat(row.get("totalAmount").decimalValue()).isEqualByComparingTo("123.45");
+                assertThat(row.get("estimatedCost").isNull()).isTrue();
+            } else {
+                assertThat(row.get("totalAmount").isNull()).isTrue();
+                assertThat(row.get("estimatedCost").decimalValue()).isEqualByComparingTo("81.24");
+            }
+        }
     }
 
     @Test

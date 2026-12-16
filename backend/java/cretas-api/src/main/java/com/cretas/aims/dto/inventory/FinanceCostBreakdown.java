@@ -49,7 +49,7 @@ public class FinanceCostBreakdown {
      * 毛利口径 = 未税收入 − 未税成本 (actualCost), 口径自洽。
      * 含税总额 = totalAmount + taxAmount (SP4 新增字段)。
      */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     private BigDecimal totalAmount;
 
     /**
@@ -59,7 +59,7 @@ public class FinanceCostBreakdown {
      * SP11 凭证使用此字段做价税分离 (贷 2221.01 销项税)。
      * 无税率订单此字段为 0。
      */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     private BigDecimal taxAmount;
 
     /**
@@ -70,7 +70,7 @@ public class FinanceCostBreakdown {
      * 此处为含税收入净额 = totalAmount + taxAmount (不含运费等 SO 头额外费用)。
      * null 当 totalAmount 为 null。
      */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     private BigDecimal totalAmountWithTax;
 
     /** BOM 标准成本聚合 (按 items 的 productId 查询 BomRecipe.totalCost). 产品无 ACTIVE BOM 时为 null. */
@@ -276,10 +276,10 @@ public class FinanceCostBreakdown {
         /** 数量 */
         private BigDecimal quantity;
         /** 销售单价 */
-        @PriceSensitive
+        @PriceSensitive(permission = PriceSensitive.SALES)
         private BigDecimal unitPrice;
         /** 销售小计 (qty * unitPrice). */
-        @PriceSensitive
+        @PriceSensitive(permission = PriceSensitive.SALES)
         private BigDecimal lineAmount;
         /** BOM 标准单位成本 (来自 BomRecipe.totalCost; 产品无 ACTIVE BOM 时 null). */
         @PriceSensitive

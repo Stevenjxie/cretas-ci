@@ -166,11 +166,12 @@ class SmartBiAnalysisVersionContractTest {
         var configured = new com.cretas.aims.service.impl.PermissionServiceImpl();
         var configs = mock(com.cretas.aims.repository.config.FactoryModuleConfigRepository.class);
         var factoryConfig = new com.cretas.aims.entity.config.FactoryModuleConfig();
-        when(configs.findByFactoryIdAndConfigVersion(anyString(), eq(1))).thenAnswer(call -> {
-            factoryConfig.setRoleModuleOverride(Map.of("viewer",
-                    Map.of("sales", dashboardPriceGrant.get() ? "r" : "-", "finance", "-")));
-            return List.of(factoryConfig);
-        });
+        factoryConfig.setRoleModuleOverride(Map.of("viewer", Map.of("sales", "-", "finance", "-")));
+        when(configs.findByFactoryIdAndConfigVersion(anyString(), eq(1))).thenReturn(List.of(factoryConfig));
+        var dashboardThresholds = mock(ThresholdResolverService.class);
+        when(dashboardThresholds.getString(FACTORY, ThresholdKeys.SALES_PERMISSION_AMOUNT_VIEW, null))
+                .thenAnswer(call -> dashboardPriceGrant.get() ? "viewer" : "");
+        ReflectionTestUtils.setField(configured, "thresholdResolver", dashboardThresholds);
         ReflectionTestUtils.setField(configured, "factoryConfigRepo", configs);
         ReflectionTestUtils.setField(configured, "platformRepo", mock(com.cretas.aims.repository.permission.PlatformRolePermissionRepository.class));
         var insightPrices = new com.cretas.aims.security.InsightPriceAccess(users,
@@ -237,8 +238,8 @@ class SmartBiAnalysisVersionContractTest {
         when(thresholds.getString(FACTORY, ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW, null))
                 .thenReturn("viewer");
         for (var priceVisible : List.of(false, true, false)) {
-            roleConfig.setRoleModuleOverride(Map.of(
-                    "viewer", Map.of("sales", priceVisible ? "r" : "-", "finance", "-")));
+            when(thresholds.getString(FACTORY, ThresholdKeys.SALES_PERMISSION_AMOUNT_VIEW, null))
+                    .thenReturn(priceVisible ? "viewer" : "");
             String expected = Boolean.toString(priceVisible);
             String answer = priceVisible ? "营业额 4321 元" : "建议复核订单";
             python.enqueue(json(mapper.writeValueAsString(Map.of("answer", answer))).setHeader(PRICE_VIEW, expected));
