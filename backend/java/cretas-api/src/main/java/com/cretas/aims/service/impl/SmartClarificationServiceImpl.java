@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.config.IntentSlotConfiguration;
 import com.cretas.aims.config.TimeNormalizationRules;
 import com.cretas.aims.dto.clarification.ClarificationDecision;
@@ -192,7 +194,7 @@ public class SmartClarificationServiceImpl implements SmartClarificationService 
         }
 
         log.debug("开始智能澄清决策: input='{}', intent={}",
-                userInput, intent != null ? intent.getIntentCode() : "null");
+                intentInputSummary(userInput), intent != null ? intent.getIntentCode() : "null");
 
         try {
             // Step 1: 检测用户输入中的业务实体

@@ -1,5 +1,7 @@
 package com.cretas.aims.service.execution;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.dto.intent.IntentMatchResult;
@@ -99,8 +101,7 @@ public class MultiIntentExecutionService {
         AuthenticatedActor trustedActor = AuthenticatedActor.fromCurrentExecution().orElse(null);
         log.info("执行多意图识别: factoryId={}, userInput='{}'",
                 factoryId,
-                request.getUserInput() != null && request.getUserInput().length() > 50 ?
-                        request.getUserInput().substring(0, 50) + "..." : request.getUserInput());
+                intentInputSummary(request.getUserInput()));
 
         if (!multiIntentEnabled) {
             log.info("多意图功能已禁用，回退到单意图执行");

@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
@@ -438,7 +440,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
     @Override
     public IntentMatchResult classifyIntent(String userInput, List<AIIntentConfig> availableIntents, String factoryId, Long userId, String userRole) {
         log.info("Calling LLM fallback for intent classification: factoryId={}, userId={}, role={}, input='{}'",
-                 factoryId, userId, userRole, truncate(userInput, 50));
+                 factoryId, userId, userRole, intentInputSummary(userInput));
 
         // Canvas V2: store factoryId for per-factory tool filtering
         factoryIdHolder.set(factoryId);
@@ -490,7 +492,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
             Long userId) {
 
         log.info("Classifying intent with conversation support: factory={}, user={}, input='{}'",
-                factoryId, userId, truncate(userInput, 50));
+                factoryId, userId, intentInputSummary(userInput));
 
         // 先尝试单次分类
         IntentMatchResult singleResult = classifyIntent(userInput, availableIntents, factoryId, userId, null);
@@ -845,7 +847,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
                     }
                     sb.append("\n");
                     log.debug("[MMR Few-Shot] Injected {} diverse examples for input: '{}'",
-                        mmrExamples.size(), truncate(userInput, 30));
+                        mmrExamples.size(), intentInputSummary(userInput));
                 }
             } catch (Exception e) {
                 log.warn("[MMR Few-Shot] Failed to select examples: {}", e.getMessage());
@@ -871,7 +873,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
                     }
                     sb.append("\n");
                     log.debug("[RAG Few-Shot] Injected {} dynamic examples for input: '{}'",
-                        ragExamples.size(), truncate(userInput, 30));
+                        ragExamples.size(), intentInputSummary(userInput));
                 }
             } catch (Exception e) {
                 log.warn("[RAG Few-Shot] Failed to retrieve examples: {}", e.getMessage());
@@ -988,7 +990,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
             Long userId,
             String userRole) {
 
-        log.info("[Two-Phase] Starting two-phase classification for input: '{}'", truncate(userInput, 50));
+        log.info("[Two-Phase] Starting two-phase classification for input: '{}'", intentInputSummary(userInput));
 
         try {
             // ===== 第一阶段：粗分类 =====
@@ -1441,7 +1443,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
             // skips UNKNOWN), so it reflects the model's own out-of-scope signal.
             if ("UNKNOWN".equalsIgnoreCase(intentCode) && confidence <= 0.3) {
                 log.info("[Phase0] out-of-coverage UNKNOWN (conf={}) → graceful no-match decline: '{}'",
-                        confidence, truncate(userInput, 50));
+                        confidence, intentInputSummary(userInput));
                 return IntentMatchResult.empty(userInput);
             }
 
@@ -1468,7 +1470,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
                             AIIntentConfig reasoningMatch = findIntentFromReasoning(reasoning, availableIntents);
                             if (reasoningMatch != null) {
                                 log.info("[Reasoning Match] Found intent from reasoning: {} for input: {}",
-                                        reasoningMatch.getIntentCode(), truncate(userInput, 50));
+                                        reasoningMatch.getIntentCode(), intentInputSummary(userInput));
                                 matchedConfig = reasoningMatch;
                                 confidence = Math.max(0.5, confidence - 0.15);
                             }
@@ -1493,7 +1495,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
 
                         if (!"UNKNOWN".equalsIgnoreCase(intentCode)) {
                             log.info("[CREATE_INTENT] LLM suggested new intent code: {} for input: {}",
-                                    intentCode, truncate(userInput, 50));
+                                    intentCode, intentInputSummary(userInput));
                             tryCreateIntentSuggestion(factoryId, userInput, intentCode, null, reasoning, confidence);
                             suggestionCreated = true;
                             suggestionConfidence = Math.max(confidence, 0.75);  // 确保 >= 0.70
@@ -1622,7 +1624,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
                                              List<CandidateIntent> candidates,
                                              String factoryId) {
         log.info("[Reranking] Starting reranking for input: '{}', candidates: {}",
-                truncate(userInput, 50), candidates.size());
+                intentInputSummary(userInput), candidates.size());
 
         if (candidates == null || candidates.isEmpty()) {
             log.warn("[Reranking] No candidates provided");
@@ -2167,7 +2169,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
 
         // 序列化请求体
         String jsonBody = objectMapper.writeValueAsString(requestBody);
-        log.debug("Request body: {}", truncate(jsonBody, 500));
+        log.debug("Request body: {}", intentInputSummary(jsonBody));
 
         // 构建 OkHttp 请求
         RequestBody body = RequestBody.create(jsonBody, JSON_MEDIA_TYPE);
@@ -2410,7 +2412,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
         // Step 9: 记录软验证日志（用于监控异常模式）
         if (confidence > 0.99 && (otherCandidates == null || otherCandidates.isEmpty())) {
             log.warn("Suspicious LLM response: high confidence ({}) without alternatives for input: '{}'",
-                    confidence, truncate(userInput, 30));
+                    confidence, intentInputSummary(userInput));
         }
 
         return IntentMatchResult.builder()
@@ -3146,7 +3148,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
         if (origInput != null && !origInput.equals(userInput)) {
             Set<IntentKnowledgeBase.Domain> origDomains = detectAllDomains(origInput);
             if (!origDomains.isEmpty()) {
-                log.info("[Tool Calling] D8v2 originalInput='{}' detected additional domains: {}", truncate(origInput, 50), origDomains);
+                log.info("[Tool Calling] D8v2 originalInput='{}' detected additional domains: {}", intentInputSummary(origInput), origDomains);
                 domains.addAll(origDomains);
             }
         }
@@ -3236,7 +3238,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
         }
 
         log.info("[Tool Calling] detectAllDomains: input='{}', matched={}, QUALITY keywords={}",
-                normalized.length() > 40 ? normalized.substring(0, 40) + "..." : normalized,
+                intentInputSummary(normalized),
                 matched,
                 intentKnowledgeBase.getDomainKeywords(IntentKnowledgeBase.Domain.QUALITY).size());
 
@@ -3334,7 +3336,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
     @Override
     public MultiIntentResult classifyMultiIntent(String userInput, String factoryId, String contextSummary) {
         log.info("[Multi-Intent] Classifying multi-intent for input: '{}', factoryId: {}",
-                truncate(userInput, 50), factoryId);
+                intentInputSummary(userInput), factoryId);
 
         // 检查是否启用多意图识别
         if (!multiIntentEnabled) {
@@ -3717,7 +3719,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
                                                   List<CandidateIntent> candidates,
                                                   String factoryId) {
         log.info("[ArenaRL] Starting disambiguation for input: '{}', candidates: {}",
-                truncate(userInput, 50), candidates.size());
+                intentInputSummary(userInput), candidates.size());
 
         // 1. 检查 ArenaRL 是否启用
         if (arenaRLConfig == null || !arenaRLConfig.isIntentDisambiguationEnabled()) {

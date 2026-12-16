@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.dto.Tool;
 import com.cretas.aims.ai.dto.ToolCall;
@@ -165,7 +167,7 @@ public class ToolRouterServiceImpl implements ToolRouterService {
         try {
             queryEmbedding = embeddingClient.encode(query);
         } catch (Exception e) {
-            log.error("Failed to encode query: {}", query, e);
+            log.error("Failed to encode query: {}", intentInputSummary(query), e);
             return Collections.emptyList();
         }
 
@@ -201,7 +203,7 @@ public class ToolRouterServiceImpl implements ToolRouterService {
             .collect(Collectors.toList());
 
         log.info("Retrieved {} candidate tools for query: '{}' (topK={})",
-                result.size(), query.length() > 50 ? query.substring(0, 50) + "..." : query, topK);
+                result.size(), intentInputSummary(query), topK);
 
         return result;
     }
@@ -735,7 +737,7 @@ public class ToolRouterServiceImpl implements ToolRouterService {
     @Override
     public ArenaRLToolResult disambiguateToolsWithArenaRL(String query, List<ToolCandidate> candidates) {
         log.info("[ArenaRL] Starting tool disambiguation for query: '{}', candidates: {}",
-                query.length() > 50 ? query.substring(0, 50) + "..." : query, candidates.size());
+                intentInputSummary(query), candidates.size());
 
         // 1. 检查 ArenaRL 是否启用
         if (arenaRLConfig == null || !arenaRLConfig.isToolSelectionEnabled()) {

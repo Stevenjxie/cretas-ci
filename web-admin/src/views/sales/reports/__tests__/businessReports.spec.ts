@@ -109,6 +109,18 @@ describe('销售毛利率页', () => {
     expect(wrapper.find('.el-alert[data-type="warning"]').text()).toContain('0.0% 的销售收入有成本数据');
   });
 
+  it.each([null, 0.5, 1])('uses the pending count across all products at coverage %s', async costCoverage => {
+    pythonFetchMock.mockResolvedValue({ success: true, data: { rank: [], summary: {
+      revenue: 119, cost: null, grossProfit: null, marginRate: null, costCoverage,
+      costStatus: 'COST_PENDING', pendingProductionCostCount: 7,
+    } } });
+    const wrapper = mount(GrossMargin, { global: { stubs } });
+    await flushPromises();
+    const warnings = wrapper.findAll('.el-alert[data-type="warning"]');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0].text()).toContain('7 条发货明细成本待补，暂无法计算完整毛利和毛利率');
+  });
+
   it.each([null, 0.7])('coverage wording reflects margin %s', async marginRate => {
     pythonFetchMock.mockResolvedValue({ success: true, data: { rank: [], summary: {
       productCount: 2, costedProductCount: 1, revenue: 119, costedRevenue: 20,

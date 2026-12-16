@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.entity.intent.IntentMatchRecord;
 import com.cretas.aims.entity.learning.LearnedExpression;
@@ -138,7 +140,7 @@ public class DynamicFewShotService {
 
             long latency = System.currentTimeMillis() - startTime;
             log.info("[MMR Few-Shot] Selected {} examples from {} candidates for '{}' in {}ms",
-                    examples.size(), candidatePool.size(), truncate(userInput, 30), latency);
+                    examples.size(), candidatePool.size(), intentInputSummary(userInput), latency);
 
             return examples;
 
@@ -308,7 +310,7 @@ public class DynamicFewShotService {
                 selectedIndices.add(bestIndex);
 
                 log.debug("[MMR] Selected: '{}' -> {} (relevance={}, diversity={}, mmr={})",
-                        truncate(selectedCandidate.getUserInput(), 20),
+                        intentInputSummary(selectedCandidate.getUserInput()),
                         selectedCandidate.getIntentCode(),
                         String.format("%.3f", selectedCandidate.getRelevanceScore()),
                         String.format("%.3f", selectedCandidate.getDiversityScore()),

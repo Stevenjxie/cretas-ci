@@ -72,7 +72,15 @@ onMounted(load);
 
     <template v-if="data">
       <el-alert
-        v-if="!amountsHidden && data.summary.costCoverage !== null && data.summary.costCoverage < 1"
+        v-if="!amountsHidden && data.summary.costStatus === 'COST_PENDING' && data.summary.pendingProductionCostCount"
+        type="warning"
+        show-icon
+        :closable="false"
+        class="block"
+        :title="t('smartbi.salesMargin.pending', { count: data.summary.pendingProductionCostCount })"
+      />
+      <el-alert
+        v-else-if="!amountsHidden && data.summary.costCoverage !== null && data.summary.costCoverage < 1"
         type="warning"
         show-icon
         :closable="false"

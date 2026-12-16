@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.config.IntentKnowledgeBase;
 
 import com.cretas.aims.cache.IntentResultCache;
@@ -455,7 +457,7 @@ public class AIIntentServiceImpl implements AIIntentService {
                 if (cached != null && cached.getMatchMethod() != IntentMatchResult.MatchMethod.EXACT) {
                     cached = withCatalogAccess(cached, factoryId);
                     if (!needsAuthorizedReadDecision(cached, userId, userRole)) {
-                        log.debug("IntentResultCache hit for query='{}' factoryId={}", userInput, factoryId);
+                        log.debug("IntentResultCache hit for query='{}' factoryId={}", intentInputSummary(userInput), factoryId);
                         recordStageHit("PYTHON_CACHE_HIT");
                         exitPass(com.cretas.aims.service.intent.LegacyIntentExitMetrics.SITE_RECOGNIZE_PIPELINE);
                         return applyAccessModeFilter(
@@ -638,10 +640,10 @@ public class AIIntentServiceImpl implements AIIntentService {
                             || "config_unavailable".equals(reason);
                 }
                 log.info("Python matcher returned empty for query='{}' — falling back to legacy pipeline",
-                        userInput);
+                        intentInputSummary(userInput));
             } catch (Exception e) {
                 log.warn("Python matcher exception for query='{}' — falling back to legacy pipeline: {}",
-                        userInput, e.getMessage());
+                        intentInputSummary(userInput), e.getMessage());
                 legacyReason = com.cretas.aims.service.intent.LegacyIntentExitMetrics.exceptionReason(
                         "python_exception", e);
             }
@@ -651,7 +653,7 @@ public class AIIntentServiceImpl implements AIIntentService {
             }
             } else {
                 log.debug("Restaurant contextual reference bypasses Python matcher/cache: query='{}', sessionId={}",
-                        userInput, sessionId);
+                        intentInputSummary(userInput), sessionId);
                 legacyReason = "restaurant_context";
             }
         }

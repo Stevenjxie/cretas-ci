@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.dto.intent.RouteDecision;
 import com.cretas.aims.dto.intent.RouteDecision.CandidateMatch;
 import com.cretas.aims.entity.config.AIIntentConfig;
@@ -217,7 +219,7 @@ public class SemanticRouterServiceImpl implements SemanticRouterService {
             return decision;
 
         } catch (Exception e) {
-            log.error("SemanticRouter error for '{}': {}", truncate(userInput, 50), e.getMessage(), e);
+            log.error("SemanticRouter error for '{}': {}", intentInputSummary(userInput), e.getMessage(), e);
             long latencyMs = System.currentTimeMillis() - startTime;
             return RouteDecision.needFullLLM(0.0, Collections.emptyList(), userInput, latencyMs);
         }
@@ -273,19 +275,19 @@ public class SemanticRouterServiceImpl implements SemanticRouterService {
                     if (SEMANTIC_GUARD_INTENTS.contains(bestIntent.getIntentCode())) {
                         needRerankingCount.incrementAndGet();
                         log.info("Wave-12 BERT-Hint GUARD_DOWNGRADE: '{}' -> {} (score={}, hints={})",
-                                truncate(userInput, 50), bestIntent.getIntentCode(), bestHintScore, bertHintIntents.size());
+                                intentInputSummary(userInput), bestIntent.getIntentCode(), bestHintScore, bertHintIntents.size());
                         return RouteDecision.needReranking(bestIntent, bestHintScore, candidates, userInput, latencyMs);
                     }
 
                     if (bestHintScore >= directExecuteThreshold) {
                         directExecuteCount.incrementAndGet();
                         log.info("Wave-12 BERT-Hint DIRECT: '{}' -> {} (score={}, hints={})",
-                                truncate(userInput, 50), bestIntent.getIntentCode(), bestHintScore, bertHintIntents.size());
+                                intentInputSummary(userInput), bestIntent.getIntentCode(), bestHintScore, bertHintIntents.size());
                         return RouteDecision.directExecute(bestIntent, bestHintScore, candidates, userInput, latencyMs);
                     } else {
                         needRerankingCount.incrementAndGet();
                         log.info("Wave-12 BERT-Hint RERANKING: '{}' -> {} (score={}, hints={})",
-                                truncate(userInput, 50), bestIntent.getIntentCode(), bestHintScore, bertHintIntents.size());
+                                intentInputSummary(userInput), bestIntent.getIntentCode(), bestHintScore, bertHintIntents.size());
                         return RouteDecision.needReranking(bestIntent, bestHintScore, candidates, userInput, latencyMs);
                     }
                 }
@@ -329,7 +331,7 @@ public class SemanticRouterServiceImpl implements SemanticRouterService {
                 if (margin < READ_WRITE_TWIN_MARGIN && isTwinPair(c1, c2)) {
                     needRerankingCount.incrementAndGet();
                     log.info("SemanticRouter: TWIN_MARGIN_DOWNGRADE '{}' -> {} vs {} (margin={}, latency={}ms)",
-                            truncate(userInput, 50), c1, c2, String.format("%.3f", margin), latencyMs);
+                            intentInputSummary(userInput), c1, c2, String.format("%.3f", margin), latencyMs);
                     return RouteDecision.needReranking(bestIntent, topScore, candidates, userInput, latencyMs);
                 }
             }
@@ -337,20 +339,20 @@ public class SemanticRouterServiceImpl implements SemanticRouterService {
                 // 黑洞意图降级: 强制走 RERANKING (LLM二次确认)
                 needRerankingCount.incrementAndGet();
                 log.info("SemanticRouter: GUARD_DOWNGRADE for '{}' -> {} (score={}, latency={}ms) — 黑洞意图降级为RERANKING",
-                        truncate(userInput, 50), bestIntent.getIntentCode(), topScore, latencyMs);
+                        intentInputSummary(userInput), bestIntent.getIntentCode(), topScore, latencyMs);
                 return RouteDecision.needReranking(bestIntent, topScore, candidates, userInput, latencyMs);
             } else {
                 // 高置信度: 直接执行
                 directExecuteCount.incrementAndGet();
                 log.info("SemanticRouter: DIRECT_EXECUTE for '{}' -> {} (score={}, latency={}ms)",
-                        truncate(userInput, 50), bestIntent.getIntentCode(), topScore, latencyMs);
+                        intentInputSummary(userInput), bestIntent.getIntentCode(), topScore, latencyMs);
                 return RouteDecision.directExecute(bestIntent, topScore, candidates, userInput, latencyMs);
             }
         } else if (topScore >= rerankingThreshold) {
             // 中等置信度: 需要 Reranking
             needRerankingCount.incrementAndGet();
             log.info("SemanticRouter: NEED_RERANKING for '{}' -> {} (score={}, latency={}ms)",
-                    truncate(userInput, 50),
+                    intentInputSummary(userInput),
                     bestIntent != null ? bestIntent.getIntentCode() : "null",
                     topScore, latencyMs);
             return RouteDecision.needReranking(bestIntent, topScore, candidates, userInput, latencyMs);
@@ -358,7 +360,7 @@ public class SemanticRouterServiceImpl implements SemanticRouterService {
             // 低置信度: 需要完整 LLM
             needFullLLMCount.incrementAndGet();
             log.info("SemanticRouter: NEED_FULL_LLM for '{}' (topScore={}, latency={}ms)",
-                    truncate(userInput, 50), topScore, latencyMs);
+                    intentInputSummary(userInput), topScore, latencyMs);
             return RouteDecision.needFullLLM(topScore, candidates, userInput, latencyMs);
         }
     }

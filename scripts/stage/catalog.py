@@ -243,7 +243,16 @@ def compare_catalog(data, summary, stage_by_code, canonical_codes, sources, stag
     ))
 
 
-async def apply(data, summary, phase, canonical):
+def check_cluster(root, local):
+    expected = Path("C:/Users/Steve/cretas-stage-control/pgdata")
+    if local:
+        expected = HERE.parents[1] / "tmp/stage/control/pgdata"
+        require(expected.drive.upper() == "B:" and expected.resolve() == expected,
+                "invalid_local_stage_path")
+    require(Path(root).resolve() == expected.resolve(), "unexpected_stage_cluster")
+
+
+async def apply(data, summary, phase, canonical, local=False):
     import asyncpg
 
     connection = await asyncpg.connect(
@@ -252,8 +261,7 @@ async def apply(data, summary, phase, canonical):
     )
     try:
         root = await connection.fetchval("SHOW data_directory")
-        expected = Path("C:/Users/Steve/cretas-stage-control/pgdata")
-        require(Path(root).resolve() == expected.resolve(), "unexpected_stage_cluster")
+        check_cluster(root, local)
         async with connection.transaction():
             if phase == "seed":
                 await load(connection, "intents", data["intents"])
@@ -297,6 +305,7 @@ def main():
     parser.add_argument("phase", choices=("capture", "inspect", "seed", "verify"))
     parser.add_argument("snapshot", type=Path)
     parser.add_argument("--canonical", type=Path)
+    parser.add_argument("--local-stage", action="store_true")
     args = parser.parse_args()
     try:
         if args.phase == "capture":
@@ -304,7 +313,7 @@ def main():
         else:
             data, summary = read_snapshot(args.snapshot.read_bytes())
             if args.phase in ("seed", "verify"):
-                summary = asyncio.run(apply(data, summary, args.phase, args.canonical))
+                summary = asyncio.run(apply(data, summary, args.phase, args.canonical, args.local_stage))
         print(json.dumps(summary, ensure_ascii=True))
         if summary.get("status") == "missing":
             return 1

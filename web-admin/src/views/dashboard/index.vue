@@ -13,6 +13,7 @@
  */
 import { computed, defineAsyncComponent, defineComponent, h } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
+import { usePermissionStore } from '@/store/modules/permission';
 import { getDashboardComponent } from '@/components/dashboard';
 import PendingApprovalsWidget from '@/components/dashboard/PendingApprovalsWidget.vue';
 import PendingTransferConfirmWidget from '@/components/dashboard/PendingTransferConfirmWidget.vue';
@@ -20,8 +21,10 @@ import BlacklakeProductionOverview from '@/components/dashboard/BlacklakeProduct
 import { useBlacklakeOverview } from '@/composables/useBlacklakeOverview';
 
 const authStore = useAuthStore();
+const permission = usePermissionStore();
 const { data, cost, error, costError, costLoading, showNative } = useBlacklakeOverview(
   computed(() => authStore.isFactoryViewReadOnly ? '' : authStore.factoryId),
+  computed(() => permission.canRead('analytics')),
 );
 
 // 获取当前角色对应的 Dashboard 组件名称（含工厂类型覆盖）

@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.config.IndustryKnowledgeConfig;
 import com.cretas.aims.config.IntentKnowledgeBase;
 import com.cretas.aims.config.IntentKnowledgeBase.QuestionType;
@@ -134,7 +136,7 @@ public class AnalysisRouterServiceImpl implements AnalysisRouterService {
             }
         }
 
-        log.debug("分析主题检测: input='{}', topic={}, score={}", userInput, bestTopic, bestScore);
+        log.debug("分析主题检测: input='{}', topic={}, score={}", intentInputSummary(userInput), bestTopic, bestScore);
 
         return bestTopic;
     }
@@ -142,7 +144,7 @@ public class AnalysisRouterServiceImpl implements AnalysisRouterService {
     @Override
     public AnalysisResult executeAnalysis(AnalysisContext context) {
         log.info("🔍 开始执行分析: topic={}, userInput='{}'",
-                context.getTopic(), context.getUserInput());
+                context.getTopic(), intentInputSummary(context.getUserInput()));
 
         try {
             // 1. 获取分析主题的相关工具

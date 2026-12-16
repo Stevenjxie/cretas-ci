@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.ai.tool.BusinessTypeScope;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.entity.learning.LearnedExpression;
@@ -122,7 +124,7 @@ public class ExpressionLearningServiceImpl implements ExpressionLearningService 
             // 已经 active 的行无需处理
             if (Boolean.TRUE.equals(row.getIsActive())) {
                 log.debug("表达已存在且活跃，跳过: factory={}, intent={}, expr={}",
-                        factoryId, intentCode, truncate(normalized, 50));
+                        factoryId, intentCode, intentInputSummary(normalized));
                 return null;
             }
             // staged (false) 或 dormant (null): 追踪重提议
@@ -152,7 +154,7 @@ public class ExpressionLearningServiceImpl implements ExpressionLearningService 
                 entity.setEmbeddingFromFloatArray(embedding);
                 entity.setEmbeddingModel(embeddingClient.getModelName());
                 entity.setEmbeddingCreatedAt(LocalDateTime.now());
-                log.debug("表达 embedding 生成成功: expr={}", truncate(normalized, 30));
+                log.debug("表达 embedding 生成成功: expr={}", intentInputSummary(normalized));
             } catch (Exception e) {
                 log.warn("生成表达 embedding 失败: {}", e.getMessage());
             }
@@ -161,7 +163,7 @@ public class ExpressionLearningServiceImpl implements ExpressionLearningService 
         LearnedExpression saved = expressionRepository.save(entity);
         log.info("学习新表达: factory={}, intent={}, tier={}, source={}, hasEmbedding={}, expr={}",
                 factoryId, intentCode, shouldBeActive ? "active" : "staged",
-                sourceType, saved.hasEmbedding(), truncate(normalized, 50));
+                sourceType, saved.hasEmbedding(), intentInputSummary(normalized));
 
         // 更新内存缓存 (异步添加到 Layer 4 搜索 — 仅 active 行)
         if (shouldBeActive && saved.hasEmbedding() && embeddingCacheService != null) {
@@ -357,7 +359,7 @@ public class ExpressionLearningServiceImpl implements ExpressionLearningService 
                     "EXACT"
             );
 
-            log.debug("精确表达匹配成功: input={}, intent={}", truncate(normalized, 50), best.getIntentCode());
+            log.debug("精确表达匹配成功: input={}, intent={}", intentInputSummary(normalized), best.getIntentCode());
             return Optional.of(result);
         }
 
@@ -402,7 +404,7 @@ public class ExpressionLearningServiceImpl implements ExpressionLearningService 
 
         if (!results.isEmpty()) {
             log.debug("相似表达匹配: input={}, matches={}",
-                    truncate(normalized, 50), results.size());
+                    intentInputSummary(normalized), results.size());
         }
 
         return results;
@@ -593,7 +595,7 @@ public class ExpressionLearningServiceImpl implements ExpressionLearningService 
                             );
                             if (learned != null) {
                                 log.info("正向反馈触发表达学习: sampleId={}, intent={}, expr={}",
-                                        sampleId, intentCode, truncate(userInput, 50));
+                                        sampleId, intentCode, intentInputSummary(userInput));
                             }
                         } catch (Exception e) {
                             log.warn("正向反馈学习表达失败: sampleId={}, error={}", sampleId, e.getMessage());
@@ -614,7 +616,7 @@ public class ExpressionLearningServiceImpl implements ExpressionLearningService 
                             if (learned != null) {
                                 log.info("负向反馈触发表达学习: sampleId={}, wrongIntent={}, correctIntent={}, expr={}",
                                         sampleId, sample.getMatchedIntentCode(), correctIntentCode,
-                                        truncate(userInput, 50));
+                                        intentInputSummary(userInput));
                             }
                         } catch (Exception e) {
                             log.warn("负向反馈学习表达失败: sampleId={}, error={}", sampleId, e.getMessage());

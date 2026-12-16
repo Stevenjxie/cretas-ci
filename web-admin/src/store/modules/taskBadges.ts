@@ -61,9 +61,11 @@ export const useTaskBadgeStore = defineStore('taskBadges', () => {
     .filter((state) => state.available)
     .reduce((sum, state) => sum + state.count, 0));
 
-  function setFactory(nextFactoryId: string): void {
+  let cacheScope = '';
+  function setFactory(nextFactoryId: string, scope = ''): void {
     const normalized = String(nextFactoryId || '').trim();
-    if (factoryId.value === normalized) return;
+    if (factoryId.value === normalized && cacheScope === scope) return;
+    cacheScope = scope;
     factoryId.value = normalized;
     nextRefreshAt = 0;
     refreshQueued = false;

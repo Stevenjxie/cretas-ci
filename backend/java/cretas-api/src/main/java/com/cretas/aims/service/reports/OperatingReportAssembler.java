@@ -1,5 +1,6 @@
 package com.cretas.aims.service.reports;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
 import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -77,11 +78,13 @@ public class OperatingReportAssembler {
 
         Map<String,Object> marginSummary=map(input.marginHigh().get("summary"));
         BigDecimal costCoverage=number(marginSummary.get("costCoverage"));
-        String pendingProductionCost = input.marginHigh().get("pendingProductionCostMessage") instanceof String message
-                ? message + "。" : "";
         int pending = OperatingReportGrossMarginQuery.pendingCount(marginSummary);
         String reason = pending > 0 ? OperatingReportGrossMarginQuery.pendingReason(pending) : null;
-        String basis = pending > 0 ? reason : "仅已回填成本的折后未税收入减成本；缺成本不当零。毛利率分母为已回填成本的收入。" + pendingProductionCost;
+        String basis = reason != null ? reason : OperatingReportOutputText.known(RequestLocaleContext.currentLanguage(),
+                "仅已回填成本的折后未税收入减成本；缺成本不当零。毛利率分母为已回填成本的收入。");
+        if (input.marginHigh().get("pendingProductionCostMessage") instanceof String message) {
+            basis = pending > 0 ? message : basis + " " + message;
+        }
         sections.add(section("margin", "产品毛利与成本覆盖", true, basis, List.of(
                 metric("margin.revenue", "产品折后未税收入", number(marginSummary.get("revenue")), "元", "收入缺失", costCoverage, "gross-margin.summary.revenue"),
                 metric("margin.costedRevenue", "已回填成本的收入", number(marginSummary.get("costedRevenue")), "元", "成本覆盖收入缺失", costCoverage, "gross-margin.summary.costedRevenue"),

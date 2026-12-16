@@ -1,5 +1,7 @@
 package com.cretas.aims.service.execution;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRegistry;
@@ -129,7 +131,7 @@ public class DynamicToolSelectionService {
                 params.put(com.cretas.aims.ai.tool.TimeRangeFilter.SAID, from + "~" + to);
             }
         } catch (RuntimeException e) {
-            log.warn("Skill 路由的规则预处理失败, 本次不补时间参数: input='{}', error={}", userQuery, e.toString());
+            log.warn("Skill 路由的规则预处理失败, 本次不补时间参数: input='{}', error={}", intentInputSummary(userQuery), e.toString());
         }
         return params;
     }
@@ -203,14 +205,14 @@ public class DynamicToolSelectionService {
                 candidates = candidates.stream().filter(c -> !intentToolGroups.uploadOnlyTool().equals(c.getToolName())).toList();
             }
             if (candidates.isEmpty()) {
-                log.warn("动态工具选择: 未找到候选工具, query={}", query);
+                log.warn("动态工具选择: 未找到候选工具, query={}", intentInputSummary(query));
                 return noToolResponseWithRestaurantFallback(intent, factoryId, request);
             }
 
             // 2.1. Track B: 按工厂业态过滤动态候选工具(纯向量检索跨业态, 餐饮工厂排除制造业工具)
             candidates = filterCandidatesByBusinessType(candidates, factoryId);
             if (candidates.isEmpty()) {
-                log.warn("动态工具选择: 业态过滤后无候选工具, query={}", query);
+                log.warn("动态工具选择: 业态过滤后无候选工具, query={}", intentInputSummary(query));
                 return noToolResponseWithRestaurantFallback(intent, factoryId, request);
             }
 
@@ -222,7 +224,7 @@ public class DynamicToolSelectionService {
 
             // 2.5. P3: Auto-Planner
             if (toolRouterService.requiresMultiToolPlan(query, candidates)) {
-                log.info("Auto-Planner: 检测到多工具需求, query={}", query);
+                log.info("Auto-Planner: 检测到多工具需求, query={}", intentInputSummary(query));
 
                 Map<String, Object> planContext = TrustedExecutionContext.merge(
                         request.getContext(), factoryId, userId, userRole);
@@ -368,7 +370,7 @@ public class DynamicToolSelectionService {
             expressionLearningService.learnExpression(factoryId, owner.getIntentCode(), query.trim(), sim,
                 com.cretas.aims.entity.learning.LearnedExpression.SourceType.DYNAMIC_SELECTION);
             log.info("动态选择自愈学习: query={}, intent={}, tool={}, sim={}",
-                query.length() > 40 ? query.substring(0, 40) : query, owner.getIntentCode(), toolName, sim);
+                intentInputSummary(query), owner.getIntentCode(), toolName, sim);
         } catch (Exception e) {
             log.warn("动态选择学习失败: {}", e.getMessage());
         }

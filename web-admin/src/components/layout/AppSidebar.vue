@@ -6,6 +6,7 @@ import { useAppStore } from '@/store/modules/app';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore, ModuleName } from '@/store/modules/permission';
 import { useTaskBadgeStore } from '@/store/modules/taskBadges';
+import { canReadReceivingTasks } from '@/api/receivingAccess';
 import { useDisposalApprovalStore } from '@/store/modules/disposalApproval';
 import { useWorkspaceStore } from '@/store/modules/workspace';
 import { useNavigationVisibilityStore, navigationPermissionsReady, type NavigationVisibilityIdentity } from '@/store/modules/navigationVisibility';
@@ -463,10 +464,16 @@ function refreshFactoryFeatures(event: Event): void {
   if (factoryId && factoryId === authStore.factoryId) void fetchDisabledModules(factoryId);
 }
 
+// Never reuse a previous account's badge cache or start requests with its permissions.
 watch(
-  () => authStore.factoryId,
-  (factoryId) => {
-    taskBadges.setFactory(factoryView.isViewingFactory ? '' : (factoryId || ''));
+  [navigationIdentity, navigationPermissionReady, () => factoryView.isViewingFactory,
+    () => canReadReceivingTasks(permissionStore)],
+  ([identity, ready, viewing, receiving]) => {
+    if (!ready || viewing) {
+      taskBadges.setFactory('');
+      return;
+    }
+    taskBadges.setFactory(identity.factoryId, JSON.stringify([identity.actorId, identity.role, receiving]));
     scheduleBadgeRefresh();
   },
   { immediate: true },

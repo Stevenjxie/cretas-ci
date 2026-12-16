@@ -1,5 +1,7 @@
 package com.cretas.aims.service.skill.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.dto.skill.SkillDefinition;
 import com.cretas.aims.entity.config.FactorySkillConfig;
 import com.cretas.aims.entity.smartbi.SmartBiSkill;
@@ -1291,7 +1293,7 @@ public class SkillRegistryImpl implements SkillRegistry {
                 .collect(Collectors.toList());
 
         log.debug("Found {} matching skills for query: '{}'", result.size(),
-                userQuery.length() > 50 ? userQuery.substring(0, 50) + "..." : userQuery);
+                intentInputSummary(userQuery));
 
         return result;
     }

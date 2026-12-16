@@ -57,6 +57,8 @@ setup_repo() {
     mkdir -p "$deploy_dir" "$CASE_REPO/scripts/lib" "$CASE_REPO/backend/java/cretas-api" \
         "$CASE_REPO/web-admin" "$CASE_HOME"
     cp "$ROOT_DIR/scripts/deploy/release-cretas.sh" "$deploy_dir/release-cretas.sh"
+    mkdir -p "$CASE_REPO/scripts/e2e"
+    printf '%s\n' '[[ "$*" == --verify ]]' >"$CASE_REPO/scripts/e2e/frontline-click-gate.sh"
     cp "$ROOT_DIR/scripts/deploy/release-jar-manifest.sh" "$deploy_dir/real-jar-manifest.sh"
     cp "$ROOT_DIR/scripts/deploy/release-web-manifest.sh" "$deploy_dir/real-web-manifest.sh"
     printf 'java baseline\n' >"$CASE_REPO/backend/java/cretas-api/baseline.txt"

@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.entity.intent.KeywordEffectiveness;
 import com.cretas.aims.entity.learning.LearnedExpression;
@@ -130,7 +132,7 @@ public class KeywordLearningServiceImpl implements KeywordLearningService {
         // 提取新关键词
         List<String> newKeywords = extractNewKeywords(userInput, intent);
         if (newKeywords.isEmpty()) {
-            log.debug("未从输入中提取到新关键词: {}", userInput);
+            log.debug("未从输入中提取到新关键词: {}", intentInputSummary(userInput));
             return 0;
         }
 
@@ -313,7 +315,7 @@ public class KeywordLearningServiceImpl implements KeywordLearningService {
             List<String> newKeywords = extractNewKeywords(userInput, own.get());
 
             if (newKeywords.isEmpty()) {
-                log.debug("未从输入中提取到新关键词: {}", userInput);
+                log.debug("未从输入中提取到新关键词: {}", intentInputSummary(userInput));
                 return 0;
             }
 

@@ -1,5 +1,7 @@
 package com.cretas.aims.service;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.dto.intent.ExtractedSlots;
 import com.cretas.aims.dto.intent.ExtractedSlots.ComparisonDetails;
 import com.cretas.aims.dto.intent.ExtractedSlots.NumericDetails;
@@ -265,7 +267,7 @@ public class SlotExtractor {
         }
 
         String input = userInput.trim();
-        log.debug("Starting slot extraction for input: {}", input);
+        log.debug("Starting slot extraction for input: {}", intentInputSummary(input));
 
         ExtractedSlots.ExtractedSlotsBuilder builder = ExtractedSlots.builder()
                 .originalInput(input)
@@ -323,7 +325,7 @@ public class SlotExtractor {
         result.setNormalizedInput(generateNormalizedInput(input, result));
 
         log.info("Slot extraction completed: {} slots extracted from '{}'",
-                result.getSlotCount(), input);
+                result.getSlotCount(), intentInputSummary(input));
         log.debug("Extracted slots: {}", result.getSlots());
 
         return result;
