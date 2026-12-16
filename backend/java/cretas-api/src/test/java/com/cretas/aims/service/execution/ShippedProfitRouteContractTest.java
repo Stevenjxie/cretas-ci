@@ -43,7 +43,9 @@ class ShippedProfitRouteContractTest {
     static final Map<String,Object> DATES = Map.of("startDate", DAY.toString(), "endDate", DAY.toString());
     final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
     final ShipmentSkuMarginService shipments = mock(ShipmentSkuMarginService.class);
-    final InsightPriceAccess access = mock(InsightPriceAccess.class);
+    final com.cretas.aims.repository.UserRepository users = mock(com.cretas.aims.repository.UserRepository.class);
+    final PermissionServiceImpl permissions = spy(new PermissionServiceImpl());
+    final InsightPriceAccess access = new InsightPriceAccess(users, new PriceVisibility(permissions));
     final DashScopeClient chooser = mock(DashScopeClient.class);
     final Map<String,ConversationSession> sessions = new HashMap<>();
     final ParameterExtractionRuleRepository rules = mock(ParameterExtractionRuleRepository.class);
@@ -79,7 +81,15 @@ class ShippedProfitRouteContractTest {
         var rows = mock(BusinessRowScope.class);
         when(rows.recordCreatorIds("F006")).thenReturn(null);
         when(rows.recordCreatorIdsForSubject(eq("F006"), any())).thenReturn(null);
-        when(access.currentFinance("F006")).thenReturn(true);
+        var user = new com.cretas.aims.entity.User();
+        user.setId(1551L);
+        user.setFactoryId("F006");
+        user.setRoleCode(ROLE);
+        user.setIsActive(true);
+        when(users.findById(1551L)).thenReturn(Optional.of(user));
+        when(users.findByIdAndFactoryId(1551L, "F006")).thenReturn(Optional.of(user));
+        setField(permissions, "factoryConfigRepo", mock(com.cretas.aims.repository.config.FactoryModuleConfigRepository.class));
+        setField(permissions, "platformRepo", mock(com.cretas.aims.repository.permission.PlatformRolePermissionRepository.class));
         var query = new ShippedGrossProfitChatQuery(shipments, access, rows, ProcessSecretLlmCostScope.standalone());
         when(shipments.summarize("F006", DAY, DAY)).thenReturn(ShippedGrossProfitDTO.builder()
                 .status(ShippedGrossProfitDTO.COST_PENDING).pendingProductionCostCount(1)
@@ -95,8 +105,11 @@ class ShippedProfitRouteContractTest {
                 Tool.of(SALES, sale.getDescription(), sale.getParametersSchema()));
         when(h.toolRegistry.getAllToolDefinitions()).thenReturn(definitions);
         h.useRealDispatch();
-        var rbac = mock(ToolRbacEnforcer.class);
-        when(rbac.check(any(), anyMap())).thenReturn(ToolRbacEnforcer.Decision.allow());
+        var rbac = new ToolRbacEnforcer();
+        var guard = new ToolRbacGuard();
+        setField(guard, "userRepository", users);
+        setField(guard, "permissionService", permissions);
+        setField(rbac, "rbacGuard", guard);
         setField(h.toolDispatch, "toolRbacEnforcer", rbac);
         setField(learning, "learningEnabled", true);
         setField(h.toolDispatch, "parameterExtractionLearningService", learning);
@@ -183,10 +196,11 @@ class ShippedProfitRouteContractTest {
     @ParameterizedTest @EnumSource(Entry.class)
     void hidden(Entry entry) throws Exception {
         setup(entry, QUESTION, true, SHIP, DATES);
-        when(access.currentFinance("F006")).thenReturn(false);
+        doReturn(false).when(permissions).hasConfiguredPermission(any(), eq(PriceSensitive.FINANCE), anySet());
         assertThat(send(pick(false))).contains("当前权限范围内无法查看全厂发货毛利")
                 .doesNotContain("9173.25","12345.67","8112.10","1061.15","11.57","\"cost\"","\"grossProfit\"","\"marginRate\"","\"revenue\"");
         verifyNoInteractions(shipments, sales);
+        verify(permissions, atLeastOnce()).hasConfiguredPermission(any(), eq(PriceSensitive.FINANCE), anySet());
     }
 
     @ParameterizedTest @EnumSource(Entry.class)
