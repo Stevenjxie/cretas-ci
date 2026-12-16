@@ -1,0 +1,128 @@
+package com.cretas.aims.service.execution;
+
+import com.cretas.aims.ai.dto.ChatCompletionResponse;
+import com.cretas.aims.ai.dto.Tool;
+import com.cretas.aims.ai.dto.ToolCall;
+import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.ai.tool.impl.production.ProductionPlanOpenListTool;
+import com.cretas.aims.ai.tool.impl.report.ReportKpiTool;
+import com.cretas.aims.ai.tool.impl.report.ReportProductionTool;
+import com.cretas.aims.config.IntentKnowledgeBase.QuestionType;
+import com.cretas.aims.controller.AIIntentConfigController;
+import com.cretas.aims.dto.intent.IntentMatchResult;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.FactoryModuleAccess;
+import com.cretas.aims.service.ProductionPlanService;
+import com.cretas.aims.service.ReportService;
+import com.cretas.aims.utils.JwtUtil;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+class WeekFilterEntryContractTest {
+    private final ReportService reports = mock(ReportService.class);
+    private final ProductionPlanService plans = mock(ProductionPlanService.class);
+    private final ProductionPlanOpenListTool open = new ProductionPlanOpenListTool(plans, mock(FactoryModuleAccess.class));
+    private final ReportKpiTool kpi = new ReportKpiTool();
+    private final ReportProductionTool production = new ReportProductionTool();
+
+    @Test void openPlansCannotApplyWeek() throws Exception {
+        refuse(open, "W41 计划完成了多少品项", "week", "W41");
+    }
+
+    @Test void kpiCannotApplyWeek() throws Exception {
+        refuse(kpi, "W50 计划达成率多少", "week", "W50");
+    }
+
+    @Test void enumDoesNotAcceptNumberedPeriod() throws Exception {
+        refuse(kpi, "W50 计划达成率多少", "period", "W50");
+    }
+
+    @Test void optionalReadOutsideConditionListAlsoChecksSchema() throws Exception {
+        refuse(new com.cretas.aims.ai.tool.impl.report.ReportTrendsTool(), "W41 趋势", "period", "W41");
+    }
+
+    private void refuse(ToolExecutor tool, String input, String key, String value) throws Exception {
+        var data = execute(tool, input, Map.of(key, value));
+        assertThat(data.path("resultData").path("unsupportedReadFilter").asBoolean()).as(data.toString()).isTrue();
+        assertThat(data.path("status").asText()).isEqualTo("NEED_MORE_INFO");
+        assertThat(data.path("aiMode").asText()).isEqualTo("READ");
+        verifyNoInteractions(plans, reports);
+    }
+
+    @Test void noPeriodPreservesBothReads() throws Exception {
+        assertThat(execute(open, "未完成生产计划", Map.of()).path("status").asText()).isEqualTo("SUCCESS");
+        assertThat(execute(kpi, "KPI报表", Map.of()).path("status").asText()).isEqualTo("SUCCESS");
+        verify(plans).getProductionPlansByStatusForExecution(anyString(), any(), any(), any());
+        verify(reports).getKPIMetrics(anyString(), any());
+    }
+
+    @Test void declaredPeriodReachesBusinessQuery() throws Exception {
+        var data = execute(production, "查看生产报表", Map.of("period", "year"));
+        assertThat(data.path("status").asText()).as(data.toString()).isEqualTo("SUCCESS");
+        verify(reports).getProductionReport(anyString(), eq(LocalDate.of(2025, 12, 16)), eq(LocalDate.of(2026, 12, 16)));
+    }
+
+    @Test void declaredRangeReachesBusinessQuery() throws Exception {
+        var data = execute(production, "2026-10-05 到 2026-10-11 生产报表",
+                Map.of("startDate", "2026-10-05", "endDate", "2026-10-11"));
+        assertThat(data.path("status").asText()).as(data.toString()).isEqualTo("SUCCESS");
+        verify(reports).getProductionReport(anyString(), eq(LocalDate.of(2026, 10, 5)), eq(LocalDate.of(2026, 10, 11)));
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode execute(ToolExecutor tool, String input, Map<String, String> args)
+            throws Exception {
+        var h = new IntentRetest1124EntryContractTest().harness();
+        try {
+            var mapper = new ObjectMapper().findAndRegisterModules();
+            ReflectionTestUtils.setField(h.toolDispatch, "dashScopeClient", h.llm);
+            ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+            ReflectionTestUtils.setField(kpi, "reportService", reports);
+            ReflectionTestUtils.setField(production, "reportService", reports);
+            ReflectionTestUtils.setField(production, "clock", java.time.Clock.fixed(
+                    java.time.Instant.parse("2026-12-16T04:00:00Z"), java.time.ZoneOffset.UTC));
+            String code = tool.getToolName().toUpperCase(java.util.Locale.ROOT);
+            var intent = h.intent(code, code, tool.getToolName(), ToolExecutor.AccessMode.READ);
+            when(h.toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
+            h.recognizerAnswers(IntentMatchResult.builder().userInput(input).questionType(QuestionType.OPERATIONAL_COMMAND)
+                    .confidence(0.99).matchMethod(IntentMatchResult.MatchMethod.LLM).bestMatch(intent).build());
+            var completion = mock(ChatCompletionResponse.class);
+            when(h.llm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(completion);
+            when(h.llm.hasToolCalls(completion)).thenReturn(true);
+            when(h.llm.getFirstToolCall(completion)).thenReturn(ToolCall.of("1", "extract_parameters",
+                    mapper.writeValueAsString(args)));
+            var actor = h.actor();
+            var jwt = mock(JwtUtil.class);
+            when(jwt.getUserIdFromToken("test-only")).thenReturn(actor.id());
+            when(jwt.getRoleFromToken("test-only")).thenReturn(actor.role());
+            var mvc = MockMvcBuilders.standaloneSetup(new AIIntentConfigController(
+                    h.recognizer, h.facade(), null, null, null, jwt, h.configService)).build();
+            var response = mvc.perform(post("/api/mobile/{factory}/ai-intents/execute", actor.factoryId())
+                            .header("Authorization", "Bearer test-only").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
+                            .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsBytes(Map.of("userInput", input))))
+                    .andExpect(status().isOk()).andReturn().getResponse();
+            if (args.containsKey("week")) {
+                var calls = org.mockito.ArgumentCaptor.forClass(List.class);
+                verify(h.llm).chatWithTools(anyString(), anyString(), calls.capture());
+                Tool extraction = (Tool) calls.getValue().get(0);
+                assertThat(((Map<?, ?>) extraction.getFunction().getParameters().get("properties"))
+                        .containsKey("week")).isTrue();
+                assertThat(((Map<?, ?>) tool.getParametersSchema().get("properties")).containsKey("week")).isFalse();
+            }
+            return mapper.readTree(response.getContentAsByteArray()).path("data");
+        } finally {
+            h.sse.destroy();
+        }
+    }
+}
