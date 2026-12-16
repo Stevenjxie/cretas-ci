@@ -63,6 +63,10 @@ public class PythonLLMClient implements RoutedLlmClient {
     private final String baseUrl;
     private final OkHttpClient httpClient;
     private final OkHttpClient analysisHttpClient;
+    // Same default and override as the router's non-stream INSIGHTS chain.
+    private static final int INSIGHTS_SECONDS = 40;
+    @Value("${LLM_LOCAL_27B_INSIGHTS_TIMEOUT_S:" + INSIGHTS_SECONDS + "}")
+    private double insightsSeconds = INSIGHTS_SECONDS;
     private final OkHttpClient visionHttpClient;
     private final ObjectMapper objectMapper;
 
@@ -172,9 +176,20 @@ public class PythonLLMClient implements RoutedLlmClient {
     /** Same chat/reasoning payloads as the report callers used before result caching. */
     public ChatCompletionResponse chatForAnalysis(PythonAnalysisIdentity identity, String systemPrompt,
                                                   String userInput, Integer thinkingBudget) {
+        return chatForAnalysis(identity, systemPrompt, userInput, thinkingBudget, false);
+    }
+
+    public ChatCompletionResponse chatForAutomaticReport(PythonAnalysisIdentity identity, String systemPrompt,
+                                                          String userInput) {
+        return chatForAnalysis(identity, systemPrompt, userInput, null, true);
+    }
+
+    private ChatCompletionResponse chatForAnalysis(PythonAnalysisIdentity identity, String systemPrompt,
+                                                   String userInput, Integer thinkingBudget, boolean automatic) {
         String slot = thinkingBudget == null ? "chat" : "reasoning";
         LlmRequest request = buildSimpleRequest(systemPrompt, userInput, slot, null, null);
         request.caller = "llm.report";
+        if (automatic) request.automatic_report = true;
         if (thinkingBudget != null) {
             request.enable_thinking = true;
             request.extra_body = new ExtraBodyDto(true, thinkingBudget);
@@ -893,6 +908,14 @@ public class PythonLLMClient implements RoutedLlmClient {
 
         OkHttpClient transport = visionFactory != null ? visionHttpClient
                 : identity == null ? httpClient : analysisHttpClient;
+        if (body instanceof LlmRequest req && Boolean.TRUE.equals(req.automatic_report)) {
+            // Leave room for the HTTP round trip without changing the shared analysis client.
+            long budgetMs = (long) Math.ceil(Math.max(INSIGHTS_SECONDS, insightsSeconds) * 1000);
+            transport = transport.newBuilder()
+                    .readTimeout(Math.max(transport.readTimeoutMillis(), budgetMs + transport.connectTimeoutMillis()),
+                            TimeUnit.MILLISECONDS)
+                    .build();
+        }
         long startedNanos = System.nanoTime();
         try (Response response = transport.newCall(builder.build()).execute()) {
             String responseBody = response.body() != null ? response.body().string() : "{}";
@@ -1142,6 +1165,8 @@ public class PythonLLMClient implements RoutedLlmClient {
         }
         public String slot = "chat";
         public String caller;
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        public Boolean automatic_report;
         public Double temperature;
         public Integer max_tokens;
         public Boolean enable_thinking;

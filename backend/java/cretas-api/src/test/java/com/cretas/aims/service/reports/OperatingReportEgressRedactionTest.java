@@ -32,7 +32,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
@@ -84,7 +83,7 @@ class OperatingReportEgressRedactionTest {
         when(processSecret.protectedProductNames("F006")).thenReturn(Set.of("秘制酱牛肉"));
         OperatingReportGenerator g = generator();
         ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
-        when(model.chatForAnalysis(any(), anyString(), prompt.capture(), isNull()))
+        when(model.chatForAutomaticReport(any(), anyString(), prompt.capture()))
                 .thenReturn(OperatingReportTestResponse.completed());
 
         g.scheduled("F006", "daily", day, day);
@@ -102,7 +101,7 @@ class OperatingReportEgressRedactionTest {
                 "daily", day, day, "2026-01-01T20:00:00Z", List.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
                 Map.of(), List.of(Map.of("total", amount, "days91_120", amount)), Map.of(), List.of(), Map.of()));
         ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
-        when(model.chatForAnalysis(any(), anyString(), prompt.capture(), isNull()))
+        when(model.chatForAutomaticReport(any(), anyString(), prompt.capture()))
                 .thenReturn(OperatingReportTestResponse.completed());
         g.scheduled("F006", "daily", day, day);
 
@@ -121,7 +120,7 @@ class OperatingReportEgressRedactionTest {
         var invalid = OperatingReportTestResponse.completed();
         invalid.getChoices().getFirst().getMessage()
                 .setContent("{\"conclusions\":[{\"text\":\"凭空写-12%\",\"refs\":[]}]}");
-        when(model.chatForAnalysis(any(), system.capture(), prompt.capture(), isNull()))
+        when(model.chatForAutomaticReport(any(), system.capture(), prompt.capture()))
                 .thenReturn(invalid, OperatingReportTestResponse.completed());
 
         try (var ignored = RequestLocaleContext.bind("zh-CN")) {
@@ -155,7 +154,7 @@ class OperatingReportEgressRedactionTest {
             "LOCAL_MODEL_BUSY,MODEL_BUSY", "LOCAL_MODEL_UNAVAILABLE,MODEL_UNAVAILABLE"})
     void localModelFailureKeepsReportReason(String code, OperatingReportSnapshot.Failure failure) throws Exception {
         when(processSecret.protectedProductNames("F006")).thenReturn(Set.of());
-        when(model.chatForAnalysis(any(), anyString(), anyString(), isNull()))
+        when(model.chatForAutomaticReport(any(), anyString(), anyString()))
                 .thenThrow(new com.cretas.aims.exception.BusinessException(503, "model error").withCode(code));
         var g = generator();
         org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class,

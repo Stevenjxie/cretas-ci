@@ -2929,6 +2929,13 @@ _LOCAL_QUEUE_SECONDS = 20.0
 _LOCAL_WAITERS: Dict[Tuple[str, str], list] = {}
 
 
+def local_27b_has_waiters() -> bool:
+    # Only queued 27B requests get tickets. Treat every waiter as higher priority
+    # than a new scheduled report, including waiters on the alternate node.
+    with _local_lock:
+        return any(_LOCAL_WAITERS.values())
+
+
 def _wake_local(account: str) -> None:
     # Aurora also has an account-wide cap. A release on either key may
     # unblock the other. Each waiter belongs to its own request loop.

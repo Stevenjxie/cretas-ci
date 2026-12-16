@@ -186,6 +186,38 @@ class AliyunSwitchContractTest {
         }
     }
 
+    @Test
+    void onlyScheduledOperatingReportExtendsReadTimeout() throws Exception {
+        try (var server = new MockWebServer()) {
+            var reads = new java.util.ArrayList<Integer>();
+            var http = new OkHttpClient.Builder().readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                    .addInterceptor(chain -> {
+                        reads.add(chain.readTimeoutMillis());
+                        return chain.proceed(chain.request());
+                    }).build();
+            var mapper = new ObjectMapper();
+            var client = new PythonLLMClient(server.url("/").toString().replaceFirst("/$", ""), http, mapper);
+            org.springframework.test.util.ReflectionTestUtils.setField(client, "warehouseVisionInternalSecret", "offline");
+            var job = com.cretas.aims.client.PythonAnalysisIdentity.forJob("F006");
+            server.enqueue(reply());
+            server.enqueue(reply());
+            server.enqueue(reply());
+            client.chatForAutomaticReport(job, "sys", "scheduled");
+            client.chat("sys", "manual");
+            client.chatForAnalysis(job, "sys", "other", null);
+
+            assertThat(reads).hasSize(3);
+            assertThat(reads.get(0)).isGreaterThanOrEqualTo(40_000);
+            assertThat(reads.subList(1, 3)).containsExactly(30_000, 30_000);
+            var scheduled = mapper.readTree(server.takeRequest().getBody().readUtf8());
+            assertThat(scheduled.path("caller").asText()).isEqualTo("llm.report");
+            assertThat(scheduled.path("slot").asText()).isEqualTo("chat");
+            assertThat(scheduled.path("automatic_report").asBoolean()).isTrue();
+            assertThat(mapper.readTree(server.takeRequest().getBody().readUtf8()).has("automatic_report")).isFalse();
+            assertThat(mapper.readTree(server.takeRequest().getBody().readUtf8()).has("automatic_report")).isFalse();
+        }
+    }
+
     private MockResponse reply() {
         return new MockResponse().setBody("""
                 {"choices":[{"message":{"role":"assistant","content":"local"}}]}
