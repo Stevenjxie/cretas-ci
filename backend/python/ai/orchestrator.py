@@ -407,20 +407,28 @@ class Orchestrator:
             if short is None and not self.config.recall_covers(locale):
                 # SHORTLIST-LUNA-1215: 粗选没成 + 这门语言向量不覆盖 ⇒ 剩下的候选只是中文向量按字面凑的, 对的功能多半不在里面
                 # (12-15 线上意大利语 5 条全中)。不拿它们去选, 如实说这句没认出来。中文仍用向量候选 (向量懂中文)。
-                # 已知: 看的是请求语言 (locale), 不是这句话本身的语言 —— 意大利语界面的用户打中文、又碰上粗选失败,
-                # 也会得到这句话而不是向量候选。不按句子猜语言 (不加句子规则)。
+                # 按请求语言判断。组合决策仍可看可见目录，不能按中文向量筛选或排序。
                 timing["shortlistFailedNoRecall"] = 1
-                exit_metrics.note_trace("readCoverage", {"selected": [], "reason": "shortlist_unavailable"})
-                if purpose_task is not None:
-                    purpose_task.cancel()
-                exit_metrics.set_decision_none_reason("shortlist_unavailable")
-                return self._none_result(query, timing, t0, message=reply_text("shortlistUnavailable"))
+                if not llm_visible or getattr(self.config, "decision_fallback", "legacy") != "combo":
+                    exit_metrics.note_trace("readCoverage", {"selected": [], "reason": "shortlist_unavailable"})
+                    if purpose_task is not None:
+                        purpose_task.cancel()
+                    exit_metrics.set_decision_none_reason("shortlist_unavailable")
+                    return self._none_result(query, timing, t0, message=reply_text("shortlistUnavailable"))
+                sem = []  # Never let Chinese-only vectors select or order the fallback.
             codes = []
             for c in list(short or []) + [s.intentCode for s in sem]:
                 if c in by_code and c not in codes:
                     codes.append(c)
                 if len(codes) >= self.config.decision_k:
                     break
+        if not codes and llm_visible and getattr(self.config, "decision_fallback", "legacy") == "combo":
+            # Same request-filtered rows as shortlist, never reload the global catalog.
+            visible_codes = list(dict.fromkeys(row["intent_code"] for row in llm_visible))
+            codes = visible_codes[:self.config.decision_k]
+            timing["emptyCandidatesFallback"] = 1
+            logger.info("emptyCandidatesFallback=1 count=%d visible=%d cap=%d order=visible_first",
+                        len(codes), len(visible_codes), self.config.decision_k)
         if phrase_hints:
             limit = self.config.decision_k
             hint_limit = min(3, max(1, limit - 1))
@@ -456,6 +464,9 @@ class Orchestrator:
                 fallback = await run_fallback(self.decision_matcher, query, role, options, history, modes,
                                               FallbackThresholds.from_env(),
                                               ask_policy=ask_tier.name.lower() if ask_tier else 'aggressive')
+                if (timing.get("emptyCandidatesFallback") and fallback.outcome == "EXECUTE"
+                        and modes.get(fallback.intent) == "WRITE"):
+                    fallback.outcome = "CLARIFY"
                 # This counter records the original outcome before any promotion.
                 exit_metrics.record_fallback(fallback.hop, fallback.outcome, fallback.failures)
                 if luna_reason is not None:
@@ -511,6 +522,10 @@ class Orchestrator:
                 "decision_no_probs_" + (exit_metrics.get_luna_failure_reason() and "after_luna" or "qwen_only"))
 
 
+        if (timing.get("emptyCandidatesFallback") and result and result.bestMatch
+                and _is_write_row(by_code[result.bestMatch.intentCode])):
+            result.bestMatch = None
+            result.requiresConfirmation = True
         probabilities = fallback.choice_probs if fallback is not None else (probs or {})
         resolved = self._resolve_decision(
             result, probabilities,
@@ -545,6 +560,10 @@ class Orchestrator:
             audit["reason"] = reason
             return None
 
+        # A capped catalog can rescue a single choice, but cannot establish
+        # coverage for expanding an uncovered-language request to multiple reads.
+        if timing.get("shortlistFailedNoRecall") and timing.get("emptyCandidatesFallback"):
+            return decline("shortlist_unavailable")
         threshold = getattr(self.config, "multi_read_threshold", 0.0)
         if threshold <= 0 or resolved is None or state.get("purposeRestricted"):
             return decline("not_eligible")

@@ -545,7 +545,7 @@ def decision_choice_available() -> bool:
 # ⛔ 不放的槽与理由(同一轮读数):
 #   INSIGHTS 10 次里 1 次说错事实(「9 月销量峰值」, 真值 11 月), 阿里云 10/10 无错 ⇒ 阿里云第一;
 #   REVIEW / REASONING 同属长篇解读档, 跟随 INSIGHTS; DECISION 粗选 top3 4/8、交际目的 6/8
-#   (阿里云 8/8、8/8), 且 mini 代理丢弃 logprobs ⇒ 不进 DECISION; VL / WAREHOUSE_VL 本地没有看图模型。
+#   (阿里云 8/8、8/8), mini 代理丢弃 logprobs ⇒ 仅作 DECISION 短 JSON 末跳; VL / WAREHOUSE_VL 本地没有看图模型。
 _LOCAL_FIRST_SLOTS: frozenset = frozenset()  # 在 SLOT 定义之后填, 见下方 _LOCAL_FIRST_SLOT_NAMES
 # 2026-12-01 Steve 定: 三个槽保持本地优先；27B 可选进 CHAT/EXTRACTION/INSIGHTS，14B Aurora 隔离、4B 跳过。
 _LOCAL_FIRST_SLOT_NAMES: Tuple[str, ...] = ("simple_text", "chart", "mapper")
@@ -2026,7 +2026,7 @@ _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
     # DECISION — 读概率决策 + 意图粗选。只收 `_LOGPROB_VERIFIED` 里登记过的组合,
     # 顺序即书写顺序(免费额度条目不重排, 见 `_FREE_QUOTA_ACCOUNTS`)。
     # 2026-11-12: 读概率候选之后追加另一家的生成型候选(只服务粗选 / 交际目的两次短 JSON)。
-    SLOT.DECISION: _decision_pool(),
+    SLOT.DECISION: _decision_pool() + [_LOCAL_PAIR],
 }
 
 # 绝对置底 —— `_build_chain` 排序键的第 2 位, 优先于能力档/延迟档/到期日。
@@ -3637,6 +3637,12 @@ async def _call_chain_attempts(
             if pair[0] in _FREE_QUOTA_ACCOUNTS and (pair[0] not in _B_ACCOUNT_NAMES or (_ACTION_LOGPROB_CONTEXT.get() and pair in _QWEN4_35B_PAIRS)) and pair in _LOGPROB_VERIFIED
             and (_SAFE_MODELS.get(pair) is not None or (_ACTION_LOGPROB_CONTEXT.get() and pair in _QWEN4_35B_PAIRS))
         ]
+    # Only validated JSON generation gets the new tail. Preserve standalone local mode.
+    if slot is SLOT.DECISION and _LOCAL_PAIR in slot_chain:
+        slot_chain = [p for p in slot_chain if p != _LOCAL_PAIR]
+        if ((content_validator is not None or not _cloud_enabled(slot.value)) and not free_decision_logprobs_only
+                and not payload.get("logprobs") and not payload.get("top_logprobs")):
+            slot_chain.append(_LOCAL_PAIR)
     if slot is SLOT.DECISION and payload.get("logprobs") and not _ACTION_LOGPROB_CONTEXT.get():
         # 35B 只是短 JSON 的免费尾巴(DECISION-JSON-FREE-1211); 读首 token 概率的调用(choose_qwen)不收。
         slot_chain = [p for p in slot_chain if p not in _QWEN4_35B_PAIRS]
