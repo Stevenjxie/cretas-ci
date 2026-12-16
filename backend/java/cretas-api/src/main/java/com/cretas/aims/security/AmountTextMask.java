@@ -48,6 +48,15 @@ public final class AmountTextMask {
         return text == null ? null : MONEY.matcher(text).replaceAll(HIDDEN);
     }
 
+    // return.priceDiff.line and arPosting.failed.amount embed plain BigDecimal strings without currency.
+    private static final Pattern NOTIFICATION_PRICE = Pattern.compile(
+            "(按发货价|订单价|应挂金额|shipment price|order price|amount to post|"
+                    + "prezzo di spedizione|prezzo d'ordine|importo da registrare)(\\s*)" + NUMBER);
+
+    static String maskNotificationAmounts(String text) {
+        return text == null ? null : NOTIFICATION_PRICE.matcher(maskCurrencyAmounts(text)).replaceAll("$1$2" + HIDDEN);
+    }
+
     /** Historical approval prose can include a second amount in the trigger reason. */
     public static String maskPurchaseAmounts(String text) {
         if (text == null) return null;
