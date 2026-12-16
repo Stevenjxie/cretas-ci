@@ -3,7 +3,7 @@
 These tests are SKIPPED if PG is not reachable (default local-dev case) so the
 default ``pytest tests/`` run keeps passing. To opt in:
 
-    INTEGRATION_PG_DSN=postgresql://smartbi_user:smartbi_secure_password_2025@localhost:5432/smartbi_db \\
+    INTEGRATION_PG_DSN=<isolated-test-url> \
         python -m pytest tests/test_data_fabric_e2e.py -v
 
 Why these exist (per code-reviewer note Apr 26 2026): the existing 138 unit
@@ -35,13 +35,10 @@ except ImportError:  # pragma: no cover — asyncpg is in requirements.txt
     asyncpg = None  # type: ignore[assignment]
 
 
-PG_DSN: str = os.environ.get(
-    "INTEGRATION_PG_DSN",
-    "postgresql://smartbi_user:smartbi_secure_password_2025@localhost:5432/smartbi_db",
-)
+PG_DSN = os.environ.get("INTEGRATION_PG_DSN")
 TEST_FACTORY: str = "F999_INTEGRATION"
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(not PG_DSN, reason="requires INTEGRATION_PG_DSN")]
 
 
 # ── Pool fixture ───────────────────────────────────────────────────────────

@@ -74,7 +74,8 @@ async def test_persistence_roundtrip_real_db(monkeypatch):
     if not dsn:
         pytest.skip("TEST_SMARTBI_DSN must point to an isolated test database")
     try:
-        pool = await asyncpg.create_pool(dsn, min_size=1, max_size=2, timeout=5.0)
+        pool = await asyncpg.create_pool(dsn, min_size=1, max_size=2, timeout=5.0,
+                                         server_settings={"app.factory_id": "F001"})
     except Exception as e:
         pytest.skip(f"Cannot connect to test DB: {e}")
 

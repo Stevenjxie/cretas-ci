@@ -248,7 +248,7 @@ def test_leap_day_window_maps_to_28_february():
 
 
 def test_planner_prompt_version_bumped():
-    assert conversation.PLANNER_PROMPT_VERSION == "factory-chart-planner-v8"
+    assert conversation.PLANNER_PROMPT_VERSION == "factory-chart-planner-v9"
 
 
 def test_explicit_range_ending_after_today_is_cut_at_today():

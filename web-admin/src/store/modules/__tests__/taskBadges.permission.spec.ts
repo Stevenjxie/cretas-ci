@@ -23,7 +23,7 @@ vi.mock('@/api/purchaseReceive', () => ({
   getPendingWarehouseReceivingTasks: (...args: unknown[]) => receivingMock(...args),
 }));
 vi.mock('@/store/modules/permission', () => ({
-  usePermissionStore: () => ({ canAccess: canAccessMock }),
+  usePermissionStore: () => ({ canAccess: canAccessMock, isDbLoaded: true, getPermissionLevel: () => 'rw' }),
 }));
 
 import { useTaskBadgeStore } from '../taskBadges';
@@ -258,7 +258,7 @@ describe('taskBadges — 没权限的模块不发请求', () => {
    * ⚠️ 这条防的是「修过头」: 接口是 warehouse **或** inventory 任一即可,
    * 若守卫只查 warehouse, 只有 inventory 权限的角色会被白白挡住。
    */
-  it('M-13 只有 inventory 没有 warehouse ⇒ 待收货任务**照常发**(后端是「任一」)', async () => {
+  it('M-13 只有 inventory 读写权限没有 warehouse ⇒ 待收货任务照常发', async () => {
     canAccessMock.mockImplementation((m: string) => m === 'inventory');
 
     const store = useTaskBadgeStore();

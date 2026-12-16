@@ -200,6 +200,9 @@ class ProcessSecretDataLayerContractTest {
             Map.entry("service/production/PendingProductionCost.java",
                     "停产成本待补: process_sheet_rows 只在 JOIN/WHERE 里按产品、成品标记、产出>留样、上游半成品批号过滤, "
                             + "只输出计划 ID / 计数 / 发货行与订单行 ID, 不取配方或报工数量"),
+            Map.entry("service/finance/PendingSemiCostService.java",
+                    "半成品成本待补池: process_sheet_rows 只在 EXISTS(SELECT 1 ...) 里按计划、小结时间、半成品批号、成品标记过滤, "
+                            + "只输出库存 ID / 计划 / 批号 / 数量单位 / 计数, 不取配方、配比或工序参数"),
             Map.entry("service/importrecon/ImportReconStore.java",
                     "导入对账: 按工厂读已完工正式批次的完工日 / 产品编码 / 批号 / 单批良品量 / 单位 (单批总量, 本单档允许), "
                             + "不读配方表与工艺参数"),
@@ -256,6 +259,8 @@ class ProcessSecretDataLayerContractTest {
 
     /** Map 里拼出来的响应字段 (DTO 扫描看不见): 与配方无关的键。 */
     static final Set<String> NOT_RECIPE_MAP_KEYS = Set.of(
+            // Single stock movement: requested reservation and actual reserved/used units, no BOM or yield ratio.
+            "planUsage", "newPlanUsage",
             // 质量处置 V1 的固定合格率/缺陷率判定阈值与空值动作，不是物料配比或标准出成。
             "releasePassRateMin", "conditionalPassRateMin", "reworkPassRateMin",
             "scrapDefectRateMin", "nullPassRateAction",

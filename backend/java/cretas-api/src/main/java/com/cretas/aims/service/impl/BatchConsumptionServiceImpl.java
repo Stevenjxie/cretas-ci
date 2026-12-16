@@ -1,5 +1,6 @@
 package com.cretas.aims.service.impl;
 
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.dto.orchestration.MaterialAllocation;
 import com.cretas.aims.dto.orchestration.MaterialCheckResult;
 import com.cretas.aims.dto.orchestration.MaterialRequirement;
@@ -35,6 +36,121 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class BatchConsumptionServiceImpl implements BatchConsumptionService {
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.security.DataScopeResolver previewScopes;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.material.MaterialPreviewPrices previewPrices;
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<String, Object> previewAdjustment(String factoryId, Long batchId, String materialTypeId,
+                                                  BigDecimal actualQuantity, String reason, Long actor) {
+        var batch = productionBatchRepository.findByIdAndFactoryId(batchId, factoryId)
+                .orElseThrow(() -> new ResourceNotFoundException("生产批次", "id", batchId));
+        var type = rawMaterialTypeRepository.findByIdAndFactoryId(materialTypeId, factoryId)
+                .orElseThrow(() -> new BusinessException("原料类型不存在"));
+        if (actualQuantity == null || actualQuantity.signum() < 0) {
+            throw new IllegalArgumentException("实际消耗量不能为负数");
+        }
+        var existing = consumptionRepository.findByProductionBatchIdAndMaterialTypeId(batchId, materialTypeId);
+        BigDecimal total = adjustmentBase(existing);
+        BigDecimal delta = actualQuantity.subtract(total);
+        var before = new LinkedHashMap<String, Object>();
+        before.put("batchId", batchId);
+        before.put("batchNumber", batch.getBatchNumber());
+        before.put("productionPlanId", batch.getProductionPlanId());
+        before.put("materialName", type.getName());
+        before.put("unit", type.getUnit());
+        before.put("actualQuantity", total);
+        var after = new LinkedHashMap<>(before);
+        after.put("actualQuantity", actualQuantity);
+        after.put("reason", reason);
+        var rows = new ArrayList<Map<String, Object>>();
+        var prices = previewPrices.forActor(factoryId, actor);
+        BigDecimal fallback = delta.signum() == 0 ? null : adjustmentPrice(existing, materialTypeId, factoryId);
+        BigDecimal costDelta = BigDecimal.ZERO;
+        if (delta.signum() > 0) {
+            var candidates = materialBatchRepository.findAvailableBatchesFEFOByWarehouse(
+                    factoryId, materialTypeId, warehouseResolver.resolveWorkshopId(factoryId));
+            LocalDate today = InventoryExpiry.today();
+            BigDecimal remaining = delta;
+            for (var stock : candidates) {
+                if (remaining.signum() == 0) break;
+                if (InventoryExpiry.isExpired(stock.getExpireDate(), today)) continue;
+                BigDecimal take = remaining.min(stock.getCurrentQuantity());
+                if (take.signum() <= 0) continue;
+                com.cretas.aims.security.DataScopeResolver.requireRecordAccess(
+                        previewScopes, factoryId, stock.getCreatedBy(), "material_batches");
+                com.cretas.aims.service.gate.MaterialBatchStateGate.assertUsable(stock);
+                BigDecimal price = stock.getUnitPrice() != null ? stock.getUnitPrice() : fallback;
+                costDelta = costDelta.add(addAdjustment(rows, stock, take, price, prices));
+                remaining = remaining.subtract(take);
+            }
+            if (remaining.signum() > 0) throw new BusinessException(409, "车间可用库存不足，无法完整调整消耗量")
+                    .withHint(ErrorMessages.text("material.previewStockHint"));
+        } else if (delta.signum() < 0) {
+            // A reversal appends a negative consumption only. It does not put stock back.
+            var stock = materialBatchRepository.findByIdAndFactoryId(existing.get(0).getBatchId(), factoryId)
+                    .orElseThrow(() -> new BusinessException("原材料批次不存在"));
+            costDelta = addAdjustment(rows, stock, delta, fallback, prices);
+        }
+        // Confirmation rechecks currentValues. Bind the ordered FEFO allocation as well as the total.
+        before.put("stockRows", rows.stream().map(row -> {
+            var prior = new LinkedHashMap<>(row);
+            prior.keySet().removeIf(key -> key.endsWith("After") || key.equals("consumptionDelta") || key.equals("totalCost"));
+            return prior;
+        }).toList());
+        if (delta.signum() != 0) {
+            BigDecimal priorCost = MaterialConsumptionCostTotals.forBatch(consumptionRepository, batchId, factoryId);
+            before.put("ledgerCost", prices.display(priorCost));
+            after.put("costDelta", prices.display(costDelta));
+            after.put("materialCost", prices.display(priorCost.add(costDelta)));
+        }
+        after.put("adjustments", rows);
+        after.put("recalculateBatchCost", delta.signum() != 0);
+        return Map.of("status", "PREVIEW", "currentValues", before, "newValues", after,
+                "message", "请逐行核对生产批次耗料差异，确认后执行。");
+    }
+
+    private BigDecimal adjustmentPrice(List<MaterialConsumption> existing, String materialTypeId, String factoryId) {
+        return existing.isEmpty() ? getMovingAvgPrice(materialTypeId, factoryId) : existing.get(0).getUnitPrice();
+    }
+
+    private static BigDecimal adjustmentCost(BigDecimal quantity, BigDecimal price) {
+        if (price == null) throw new BusinessException("原料单价缺失");
+        return quantity.multiply(price).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private BigDecimal addAdjustment(List<Map<String, Object>> rows, MaterialBatch stock, BigDecimal delta,
+                                     BigDecimal price, com.cretas.aims.service.material.MaterialPreviewPrices.View prices) {
+        BigDecimal cost = adjustmentCost(delta, price);
+        var row = new LinkedHashMap<String, Object>();
+        row.put("materialBatchId", stock.getId());
+        row.put("batchNumber", stock.getBatchNumber());
+        row.put("unit", stock.getQuantityUnit());
+        row.put("consumptionDelta", delta);
+        row.put("availableBefore", stock.getCurrentQuantity());
+        row.put("availableAfter", stock.getCurrentQuantity().subtract(delta.max(BigDecimal.ZERO)));
+        row.put("usedBefore", stock.getUsedQuantity());
+        row.put("usedAfter", stock.getUsedQuantity().add(delta.max(BigDecimal.ZERO)));
+        row.put("statusBefore", stock.getStatus());
+        row.put("statusAfter", delta.signum() > 0 && stock.getCurrentQuantity().compareTo(delta) == 0
+                ? com.cretas.aims.entity.enums.MaterialBatchStatus.whenExhausted(stock.getStatus(),
+                        com.cretas.aims.entity.enums.MaterialBatchStatus.USED_UP) : stock.getStatus());
+        row.put("unitPrice", prices.display(price));
+        row.put("totalCost", prices.display(cost));
+        rows.add(row);
+        return cost;
+    }
+
+    private BigDecimal adjustmentBase(List<MaterialConsumption> existing) {
+        return existing.stream()
+                .filter(c -> !"ADJUSTMENT".equals(c.getSourceType()) || c.getQuantity().compareTo(BigDecimal.ZERO) > 0)
+                .map(MaterialConsumption::getQuantity)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
 
     private static final Logger log = LoggerFactory.getLogger(BatchConsumptionServiceImpl.class);
 
@@ -302,19 +418,14 @@ public class BatchConsumptionServiceImpl implements BatchConsumptionService {
         List<MaterialConsumption> existing = consumptionRepository
                 .findByProductionBatchIdAndMaterialTypeId(batchId, materialTypeId);
 
-        BigDecimal currentTotal = existing.stream()
-                .filter(c -> !"ADJUSTMENT".equals(c.getSourceType()) || c.getQuantity().compareTo(BigDecimal.ZERO) > 0)
-                .map(MaterialConsumption::getQuantity)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal currentTotal = adjustmentBase(existing);
 
         BigDecimal delta = actualQuantity.subtract(currentTotal);
         if (delta.compareTo(BigDecimal.ZERO) == 0) {
             return; // 无差异
         }
 
-        BigDecimal unitPrice = existing.isEmpty()
-                ? getMovingAvgPrice(materialTypeId, factoryId)
-                : existing.get(0).getUnitPrice();
+        BigDecimal unitPrice = adjustmentPrice(existing, materialTypeId, factoryId);
 
         ProductionBatch batch = productionBatchRepository.findById(batchId)
                 .orElseThrow(() -> new ResourceNotFoundException("生产批次", "id", batchId));
@@ -354,7 +465,7 @@ public class BatchConsumptionServiceImpl implements BatchConsumptionService {
                     adj.setQuantity(alloc);
                     adj.setPlannedQuantity(BigDecimal.ZERO);
                     adj.setUnitPrice(batchUnitPrice);
-                    adj.setTotalCost(alloc.multiply(batchUnitPrice).setScale(2, RoundingMode.HALF_UP));
+                    adj.setTotalCost(adjustmentCost(alloc, batchUnitPrice));
                     adj.setConsumptionTime(LocalDateTime.now());
                     adj.setConsumedAt(LocalDateTime.now());
                     adj.setRecordedBy(1L);
@@ -396,7 +507,7 @@ public class BatchConsumptionServiceImpl implements BatchConsumptionService {
             adj.setQuantity(delta); // 负数
             adj.setPlannedQuantity(BigDecimal.ZERO);
             adj.setUnitPrice(unitPrice);
-            adj.setTotalCost(delta.multiply(unitPrice).setScale(2, RoundingMode.HALF_UP));
+            adj.setTotalCost(adjustmentCost(delta, unitPrice));
             adj.setConsumptionTime(LocalDateTime.now());
             adj.setConsumedAt(LocalDateTime.now());
             adj.setRecordedBy(1L);

@@ -84,6 +84,11 @@ public class AbacaWeightLogTool extends AbstractBusinessTool {
     protected Map<String, Object> doExecute(String factoryId,
                                             Map<String, Object> params,
                                             Map<String, Object> context) {
+        return process(factoryId, params, context, false);
+    }
+
+    private Map<String, Object> process(String factoryId, Map<String, Object> params, Map<String, Object> context,
+                                        boolean preview) {
         String batchNumber = getString(params, "batchNumber");
         BigDecimal actualWeight = getBigDecimal(params, "actualWeight");
         Integer boxIndex = getInteger(params, "boxIndex");
@@ -115,6 +120,7 @@ public class AbacaWeightLogTool extends AbstractBusinessTool {
             throw new IllegalArgumentException("context 缺少 userId, 无法识别称重员");
         }
 
+        if (preview) return MaterialWritePreview.checked(abacaService.preview(factoryId, userId, req, batchNumber));
         Map<String, Object> result = abacaService.create(factoryId, userId, req);
         Object savedLog = result.get("log");
         Object actualBoxIdx = savedLog instanceof AbacaQuantityLog
@@ -141,5 +147,21 @@ public class AbacaWeightLogTool extends AbstractBusinessTool {
     @Override
     public java.util.Set<String> getRequiredPermissions() {
         return java.util.Set.of("procurement:read_write");
+    }
+
+    @Override
+    public boolean supportsPreview() {
+        return true;
+    }
+
+    @Override
+    public boolean requiresPermissionForPreview() {
+        return true;
+    }
+
+    @Override
+    protected Map<String, Object> doPreview(String factoryId, Map<String, Object> params, Map<String, Object> context) {
+        com.cretas.aims.security.ActorIdentityGuard.requireFactoryToolActor(factoryId, context);
+        return process(factoryId, params, context, true);
     }
 }

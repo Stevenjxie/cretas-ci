@@ -2,6 +2,7 @@
 import { useT } from '@/i18n-pilot/useT';
 import { nextTick, watch } from 'vue';
 import { length } from './vnode';
+import { isLegacyOverlayEvent } from './legacyOverlay';
 
 const { t: localize } = useT();
 
@@ -24,6 +25,7 @@ function requestClose() {
 }
 function outside(event: Event) {
   event.preventDefault();
+  if (isLegacyOverlayEvent(event)) return;
   if (props.closeOnClickModal) requestClose();
 }
 function escape(event: Event) {

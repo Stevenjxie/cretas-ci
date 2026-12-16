@@ -251,6 +251,7 @@ PurchaseReceiptCancellationPostgresContractTest
 PurchaseReceivingRemainderPostgresContractTest
 PlanFinishedGoodsLockPostgresContractTest
 FinanceConcurrencyPostgresContractTest
+InvoiceIssueConcurrencyPostgresContractTest
 FinancePreviewDispatchPostgresContractTest
 TradeDocumentPostgresContractTest
 # B824: switch-gated workflows and repository contexts.
@@ -272,3 +273,4 @@ com.cretas.aims.service.mobile.WebLoginSessionPostgresContractTest
 com.cretas.aims.service.platform.PlatformFactoryAccessPostgresContractTest
 LineCapacityVersionsPostgresContractTest
 NotificationAmountPostgresContractTest
+MaterialPreviewDispatchPostgresContractTest

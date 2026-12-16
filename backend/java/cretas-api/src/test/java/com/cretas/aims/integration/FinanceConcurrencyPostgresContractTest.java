@@ -190,15 +190,34 @@ class FinanceConcurrencyPostgresContractTest {
     }
 
     @Test
-    void onlyFirstIssuerUploads() throws Exception {
+    void onlyFirstIssuerCommitsAndRetrySkipsUpload() throws Exception {
         String id = invoice(InvoiceStatus.APPROVED);
         var pdf = new MockMultipartFile("pdf", "first.pdf", "application/pdf", new byte[]{1});
-        when(oss.uploadFile(pdf, "invoices", FACTORY)).thenReturn("qa/first.pdf");
-        Throwable loser = overlap(() -> invoiceService.issueInvoice(FACTORY, id, pdf, 11L),
-                () -> invoiceService.issueInvoice(FACTORY, id, pdf, 22L));
-        assertThat(loser).isInstanceOf(IllegalStateException.class).hasMessageContaining("ISSUED");
+        var late = new MockMultipartFile("pdf", "second.pdf", "application/pdf", new byte[]{2});
+        var uploading = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        when(oss.uploadInvoicePdf(pdf, FACTORY, id)).thenReturn("qa/first.pdf");
+        when(oss.uploadInvoicePdf(late, FACTORY, id)).thenAnswer(call -> {
+            uploading.countDown();
+            await(resume);
+            return "qa/second.pdf";
+        });
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var loser = pool.submit(() -> catchThrowable(() -> invoiceService.issueInvoice(FACTORY, id, late, 22L)));
+            try {
+                await(uploading);
+                invoiceService.issueInvoice(FACTORY, id, pdf, 11L);
+            } finally {
+                resume.countDown();
+            }
+            assertThat(loser.get()).isInstanceOf(IllegalStateException.class).hasMessageContaining("ISSUED");
+        }
+        assertThat(catchThrowable(() -> invoiceService.issueInvoice(FACTORY, id, pdf, 11L)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("ISSUED");
         assertThat(invoices.findById(id).orElseThrow().getInvoicePdfUrl()).isEqualTo("qa/first.pdf");
-        verify(oss).uploadFile(pdf, "invoices", FACTORY);
+        assertThat(orders.findById(orderId).orElseThrow().getInvoicedAmount()).isEqualByComparingTo("10");
+        verify(oss).uploadInvoicePdf(pdf, FACTORY, id);
+        verify(oss).uploadInvoicePdf(late, FACTORY, id);
     }
 
     @Test
