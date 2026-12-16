@@ -485,39 +485,40 @@ class CustomerListToolAiPathPermissionTest {
     private static final Set<String> RULING_CODES =
             Set.of("sales:read_write", "sales:read", "finance:read_write", "finance:read");
 
-    private static final Map<String, String> REGISTERED_NOT_GATED = Map.of(
-            "production_demand_query", "生产缺产查询允许生产角色；客户字段按客户创建人范围投影，无法确认时不显示。",
-            "shortage_analyze", "缺料分析允许生产和采购角色；客户字段另核销售权限并按客户创建人范围投影。",
-            "customer_stats",
+    private static final Map<String, String> REGISTERED_NOT_GATED = Map.ofEntries(
+            Map.entry("report_finished_goods_stock", "成品列表允许仓管和质检读取；货主仅按本厂批次中的客户 ID 查询，另核销售或财务权限及客户创建人范围，无权时隐藏编号和名称。"),
+            Map.entry("production_demand_query", "生产缺产查询允许生产角色；客户字段按客户创建人范围投影，无法确认时不显示。"),
+            Map.entry("shortage_analyze", "缺料分析允许生产和采购角色；客户字段另核销售权限并按客户创建人范围投影。"),
+            Map.entry("customer_stats",
             "默认分支是 getOverallCustomerStatistics + 两张分布表 —— 那三个 HTTP 端点按档 C 留开; "
                     + "挂四码会让 AI 面比 HTTP 面更严, 破坏「两面逐字相同」不变式; "
-                    + "传 customerId 的分支已按 /{id}/statistics 同一判定+投影隐藏余额/账本金额 (SEC-CUSTSTATS-1201)",
-            "customer_tracking_recent_query",
-            "必须先有 customerId 才能反查出一个名字 (⛔ 不能枚举); 主载荷是跟进记录, 属另一个域",
-            "customer_quality_standard",
+                    + "传 customerId 的分支已按 /{id}/statistics 同一判定+投影隐藏余额/账本金额 (SEC-CUSTSTATS-1201)"),
+            Map.entry("customer_tracking_recent_query",
+            "必须先有 customerId 才能反查出一个名字 (⛔ 不能枚举); 主载荷是跟进记录, 属另一个域"),
+            Map.entry("customer_quality_standard",
             "必须先有 customerId (⛔ 不能枚举), 只回该客户 name/type/industry + 质检标准; "
                     + "使用者是 quality_inspector (L1 sales='-' finance='-'), 挂四码会打断质检取标准这条业务链, "
-                    + "而没有任何裁定支持那个收紧",
-            "customer_revenue_trend",
+                    + "而没有任何裁定支持那个收紧"),
+            Map.entry("customer_revenue_trend",
             "不传 customerId 时只回按月聚合的 series 且 customerName=null (⛔ 不能枚举); "
-                    + "传了 customerId 才反查出那一个名字 —— 与 customer_stats 同形",
-            "batch_trace_by_customer_date",
+                    + "传了 customerId 才反查出那一个名字 —— 与 customer_stats 同形"),
+            Map.entry("batch_trace_by_customer_date",
             "食安追溯域，非销售/财务只接受客户编号或唯一精确全名，不返回候选名单；"
-                    + "使用者是质量角色, 挂销售/财务码会打断追溯链",
-            "batch_full_trace",
+                    + "使用者是质量角色, 挂销售/财务码会打断追溯链"),
+            Map.entry("batch_full_trace",
             "食安批次全链追溯: 客户来自该批次的出货记录, 不枚举客户表; 客户仓库只用于按 id 判定出货客户是否在调用者客户范围内 "
                     + "(B544, OrderListTool.customerVisible; 客户身份按可信创建人范围投影, 无法核实时隐藏), "
                     + "范围外客户的编号与追溯/出货节点上的客户名置空(节点本身保留), "
                     + "回复只含可见客户的编号与名称及客户总家数(含范围外家数); "
-                    + "使用者是质量角色, 挂销售/财务码会打断召回追溯链",
-            "customer_notify_batch",
+                    + "使用者是质量角色, 挂销售/财务码会打断召回追溯链"),
+            Map.entry("customer_notify_batch",
             "召回通知: 客户集合来自**该批次的出货记录**而不是客户表枚举, 只回 customerCount + sampleNames; "
-                    + "⛔ 挂销售/财务码会打断食安召回这条安全关键链",
-            "sku_assemble",
+                    + "⛔ 挂销售/财务码会打断食安召回这条安全关键链"),
+            Map.entry("sku_assemble",
             "泄漏本身已在工具里改掉 (原 availableCustomers=全部活跃客户名字; SEC-CUSTSTATS-SKU-1201 起 "
                     + "activeCustomerCount 也去掉, 客户只在调用者可见范围内按 id / 唯一精确全名解析); "
                     + "工具按 App SKU 组装接口同门 (production:read_write | rd:read_write, GatedData RULED 钉住), "
-                    + "不挂销售/财务码: 那会改变「谁能建 SKU」, 裁定不管那件事");
+                    + "不挂销售/财务码: 那会改变「谁能建 SKU」, 裁定不管那件事"));
 
     /**
      * 🔴🔴 完备性闸 —— <b>两把尺子的并集</b>。
