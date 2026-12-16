@@ -13,6 +13,7 @@ import com.cretas.aims.service.unit.UnitDisplayNames;
 
 import java.util.ArrayList;
 import java.util.List;
+import com.cretas.aims.dto.inventory.HeldBatchNotice;
 
 /** Read-only shortage explanation. Held quantities are physical balances in batch units, never picks. */
 public final class HeldFinishedGoods {
@@ -21,12 +22,25 @@ public final class HeldFinishedGoods {
     private static final List<String> STATUSES = List.of(FinishedGoodsBatch.Status.PENDING_INSPECTION,
             FinishedGoodsBatch.Status.FROZEN, FinishedGoodsBatch.Status.DEFECTIVE);
 
-    public static String explain(FinishedGoodsBatchRepository batches, WarehouseResolver warehouses,
+    public static boolean isHeld(FinishedGoodsBatch batch) {
+        return batch != null && batch.getStatus() != null && STATUSES.contains(batch.getStatus());
+    }
+
+    public static HeldBatchNotice notice(FinishedGoodsBatch batch) {
+        return new HeldBatchNotice(batch.getId(), batch.getBatchNumber(), batch.getStatus(),
+                batch.physicalBalance(), batch.getUnit(), describe(batch), null);
+    }
+
+    public static String text(List<HeldBatchNotice> notices) {
+        return notices.stream().map(HeldBatchNotice::reason).collect(java.util.stream.Collectors.joining(" "));
+    }
+
+    public static List<HeldBatchNotice> explain(FinishedGoodsBatchRepository batches, WarehouseResolver warehouses,
                                  FgReservationLedgerService ledger, String factoryId, SalesOrder order,
                                  String productTypeId, String sourceCode) {
         var scope = warehouses.salesShipmentWarehouseIds(factoryId, sourceCode);
-        if (scope.isEmpty()) return "";
-        var reasons = new ArrayList<String>();
+        if (scope.isEmpty()) return List.of();
+        var reasons = new ArrayList<HeldBatchNotice>();
         for (String status : STATUSES) {
             for (var batch : batches.findByFactoryIdAndProductTypeIdAndStatus(factoryId, productTypeId, status)) {
                 if (batch.getWarehouseId() == null || !scope.contains(batch.getWarehouseId())
@@ -40,10 +54,10 @@ public final class HeldFinishedGoods {
                 } catch (BusinessException outsideOrder) {
                     continue;
                 }
-                reasons.add(describe(batch));
+                reasons.add(notice(batch));
             }
         }
-        return String.join(" ", reasons);
+        return List.copyOf(reasons);
     }
 
     public static String label(FinishedGoodsBatch batch) {
@@ -74,7 +88,7 @@ public final class HeldFinishedGoods {
                     .withCode(refusal.getErrorCode()).withSeverity(refusal.getSeverity())
                     .withHint(ErrorMessages.text("inventory.shipmentHeldBatchesSkippedHint")).withHintTarget(target);
             refusal.getDiagnoses().forEach(result::withDiagnosis);
-            throw result;
+            throw result.withHeldBatches(List.of(notice(batch)));
         }
     }
 }

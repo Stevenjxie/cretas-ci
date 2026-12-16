@@ -466,6 +466,9 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
         assertThat(deliveries.findById(shipment.getId()).orElseThrow().getStatus()).isEqualTo(shipment.getStatus());
     }
 
+    private final com.cretas.aims.service.PermissionService permissions =
+            org.mockito.Mockito.mock(com.cretas.aims.service.PermissionService.class);
+
     private MockMvc shipmentApi() {
         MobileService mobile = org.mockito.Mockito.mock(MobileService.class);
         UserDTO actor = org.mockito.Mockito.mock(UserDTO.class);
@@ -473,7 +476,8 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
         org.mockito.Mockito.when(mobile.getUserFromToken(org.mockito.ArgumentMatchers.anyString())).thenReturn(actor);
         return MockMvcBuilders.standaloneSetup(new WarehouseDeliveryController(salesService, mobile),
                 new SalesDeliveryBatchAllocationController(allocationService))
-                .setControllerAdvice(new GlobalExceptionHandler()).build();
+                .setControllerAdvice(new GlobalExceptionHandler(),
+                        new com.cretas.aims.controller.FinishedGoodsFeedback(finishedGoods, users, permissions)).build();
     }
 
     private String allocationUrl(SalesDeliveryRecord shipment) {
@@ -498,6 +502,9 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
         mvc.perform(post(confirmUrl(shipment)).header("Authorization", "Bearer test"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.message", containsString(batchNo)))
                 .andExpect(jsonPath("$.message", containsString("100 盒")))
+                .andExpect(jsonPath("$.heldBatches[0].batchId").value(pending))
+                .andExpect(jsonPath("$.heldBatches[0].quantity").value(100))
+                .andExpect(jsonPath("$.heldBatches[0].releasePath").doesNotExist())
                 .andExpect(jsonPath("$.message", containsString("待检")))
                 .andExpect(jsonPath("$.message", containsString("质检放行")))
                 .andExpect(jsonPath("$.actionHint", containsString("质量管理")));
@@ -505,6 +512,17 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty())
                 .andExpect(jsonPath("$.actionHint", containsString(batchNo)))
                 .andExpect(jsonPath("$.actionHint", containsString("质检放行")));
+        var actor = new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, userId, factoryId, "quality_inspector");
+        for (boolean allowed : List.of(false, true)) {
+            org.mockito.Mockito.when(permissions.hasAnyPermission(org.mockito.ArgumentMatchers.any(User.class),
+                    org.mockito.ArgumentMatchers.eq("quality:read_write"))).thenReturn(allowed);
+            var result = mvc.perform(get(url + "/recommend-fifo").param("productTypeId", productTypeId)
+                            .param("requiredQty", "6").requestAttr(actor.REQUEST_ATTRIBUTE, actor))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.heldBatches[0].batchNumber").value(batchNo));
+            if (allowed) result.andExpect(jsonPath("$.heldBatches[0].releasePath").value("/quality/release?batchId=" + pending));
+            else result.andExpect(jsonPath("$.heldBatches[0].releasePath").doesNotExist());
+        }
         mvc.perform(post(url).requestAttr("userId", userId).contentType("application/json").content(payload))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.message", containsString("100 盒")))
                 .andExpect(jsonPath("$.errorCode").value("FINISHED_GOODS_PENDING_INSPECTION"))

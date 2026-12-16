@@ -104,6 +104,8 @@ public class ProductionPlanController {
     }
 
     private final ProductionPlanService productionPlanService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private FinishedGoodsFeedback finishedGoodsFeedback;
     private final MobileService mobileService;
     private final ProductionPlanRepository planRepository;
     private final InterimSettleService interimSettleService;
@@ -523,7 +525,8 @@ public class ProductionPlanController {
         String overPlanReason = rawReason != null ? rawReason.toString() : null;
         ProductionPlanDTO plan = productionPlanService.completeProduction(
                 factoryId, planId, actualQuantity, userId, overPlanReason);
-        return ApiResponse.success("生产已完成", plan);
+        var result = ApiResponse.success("生产已完成", plan);
+        return finishedGoodsFeedback == null ? result : finishedGoodsFeedback.completed(result, factoryId, planId);
     }
 
     /**
@@ -630,8 +633,10 @@ public class ProductionPlanController {
         log.info("核对生产结单: factoryId={}, planId={}, userId={}", factoryId, planId, userId);
         ProductionSettlementResponse response =
                 productionPlanService.settleProduction(factoryId, planId, request, userId);
-        return ApiResponse.success(
+        var result = ApiResponse.success(
                 Boolean.TRUE.equals(response.getSettled()) ? "生产结单已提交" : "结单预览，未写入任何数据", response);
+        return Boolean.TRUE.equals(response.getSettled()) && finishedGoodsFeedback != null
+                ? finishedGoodsFeedback.completed(result, factoryId, planId) : result;
     }
 
     @RequirePermission({"production:read_write", "scheduling:read_write"})
@@ -927,7 +932,8 @@ public class ProductionPlanController {
         log.info("仓库确认生产入库: factoryId={}, planId={}, userId={}", factoryId, planId, userId);
         ProductionWarehouseReceiptResponse response =
                 productionPlanService.confirmWarehouseReceipt(factoryId, planId, request, userId);
-        return ApiResponse.success("仓库已确认生产入库", response);
+        var result = ApiResponse.success("仓库已确认生产入库", response);
+        return finishedGoodsFeedback == null ? result : finishedGoodsFeedback.completed(result, factoryId, planId);
     }
 
     @RequirePermission({"production:read_write", "scheduling:read_write"})

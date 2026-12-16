@@ -103,8 +103,11 @@ public class SalesDeliveryBatchAllocationController {
         BigDecimal total = rows.stream().map(row -> (BigDecimal) row.get("recommendedQuantity"))
                 .filter(java.util.Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
         if (total.compareTo(requiredQty) < 0) {
-            String reason = service.heldStockReason(factoryId, deliveryItemId, productTypeId, sourceWarehouseCode);
-            if (reason != null && !reason.isBlank()) response.setActionHint(reason);
+            var notices = service.heldStockReason(factoryId, deliveryItemId, productTypeId, sourceWarehouseCode);
+            if (!notices.isEmpty()) {
+                response.setHeldBatches(notices);
+                response.setActionHint(com.cretas.aims.service.sales.HeldFinishedGoods.text(notices));
+            }
         }
         return response;
     }

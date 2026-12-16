@@ -215,7 +215,7 @@ public class WarehouseInventoryController {
         data.put("materialCount", materials.size());
         data.put("productCount", products.size());
 
-        return ApiResponse.success("查询成功", data);
+        return FinishedGoodsFeedback.stock(ApiResponse.success("查询成功", data), products);
     }
 
     /**

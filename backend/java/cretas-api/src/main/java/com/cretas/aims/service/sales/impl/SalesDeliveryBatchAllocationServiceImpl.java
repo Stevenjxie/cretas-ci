@@ -28,6 +28,7 @@ import com.cretas.aims.service.sales.SalesDeliveryBatchAllocationService;
 import com.cretas.aims.service.sales.SalesFinishedGoodsOwnershipGuard;
 import com.cretas.aims.service.sales.ShipmentStockShortage;
 import com.cretas.aims.service.sales.HeldFinishedGoods;
+import com.cretas.aims.dto.inventory.HeldBatchNotice;
 import com.cretas.aims.service.sales.FinishedGoodsBatchSaleabilityGuard;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -294,10 +295,11 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
             total = total.add(dto.getAllocatedQty());
         }
         if (missing.signum() > 0) {
+            var held = HeldFinishedGoods.explain(finishedGoodsBatchRepository, warehouseResolver, reservationLedgerService,
+                    factoryId, salesOrder, item.getProductTypeId(), explicitWarehouseCode);
             throw new BusinessException(409, ShipmentStockShortage.message("inventory.shipmentStockShortfall",
                     salesOrder, itemDelivery, item, shortBatches, missing, item.getUnit(), gramsPerUnit)
-                    + HeldFinishedGoods.explain(finishedGoodsBatchRepository, warehouseResolver, reservationLedgerService,
-                            factoryId, salesOrder, item.getProductTypeId(), explicitWarehouseCode))
+                    + HeldFinishedGoods.text(held)).withHeldBatches(held)
                     .withHint(ErrorMessages.text("inventory.shipmentAllocationShortfallHint")).withHintTarget("allocatedQty");
         }
 
@@ -998,7 +1000,7 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
 
     @Override
     @Transactional(readOnly = true)
-    public String heldStockReason(String factoryId, String deliveryItemId, String productTypeId, String sourceWarehouseCode) {
+    public List<HeldBatchNotice> heldStockReason(String factoryId, String deliveryItemId, String productTypeId, String sourceWarehouseCode) {
         SalesDeliveryItem item = deliveryItemId == null || deliveryItemId.isBlank() ? null
                 : deliveryItemRepository.findById(Long.valueOf(deliveryItemId))
                         .filter(line -> belongsToFactory(factoryId, deliveryRecordOf(line))).orElse(null);
@@ -1024,9 +1026,9 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
         }
         String message = ShipmentStockShortage.message("inventory.shipmentStockShortfall",
                 order, delivery, item, batches, missing, unit, product == null ? null : product.getGramsPerUnit());
-        String held = HeldFinishedGoods.explain(finishedGoodsBatchRepository, warehouseResolver, reservationLedgerService,
+        var held = HeldFinishedGoods.explain(finishedGoodsBatchRepository, warehouseResolver, reservationLedgerService,
                 factoryId, order, item.getProductTypeId(), item.getSourceWarehouseCode());
-        message += held;
+        message += HeldFinishedGoods.text(held);
         String hint = ErrorMessages.text(held.isEmpty() ? "inventory.shipmentFifoShortfallHint"
                 : "inventory.shipmentHeldBatchesSkippedHint");
         if (!heldSkipped.isEmpty()) {
@@ -1035,7 +1037,7 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
             hint = ErrorMessages.text("inventory.shipmentHeldBatchesSkippedHint");
         }
         return new BusinessException(409, message)
-                .withHint(hint).withHintTarget("库存");
+                .withHeldBatches(held).withHint(hint).withHintTarget("库存");
     }
 
     @Override
@@ -1060,10 +1062,10 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
                     return AutoAllocationOutcome.notAllocated(mismatch.getErrorCode(), mismatch.getMessage(),
                             mismatch.getActionHint());
                 }
-                String held = heldStockReason(factoryId, deliveryItemId, productTypeId, sourceWarehouseCode);
+                var held = heldStockReason(factoryId, deliveryItemId, productTypeId, sourceWarehouseCode);
                 if (!held.isEmpty()) {
                     return AutoAllocationOutcome.notAllocated(AutoAllocationOutcome.CODE_STOCK_SHORTFALL,
-                            held, ErrorMessages.text("inventory.shipmentHeldBatchesSkippedHint"));
+                            HeldFinishedGoods.text(held), ErrorMessages.text("inventory.shipmentHeldBatchesSkippedHint"));
                 }
                 return AutoAllocationOutcome.notAllocated(AutoAllocationOutcome.CODE_STOCK_SHORTFALL,
                         "可用成品库存不够本行数量（需要 " + requiredQty.stripTrailingZeros().toPlainString()
