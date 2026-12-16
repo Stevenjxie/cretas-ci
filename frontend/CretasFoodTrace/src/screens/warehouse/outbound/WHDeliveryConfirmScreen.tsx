@@ -61,7 +61,7 @@ interface EditableItem {
 }
 
 function itemDisplayName(it: WarehouseDeliveryItem): string {
-  return it.productName || `产品-${it.productTypeId || ''}`;
+  return it.productName?.trim() || '未提供产品名称';
 }
 
 export function WHDeliveryConfirmScreen() {

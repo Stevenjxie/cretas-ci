@@ -297,7 +297,7 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
         if (missing.signum() > 0) {
             var held = HeldFinishedGoods.explain(finishedGoodsBatchRepository, warehouseResolver, reservationLedgerService,
                     factoryId, salesOrder, item.getProductTypeId(), explicitWarehouseCode);
-            throw new BusinessException(409, ShipmentStockShortage.message("inventory.shipmentStockShortfall",
+            throw new BusinessException(409, ShipmentStockShortage.message(factoryId, productTypeRepository, "inventory.shipmentStockShortfall",
                     salesOrder, itemDelivery, item, shortBatches, missing, item.getUnit(), gramsPerUnit)
                     + HeldFinishedGoods.text(held)).withHeldBatches(held)
                     .withHint(ErrorMessages.text("inventory.shipmentAllocationShortfallHint")).withHintTarget("allocatedQty");
@@ -1024,7 +1024,7 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
             batches.add((String) row.get("batchNumber"));
             missing = missing.subtract((BigDecimal) row.get("recommendedQuantity"));
         }
-        String message = ShipmentStockShortage.message("inventory.shipmentStockShortfall",
+        String message = ShipmentStockShortage.message(factoryId, productTypeRepository, "inventory.shipmentStockShortfall",
                 order, delivery, item, batches, missing, unit, product == null ? null : product.getGramsPerUnit());
         var held = HeldFinishedGoods.explain(finishedGoodsBatchRepository, warehouseResolver, reservationLedgerService,
                 factoryId, order, item.getProductTypeId(), item.getSourceWarehouseCode());

@@ -23,13 +23,15 @@ import java.util.List;
 public class SalesDeliveryShipmentController {
     private final SalesService salesService;
     private final MobileService mobileService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.repository.ProductTypeRepository productTypeRepository;
 
     @GetMapping
     @RequirePermission({"sales:read", "sales:read_write", "warehouse:read", "warehouse:read_write"})
     public ApiResponse<List<SalesDeliveryRecord>> list(
             @PathVariable String factoryId, @PathVariable String parentDeliveryId) {
         return ApiResponse.success("查询成功",
-                SalesDeliveryResponseCopies.records(salesService.getDeliveryShipments(factoryId, parentDeliveryId)));
+                SalesDeliveryResponseCopies.namedRecords(factoryId, productTypeRepository, salesService.getDeliveryShipments(factoryId, parentDeliveryId)));
     }
 
     @PostMapping

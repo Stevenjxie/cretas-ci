@@ -11,6 +11,7 @@ import com.cretas.aims.service.unit.impl.UnitContractServiceImpl;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Collection;
+import com.cretas.aims.repository.ProductTypeRepository;
 
 /** Formats stock conflicts with the current shipment's identity and its frozen packaging. */
 public final class ShipmentStockShortage {
@@ -19,7 +20,7 @@ public final class ShipmentStockShortage {
     private ShipmentStockShortage() {
     }
 
-    public static String message(String key, SalesOrder order, SalesDeliveryRecord delivery,
+    public static String message(String factoryId, ProductTypeRepository products, String key, SalesOrder order, SalesDeliveryRecord delivery,
                                  SalesDeliveryItem item, Collection<String> batchNumbers,
                                  BigDecimal missing, String unit, BigDecimal gramsPerUnit) {
         String orderNumber = order == null ? null : order.getOrderNumber();
@@ -34,9 +35,14 @@ public final class ShipmentStockShortage {
         } else {
             document = ErrorMessages.text("inventory.shipmentOrderNumber", "orderNumber", orderNumber);
         }
-        String product = !absent(item.getProductName()) ? item.getProductName()
-                : !absent(item.getProductTypeId()) ? item.getProductTypeId()
-                : ErrorMessages.text("inventory.shipmentUnknownProduct");
+        String product = item.getProductName();
+        if (absent(product) || product.trim().equals(item.getProductTypeId())) {
+            product = !absent(item.getProductTypeId()) && products != null
+                    ? products.findByIdAndFactoryId(item.getProductTypeId(), factoryId)
+                            .map(p -> p.getName()).filter(name -> !absent(name)).orElse(null)
+                    : null;
+            if (absent(product)) product = ErrorMessages.text("inventory.shipmentUnknownProduct");
+        }
         var batches = batchNumbers.stream().filter(number -> !absent(number)).distinct().toList();
         String batchList = batches.isEmpty() ? ErrorMessages.text("inventory.shipmentNoEligibleBatch")
                 : String.join(ErrorMessages.text("locale.separator"), batches.stream().limit(MAX_BATCHES).toList());

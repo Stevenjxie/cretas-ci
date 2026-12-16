@@ -1424,7 +1424,7 @@ function deliveryRowClass({ row }: { row: TableRow }): string {
 function deliveryQuantitySummary(row: TableRow): string {
   const items = Array.isArray(row.items) ? row.items as TableRow[] : [];
   if (!items.length) return '暂无明细';
-  return items.map((item) => `${item.productName || item.productTypeId || t('sales.orders_list.text_aea82737cc01')} ${Number(item.deliveredQuantity || 0)}${localizedUnit(String(item.unit || ''))}`).join('、');
+  return items.map((item) => `${item.productName || t('sales.orders_list.text_aea82737cc01')} ${Number(item.deliveredQuantity || 0)}${localizedUnit(String(item.unit || ''))}`).join('、');
 }
 
 function deliveryAuditSummary(row: TableRow): string {
@@ -1649,7 +1649,7 @@ async function openBatchAllocDialog(deliveryId: string, deliveryNumber: string) 
         || (namesForSku.size === 1 ? namesForSku.values().next().value : undefined)
         || products.value.find(product => product.id === productTypeId)?.name.trim()
         || it.productName?.trim()
-        || productTypeId;
+        || t('sales.orders_list.text_ea97d46ea6fd');
       const deliveryItemId = String(it.id || '');
       // 🔴 C1 (2026-07-05): 该行的计量单位 — 传给 recommend-fifo 让后端把跨单位的成品批次
       // (同产品一批记 kg 一批记 盒, F006 现场确认) 统一换算为该单位再比较/推荐, 不再裸相加.
