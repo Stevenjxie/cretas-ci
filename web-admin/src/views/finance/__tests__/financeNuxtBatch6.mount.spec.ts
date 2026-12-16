@@ -200,6 +200,15 @@ describe('invoices 开票', () => {
 
 describe('voucher 凭证列表', () => {
   const v = { id: 'v1', voucherNumber: '记-001', voucherType: 'SALES_RECEIPT', voucherDate: '2026-11-01', totalDebit: 10, totalCredit: 10, sourceBusinessType: 'SALES_ORDER', status: 'DRAFT', createdAt: '2026-11-01' };
+  it('masked totals cannot be posted individually or selected for batch posting', async () => {
+    mocks.listVouchers.mockResolvedValue({ content: [{ ...v, totalDebit: null, totalCredit: null }], totalElements: 1 });
+    const w = mount(VoucherListPage, { global: { stubs } });
+    await flushPromises();
+    expect(w.text().match(/按权限不显示/g)).toHaveLength(2);
+    expect(w.find('[data-testid="voucher-select-row"]').exists()).toBe(false);
+    expect(w.find('[data-testid="voucher-post"]').exists()).toBe(false);
+    expect(w.get('[data-testid="voucher-batch-post"]').attributes('disabled')).toBeDefined();
+  });
   it('source business type shows Chinese, not the enum code', async () => {
     mocks.listVouchers.mockResolvedValue({ content: [v], totalElements: 1 });
     const w = mount(VoucherListPage, { global: { stubs } });

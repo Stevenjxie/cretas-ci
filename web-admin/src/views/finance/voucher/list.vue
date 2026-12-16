@@ -7,6 +7,7 @@ import { usePermissionStore } from '@/store/modules/permission';
 import {
   listVouchers,
   postVoucher,
+  hasMaskedEntry,
   batchPostVouchers,
   voidVoucher,
   VOUCHER_STATUS_LABEL,
@@ -20,6 +21,7 @@ import {
   type VoucherBatchPostResult,
 } from '@/api/voucher';
 import { formatAmount } from '@/utils/tableFormatters';
+import { i18n } from '@/i18n';
 import { badgeColor, type ElementTagType } from '@/utils/csBadge';
 import { enumLabel, voucherTypeText } from '@/utils/enumDisplay';
 import { formatDateTime } from '@/utils/dateFormat';
@@ -58,7 +60,7 @@ const postingIds = ref<Set<string>>(new Set());
 
 // 批量过账 (Part 2 follow-up to #1228): 人工审核制下逐张过账负担太大, 支持多选批量过账。
 const selectedIds = ref<Set<string>>(new Set());
-const selectedRows = computed(() => tableData.value.filter((r) => selectedIds.value.has(r.id)));
+const selectedRows = computed(() => selectableRows.value.filter((r) => selectedIds.value.has(r.id)));
 const batchPosting = ref(false);
 const batchResultVisible = ref(false);
 const batchResult = ref<VoucherBatchPostResponse | null>(null);
@@ -187,9 +189,16 @@ async function handlePost(id: string) {
 
 // ==================== 批量过账 (Part 2 follow-up to #1228) ====================
 
-/** 只有 DRAFT 凭证可被选中批量过账 (POSTED/VOID/REVERSED 不可再过账). */
+function hasVisibleTotals(row: Voucher) {
+  return row.totalDebit != null && row.totalCredit != null && !hasMaskedEntry(row.entries ?? []);
+}
+
+function displayTotal(row: Voucher, side: 'totalDebit' | 'totalCredit') {
+  return hasVisibleTotals(row) ? formatAmount(row[side]) : i18n.global.t('common.dashboard.procurement.amountsHidden');
+}
+
 function isRowSelectable(row: Voucher) {
-  return row.status === 'DRAFT';
+  return canWrite.value && row.status === 'DRAFT' && hasVisibleTotals(row);
 }
 
 function toggleRow(row: Voucher, on: boolean) {
@@ -206,7 +215,7 @@ function toggleAll(on: boolean) {
 
 // Rule 1 (fool-proof-design): 预先显示边界 — 借方合计, 让财务人员过账前就知道总金额.
 const selectedTotalDebit = computed(() =>
-  selectedRows.value.reduce((sum, r) => sum + Number(r.totalDebit || 0), 0),
+  selectedRows.value.reduce((sum, r) => sum + Number(r.totalDebit), 0),
 );
 
 async function handleBatchPost() {
@@ -316,8 +325,8 @@ onMounted(() => loadData());
           <UCheckbox v-if="isRowSelectable(row.original)" :model-value="selectedIds.has(row.original.id)" data-testid="voucher-select-row" @update:model-value="toggleRow(row.original, !!$event)" />
         </template>
         <template #voucherType-cell="{ row }">{{ typeText(row.original.voucherType) }}</template>
-        <template #totalDebit-cell="{ row }"><span class="num">{{ formatAmount(row.original.totalDebit) }}</span></template>
-        <template #totalCredit-cell="{ row }"><span class="num">{{ formatAmount(row.original.totalCredit) }}</span></template>
+        <template #totalDebit-cell="{ row }"><span class="num">{{ displayTotal(row.original, 'totalDebit') }}</span></template>
+        <template #totalCredit-cell="{ row }"><span class="num">{{ displayTotal(row.original, 'totalCredit') }}</span></template>
         <template #createdAt-cell="{ row }">{{ formatDateTime(row.original.createdAt) }}</template>
         <template #sourceBusinessType-cell="{ row }"><span class="muted">{{ sourceText(row.original.sourceBusinessType) }}</span></template>
         <template #status-cell="{ row }">
@@ -328,7 +337,7 @@ onMounted(() => loadData());
         <template #actions-cell="{ row }">
           <div class="row-actions">
             <UButton variant="link" size="xs" data-testid="voucher-view" @click="handleViewDetail(row.original.id)">查看</UButton>
-            <UButton v-if="canWrite && row.original.status === 'DRAFT'" color="success" variant="link" size="xs" :loading="postingIds.has(row.original.id)" data-testid="voucher-post" @click="handlePost(row.original.id)">过账</UButton>
+            <UButton v-if="isRowSelectable(row.original)" color="success" variant="link" size="xs" :loading="postingIds.has(row.original.id)" data-testid="voucher-post" @click="handlePost(row.original.id)">过账</UButton>
             <UButton v-if="canWrite && (row.original.status === 'DRAFT' || row.original.status === 'POSTED')" color="error" variant="link" size="xs" data-testid="voucher-void" @click="openVoidDialog(row.original)">作废</UButton>
           </div>
         </template>
@@ -352,7 +361,7 @@ onMounted(() => loadData());
             <dt>凭证字号</dt><dd>{{ voidTargetRow.voucherNumber }}</dd>
             <dt>类型</dt><dd>{{ typeText(voidTargetRow.voucherType) }}</dd>
             <dt>凭证日期</dt><dd>{{ voidTargetRow.voucherDate || '—' }}</dd>
-            <dt>借方合计</dt><dd>{{ formatAmount(voidTargetRow.totalDebit) }}</dd>
+            <dt>借方合计</dt><dd>{{ displayTotal(voidTargetRow, 'totalDebit') }}</dd>
           </dl>
           <UAlert color="warning" variant="soft" icon="i-lucide-triangle-alert" title="凭证作废后状态变为「已作废」，不可恢复。" />
           <UFormField label="作废原因" required>

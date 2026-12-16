@@ -28,18 +28,12 @@ vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => identity }));
 vi.mock('@/store/modules/permission', () => ({
   usePermissionStore: () => ({ canWrite: () => true, canAccess: (module: string) => api.canAccess(module) !== false }),
 }));
-vi.mock('@/api/voucher', () => ({
+vi.mock('@/api/voucher', async (orig) => ({
+  ...(await orig<typeof import('@/api/voucher')>()),
   getVoucherDetail: api.get,
   getVoucherByBusiness: api.byBusiness,
   postVoucher: api.post,
   voidVoucher: api.void,
-  sumDebit: (entries: Array<{ debit?: number | null }>) => entries.reduce((sum, entry) => sum + Number(entry.debit ?? 0), 0),
-  sumCredit: (entries: Array<{ credit?: number | null }>) => entries.reduce((sum, entry) => sum + Number(entry.credit ?? 0), 0),
-  isBalanced: (entries: Array<{ debit?: number | null; credit?: number | null }>) => {
-    const debit = entries.reduce((sum, entry) => sum + Number(entry.debit ?? 0), 0);
-    const credit = entries.reduce((sum, entry) => sum + Number(entry.credit ?? 0), 0);
-    return Math.abs(debit - credit) < 0.001;
-  },
   VOUCHER_STATUS_LABEL: {
     DRAFT: { text: '草稿', type: 'info' },
     POSTED: { text: '已过账', type: 'success' },

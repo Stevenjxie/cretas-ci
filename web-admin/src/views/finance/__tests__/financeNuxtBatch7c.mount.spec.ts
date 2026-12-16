@@ -96,6 +96,38 @@ describe('VoucherDetail 凭证详情', () => {
   };
   const mountIt = () => mount(VoucherDetail, { global: { stubs } });
 
+  it.each(['all', 'partial'])('masked voucher (%s) has unknown balance even with write access', async (mode) => {
+    const entries = v.entries.map((line, i) => mode === 'partial' && i === 0
+      ? line : { ...line, debit: null, credit: null });
+    mocks.getVoucherDetail.mockResolvedValue({ ...v, entries });
+    const w = mountIt();
+    await flushPromises();
+    expect(w.findAll('.vd-balance-value').map(el => el.text())).toEqual(Array(3).fill('按权限不显示'));
+    expect(w.text()).not.toMatch(/¥0\.00|借贷平衡|不平衡|已平衡/);
+    expect(w.find('.vd-balanced, .vd-unbalanced').exists()).toBe(false);
+    expect(w.get('[data-testid="voucher-post"]').attributes('disabled')).toBeDefined();
+  });
+
+  it('a null unused side still allows a visible balanced voucher', async () => {
+    mocks.getVoucherDetail.mockResolvedValue({ ...v, entries: [
+      { ...v.entries[0], credit: null }, { ...v.entries[1], debit: null },
+    ] });
+    const w = mountIt();
+    await flushPromises();
+    expect(w.get('.vd-balanced').text()).toBe('¥0.00');
+    expect(w.get('[data-testid="voucher-post"]').attributes('disabled')).toBeUndefined();
+  });
+
+  it('visible unequal amounts retain the difference and block posting', async () => {
+    mocks.getVoucherDetail.mockResolvedValue({ ...v, entries: [v.entries[0], { ...v.entries[1], credit: 7 }] });
+    const w = mountIt();
+    await flushPromises();
+    expect(w.findAll('.vd-balance-value').map(el => el.text())).toEqual(['¥10.00', '¥7.00', '¥3.00']);
+    expect(w.get('.vd-unbalanced').text()).toBe('¥3.00');
+    expect(w.text()).toContain('借贷不平衡');
+    expect(w.get('[data-testid="voucher-post"]').attributes('disabled')).toBeDefined();
+  });
+
   it('状态/类型/来源中文, 借贷平衡, 零值分录显示「—」不是 0', async () => {
     mocks.getVoucherDetail.mockResolvedValue(v);
     const w = mountIt();
@@ -104,6 +136,8 @@ describe('VoucherDetail 凭证详情', () => {
     expect(w.text()).toContain('草稿');
     expect(w.text()).toContain('销售订单');
     expect(w.text()).toContain('借贷平衡');
+    expect(w.findAll('.vd-balance-value').map(el => el.text())).toEqual(['¥10.00', '¥10.00', '¥0.00']);
+    expect(w.get('[data-testid="voucher-post"]').attributes('disabled')).toBeUndefined();
     expect(w.text()).not.toMatch(/DRAFT|SALES_ORDER|SALES_RECEIPT/);
     expect(w.find('[data-testid="voucher-entries-table"]').text()).toContain('¥10.00');
   });
