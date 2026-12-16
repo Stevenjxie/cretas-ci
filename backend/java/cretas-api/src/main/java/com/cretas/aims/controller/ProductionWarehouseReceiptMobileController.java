@@ -90,6 +90,8 @@ public class ProductionWarehouseReceiptMobileController {
     private final ProductionSettlementRepository productionSettlementRepository;
     private final ProductionSettlementOutputLineRepository productionSettlementOutputLineRepository;
     private final ProductionPlanService productionPlanService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private FinishedGoodsFeedback finishedGoodsFeedback;
     private final ProductTypeRepository productTypeRepository;
     private final RawMaterialTypeRepository rawMaterialTypeRepository;
     private final WarehouseResolver warehouseResolver;
@@ -133,7 +135,8 @@ public class ProductionWarehouseReceiptMobileController {
                 factoryId, productionPlanId, receivedBy);
         ProductionWarehouseReceiptResponse response = productionPlanService
                 .confirmWarehouseReceipt(factoryId, productionPlanId, request, receivedBy);
-        return ApiResponse.success(response);
+        var result = ApiResponse.success(response);
+        return finishedGoodsFeedback == null ? result : finishedGoodsFeedback.completed(result, factoryId, productionPlanId);
     }
 
     private ProductionWarehouseReceiptMobileDTO toMobileDTO(String factoryId, ProductionSettlement settlement) {

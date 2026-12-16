@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import HeldBatchLinks from '@/components/HeldBatchLinks.vue';
+import { heldBatches, type HeldBatch } from '@/utils/finishedGoodsDisplay';
 import ProductionTable from '../ProductionTable';
 import { CompatTimeline, CompatTimelineItem } from '@/components/compat';
 
@@ -167,6 +169,7 @@ import {
 } from './assignProcessOperatorEntry';
 
 const router = useRouter();
+const completedHolds = ref<HeldBatch[]>([]);
 const route = useRoute();
 const { goCreate } = useCreateAndReturn();
 const authStore = useAuthStore();
@@ -2953,6 +2956,7 @@ async function submitComplete() {
       payload,
     );
     if (response.success) {
+      completedHolds.value = heldBatches(response);
       ElMessage.success(response.message || t('production.plans_list.message_ae2de9f9d059'));
       completeDialogVisible.value = false;
       searchForm.value.status = 'COMPLETED';
@@ -3312,7 +3316,8 @@ async function submitWarehouseReceipt() {
       varianceNote: receiptForm.value.varianceNote || null,
     });
     if (res.success) {
-      ElMessage.success(res.data?.message || res.message || t('production.plans_list.message_2ad844012176'));
+      completedHolds.value = heldBatches(res);
+      ElMessage.success(completedHolds.value.length ? res.message : res.data?.message || res.message || t('production.plans_list.message_2ad844012176'));
       receiptDialogVisible.value = false;
       await loadData();
     } else {
@@ -4428,6 +4433,9 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
 <template>
   <CanvasAwareWrapper module-code="production_plan">
   <div class="page-wrapper">
+    <div v-if="completedHolds.length" role="status" class="cs-card p-4">
+      <HeldBatchLinks :rows="completedHolds" show-reason />
+    </div>
     <!-- U-NAV-1 业务流程图导航 (Sprint 2 Track G) -->
     <WorkflowBar
       :nodes="workflowStats?.nodes ?? []"

@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { useFinishedGoodsDisplay } from '@/utils/finishedGoodsDisplay';
+const { stockLabel, stockHelp } = useFinishedGoodsDisplay();
+import HeldBatchLinks from '@/components/HeldBatchLinks.vue';
+import { heldBatches, type HeldBatch } from '@/utils/finishedGoodsDisplay';
+const stockNotices = ref<HeldBatch[]>([]);
 /**
  * Issue #761 (P3 follow-up #752): 成品库存批次详情页.
  *
@@ -73,6 +78,7 @@ async function loadBatch() {
     // #809 (2026-05-17): 切到 PR #791 的 GET /sales/finished-goods/{id} endpoint.
     const res = await get<TableRow>(`/${factoryId.value}/sales/finished-goods/${batchId.value}`);
     if (res.success && res.data) {
+      stockNotices.value = heldBatches(res);
       batch.value = res.data;
       void loadAdjustments();
       await loadOwnerCustomers([res.data]);
@@ -141,6 +147,7 @@ function availableQty(row: TableRow) {
 }
 
 function statusType(row: TableRow): 'success' | 'warning' | 'danger' {
+  if (row.status && row.status !== 'AVAILABLE') return 'warning';
   const avail = availableQty(row);
   if (avail <= 0) return 'danger';
   if (avail < (Number(row.producedQuantity) || 1) * 0.2) return 'warning';
@@ -148,6 +155,7 @@ function statusType(row: TableRow): 'success' | 'warning' | 'danger' {
 }
 
 function statusText(row: TableRow): string {
+  if (row.status && row.status !== 'AVAILABLE') return stockLabel(row.status);
   const avail = availableQty(row);
   if (avail <= 0) return '已售罄';
   if (avail < (Number(row.producedQuantity) || 1) * 0.2) return '库存低';
@@ -297,6 +305,8 @@ async function handleVoidBatch() {
           <el-button :icon="ArrowLeft" @click="goBack">返回</el-button>
           <h2 class="page-title">{{ batch.batchNumber || batch.id }}</h2>
           <el-tag :type="statusType(batch)" size="large">{{ statusText(batch) }}</el-tag>
+          <span>{{ stockHelp(batch.status) }}</span>
+          <HeldBatchLinks :rows="stockNotices" />
           <el-tag
             :type="ownershipPresentation(batch).tagType"
             size="large"

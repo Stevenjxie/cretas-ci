@@ -769,13 +769,15 @@ request.interceptors.response.use(
       });
     }
 
-    return rejectReportedApiError(new ApiError(
+    const rejection = new ApiError(
       message,
       rich.errorCode || error.response?.data?.code,
       status,
       rich.actionHint || null,
       error.response?.data?.data,
-    ));
+    );
+    if (Array.isArray(rich.heldBatches)) Object.assign(rejection, { heldBatches: rich.heldBatches });
+    return rejectReportedApiError(rejection);
   }
 );
 

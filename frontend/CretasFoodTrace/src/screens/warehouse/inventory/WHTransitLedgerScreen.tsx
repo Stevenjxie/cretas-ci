@@ -20,6 +20,8 @@ import {
   remainingReceiptQuantity,
 } from './transitReceiptQuantity';
 
+import { ReleaseLinks, type HeldBatch } from '../../../components/warehouse/FinishedGoodsNotice';
+
 const COPY = {
   title: '\u4e2d\u8f6c\u5b9e\u6536\u786e\u8ba4',
   subtitle: '\u5f85\u4ed3\u5e93\u6838\u5bf9\u5b9e\u6536',
@@ -125,6 +127,7 @@ export default function WHTransitLedgerScreen() {
   const [error, setError] = useState<string | null>(null);
   const [receivedById, setReceivedById] = useState<QuantityById>({});
   const [noteById, setNoteById] = useState<QuantityById>({});
+  const [held, setHeld] = useState<HeldBatch[]>([]);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const idempotencyKeyById = useRef<Record<string, string>>({});
 
@@ -223,7 +226,8 @@ export default function WHTransitLedgerScreen() {
       }, idempotencyKey);
       if (response.success) {
         delete idempotencyKeyById.current[item.id];
-        appAlert(COPY.successTitle, response.data?.message ?? COPY.successMessage);
+        setHeld(response.heldBatches ?? []);
+        appAlert(COPY.successTitle, response.heldBatches?.length ? response.message : response.data?.message ?? COPY.successMessage);
         setReceivedById((prev) => {
           const next = { ...prev };
           delete next[item.id];
@@ -385,6 +389,7 @@ export default function WHTransitLedgerScreen() {
         <Appbar.Content title={COPY.title} subtitle={`${pendingCount} ${COPY.pending}`} />
         <Appbar.Action icon="refresh" onPress={onRefresh} accessibilityLabel={COPY.refresh} />
       </Appbar.Header>
+      <ReleaseLinks rows={held} />
 
       <Divider />
 

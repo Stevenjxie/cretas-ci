@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class WarehouseDocumentQueryPostgresContractTest {
     private static final String SCHEMA = """
         CREATE TEMP TABLE finished_goods_batches (id varchar(191), factory_id varchar(191), warehouse_id varchar(64),
-            unit text, deleted_at timestamp);
+            unit text, deleted_at timestamp, status text);
         CREATE TEMP TABLE internal_transfers (id varchar(191), transfer_number text, status text,
             source_factory_id text, target_factory_id text, source_warehouse_id text, target_warehouse_id text,
             shipped_at timestamp, received_at timestamp, total_amount numeric, deleted_at timestamp);
@@ -106,7 +106,7 @@ class WarehouseDocumentQueryPostgresContractTest {
                 INSERT INTO factory_stocktake_items VALUES ('st',1,'kg',NULL),('st',-2,'盒',NULL);
                 INSERT INTO material_batches VALUES ('m','F1','W1','kg');
                 INSERT INTO disposal_records VALUES (11,'F1',NULL,'m','APPROVED','2026-12-11',2,NULL);
-                INSERT INTO finished_goods_batches VALUES ('fg','F1','W1','盒',NULL);
+                INSERT INTO finished_goods_batches VALUES ('fg','F1','W1','盒',NULL,'PENDING_INSPECTION');
                 INSERT INTO finished_goods_inbound_ledger VALUES
                     (1,'F1','fg','FG','PRODUCTION_RECEIPT','PL-1',4,'盒','2026-12-11',NULL);
                 INSERT INTO sales_delivery_records VALUES
@@ -117,6 +117,13 @@ class WarehouseDocumentQueryPostgresContractTest {
                 """);
             var masked = fixture.query.documents("F1", null, date(11), date(11), 0, 50, false, false);
             assertThat(masked.showAmount()).isFalse();
+            assertThat(masked.rows()).filteredOn(row -> "PRODUCTION_RECEIPT".equals(row.documentType()))
+                    .singleElement().satisfies(row -> {
+                        assertThat(row.status()).isEqualTo("RECEIVED");
+                        assertThat(row.qualityStatuses()).containsExactly("PENDING_INSPECTION");
+                    });
+            assertThat(masked.rows()).filteredOn(row -> !"PRODUCTION_RECEIPT".equals(row.documentType()))
+                    .allMatch(row -> row.qualityStatuses().isEmpty());
             assertThat(masked.rows()).hasSize(8).allMatch(row -> row.amount() == null);
             assertThat(masked.rows()).extracting(DocumentRow::documentType).contains(
                     "PURCHASE_RECEIPT", "TRANSFER", "STOCKTAKE", "DISPOSAL", "PRODUCTION_RECEIPT", "SALES_SHIPMENT");

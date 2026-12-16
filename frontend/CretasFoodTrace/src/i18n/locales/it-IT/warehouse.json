@@ -1,4 +1,23 @@
 {
+  "fgStock": {
+    "available": "Disponibile",
+    "depleted": "Esaurito",
+    "expired": "Scaduto",
+    "frozen": "Bloccato",
+    "reversed": "Stornato",
+    "defective": "In quarantena",
+    "pending": "In attesa di rilascio qualità",
+    "company": "Di proprietà aziendale",
+    "customer": "Del cliente (conto terzi)",
+    "release": "Vai al rilascio qualità",
+    "pendingHelp": "Spedizione bloccata. Richiedi il controllo e il rilascio del prodotto finito in Gestione qualità → Rilascio dopo controllo.",
+    "frozenHelp": "Spedizione bloccata. Verifica il blocco o il richiamo in Gestione qualità o scegli un altro lotto.",
+    "defectiveHelp": "Spedizione bloccata. Chiedi una verifica della quarantena o scegli un altro lotto.",
+    "expiredHelp": "Lotto scaduto. Scegli un altro lotto e registra la perdita.",
+    "reversedHelp": "Carico stornato. Scegli un altro lotto.",
+    "depletedHelp": "Quantità esaurita. Scegli un altro lotto.",
+    "unknown": "Verifica lo stato"
+  },
   "home": {
     "title": "Area operativa di magazzino",
     "headerSubtitle": "Ricevimenti di oggi: {{inbound}} | Da spedire: {{pending}}",

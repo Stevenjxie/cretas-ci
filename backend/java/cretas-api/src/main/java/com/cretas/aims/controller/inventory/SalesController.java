@@ -1029,7 +1029,9 @@ public class SalesController {
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
         PageResponse<FinishedGoodsBatch> result = salesService.getFinishedGoodsBatches(factoryId, page, size);
-        return ApiResponse.success("查询成功", detachedFinishedGoodsPage(factoryId, result));
+        var detached = detachedFinishedGoodsPage(factoryId, result);
+        return com.cretas.aims.controller.FinishedGoodsFeedback.stock(ApiResponse.success("查询成功", detached),
+                detached == null ? null : detached.getContent());
     }
 
     @GetMapping("/finished-goods/available")
@@ -1154,7 +1156,9 @@ public class SalesController {
             @PathVariable @NotBlank String factoryId,
         @PathVariable @NotBlank String batchId) {
         FinishedGoodsBatch batch = salesService.getFinishedGoodsBatchById(factoryId, batchId);
-        return ApiResponse.success("查询成功", detachedFinishedGoods(batch));
+        var detached = detachedFinishedGoods(batch);
+        return com.cretas.aims.controller.FinishedGoodsFeedback.stock(ApiResponse.success("查询成功", detached),
+                java.util.Collections.singletonList(detached));
     }
 
     @GetMapping("/finished-goods/{batchId}/adjustments")

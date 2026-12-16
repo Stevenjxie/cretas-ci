@@ -1,4 +1,23 @@
 {
+  "fgStock": {
+    "available": "Available",
+    "depleted": "Depleted",
+    "expired": "Expired",
+    "frozen": "Frozen",
+    "reversed": "Reversed",
+    "defective": "Quarantined",
+    "pending": "Awaiting QC release",
+    "company": "Company owned",
+    "customer": "Customer owned (processing)",
+    "release": "Open QC release",
+    "pendingHelp": "Shipping blocked. Ask QC to inspect and release the finished product in Quality Management → Inspection Release.",
+    "frozenHelp": "Shipping blocked. Check the freeze or recall in Quality Management or select another batch.",
+    "defectiveHelp": "Shipping blocked. Ask Quality Management to review the quarantine or select another batch.",
+    "expiredHelp": "Expired. Choose another batch and record the loss.",
+    "reversedHelp": "Receipt reversed. Choose another batch.",
+    "depletedHelp": "No stock remaining. Choose another batch.",
+    "unknown": "Check status"
+  },
   "home": {
     "title": "Warehouse Workbench",
     "headerSubtitle": "Today Inbound {{inbound}} | Pending Outbound {{pending}}",

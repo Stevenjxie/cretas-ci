@@ -1,5 +1,20 @@
 package com.cretas.aims.integration;
 
+import com.cretas.aims.controller.sales.SalesDeliveryBatchAllocationController;
+import com.cretas.aims.controller.warehouse.WarehouseDeliveryController;
+import com.cretas.aims.dto.user.UserDTO;
+import com.cretas.aims.exception.GlobalExceptionHandler;
+import com.cretas.aims.service.MobileService;
+import com.cretas.aims.service.quality.release.QcReleaseService;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.hamcrest.Matchers.containsString;
+
 import com.cretas.aims.dto.inventory.CreateDeliveryShipmentRequest;
 import com.cretas.aims.dto.inventory.CreateDeliveryRequest;
 import com.cretas.aims.entity.Customer;
@@ -140,6 +155,7 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
     @MockBean ProductPackagingSpecService productPackagingSpecService;
     @MockBean FgReservationLedgerService reservationLedgerService;
 
+    @Autowired QcReleaseService release;
     @Autowired SalesService salesService;
     @Autowired com.cretas.aims.service.sales.SalesDeliveryBatchAllocationService allocationService;
     @Autowired JdbcTemplate jdbc;
@@ -429,6 +445,137 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
         assertThat(shipped(heldStock)).as("被扣留的批次数量不动").isEqualByComparingTo("0");
         assertThat(jdbc.queryForObject("SELECT produced_quantity - shipped_quantity FROM finished_goods_batches "
                 + "WHERE factory_id = ? AND id = ?", BigDecimal.class, factoryId, heldStock)).isEqualByComparingTo("20");
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+    void partialStockAndPendingInspectionRejectWholeShipment() {
+        noLedgerReservation();
+        String available = batch("FG-PART", "4", "12");
+        String pending = pendingBatch();
+        SalesDeliveryRecord shipment = createShipment("12", "6");
+        assertThatThrownBy(() -> salesService.warehouseConfirmDelivery(factoryId, shipment.getId(), Map.of(), userId))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessage()).contains("可用库存不足", "FG-PART-", "还差 2", "FG-PENDING-" + factoryId,
+                            "100 盒", "待检", "质检放行");
+                });
+        assertThat(allocatedBatchIds(shipment)).isEmpty();
+        assertThat(shipped(available)).isZero();
+        assertThat(shipped(pending)).isZero();
+        assertThat(deliveries.findById(shipment.getId()).orElseThrow().getStatus()).isEqualTo(shipment.getStatus());
+    }
+
+    private final com.cretas.aims.service.PermissionService permissions =
+            org.mockito.Mockito.mock(com.cretas.aims.service.PermissionService.class);
+
+    @org.junit.jupiter.api.AfterEach
+    void clearMockMvcRequest() {
+        org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+    }
+
+    private MockMvc shipmentApi() {
+        MobileService mobile = org.mockito.Mockito.mock(MobileService.class);
+        UserDTO actor = org.mockito.Mockito.mock(UserDTO.class);
+        org.mockito.Mockito.when(actor.getId()).thenReturn(userId);
+        org.mockito.Mockito.when(mobile.getUserFromToken(org.mockito.ArgumentMatchers.anyString())).thenReturn(actor);
+        return MockMvcBuilders.standaloneSetup(new WarehouseDeliveryController(salesService, mobile),
+                new SalesDeliveryBatchAllocationController(allocationService))
+                .setControllerAdvice(new GlobalExceptionHandler(),
+                        new com.cretas.aims.controller.FinishedGoodsFeedback(finishedGoods, users, permissions)).build();
+    }
+
+    private String allocationUrl(SalesDeliveryRecord shipment) {
+        return "/api/mobile/" + factoryId + "/sales-deliveries/items/" + shipment.getItems().getFirst().getId()
+                + "/batch-allocations";
+    }
+
+    private String confirmUrl(SalesDeliveryRecord shipment) {
+        return "/api/mobile/" + factoryId + "/warehouse/deliveries/" + shipment.getId() + "/confirm";
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+    void heldOnlyExplainsThroughEndpointsThenSameRequestsSucceedAfterRelease() throws Exception {
+        noLedgerReservation();
+        String pending = pendingBatch();
+        SalesDeliveryRecord shipment = createShipment("12", "6");
+        var mvc = shipmentApi();
+        String url = allocationUrl(shipment);
+        String payload = "{\"allocations\":[{\"finishedGoodsBatchId\":\"" + pending + "\",\"allocatedQty\":6}]}";
+        String batchNo = "FG-PENDING-" + factoryId;
+        mvc.perform(post(confirmUrl(shipment)).header("Authorization", "Bearer test"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.message", containsString(batchNo)))
+                .andExpect(jsonPath("$.message", containsString("100 盒")))
+                .andExpect(jsonPath("$.heldBatches[0].batchId").value(pending))
+                .andExpect(jsonPath("$.heldBatches[0].quantity").value(100))
+                .andExpect(jsonPath("$.heldBatches[0].releasePath").doesNotExist())
+                .andExpect(jsonPath("$.message", containsString("待检")))
+                .andExpect(jsonPath("$.message", containsString("质检放行")))
+                .andExpect(jsonPath("$.actionHint", containsString("质量管理")));
+        mvc.perform(get(url + "/recommend-fifo").param("productTypeId", productTypeId).param("requiredQty", "6"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty())
+                .andExpect(jsonPath("$.actionHint", containsString(batchNo)))
+                .andExpect(jsonPath("$.actionHint", containsString("质检放行")));
+        var actor = new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, userId, factoryId, "quality_inspector");
+        for (boolean allowed : List.of(false, true)) {
+            org.mockito.Mockito.when(permissions.hasAnyPermission(org.mockito.ArgumentMatchers.any(User.class),
+                    org.mockito.ArgumentMatchers.eq("quality:read_write"))).thenReturn(allowed);
+            var result = mvc.perform(get(url + "/recommend-fifo").param("productTypeId", productTypeId)
+                            .param("requiredQty", "6").requestAttr(actor.REQUEST_ATTRIBUTE, actor))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.heldBatches[0].batchNumber").value(batchNo));
+            if (allowed) result.andExpect(jsonPath("$.heldBatches[0].releasePath").value("/quality/release?batchId=" + pending));
+            else result.andExpect(jsonPath("$.heldBatches[0].releasePath").doesNotExist());
+        }
+        mvc.perform(post(url).requestAttr("userId", userId).contentType("application/json").content(payload))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.message", containsString("100 盒")))
+                .andExpect(jsonPath("$.errorCode").value("FINISHED_GOODS_PENDING_INSPECTION"))
+                .andExpect(jsonPath("$.actionHint", containsString("质量管理")));
+        assertThat(shipped(pending)).isZero();
+        assertThat(allocatedBatchIds(shipment)).isEmpty();
+        release.decide(factoryId, new QcReleaseService.DecisionCommand("FINISHED_GOODS", pending,
+                "RELEASED", "成品质检合格"), userId, "QC");
+        mvc.perform(get(url + "/recommend-fifo").param("productTypeId", productTypeId).param("requiredQty", "6"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].batchId").value(pending))
+                .andExpect(jsonPath("$.actionHint").doesNotExist());
+        mvc.perform(post(url).requestAttr("userId", userId).contentType("application/json").content(payload))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.fullyAllocated").value(true));
+        mvc.perform(post(confirmUrl(shipment)).header("Authorization", "Bearer test"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("SHIPPED"));
+        assertThat(shipped(pending)).isEqualByComparingTo("6");
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+    void noStockOrOnlyForeignHeldStockStaysPlain() throws Exception {
+        noLedgerReservation();
+        var shipment = createShipment("12", "6");
+        var mvc = shipmentApi();
+        for (boolean foreign : List.of(false, true)) {
+            if (foreign) {
+                Factory other = new Factory();
+                other.setId("X-" + factoryId);
+                other.setName(other.getId());
+                factories.saveAndFlush(other);
+                assertThat(jdbc.update("UPDATE finished_goods_batches SET factory_id = ? WHERE id = ?",
+                        other.getId(), pendingBatch())).isOne();
+            }
+            mvc.perform(post(confirmUrl(shipment)).header("Authorization", "Bearer test"))
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.message", containsString("可用库存不足")))
+                    .andExpect(jsonPath("$.message", org.hamcrest.Matchers.not(containsString("FG-PENDING"))))
+                    .andExpect(jsonPath("$.message", org.hamcrest.Matchers.not(containsString("待检"))));
+            mvc.perform(get(allocationUrl(shipment) + "/recommend-fifo").param("productTypeId", productTypeId)
+                            .param("requiredQty", "6")).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data").isEmpty()).andExpect(jsonPath("$.actionHint").doesNotExist());
+        }
+    }
+
+    private String pendingBatch() {
+        String id = batch("FG-PENDING", "100", "12");
+        assertThat(jdbc.update("UPDATE finished_goods_batches SET status = 'PENDING_INSPECTION' WHERE factory_id = ? AND id = ?",
+                factoryId, id)).isOne();
+        return id;
     }
 
     private void noLedgerReservation() {

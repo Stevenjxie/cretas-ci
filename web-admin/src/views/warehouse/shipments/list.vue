@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import HeldBatchLinks from '@/components/HeldBatchLinks.vue';
+import { heldBatches, type HeldBatch } from '@/utils/finishedGoodsDisplay';
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
 import FormalDeliveries from '@/views/sales/shipments/FormalDeliveries.vue';
 import { useT } from '@/i18n-pilot/useT';
@@ -47,6 +49,7 @@ const pendingPagination = ref({ page: 1, size: 10, total: 0 });
 
 // confirm 弹窗 state
 const confirmDialogVisible = ref(false);
+const shipmentHolds = ref<HeldBatch[]>([]);
 const confirmDialogLoading = ref(false);
 const confirmingDelivery = ref<TableRow | null>(null);
 const confirmItems = ref<Array<{ id: string; productName: string; plannedQty: number; actualQty: number; unit: string; productTypeId: string; sourceWarehouseCode: string; batches: string[] }>>([]);
@@ -197,6 +200,7 @@ async function openConfirmDialog(row: TableRow) {
         batches,
       };
     }));
+    shipmentHolds.value = [];
     confirmDialogVisible.value = true;
   } catch (e) {
     // UX polish (2026-05-20): interceptor handles 4xx/5xx with backend message;
@@ -232,6 +236,7 @@ async function submitConfirmDelivery() {
       ElMessage.error(res.message || '发货确认失败');
     }
   } catch (e) {
+    shipmentHolds.value = heldBatches(e);
     // interceptor 已显示具体错误 (e.g. 批次未分配 409)
     console.error('发货确认失败:', e);
   } finally {
@@ -549,6 +554,7 @@ function getStatusText(status: string) {
     <UModal v-model:open="confirmDialogVisible" title="确认发货 (填实际数量)" description="核对每行实际发货数量后确认出库" :dismissible="false" :ui="{ content: 'max-w-[680px]', description: 'sr-only', footer: 'justify-end' }">
       <template #body>
         <template v-if="confirmingDelivery">
+          <HeldBatchLinks :rows="shipmentHolds" show-reason />
           <dl class="summary">
             <div><dt>发货单号</dt><dd>{{ confirmingDelivery.deliveryNumber }}</dd></div>
             <div><dt>客户</dt><dd>{{ confirmingDelivery.customer?.name || confirmingDelivery.customerName || confirmingDelivery.customerId || '-' }}</dd></div>

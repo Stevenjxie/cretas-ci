@@ -19,6 +19,18 @@ const purchase = {
 };
 const transfer = { ...purchase, documentNumber: 'TR-200', documentType: 'TRANSFER', direction: 'OUT' };
 
+it('keeps receipt and quality status together', async () => {
+  get.mockImplementation(async (url: string) => ({ success: true, data: url.endsWith('/warehouses') ? [] : {
+    rows: [{ ...purchase, documentType: 'PRODUCTION_RECEIPT', status: 'RECEIVED', qualityStatuses: ['PENDING_INSPECTION'] }],
+    hasNext: false, showAmount: false,
+  } }));
+  const page = mount(WarehouseDocuments, { global: { plugins: [ElementPlus] } });
+  try {
+    await flushPromises();
+    expect(page.text()).toContain('已收货 · 待质检放行');
+  } finally { page.unmount(); }
+});
+
 beforeEach(() => {
   get.mockReset();
   writeFile.mockClear();

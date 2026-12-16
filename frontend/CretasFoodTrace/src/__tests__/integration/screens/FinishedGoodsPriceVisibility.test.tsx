@@ -18,7 +18,7 @@ jest.mock('react-native-paper', () => {
     Text: Native.Text,
     Appbar: { Header: Box, BackAction: Box, Content: Box, Action: Box },
     Card: Object.assign(Box, { Content: Box }),
-    Chip: Box, ActivityIndicator: Box, ProgressBar: Box,
+    Chip: Native.Text, ActivityIndicator: Box, ProgressBar: Box,
   };
 });
 
@@ -62,6 +62,17 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   useAuthStore.setState({ user: null, isAuthenticated: false });
+});
+
+it('renders QC and ownership labels instead of database values', async () => {
+  const data = result();
+  Object.assign(data.data.content[0]!, { status: 'PENDING_INSPECTION', ownership: 'COMPANY_OWNED' });
+  getFinishedGoods.mockResolvedValue(data);
+  const view = render(<FinishedGoodsListScreen />);
+  await waitFor(() => expect(view.getByText('fgStock.pending')).toBeTruthy());
+  expect(view.getByText('fgStock.company')).toBeTruthy();
+  expect(view.getByText('fgStock.pendingHelp')).toBeTruthy();
+  expect(view.queryByText(/PENDING_INSPECTION|COMPANY_OWNED/)).toBeNull();
 });
 
 describe('FinishedGoodsListScreen canonical price visibility', () => {
