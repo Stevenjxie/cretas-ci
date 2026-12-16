@@ -23,17 +23,26 @@ detect_parallel_risk(){ :; }
 run_parallel_deploy(){ hit=parallel; }
 run_sequential_deploy(){ hit=sequential; }
 capture_verification(){ :; }
+CURL_FAIL=false
 curl(){
+    if [ "$CURL_FAIL" = true ]; then return 22; fi
     if [[ "$*" = *13010* ]]; then
         printf '{"status":"up","sha":"%s"}' "$HEAD_SHA"
     else
-        printf '%s' offline-index
+        local out= prev=
+        for a in "$@"; do [ "$prev" = -o ] && out=$a; prev=$a; done
+        if [ -n "$out" ]; then printf '%s' offline-index >"$out"; else printf '%s' offline-index; fi
     fi
 }
 BUILD_MODE=test
 PARALLEL_REJECTION=
 PARALLEL_CONFIRM=
 [[ $(frontline_cost_seconds) = 255 ]]
+# A failed curl must fail both probes (no pipe tail swallowing the rc).
+CURL_FAIL=true
+if frontline_cost_seconds >/dev/null; then exit 1; fi
+if frontline_deployed_tree >/dev/null 2>&1; then exit 1; fi
+CURL_FAIL=false
 frontline_cost_seconds(){ echo "$cost"; }
 blocked(){
     hit=none

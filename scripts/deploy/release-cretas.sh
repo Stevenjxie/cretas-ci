@@ -1115,9 +1115,10 @@ capture_verification() {
 
 frontline_cost_seconds() {
     # Reviewed wall-clock cost, not a caller override. Unknown rebuild cost stays hard.
-    local web_only=255 full=unknown stage
-    stage=$(curl --noproxy '*' -fsS --max-time 3 http://127.0.0.1:13010/_stage/health |
-        node -pe 'const s=JSON.parse(require("fs").readFileSync(0)); s.status==="up"?s.sha:""') || return 1
+    local web_only=255 full=unknown stage health
+    # No pipe: a failed curl must fail this function (pipe tails swallow rc).
+    health=$(curl --noproxy '*' -fsS --max-time 3 http://127.0.0.1:13010/_stage/health) || return 1
+    stage=$(node -pe 'const s=JSON.parse(process.argv[1]); s.status==="up"?s.sha:""' "$health") || return 1
     [[ "$stage" =~ ^[0-9a-f]{40}$ ]] || return 1
     if git -C "$PROJECT_ROOT" diff --quiet "$stage" "$HEAD_SHA" -- backend; then
         echo "$web_only"
@@ -1129,8 +1130,16 @@ frontline_cost_seconds() {
 
 frontline_deployed_tree() {
     # Bind the previous successful deployment report to the live index, never --base-sha.
-    local hash
-    hash=$(curl -fsS --max-time 10 https://admin.cretaceousfuture.com/ | sha256sum | awk '{print $1}') || return 1
+    local hash index
+    # Hash the exact bytes from a file; check curl's own rc (no pipe tail).
+    index=$(mktemp) || return 1
+    if ! curl -fsS --max-time 10 -o "$index" https://admin.cretaceousfuture.com/; then
+        rm -f "$index"
+        return 1
+    fi
+    hash=$(sha256sum "$index") || { rm -f "$index"; return 1; }
+    rm -f "$index"
+    hash=${hash%% *}
     node -e '
         const fs=require("fs"), path=require("path"), [root,hash]=process.argv.slice(1);
         const trees=new Set();
