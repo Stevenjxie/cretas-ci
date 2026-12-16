@@ -26,13 +26,14 @@ def test_decision_pool_is_exactly_the_verified_entries_in_written_order():
     expected = [p for p in llm_router._DECISION_ALIYUN_ORDER if llm_router._in_decision_allowlist(p)]
     # 12-11 (DECISION-JSON-FREE-1211): 短 JSON 的免费尾巴 C → B qwen4-35b-a3b(只服务生成短 JSON, 不读概率)
     tail = [("aliyun_c_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-35b-a3b")]
-    assert chain == expected + tail == [
+    assert chain[-1] == llm_router._LOCAL_PAIR
+    assert chain[:-1] == expected + tail == [
         ("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
         ("aliyun_b_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "kimi-k3.1-pro"), ("aliyun_a_vl", "kimi-k3.1-pro"),
         ("aliyun_c_vl", "qwen3.8-max-0902")] + tail
     # 读首 token logprobs 的两跳(③④)有读概率登记; 尾巴两条虽在登记表里, 只供动作池(见 call_chain 的摘除)
-    assert [p for p in chain[:-2] if p in llm_router._LOGPROB_VERIFIED] == chain[:2]
-    for pair in chain[:-2]:
+    assert [p for p in chain[:-3] if p in llm_router._LOGPROB_VERIFIED] == chain[:2]
+    for pair in chain[:-3]:
         assert pair in llm_router._SAFE_MODELS, f"{pair} 有能力证据但不在计费白名单"
         # registry 超龄时也必须可用, 否则 21 天后决策层静默死掉(与 VL 同一个坑)
         assert pair in llm_router._MINIMAL_SAFE_SET, f"{pair} 不在 _MINIMAL_SAFE_SET"
@@ -53,8 +54,9 @@ def test_decision_has_no_text_floor():
     #    改成直接比: 链 == 登记表筛出的池, 一条都没被追加(文本地板的成员
     #    2026-11-25 起只剩 local)。
     expected = [p for p in llm_router._DECISION_ALIYUN_ORDER if llm_router._in_decision_allowlist(p)]
-    assert llm_router.SLOT_MODELS[SLOT.DECISION] == expected + list(llm_router._QWEN4_35B_STRICT_JSON_PAIRS)
-    assert not set(llm_router._TEXT_TAIL) & set(llm_router.SLOT_MODELS[SLOT.DECISION]), (
+    chain = llm_router.SLOT_MODELS[SLOT.DECISION]
+    assert chain == expected + list(llm_router._QWEN4_35B_STRICT_JSON_PAIRS) + [llm_router._LOCAL_PAIR]
+    assert not set(llm_router._TEXT_TAIL) & set(chain[:-1]), (
         "文本地板里不在 logprob 登记表的那条被追加进来了")
 
 

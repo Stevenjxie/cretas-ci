@@ -1,0 +1,124 @@
+"""Offline API -> Orchestrator.match -> real combo and decision slot."""
+import asyncio
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from ai import api
+from ai.dto import CandidateIntentDto, IntentMatchRequest, MatchMethod
+from ai.matcher.candidates import BlendRetriever
+from ai.matcher.decision import DecisionMatcher, RequestPurpose
+from ai.orchestrator import Orchestrator
+from common import llm_router as router
+from tests.test_ai_decision_fallback_combo import CFG, FakeSemantic, LegacyMustNotRun, _boom, _isolate
+from tests.test_decision_json_free_tail import ROWS as ORDER_ROWS, env, _skip_all_but
+from tests.test_weimei_ask_1212 import REPORT, COUNT, WRITE, ROWS
+
+pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline")
+WM = "FOOD_0000_001"
+
+
+def turn(monkeypatch, target, *, factory=WM, locale="it-IT", permissions=(), local=False, vector=False):
+    _skip_all_but(monkeypatch, [])
+    monkeypatch.delenv("LLM_LOCAL_CANADA_API_KEY", raising=False)
+    if local:
+        monkeypatch.setenv("LLM_LOCAL_CANADA_API_KEY", "fixture")
+    monkeypatch.setattr(router, "decision_choice_available", lambda: True)
+    monkeypatch.setattr(router, "decision_choice_enabled", lambda: True)
+    luna = AsyncMock(side_effect=_boom("cb_open"))
+    monkeypatch.setattr(router, "call_decision_choice_batch", luna)
+    monkeypatch.setattr(router, "call_decision_choice", luna)
+    monkeypatch.setattr(router, "aliyun_decision_enabled", lambda: True)
+    offered = []
+
+    async def workspace(state, choices, *, name="intent", timeout=2.0):
+        if name == "intent":
+            offered.extend(c for c, _ in choices if c in (REPORT, COUNT, WRITE))
+            return {c: float(c == target) for c, _ in choices}
+        if name == "act":
+            return {"NEW_TASK": 1.0}
+        raise _boom("unavailable")
+
+    monkeypatch.setattr(router, "call_aliyun_decision_choice", workspace)
+    matcher = DecisionMatcher()
+    matcher.request_purpose = AsyncMock(return_value=RequestPurpose.CURRENT)
+    retriever = BlendRetriever(None)
+    if factory == "F006" or vector:
+        retriever.match = AsyncMock(return_value=[
+            CandidateIntentDto(intentCode=COUNT, intentName="count", confidence=.9, matchMethod=MatchMethod.SEMANTIC)])
+    rerank = SimpleNamespace(scores=AsyncMock(return_value=[.99]))
+    orch = Orchestrator(FakeSemantic(), FakeSemantic(), LegacyMustNotRun(), decision_matcher=matcher,
+                        candidate_retriever=retriever, rerank_client=rerank,
+                        config=replace(CFG, decision_candidates="rerank", decision_k=2))
+    rows = [dict(r, business_type="FACTORY", factory_id=None) for r in ORDER_ROWS] if local else [ROWS[2], *ROWS[:2]]
+    monkeypatch.setattr(api, "get_current_snapshot", lambda: SimpleNamespace(rows=rows))
+    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ai_orchestrator=orch)),
+                          headers={"Accept-Language": locale})
+    body = IntentMatchRequest(query="Elimina il lotto" if target == WRITE else "W41 计划完成了多少品项",
+                              factoryId=factory, userId="7", role="department_admin", businessType="FACTORY",
+                              mode="OPERATE", userPermissions=list(permissions))
+    result = asyncio.run(api._do_match(req, body))
+    assert luna.await_count
+    if factory == "F006":
+        rerank.scores.assert_awaited_once()
+    else:
+        rerank.scores.assert_not_awaited()
+    return result, offered
+
+
+@pytest.mark.parametrize("locale", ["zh-CN", "it-IT"])
+def test_zero_recall_read(monkeypatch, env, locale):
+    result, offered = turn(monkeypatch, REPORT, locale=locale, permissions=["production:read_write"])
+    assert sorted(offered) == sorted([WRITE, REPORT])
+    assert result.bestMatch.intentCode == REPORT and not result.requiresConfirmation
+    assert result.timingMs["emptyCandidatesFallback"] == 1
+    assert result.timingMs["rerankSkippedLocale" if locale == "it-IT" else "rerankFallback"] == 1
+
+
+def test_zero_recall_write_needs_confirmation(monkeypatch, env):
+    result, offered = turn(monkeypatch, WRITE, permissions=["production:read_write"])
+    assert WRITE in offered
+    assert result.requiresConfirmation and result.bestMatch is None
+    assert result.topCandidates[0].intentCode == WRITE
+    assert "fallbackWriteToJava" not in result.timingMs
+
+
+def test_zero_recall_excludes_denied_intent(monkeypatch, env):
+    result, offered = turn(monkeypatch, REPORT)
+    assert WRITE not in offered
+    assert sorted(offered) == sorted([REPORT, COUNT]) and result.bestMatch.intentCode == REPORT
+
+
+def test_f006_reranks_normally(monkeypatch, env):
+    result, offered = turn(monkeypatch, COUNT, factory="F006", locale="zh-CN")
+    assert offered == [COUNT] and result.bestMatch.intentCode == COUNT
+    assert result.timingMs["rerankOk"] == 1 and "emptyCandidatesFallback" not in result.timingMs
+
+
+def test_italian_local_shortlist_precedes_catalog(monkeypatch, env, caplog):
+    with caplog.at_level("INFO"):
+        result, _ = turn(monkeypatch, "ORDER_STATUS", local=True)
+    assert result.bestMatch.intentCode == "ORDER_STATUS"
+    assert result.timingMs["rerankSkippedLocale"] == result.timingMs["shortlistOk"] == 1
+    assert "emptyCandidatesFallback" not in result.timingMs
+    assert env == [(*router._LOCAL_PAIR, False)]
+    assert "slot=decision OK via local_canada/qwen3:8b" in caplog.text
+
+
+def test_italian_failed_shortlist_discards_uncovered_vector(monkeypatch, env, caplog):
+    with caplog.at_level("INFO"):
+        result, offered = turn(monkeypatch, REPORT, vector=True, permissions=["production:read_write"])
+    assert COUNT not in offered and result.bestMatch.intentCode == REPORT
+    assert "emptyCandidatesFallback=1 count=2 visible=3 cap=2 order=visible_first" in caplog.text
+
+
+def test_local_json_only(monkeypatch, env):
+    _skip_all_but(monkeypatch, [])
+    monkeypatch.setenv("LLM_LOCAL_CANADA_API_KEY", "fixture")
+    matcher = DecisionMatcher()
+    assert asyncio.run(matcher.shortlist("query", "department_admin", ORDER_ROWS)) == ["ORDER_STATUS"]
+    with pytest.raises(router.LLMChainExhausted):
+        asyncio.run(matcher.choose_qwen("query", "department_admin", ROWS))
+    assert env == [(*router._LOCAL_PAIR, False)]
