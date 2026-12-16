@@ -90,6 +90,7 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
     @Mock private MaterialBatchRepository materialBatchRepository;
     @Mock private WarehouseResolver warehouseResolver;
     @Mock private FinishedGoodsBatchRepository finishedGoodsBatchRepository;
+    @Mock private com.cretas.aims.service.finance.PendingFinishedCostService inboundCosts;
     @Mock private UnitContractService unitContractService;
     @Mock private EntityManager entityManager;
     @Mock private Query rowLockQuery;
@@ -126,6 +127,9 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
         ReflectionTestUtils.setField(service, "materialBatchRepository", materialBatchRepository);
         ReflectionTestUtils.setField(service, "warehouseResolver", warehouseResolver);
         ReflectionTestUtils.setField(service, "finishedGoodsBatchRepository", finishedGoodsBatchRepository);
+        ReflectionTestUtils.setField(service, "inboundCosts", inboundCosts);
+        when(finishedGoodsBatchRepository.save(any(FinishedGoodsBatch.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
         ReflectionTestUtils.setField(service, "unitContractService", unitContractService);
         ReflectionTestUtils.setField(service, "entityManager", entityManager);
         ReflectionTestUtils.setField(service, "accountingPeriodService", accountingPeriodService);
@@ -894,6 +898,9 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
         assertThat(captor.getAllValues()).extracting(FinishedGoodsBatch::getUnitCost)
                 .containsExactly(new BigDecimal("6.4165"), new BigDecimal("12.5000"),
                         new BigDecimal("3.2500"));
+        for (FinishedGoodsBatch received : captor.getAllValues()) {
+            verify(inboundCosts).holdClosedReturn(received, order.getReturnNumber());
+        }
     }
 
     @Test
