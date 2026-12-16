@@ -2442,7 +2442,13 @@ def _apply_slot_params(slot: SLOT, account: str, model: str,
     # json_object only when the prompt already mentions "json" (else 400) — avoids
     # breaking callers whose CHART/MAPPER prompt lacks the keyword.
     if prof.get("json") and _payload_mentions_json(p):
-        p["response_format"] = {"type": "json_object"}
+        # Preserve the business scope grammar only on the local chart model.
+        fmt = p.get("response_format")
+        schema = fmt.get("json_schema") if isinstance(fmt, dict) else None
+        if not (slot is SLOT.CHART and (account, model) == _LOCAL_PAIR
+                and isinstance(schema, dict) and schema.get("name") == "factory_business_scope"
+                and fmt.get("type") == "json_schema"):
+            p["response_format"] = {"type": "json_object"}
         p.pop("max_tokens", None)
         p.pop("max_completion_tokens", None)
     if "temperature" in prof:

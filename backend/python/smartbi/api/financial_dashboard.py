@@ -782,7 +782,7 @@ def _log_business_scope(factory_id, mode, matches, code):
         'factoryId': factory_id, 'traceId': get_correlation_id(),
         'plannerMode': category('mode', ('ai', 'rule', 'unavailable')),
         'model': mode.get('scopeModel'), 'scopeCacheHit': mode.get('cache') == 'hit',
-        'subjectKind': category('subjectKind', ('none', 'group', 'named', 'unknown')),
+        'subjectKind': category('subjectKind', conversation.SUBJECT_KINDS),
         'subjectTextState': state, 'subjectTextLength': len(text) if isinstance(text, str) else None,
         'matchCount': len(matches) if matches is not None else None,
         'periodKind': category('periodKind', ('range', 'inherit', 'unknown')),
@@ -795,6 +795,12 @@ def _log_business_scope(factory_id, mode, matches, code):
         'metricTypes': [type(item).__name__ for item in metrics] if isinstance(metrics, list) else None,
         'reasonCode': code or 'FA_OK',
     }
+    if 'subjectKind' in mode and mode['subjectKind'] not in conversation.SUBJECT_KINDS:
+        raw = mode['subjectKind']
+        if not isinstance(raw, str):
+            raw = 'null' if raw is None else type(raw).__name__
+        record['subjectKindRaw'] = ''.join(
+            ch if 'a' <= ch <= 'z' or ch in '_-' else '?' for ch in raw[:24])
     logger.info("factory_scope %s", json.dumps(record, separators=(',', ':')),
                 extra={'correlation_id': record['traceId']})
 
@@ -803,26 +809,68 @@ def _scope_excerpt(value, question):
     return isinstance(value, str) and value in question and (not value or bool(value.strip()))
 
 
+def _expand_business_month(raw, bounds):
+    """Only YYYY-MM denotes a whole month. A missing day-range endpoint is still invalid."""
+    from calendar import monthrange
+
+    if not isinstance(raw, list):
+        return raw
+    # A monthly series may enumerate an independently resolved calendar year.
+    # Never fill gaps or collapse arbitrary comparison periods.
+    if len(raw) == 12 and bounds and bounds[0]:
+        year = bounds[0].year
+        if bounds == (date(year, 1, 1), date(year, 12, 31)) and all(
+                isinstance(item, dict) and set(item) == {'start', 'end', 'label'}
+                and item['start'] == f'{year}-{index:02}' and item['end'] == ''
+                and isinstance(item['label'], str) and item['label'].strip()
+                for index, item in enumerate(raw, 1)):
+            return [dict(start=bounds[0].isoformat(), end=bounds[1].isoformat(), label=str(year))]
+    if len(raw) != 1 or not isinstance(raw[0], dict):
+        return raw
+    item = raw[0]
+    start = item.get('start')
+    if not isinstance(start, str) or len(start) != 7 or item.get('end') not in (None, ''):
+        return raw
+    first = date.fromisoformat(start + '-01')
+    if first.isoformat()[:7] != start:
+        return raw
+    last = first.replace(day=monthrange(first.year, first.month)[1])
+    if bounds and bounds[0] == first and first <= bounds[1] <= last:
+        from smartbi.services.external_production import business_today
+        if bounds[1] == business_today():
+            last = bounds[1]
+    return [dict(item, start=first.isoformat(), end=last.isoformat())]
+
+
 def _business_period(request, http_request, base, data, mode, subject, error):
+    from smartbi.services.factory_charts import sources
+
     quote = mode.get('periodText')
-    if not _scope_excerpt(quote, request.question):
-        return base, 'FA_PERIOD_TEXT'
-    if bool(quote) != (mode.get('periodKind') == 'range'):
-        return base, 'FA_PERIOD_KIND'
     question = request.question
     if subject and not error and mode.get('subjectText'):
         question = question.replace(mode['subjectText'], ' ')
     natural, conflict = _natural_analysis_period(
         request, question, base, 'business', _exact_day_ranges(http_request, 'business', data))
+    bounds = None
+    if not conflict and (native_period.calendar_spans(question) or native_period.has_token(question, 'business')):
+        bounds = native_period.window_of(natural) or sources.dates(SimpleNamespace(**natural))
+    raw = mode.get('periods')
+    if not _scope_excerpt(quote, request.question):
+        # A normalized ISO month must agree with both the independent calendar and the plan.
+        if not (bounds and bounds[0] and quote == bounds[0].isoformat()[:7] == bounds[1].isoformat()[:7]
+                and isinstance(raw, list) and len(raw) == 1 and isinstance(raw[0], dict)
+                and raw[0].get('start') == quote):
+            return base, 'FA_PERIOD_TEXT'
+    if bool(quote) != (mode.get('periodKind') == 'range'):
+        return base, 'FA_PERIOD_KIND'
     if conflict:
         http_request.state.period_detail = conflict
         return base, 'FA_NATURAL_PERIOD'
     try:
-        periods = configured_blacklake_ask._validated_periods(mode.get('periods'))
+        periods = configured_blacklake_ask._validated_periods(_expand_business_month(raw, bounds))
     except (ValueError, TypeError):
         return base, 'FA_PERIOD_INVALID'
     if mode.get('periodKind') == 'range' and len(periods) == 1:
-        from smartbi.services.factory_charts import sources
         start, end = periods[0].start, periods[0].end
         explicit = request.period_type in {'year', 'month_range'} or (
             request.period_type is None and any(value is not None for value in (
@@ -831,10 +879,8 @@ def _business_period(request, http_request, base, data, mode, subject, error):
             lower, upper = sources.dates(SimpleNamespace(**base))
             if not lower or not (lower <= start <= end <= upper):
                 return base, 'FA_EXPLICIT_CONFLICT'
-        if native_period.calendar_spans(question) or native_period.has_token(question, 'business'):
-            bounds = native_period.window_of(natural) or sources.dates(SimpleNamespace(**natural))
-            if bounds != (start, end):
-                return base, 'FA_CALENDAR_CONFLICT'
+        if bounds and bounds != (start, end):
+            return base, 'FA_CALENDAR_CONFLICT'
         result = native_period.window_scope(base, start, end)
         if natural.get(native_period.STOCK_KEY):
             result[native_period.STOCK_KEY] = True
