@@ -125,22 +125,24 @@ class FactoryIsolationTest {
     @Test
     @DisplayName("approveInvoice: F001 用户尝试审批 F002 的开票申请 → 抛异常")
     void approveInvoice_crossFactory_throws() {
-        when(invoiceRecordRepository.findByIdAndFactoryIdForUpdate(eq("inv-123"), eq(FACTORY_A)))
+        when(invoiceRecordRepository.findByIdAndFactoryIdAndDeletedAtIsNull(eq("inv-123"), eq(FACTORY_A)))
                 .thenReturn(Optional.empty());
 
         assertThrows(IllegalArgumentException.class,
                 () -> invoiceService.approveInvoice(FACTORY_A, "inv-123", 1L, "ok"));
+        verify(invoiceRecordRepository, never()).findByIdAndFactoryIdForUpdate(any(), any());
         verify(invoiceRecordRepository, never()).save(any());
     }
 
     @Test
     @DisplayName("rejectInvoice: F001 用户尝试驳回 F002 的开票申请 → 抛异常")
     void rejectInvoice_crossFactory_throws() {
-        when(invoiceRecordRepository.findByIdAndFactoryIdForUpdate(eq("inv-456"), eq(FACTORY_A)))
+        when(invoiceRecordRepository.findByIdAndFactoryIdAndDeletedAtIsNull(eq("inv-456"), eq(FACTORY_A)))
                 .thenReturn(Optional.empty());
 
         assertThrows(IllegalArgumentException.class,
                 () -> invoiceService.rejectInvoice(FACTORY_A, "inv-456", 1L, "no"));
+        verify(invoiceRecordRepository, never()).findByIdAndFactoryIdForUpdate(any(), any());
         verify(invoiceRecordRepository, never()).save(any());
     }
 
@@ -157,6 +159,7 @@ class FactoryIsolationTest {
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> invoiceService.requestInvoiceFromOrder(FACTORY_A, "so-999", "NORMAL", 1L, "test"));
         assertTrue(ex.getMessage().contains("不存在或无权访问"));
+        verify(invoiceRecordRepository, never()).findByIdAndFactoryIdForUpdate(any(), any());
         verify(invoiceRecordRepository, never()).save(any());
     }
 

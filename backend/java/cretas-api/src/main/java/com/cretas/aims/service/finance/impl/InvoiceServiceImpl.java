@@ -15,6 +15,11 @@ import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import com.cretas.aims.service.OssService;
 import com.cretas.aims.service.finance.InvoiceService;
 import com.cretas.aims.service.finance.FinanceRowScopeQuery;
+import com.cretas.aims.exception.BusinessException;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.support.TransactionTemplate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
@@ -42,6 +47,11 @@ public class InvoiceServiceImpl implements InvoiceService {
 
     /** Stable marker used to distinguish the durable delivery-completion automation from manual/other triggers. */
     public static final String AUTOMATIC_INVOICE_REMARK = "销售订单全部发货完成，系统自动生成待审核开票记录";
+
+    @PersistenceContext
+    private EntityManager entityManager;
+    @Autowired
+    private TransactionTemplate transactions;
 
     private final InvoiceRecordRepository invoiceRecordRepository;
     private final SalesOrderRepository salesOrderRepository;
@@ -390,7 +400,7 @@ public class InvoiceServiceImpl implements InvoiceService {
     @Override
     @Transactional
     public InvoiceRecord approveInvoice(String factoryId, String invoiceId, Long reviewedBy, String notes) {
-        InvoiceRecord record = loadInvoice(factoryId, invoiceId, true);
+        InvoiceRecord record = lockForReview(factoryId, invoiceId);
         if (record.getStatus() != InvoiceStatus.REQUESTED) {
             throw new IllegalStateException("只能审核状态为REQUESTED的开票申请, 当前: " + record.getStatus());
         }
@@ -404,7 +414,7 @@ public class InvoiceServiceImpl implements InvoiceService {
     @Override
     @Transactional
     public InvoiceRecord rejectInvoice(String factoryId, String invoiceId, Long reviewedBy, String notes) {
-        InvoiceRecord record = loadInvoice(factoryId, invoiceId, true);
+        InvoiceRecord record = lockForReview(factoryId, invoiceId);
         if (record.getStatus() != InvoiceStatus.REQUESTED) {
             throw new IllegalStateException("只能驳回状态为REQUESTED的开票申请");
         }
@@ -416,34 +426,59 @@ public class InvoiceServiceImpl implements InvoiceService {
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public InvoiceRecord issueInvoice(String factoryId, String invoiceId, MultipartFile pdfFile, Long issuedBy) {
-        InvoiceRecord record = loadInvoice(factoryId, invoiceId, true);
-        if (record.getStatus() != InvoiceStatus.APPROVED) {
-            throw new IllegalStateException("只能对已审核的申请开具发票, 当前: " + record.getStatus());
-        }
-
-        // V3 P0-3c — 客户原话 2675-2693s "发票必须以附件形式上传"
-        // PDF 文件强制必填, 否则销售方无法在订单页下载, 闭环不闭
+        InvoiceRecord before = getInvoice(factoryId, invoiceId);
+        requireApproved(before);
         if (pdfFile == null || pdfFile.isEmpty()) {
             throw new IllegalArgumentException("开具发票必须上传 PDF 附件 (客户要求: 销售从订单页下载发票)");
         }
 
-        // 上传发票PDF到OSS
-        String pdfUrl = ossService.uploadFile(pdfFile, "invoices", record.getFactoryId());
-        record.setInvoicePdfUrl(pdfUrl);
-        record.setInvoiceFileName(pdfFile.getOriginalFilename());
+        // Never delete on a losing retry: identical content may already belong to the winner.
+        String url = ossService.uploadInvoicePdf(pdfFile, factoryId, invoiceId);
+        InvoiceRecord parsed = new InvoiceRecord();
+        parsed.setFactoryId(factoryId);
+        parsed.setId(invoiceId);
+        runInvoiceOcr(parsed, pdfFile);
+        return transactions.execute(status -> {
+            // Discard only this operation's preflight reads if OpenEntityManagerInView is active.
+            entityManager.clear();
+            return finishIssue(before, url, pdfFile.getOriginalFilename(), parsed);
+        });
+    }
 
-        // F-INV-1 gap-fill: OCR auto-parse 发票号 + 金额 (供财务核对申请金额)。
-        // 失败仅记 ocr_error_message, 不抛异常 — 财务可手动核对。
-        runInvoiceOcr(record, pdfFile);
+    private void requireApproved(InvoiceRecord record) {
+        if (record.getStatus() != InvoiceStatus.APPROVED) {
+            throw new IllegalStateException("只能对已审核的申请开具发票, 当前: " + record.getStatus());
+        }
+    }
 
+    private InvoiceRecord finishIssue(InvoiceRecord before, String url, String filename, InvoiceRecord parsed) {
+        String factoryId = before.getFactoryId();
+        String invoiceId = before.getId();
+        String orderId = before.getSalesOrderId();
+        // Same order lock as recordPayment. No path here waits on an order while holding an invoice.
+        setLockTimeout();
+        SalesOrder order = orderId == null ? null : withLock(() ->
+                salesOrderRepository.findByIdAndFactoryIdForUpdate(orderId, factoryId)
+                        .orElseThrow(() -> new IllegalArgumentException("销售订单不存在或无权访问")));
+        InvoiceRecord record = lockInvoice(before);
+        requireApproved(record);
+        record.setInvoicePdfUrl(url);
+        record.setInvoiceFileName(filename);
+        record.setOcrInvoiceNumber(parsed.getOcrInvoiceNumber());
+        record.setOcrAmount(parsed.getOcrAmount());
+        record.setOcrTaxAmount(parsed.getOcrTaxAmount());
+        record.setOcrConfidence(parsed.getOcrConfidence());
+        record.setOcrRawJson(parsed.getOcrRawJson());
+        record.setOcrErrorMessage(parsed.getOcrErrorMessage());
+        record.setOcrParsedAt(parsed.getOcrParsedAt());
         record.setStatus(InvoiceStatus.ISSUED);
         record.setIssuedAt(LocalDateTime.now());
         InvoiceRecord saved = invoiceRecordRepository.save(record);
 
         // 回写销售订单
-        updateSalesOrderInvoiceStatus(record.getSalesOrderId());
+        if (order != null) updateSalesOrderInvoiceStatus(order);
 
         // 发布事件
         eventPublisher.publishEvent(new InvoiceIssuedEvent(
@@ -477,15 +512,49 @@ public class InvoiceServiceImpl implements InvoiceService {
 
     @Override
     public InvoiceRecord getInvoice(String factoryId, String invoiceId) {
-        return loadInvoice(factoryId, invoiceId, false);
+        InvoiceRecord record = invoiceRecordRepository.findByIdAndFactoryIdAndDeletedAtIsNull(invoiceId, factoryId)
+                .orElseThrow(() -> new IllegalArgumentException("开票记录不存在或无权访问: " + invoiceId));
+        checkScope(record);
+        return record;
     }
 
-    private InvoiceRecord loadInvoice(String factoryId, String invoiceId, boolean forUpdate) {
-        var invoice = forUpdate
-                ? invoiceRecordRepository.findByIdAndFactoryIdForUpdate(invoiceId, factoryId)
-                : invoiceRecordRepository.findByIdAndFactoryIdAndDeletedAtIsNull(invoiceId, factoryId);
-        InvoiceRecord record = invoice
-                .orElseThrow(() -> new IllegalArgumentException("开票记录不存在或无权访问: " + invoiceId));
+    private InvoiceRecord lockForReview(String factoryId, String invoiceId) {
+        InvoiceRecord before = getInvoice(factoryId, invoiceId);
+        entityManager.detach(before); // A locking query alone can return the stale managed instance.
+        setLockTimeout();
+        return lockInvoice(before);
+    }
+
+    private void setLockTimeout() {
+        entityManager.createNativeQuery("SET LOCAL lock_timeout = '2s'").executeUpdate();
+    }
+
+    private <T> T withLock(java.util.function.Supplier<T> acquire) {
+        try {
+            return acquire.get();
+        } catch (RuntimeException failure) {
+            for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+                if (cause instanceof java.sql.SQLException sql && "55P03".equals(sql.getSQLState())) {
+                    throw new BusinessException(409, "发票或销售订单正在处理中，等待锁超时，请稍后重试").withHint("请刷新发票状态后重试");
+                }
+            }
+            throw failure;
+        }
+    }
+
+    private InvoiceRecord lockInvoice(InvoiceRecord before) {
+        InvoiceRecord record = withLock(() -> invoiceRecordRepository
+                .findByIdAndFactoryIdForUpdate(before.getId(), before.getFactoryId())
+                .orElseThrow(() -> new IllegalArgumentException("开票记录不存在或无权访问")));
+        if (!java.util.Objects.equals(before.getSalesOrderId(), record.getSalesOrderId())) {
+            throw new BusinessException(409, "发票关联订单已变更，请刷新后重试").withHint("请核对关联订单");
+        }
+        checkScope(record);
+        return record;
+    }
+
+    private void checkScope(InvoiceRecord record) {
+        String factoryId = record.getFactoryId();
         if (financeRowScopeQuery != null) {
             if (record.getSalesOrderId() == null || record.getSalesOrderId().isBlank()) {
                 financeRowScopeQuery.requireOwner(factoryId, null);
@@ -493,7 +562,6 @@ public class InvoiceServiceImpl implements InvoiceService {
                 financeRowScopeQuery.requireSalesOrderOwner(factoryId, record.getSalesOrderId());
             }
         }
-        return record;
     }
 
     @Override
@@ -511,12 +579,9 @@ public class InvoiceServiceImpl implements InvoiceService {
         if (financeRowScopeQuery != null) financeRowScopeQuery.requireSalesOrderOwner(factoryId, salesOrderId);
     }
 
-    private void updateSalesOrderInvoiceStatus(String salesOrderId) {
-        if (salesOrderId == null) return;
-        SalesOrder so = salesOrderRepository.findById(salesOrderId).orElse(null);
-        if (so == null) return;
-
-        BigDecimal totalInvoiced = invoiceRecordRepository.sumIssuedAmountBySalesOrderId(salesOrderId);
+    private void updateSalesOrderInvoiceStatus(SalesOrder so) {
+        // JPQL auto-flush includes our own ISSUED row. Invoice totals include tax, order totals may not.
+        BigDecimal totalInvoiced = invoiceRecordRepository.sumIssuedAmountBySalesOrderId(so.getId());
         so.setInvoicedAmount(totalInvoiced);
 
         if (totalInvoiced.compareTo(BigDecimal.ZERO) == 0) {

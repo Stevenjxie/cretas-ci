@@ -70,6 +70,11 @@ public interface OssService {
      */
     String uploadFile(MultipartFile file, String category, String factoryId);
 
+    /** Stable per factory, invoice and PDF content, including retries across midnight. */
+    default String uploadInvoicePdf(MultipartFile file, String factoryId, String invoiceId) {
+        throw new UnsupportedOperationException("OSS 服务未启用");
+    }
+
     /**
      * 上传任意字节数组到 media bucket (主要场景: PDF/Excel 等服务端生成的文档).
      *
