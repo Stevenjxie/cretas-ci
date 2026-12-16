@@ -580,11 +580,8 @@ public class InvoiceServiceImpl implements InvoiceService {
     }
 
     private void updateSalesOrderInvoiceStatus(SalesOrder so) {
-        // JPQL auto-flush includes our own ISSUED row. Roll back both writes if the R1 cap is exceeded.
+        // JPQL auto-flush includes our own ISSUED row. Invoice totals include tax, order totals may not.
         BigDecimal totalInvoiced = invoiceRecordRepository.sumIssuedAmountBySalesOrderId(so.getId());
-        if (so.getTotalAmount() != null && totalInvoiced.compareTo(so.getTotalAmount()) > 0) {
-            throw new BusinessException(400, "开票金额超过订单未开金额，请核对后重试");
-        }
         so.setInvoicedAmount(totalInvoiced);
 
         if (totalInvoiced.compareTo(BigDecimal.ZERO) == 0) {

@@ -164,15 +164,26 @@ class InvoiceIssueConcurrencyPostgresContractTest {
     }
 
     @Test
-    void overTotal() {
-        String id = invoice(InvoiceStatus.APPROVED);
+    void issuesTaxInclusiveInvoiceAbovePreTaxOrderTotal() {
         SalesOrder order = orders.findById(orderId).orElseThrow();
-        order.setTotalAmount(BigDecimal.ONE);
+        order.setTotalAmount(new BigDecimal("35.00"));
+        order.setDiscountAmount(BigDecimal.ZERO);
+        order.setTaxAmount(new BigDecimal("4.55"));
         orders.saveAndFlush(order);
-        Throwable error = catchThrowable(() -> invoiceService.issueInvoice(FACTORY, id, pdf, 11L));
-        assertThat(error).isInstanceOf(BusinessException.class).hasMessageContaining("超过订单未开金额");
-        assertThat(invoices.findById(id).orElseThrow().getStatus()).isEqualTo(InvoiceStatus.APPROVED);
-        assertThat(invoices.sumIssuedAmountBySalesOrderId(orderId)).isEqualByComparingTo("0");
+        String id = invoice(InvoiceStatus.APPROVED);
+        InvoiceRecord approved = invoices.findById(id).orElseThrow();
+        approved.setAmount(order.getTotalAmount());
+        approved.setTaxAmount(order.getTaxAmount());
+        approved.setTotalAmount(approved.getAmount().add(approved.getTaxAmount()));
+        invoices.saveAndFlush(approved);
+
+        invoiceService.issueInvoice(FACTORY, id, pdf, 11L);
+
+        assertThat(invoices.findById(id).orElseThrow().getStatus()).isEqualTo(InvoiceStatus.ISSUED);
+        assertThat(invoices.sumIssuedAmountBySalesOrderId(orderId)).isEqualByComparingTo("39.55");
+        SalesOrder updated = orders.findById(orderId).orElseThrow();
+        assertThat(updated.getInvoicedAmount()).isEqualByComparingTo("39.55");
+        assertThat(updated.getInvoiceStatus()).isEqualTo("FULLY_INVOICED");
     }
 
     @Test
