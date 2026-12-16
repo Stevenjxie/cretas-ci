@@ -55,13 +55,16 @@ public class ShipmentSkuMarginService {
         for (var pending : pendingProductionCost.findPendingShipmentLines(factoryId, start, end)) {
             pendingLines.add(pending.shipmentLineId());
         }
+        // Keep the original set for wording. Missing batch prices also block totals,
+        // but only a production marker means the line is awaiting production cost.
+        Set<Long> productionPending = Set.copyOf(pendingLines);
         List<Line> lines = shippedLines(factoryId, start, end);
         List<Object[]> movements = shipments.findShippedMovementsForLedger(factoryId, start, end);
         // A single unpriced batch makes the entire deduction line unknown, even across split lots.
         for (Object[] movement : movements) {
             if (movement[2] == null) pendingLines.add(((Number) movement[8]).longValue());
         }
-        Core core = margin(start, end, lines, movements, pendingLines);
+        Core core = margin(start, end, lines, movements, pendingLines, productionPending);
         ShipmentSkuMarginDTO result = core.result();
         int pendingCount = pendingProductionCost.countStoppedPlans(factoryId, start, end) + pendingLines.size();
         result.setPendingProductionCostCount(pendingCount);
@@ -73,10 +76,11 @@ public class ShipmentSkuMarginService {
                 result.setRoundingAdjustment(null);
             }
             if (!pendingLines.isEmpty()) {
-                String reason = FinanceReportText.say("shipped.unavailable.costPending", pendingLines.size());
+                String reason = costReason(productionPending.size());
                 result.setPendingShipmentLineCount(pendingLines.size());
                 result.setPendingProductionCostMessage(reason);
-                result.setReconciliationStatus("COST_PENDING");
+                result.setReconciliationStatus(productionPending.isEmpty()
+                        ? ShippedGrossProfitDTO.COST_INCOMPLETE : ShippedGrossProfitDTO.COST_PENDING);
                 result.setReconciliationMessage(reason);
                 result.setTotalCost(null);
                 result.setGrossProfit(null);
@@ -134,15 +138,15 @@ public class ShipmentSkuMarginService {
         out.revenue(revenue);
         if (pendingCount > 0) {
             return out.status(ShippedGrossProfitDTO.COST_PENDING)
-                    .unavailableReason(FinanceReportText.say("shipped.unavailable.costPending", pendingCount))
+                    .unavailableReason(FinanceReportText.pendingShipmentCost(pendingCount))
                     .build();
         }
         BigDecimal cost;
         try {
-            cost = margin(start, end, lines, shipments.findShippedMovementsForLedger(factoryId, start, end), Set.of()).rawCost();
+            cost = margin(start, end, lines, shipments.findShippedMovementsForLedger(factoryId, start, end), Set.of(), Set.of()).rawCost();
         } catch (BusinessException e) {
             return out.status(ShippedGrossProfitDTO.COST_INCOMPLETE)
-                    .unavailableReason(FinanceReportText.say("shipped.unavailable.costIncomplete", e.getMessage()))
+                    .unavailableReason(FinanceReportText.incompleteBatchCost(e.getMessage()))
                     .build();
         }
         if (net) {
@@ -150,7 +154,7 @@ public class ShipmentSkuMarginService {
                 cost = cost.subtract(salesReturnCosts.returnedCost(factoryId, start, end));
             } catch (BusinessException e) {
                 return out.status(ShippedGrossProfitDTO.COST_INCOMPLETE)
-                        .unavailableReason(FinanceReportText.say("shipped.unavailable.netCostIncomplete", e.getMessage()))
+                        .unavailableReason(FinanceReportText.incompleteBatchCost(e.getMessage()))
                         .build();
             }
         }
@@ -184,8 +188,13 @@ public class ShipmentSkuMarginService {
 
     private record Core(ShipmentSkuMarginDTO result, BigDecimal revenue, BigDecimal rawCost) {}
 
+    private static String costReason(int productionLines) {
+        return productionLines > 0 ? FinanceReportText.pendingShipmentCost(productionLines)
+                : FinanceReportText.incompleteBatchCost(InterfaceMessages.text("shipment.cost"));
+    }
+
     private Core margin(LocalDate start, LocalDate end, List<Line> lines,
-                        List<Object[]> movements, Set<Long> pendingLines) {
+                        List<Object[]> movements, Set<Long> pendingLines, Set<Long> productionPending) {
         Map<Long, BigDecimal> costByLine = new HashMap<>();
         Map<Long, Set<String>> batchesByLine = new HashMap<>();
         Map<Long, String> productByLine = new HashMap<>();
@@ -224,7 +233,9 @@ public class ShipmentSkuMarginService {
             String reason = null;
             if (pendingLines.contains(line.id)) {
                 g.pending++;
-                reason = InterfaceMessages.text("shipment.cost");
+                boolean awaitingProduction = productionPending.contains(line.id);
+                if (awaitingProduction) g.productionPending++;
+                reason = costReason(awaitingProduction ? 1 : 0);
             } else {
                 g.rawCost = g.rawCost.add(lineCost);
             }
@@ -246,7 +257,7 @@ public class ShipmentSkuMarginService {
             rows.add(ShipmentSkuMarginDTO.Row.builder().productTypeId(g.product).productName(g.name)
                     .unit(g.unit).quantity(g.quantity).shipmentLineCount(g.lines).batchCount(g.batches.size())
                     .sources(g.sources).pendingProductionCostCount(g.pending)
-                    .unavailableReason(complete ? null : FinanceReportText.say("shipped.unavailable.costPending", g.pending))
+                    .unavailableReason(complete ? null : costReason(g.productionPending))
                     .revenue(g.revenue).rawCost(complete ? g.rawCost : null).cost(cost).grossProfit(profit)
                     .marginRate(complete ? rate(profit, g.revenue) : null).build());
             revenue = revenue.add(g.revenue);
@@ -309,7 +320,7 @@ public class ShipmentSkuMarginService {
     private static class Group {
         final String product, name, unit;
         BigDecimal quantity = BigDecimal.ZERO, revenue = BigDecimal.ZERO, rawCost = BigDecimal.ZERO;
-        int lines, pending; Set<String> batches = new HashSet<>();
+        int lines, pending, productionPending; Set<String> batches = new HashSet<>();
         List<ShipmentSkuMarginDTO.SourceLine> sources = new ArrayList<>();
         Group(String product, String name, String unit) {
             this.product = product; this.name = name == null ? "未命名成品" : name; this.unit = unit;

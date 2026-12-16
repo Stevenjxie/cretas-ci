@@ -1,5 +1,6 @@
 package com.cretas.aims.service.finance;
 
+import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import com.cretas.aims.controller.finance.FinanceReportController;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.exception.GlobalExceptionHandler;
@@ -39,7 +40,7 @@ class ShipmentSkuMarginPostgresContractTest extends ShipmentPostgresFixture {
 
         report().andExpect(jsonPath("$.data.rows.length()").value(2))
                 .andExpect(jsonPath("$.data.totalRevenue").value(50))
-                .andExpect(jsonPath("$.data.reconciliationStatus").value("COST_PENDING"))
+                .andExpect(jsonPath("$.data.reconciliationStatus").value(ShippedGrossProfitDTO.COST_INCOMPLETE))
                 .andExpect(jsonPath("$.data.pendingShipmentLineCount").value(1))
                 .andExpect(jsonPath("$.data.totalCost").value(nullValue()))
                 .andExpect(jsonPath("$.data.grossProfit").value(nullValue()))

@@ -104,7 +104,7 @@ public class PendingProductionCost {
     }
 
     public static String message(int count) {
-        return "含 " + count + " 项成本待补";
+        return com.cretas.aims.service.finance.FinanceReportText.say("production.costPending", count);
     }
 
     public record PendingShipmentLine(long shipmentLineId, Long salesOrderItemId) {}

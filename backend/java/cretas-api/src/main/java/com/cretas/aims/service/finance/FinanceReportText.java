@@ -9,6 +9,14 @@ public final class FinanceReportText {
 
     private FinanceReportText() { }
 
+    public static String pendingShipmentCost(int lines) {
+        return say("shipped.unavailable.costPending", lines);
+    }
+
+    public static String incompleteBatchCost(String detail) {
+        return say("shipped.unavailable.costIncomplete", detail).strip();
+    }
+
     public static String say(String key, Object... args) {
         return OutputMessages.render(BUNDLE, RequestLocaleContext.currentLanguage(), key, args);
     }

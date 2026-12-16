@@ -140,7 +140,7 @@
   "smartbi.dashboard.quick.margin": "哪个产品毛利最高?",
   "smartbi.dashboard.quick.materialCost": "原料成本有没有上涨?",
   "smartbi.dashboard.quick.topCustomer": "哪个客户本月采购最多?",
-  "smartbi.salesMargin.pending": "{count} 条发货明细成本待补",
+  "smartbi.salesMargin.pending": "{count} 条发货明细成本待补，暂无法计算完整毛利和毛利率。",
   "smartbi.salesMargin.unavailable": "只有 {coverage} 的销售收入有成本数据，毛利率暂无法计算",
   "smartbi.shippedGp.title": "系统毛利（按发货收入）",
   "smartbi.shippedGp.loadFailedBackend": "系统毛利加载失败（{reason}）",

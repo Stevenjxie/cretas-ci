@@ -1,5 +1,6 @@
 package com.cretas.aims.ai.tool.impl.report;
 
+import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.repository.ProductTypeRepository;
@@ -352,7 +353,7 @@ public class SkuGrossMarginTool extends AbstractBusinessTool {
         String reason;
         int pending = row == null ? 0 : OperatingReportGrossMarginQuery.pendingCount(row);
         if (pending > 0) {
-            status = "COST_PENDING";
+            status = ShippedGrossProfitDTO.COST_PENDING;
             reason = OperatingReportGrossMarginQuery.pendingReason(pending);
             m.put("pendingProductionCostCount", pending);
             m.put("definition", reason);
