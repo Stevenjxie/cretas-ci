@@ -26,6 +26,24 @@ interface Waiting {
   ready: boolean;
 }
 const waiting = ref<Waiting[]>([]);
+interface Policy { mode: 'A' | 'B' | 'C'; freezePending: boolean }
+const policy = ref<Policy>();
+const savedPolicy = ref<Policy>();
+async function savePolicy() {
+  if (!policy.value || busy.value || selected.value) return;
+  busy.value = true;
+  notice.value = '';
+  try {
+    const response = await post<Policy>(endpoint + '/policy', { ...policy.value });
+    if (!response.success || !response.data) throw new Error(response.message);
+    savedPolicy.value = { ...response.data };
+    notice.value = t('common.costPolicy.saved');
+  } catch (error) {
+    notice.value = error instanceof Error ? error.message : t('common.semiCost.failure');
+  } finally {
+    busy.value = false;
+  }
+}
 const selected = ref<Pool>();
 const cost = ref('');
 const documentRef = ref('');
@@ -46,6 +64,11 @@ async function load() {
     if (!response.success || !response.data) throw new Error(response.message);
     pools.value = response.data;
     if (props.finished) {
+      policy.value = undefined;
+      const config = await get<Policy>(endpoint + '/policy');
+      if (!config.success || !config.data) throw new Error(config.message);
+      savedPolicy.value = config.data;
+      policy.value = { ...config.data };
       const sources = await get<Waiting[]>(endpoint + '/waiting-on-source');
       if (!sources.success || !sources.data) throw new Error(sources.message);
       waiting.value = sources.data;
@@ -111,6 +134,22 @@ onMounted(load);
       <strong>{{ finished ? t('common.finishedCost.title') : t('common.semiCost.title') }} ({{ pools.length }})</strong>
       <UButton color="neutral" variant="outline" :loading="busy" :disabled="!!selected" @click="load">{{ t('common.semiCost.refresh') }}</UButton>
     </header>
+    <details v-if="policy && savedPolicy" class="policy">
+      <summary>{{ t('common.costPolicy.title') }} · {{ savedPolicy.mode }}</summary>
+      <form @submit.prevent="savePolicy">
+        <fieldset :disabled="busy || !!selected">
+          <legend>{{ t('common.costPolicy.scope') }}</legend>
+          <label><input v-model="policy.mode" type="radio" value="A"> {{ t('common.costPolicy.current') }}</label>
+          <label><input v-model="policy.mode" type="radio" value="B"> {{ t('common.costPolicy.restate') }}</label>
+          <label><input v-model="policy.mode" type="radio" value="C"> {{ t('common.costPolicy.reopen') }}</label>
+          <label><input v-model="policy.freezePending" type="checkbox"> {{ t('common.costPolicy.pending') }}</label>
+          <UButton type="submit" :loading="busy"
+            :disabled="policy.mode === savedPolicy.mode && policy.freezePending === savedPolicy.freezePending">
+            {{ t('common.costPolicy.save') }}
+          </UButton>
+        </fieldset>
+      </form>
+    </details>
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="failed" role="alert">{{ t('common.semiCost.failure') }}</p>
     <p v-else-if="!busy && !pools.length && !waiting.length">{{ t('common.semiCost.empty') }}</p>
@@ -162,6 +201,10 @@ onMounted(load);
 header, .fields { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
 header { justify-content: space-between; }
 .fields { align-items: flex-end; }
+.policy { margin-top: 12px; }
+.policy summary { cursor: pointer; }
+.policy fieldset { border: 1px solid var(--el-border-color-light); }
+.policy label { display: flex; align-items: baseline; margin-bottom: 10px; }
 .scroll { overflow: auto; }
 table { width: 100%; text-align: left; white-space: nowrap; }
 td, th { padding: 10px; border-bottom: 1px solid var(--el-border-color-light); }
