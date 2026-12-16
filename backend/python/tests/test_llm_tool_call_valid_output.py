@@ -39,9 +39,9 @@ from common.llm_router import SLOT, call_chain
 
 # 2026-10-07: aistore / deepseek 清出注册表(Steve 复审裁定), 夹具换成在册的阿里云两个
 # 逻辑账号(2026-11-25 起是 A、C) —— 正好也是 10-06 那次生产事故里**真的回了 200 + tool_calls** 的两跳。
-_CHAIN = [("aliyun_a_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "kimi-k3.1-pro")]
+_CHAIN = [("aliyun_b_vl", "qwen4-35b-a3b"), ("aliyun_c_vl", "qwen4-35b-a3b")]
 #: 两跳同一个 DashScope 端点, 只能按 Authorization 里的 key 认账号。
-_KEY_TO_ACCOUNT = {"key_a_fake": "aliyun_a_vl", "key_c_fake": "aliyun_c_vl"}
+_KEY_TO_ACCOUNT = {"key_b_fake": "aliyun_b_vl", "key_c_fake": "aliyun_c_vl"}
 
 _TOOLS = [
     {
@@ -100,7 +100,7 @@ def _chain(monkeypatch, aliyun_enabled_offline):
     llm_router._CB_FAILURES.clear()
     llm_router._CB_LAST_FAIL.clear()
     llm_router._QUOTA_EXHAUSTED_UNTIL.clear()
-    monkeypatch.setenv("LLM_ALIYUN_A_API_KEY", "key_a_fake")
+    monkeypatch.setenv("LLM_ALIYUN_B_API_KEY", "key_b_fake")
     monkeypatch.setenv("LLM_ALIYUN_C_API_KEY", "key_c_fake")
     monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 10, 7))
     monkeypatch.setitem(llm_router.SLOT_MODELS, SLOT.CHAT, _CHAIN)
@@ -128,7 +128,7 @@ _GOOD_TEXT = _resp(200, payload=_completion("今日入库3批，均合格。"))
 async def test_empty_content_with_tool_calls_is_accepted_on_first_provider(monkeypatch):
     qwen_like = _completion("", _qwen_tool_call())
     client = _install(monkeypatch, {
-        "aliyun_a_vl":_resp(200, payload=qwen_like),
+        "aliyun_b_vl":_resp(200, payload=qwen_like),
         "aliyun_c_vl":_GOOD_TEXT,
     })
 
@@ -147,7 +147,7 @@ async def test_empty_content_with_tool_calls_is_accepted_on_first_provider(monke
 async def test_dict_arguments_are_also_well_formed(monkeypatch):
     """部分兼容网关把 arguments 直接给对象而不是 JSON 串 —— 同样是合法的。"""
     body = _completion("", _qwen_tool_call(arguments={"taskId": 1827}))
-    client = _install(monkeypatch, {"aliyun_a_vl":_resp(200, payload=body), "aliyun_c_vl":_GOOD_TEXT})
+    client = _install(monkeypatch, {"aliyun_b_vl":_resp(200, payload=body), "aliyun_c_vl":_GOOD_TEXT})
     result = await call_chain(SLOT.CHAT, {"messages": _MSG, "tools": _TOOLS})
     assert result == body
     assert client.call_log == [_CHAIN[0]]
@@ -157,7 +157,7 @@ async def test_dict_arguments_are_also_well_formed(monkeypatch):
 async def test_control_empty_content_without_tool_calls_still_falls_back(monkeypatch):
     """对照: 正文空、也没有 tool_calls (带 tools 的请求) —— 仍判 empty, 落下一跳。"""
     client = _install(monkeypatch, {
-        "aliyun_a_vl":_resp(200, payload=_completion("")),
+        "aliyun_b_vl":_resp(200, payload=_completion("")),
         "aliyun_c_vl":_GOOD_TEXT,
     })
     result = await call_chain(SLOT.CHAT, {"messages": _MSG, "tools": _TOOLS})
@@ -169,7 +169,7 @@ async def test_control_empty_content_without_tool_calls_still_falls_back(monkeyp
 async def test_control_normal_chat_empty_content_still_rejected(monkeypatch):
     """对照: 普通聊天 (没要 tools) 的空正文照旧拒。"""
     client = _install(monkeypatch, {
-        "aliyun_a_vl":_resp(200, payload=_completion("")),
+        "aliyun_b_vl":_resp(200, payload=_completion("")),
         "aliyun_c_vl":_GOOD_TEXT,
     })
     result = await call_chain(SLOT.CHAT, {"messages": _MSG})
@@ -181,7 +181,7 @@ async def test_control_normal_chat_empty_content_still_rejected(monkeypatch):
 async def test_control_tool_calls_without_a_tools_request_do_not_rescue_empty_content(monkeypatch):
     """对照: 没要 tools 却带回 tool_calls + 空正文 —— 不是调用方要的东西, 仍拒。"""
     client = _install(monkeypatch, {
-        "aliyun_a_vl":_resp(200, payload=_completion("", _qwen_tool_call())),
+        "aliyun_b_vl":_resp(200, payload=_completion("", _qwen_tool_call())),
         "aliyun_c_vl":_GOOD_TEXT,
     })
     result = await call_chain(SLOT.CHAT, {"messages": _MSG})
@@ -209,7 +209,7 @@ async def test_control_tool_calls_without_a_tools_request_do_not_rescue_empty_co
 async def test_control_malformed_tool_calls_are_rejected(monkeypatch, bad_calls):
     """对照: 畸形 tool_calls 不能被当成合法答案 (否则「放宽」变成「什么都收」)。"""
     client = _install(monkeypatch, {
-        "aliyun_a_vl":_resp(200, payload=_completion("", bad_calls)),
+        "aliyun_b_vl":_resp(200, payload=_completion("", bad_calls)),
         "aliyun_c_vl":_GOOD_TEXT,
     })
     result = await call_chain(SLOT.CHAT, {"messages": _MSG, "tools": _TOOLS})
@@ -221,7 +221,7 @@ async def test_control_malformed_tool_calls_are_rejected(monkeypatch, bad_calls)
 async def test_non_empty_content_behaviour_is_unchanged(monkeypatch):
     """既有行为不动: 带 tools 但正文有字 —— 照旧按正文收。"""
     body = _completion("好的，我来开始。", _qwen_tool_call())
-    client = _install(monkeypatch, {"aliyun_a_vl":_resp(200, payload=body), "aliyun_c_vl":_GOOD_TEXT})
+    client = _install(monkeypatch, {"aliyun_b_vl":_resp(200, payload=body), "aliyun_c_vl":_GOOD_TEXT})
     result = await call_chain(SLOT.CHAT, {"messages": _MSG, "tools": _TOOLS})
     assert result == body
     assert client.call_log == [_CHAIN[0]]
@@ -248,10 +248,10 @@ def _tool_call_body() -> Dict[str, Any]:
 
 @pytest.mark.parametrize("uses_tool", [True, False], ids=["tool-call", "legacy-chat"])
 @pytest.mark.parametrize("day,expected", [
-    (datetime.date(2026, 11, 30), ("Bearer synthetic-c", "qwen3.8-max-0902")),
-    (datetime.date(2026, 12, 1), ("Bearer synthetic-c", "qwen4-35b-a3b")),
+    (datetime.date(2026, 11, 30), ("Bearer synthetic-c", "qwen4-35b-a3b")),
+    (datetime.date(2026, 12, 17), ("Bearer synthetic-c", "qwen4-35b-a3b")),
     (datetime.date(2027, 3, 5), ("Bearer synthetic-local", "qwen3:8b")),
-], ids=["original-grant", "qwen4-fallback", "local-after-expiry"])
+], ids=["retired-grant", "qwen4-fallback", "local-after-expiry"])
 def test_parameter_extraction_uses_its_own_candidates(monkeypatch, uses_tool, day, expected):
     call_name = "extract_parameters"  # ToolDispatchService's wire contract
     if uses_tool:
@@ -272,7 +272,7 @@ def test_parameter_extraction_uses_its_own_candidates(monkeypatch, uses_tool, da
             return _resp(200, payload=completion)
 
     monkeypatch.setenv("LLM_LOCAL_CANADA_API_KEY", "synthetic-local")
-    monkeypatch.setenv("LLM_ALIYUN_A_API_KEY", "synthetic-a")
+    monkeypatch.delenv("LLM_ALIYUN_B_API_KEY", raising=False)
     monkeypatch.setenv("LLM_ALIYUN_C_API_KEY", "synthetic-c")
     monkeypatch.setattr(llm_router, "_today", lambda: day)
     monkeypatch.setattr(llm_router, "get_llm_http_client", Client)
@@ -284,7 +284,7 @@ def test_parameter_extraction_uses_its_own_candidates(monkeypatch, uses_tool, da
 
 def test_endpoint_returns_tool_calls_to_the_caller(monkeypatch):
     qwen_like = _completion("", _qwen_tool_call())
-    client = _install(monkeypatch, {"aliyun_a_vl":_resp(200, payload=qwen_like), "aliyun_c_vl":_GOOD_TEXT})
+    client = _install(monkeypatch, {"aliyun_b_vl":_resp(200, payload=qwen_like), "aliyun_c_vl":_GOOD_TEXT})
 
     resp = _http_client().post("/api/llm/tool-call", json=_tool_call_body())
 
@@ -302,7 +302,7 @@ def test_endpoint_reports_the_serving_provider_and_preserves_usage(monkeypatch, 
     if usage is not None:
         completion["usage"] = usage
     client = _install(monkeypatch, {
-        "aliyun_a_vl": _resp(401, "invalid api key"),
+        "aliyun_b_vl": _resp(401, "invalid api key"),
         "aliyun_c_vl": _resp(200, payload=completion),
     })
 
@@ -322,14 +322,14 @@ def test_endpoint_exhaustion_is_an_explicit_503_not_a_bare_500(monkeypatch):
     对照 (同一个测试里): 同一个端点, 一家给出合法答案 -> 200。
     """
     # 必收对照先跑: 证明这条路在「有答案」时是通的, 下面的 503 才有意义
-    _install(monkeypatch, {"aliyun_a_vl":_resp(200, payload=_completion("", _qwen_tool_call())),
+    _install(monkeypatch, {"aliyun_b_vl":_resp(200, payload=_completion("", _qwen_tool_call())),
                            "aliyun_c_vl":_GOOD_TEXT})
     assert _http_client().post("/api/llm/tool-call", json=_tool_call_body()).status_code == 200
 
     llm_router._CB_FAILURES.clear()
     llm_router._CB_LAST_FAIL.clear()
     client = _install(monkeypatch, {
-        "aliyun_a_vl":_resp(200, payload=_completion("")),              # 空答案
+        "aliyun_b_vl":_resp(200, payload=_completion("")),              # 空答案
         "aliyun_c_vl":_resp(401, "invalid api key"),                   # 死 key
     })
     resp = _http_client().post("/api/llm/tool-call", json=_tool_call_body())
@@ -366,7 +366,7 @@ def test_endpoint_redaction_failure_is_an_explicit_503_and_nothing_egresses(monk
     """
     from common.llm_client import _RedactingLLMClient
 
-    inner = _Client({"aliyun_a_vl": _resp(200, payload=_completion("", _qwen_tool_call())),
+    inner = _Client({"aliyun_b_vl": _resp(200, payload=_completion("", _qwen_tool_call())),
                      "aliyun_c_vl": _GOOD_TEXT})
     monkeypatch.setattr(llm_router, "get_llm_http_client", lambda: _RedactingLLMClient(inner))
     assert _http_client().post("/api/llm/tool-call", json=_tool_call_body()).status_code == 200

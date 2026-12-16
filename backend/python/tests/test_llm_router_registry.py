@@ -52,7 +52,7 @@ def _run_liveness(monkeypatch, tmp_path, pairs, behavior, skip_reason=lambda pai
 
 
 def test_liveness_probe_executes_exact_pair_and_all_three_profiles_offline(monkeypatch, tmp_path):
-    pair = ("aliyun_a_vl", "kimi-k3.1-pro")
+    pair = ("aliyun_b_vl", "qwen4-max")
 
     def good(_pair, _slot, payload):
         content = "{}" if "Return one JSON object" in payload["messages"][1]["content"] else "factory ok"
@@ -66,7 +66,7 @@ def test_liveness_probe_executes_exact_pair_and_all_three_profiles_offline(monke
 
 
 def test_liveness_probe_distinguishes_partial_and_instrument_failure(monkeypatch, tmp_path):
-    pair = ("aliyun_a_vl", "kimi-k3.1-pro")
+    pair = ("aliyun_b_vl", "qwen4-max")
     partial = ("factory_partial", "factory-model")
 
     def one_failed(target, _slot, payload):
@@ -88,7 +88,7 @@ def test_liveness_probe_distinguishes_partial_and_instrument_failure(monkeypatch
 def test_liveness_probe_skips_expired_and_keyless_entries_and_all_skipped_is_not_measured(monkeypatch, tmp_path):
     """2026-11-25 Steve 定 (B467): 到期当天、没配 key、不允许的型号都不发请求; 全跳过 = rc 2。"""
     real = _liveness_module().skip_reason
-    pair = ("aliyun_a_vl", "kimi-k3.1-pro")
+    pair = ("aliyun_b_vl", "qwen4-max")
     expiry = llm_router._SAFE_MODELS[pair]
     monkeypatch.setattr(llm_router, "_registry_stale", lambda *a, **k: False)
     monkeypatch.setattr(llm_router, "_provider_config", lambda a: ("https://llm.test/v1", "k"))
@@ -106,7 +106,7 @@ def test_liveness_probe_skips_expired_and_keyless_entries_and_all_skipped_is_not
 
     verdict, rc, out, calls = run(expiry)
     assert verdict == {pair: "expired"} and calls == [] and rc == 2
-    assert json.loads(out.read_text(encoding="utf-8"))["skipped"] == {"aliyun_a_vl/kimi-k3.1-pro": "expired"}
+    assert json.loads(out.read_text(encoding="utf-8"))["skipped"] == {"aliyun_b_vl/qwen4-max": "expired"}
     verdict, rc, out, calls = run(expiry - datetime.timedelta(days=1), key="")
     assert verdict == {pair: "empty_key"} and calls == [] and rc == 2
     # 对照: 前一天、有 key 照常探; 同场另一条不允许的只记跳过, 不算 dead
@@ -118,7 +118,7 @@ def test_liveness_probe_skips_expired_and_keyless_entries_and_all_skipped_is_not
 
 
 def test_liveness_probe_rejects_orphan_malformed_json_and_output_failure(monkeypatch, tmp_path):
-    pair = ("aliyun_a_vl", "kimi-k3.1-pro")
+    pair = ("aliyun_b_vl", "qwen4-max")
     orphan = ("orphan", "not-on-chain")
     malformed = ("malformed", "malformed-model")
 
@@ -273,7 +273,7 @@ def test_absolute_last_mechanism_still_sinks_its_members(monkeypatch):
     # 地板只剩本地一条, 这里临时放三条进地板才比得出「谁在最后」。
     monkeypatch.setitem(llm_router._SLOT_POOLS, slot, [])
     monkeypatch.setattr(llm_router, "_TEXT_TAIL", [
-        ("aliyun_a_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "kimi-k3.1-pro"), ("local_canada", "qwen3:8b")])
+        ("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "kimi-k3.1-pro"), ("local_canada", "qwen3:8b")])
     assert slot not in llm_router._LOCAL_FIRST_SLOTS
     with mock.patch.object(llm_router, "_today",
                            lambda: llm_router._CAPABILITY_MEASURED_AT):
@@ -373,12 +373,11 @@ def test_removed_channel_cannot_be_revived_by_env_alone(monkeypatch, account, ke
     assert calls == [], f"已删通道居然发出了请求: {calls}"
 
     # 必然读数: 在册账号走同一条路必须真的发请求并拿到答案。
-    monkeypatch.setenv("LLM_ALIYUN_A_API_KEY", "key_a_fake")
+    monkeypatch.setenv("LLM_ALIYUN_B_API_KEY", "key_b_fake")
     llm_router._CB_FAILURES.clear()
     llm_router._QUOTA_EXHAUSTED_UNTIL.clear()
-    got = asyncio.run(llm_router.call_chain(llm_router.SLOT.CHAT, payload, chain=["aliyun_a_vl"]))
-    # 2026-12-02: A 在文本槽只剩仍有免费额度的 kimi (1017/flash/qwen4-max 403)
-    assert calls and calls[0][1] == "kimi-k3.1-pro", f"阳性对照没发出请求: {calls}"
+    got = asyncio.run(llm_router.call_chain(llm_router.SLOT.CHAT, payload, chain=["aliyun_b_vl"]))
+    assert calls and calls[0][1] == "qwen4-max", f"阳性对照没发出请求: {calls}"
     assert got["choices"][0]["message"]["content"] == "在册账号正常返回"
 
 
@@ -443,7 +442,7 @@ def test_registry_audit_date_is_not_stale():
 def test_aliyun_b_is_restored_with_the_shared_allowlist(monkeypatch):
     """B 恢复，账号映射和链均受白名单约束。点名 C 时检查到期与缺 key 跳过。
 
-    2026-12-02 (AI-REPORT-MODEL-UNAVAIL-1202): 聊天槽(经营报告)在 A/C kimi 之后接 B 白名单; 识图槽不用 B。
+    2026-12-17: 聊天槽从 B 白名单开始，识图槽仅使用独立授权的 35B。
     阴性: 有人把 B 的 qwen3.8-flash / qwen-max 塞进聊天链, 计费闸在发请求前拒, 一次都不发。
     """
     def _b(pairs):
@@ -462,7 +461,7 @@ def test_aliyun_b_is_restored_with_the_shared_allowlist(monkeypatch):
             for p in _b(chain)
         ), slot
         # 12-11 (CHART-SLOT-FREE-1211): chart / mapper 在 8B 之后接 C、B 35B ⇒ 也有 C
-        expects_c = slot.value in {"chat", "extraction", "decision", "insights", "reasoning", "vl", "warehouse_vl", "review",
+        expects_c = slot.value in {"chat", "extraction", "decision", "insights", "vl", "review",
                                    "chart", "mapper"}
         assert any(a == "aliyun_c_vl" for a, _m in chain) is expects_c, slot
         if slot is llm_router.SLOT.VL:
@@ -506,8 +505,8 @@ def test_aliyun_b_is_restored_with_the_shared_allowlist(monkeypatch):
     sent.clear()
     monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 12, 1))
     asyncio.run(llm_router.call_chain(llm_router.SLOT.CHAT, payload, chain=["aliyun_c_vl"]))
-    assert sent == [("Bearer key_fake_LLM_ALIYUN_C_API_KEY", "kimi-k3.1-pro")]
-    # 没配 C 的 key: A 先答; A 也没配时才报「空 key」
+    assert sent == [("Bearer key_fake_LLM_ALIYUN_C_API_KEY", "qwen4-35b-a3b")]
+    # 点名 C 而未配 key 时，明确报错。
     monkeypatch.delenv("LLM_ALIYUN_C_API_KEY")
     with pytest.raises(llm_router.LLMChainExhausted) as ei:
         asyncio.run(llm_router.call_chain(llm_router.SLOT.CHAT, payload, chain=["aliyun_c_vl"]))
@@ -554,10 +553,15 @@ def test_aliyun_and_local_only_by_default_and_local_first_where_measured_compete
     assert llm_router.decision_choice_enabled() is False
     for slot in llm_router.SLOT:
         chain = llm_router._build_chain(slot)
+        if slot is llm_router.SLOT.WAREHOUSE_VL:
+            assert chain == []  # 12-17 两个 Kimi 额度耗尽，不允许静默切付费或文本模型
+            continue
         assert chain, f"{slot.value} 是空链"
         assert not [p for p in chain if p[0] in llm_router._PAID_ACCOUNTS], f"{slot.value}: {chain}"
         day = llm_router._REGISTRY_AUDIT_DATE
-        assert all(llm_router._slot_refuse_reason(slot, *p, day) is None for p in chain), chain
+        for pair in chain:
+            expected = "expired" if pair == ("aliyun_b_vl", "deepseek-v4.1-flash") else None
+            assert llm_router._slot_refuse_reason(slot, *pair, day) == expected, (slot, pair)
         if slot.value in _MEASURED_LOCAL_COMPETENT:
             # 2026-12-01 Steve 定: 三槽保持本地优先; 8B 打头, B 白名单按配置顺序在其后降级; 14B 因 Aurora 隔离不在链上
             # 字面期望(不引用实现常量, 否则打乱顺序自己跟自己比也不红); 14B 因 Aurora 隔离不进链
@@ -568,7 +572,9 @@ def test_aliyun_and_local_only_by_default_and_local_first_where_measured_compete
                            if slot.value in ("chart", "mapper") else [])
             assert chain == [local] + literal_b + literal_35b, f"{slot.value}: {chain}"
         elif slot is llm_router.SLOT.EXTRACTION:
-            assert chain[-1] == local and chain[0] in llm_router._EXTRACTION_ALIYUN_ORDER
+            assert chain[-1] == local and chain[0] == ("aliyun_b_vl", "qwen4-max")
+        elif slot is llm_router.SLOT.REASONING:
+            assert chain == [local]
         elif slot is llm_router.SLOT.DECISION:
             assert chain[-1] == local and local not in chain[:-1]  # short JSON only
         elif slot not in llm_router._NO_TEXT_TAIL_SLOTS:
@@ -605,3 +611,12 @@ def test_disabled_account_mechanism_still_works(monkeypatch):
     monkeypatch.setattr(llm_router, "_DISABLED_ACCOUNTS", frozenset({account}))
     assert pair not in llm_router._build_chain(slot)
     assert llm_router._refuse_reason(*pair, day) == "provider_disabled"
+
+
+def test_retired_free_pairs_are_refused_even_when_injected():
+    for pair in (("aliyun_a_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "kimi-k3.1-pro"),
+                 ("aliyun_c_vl", "qwen3.8-max-0902")):
+        assert pair not in llm_router._SAFE_MODELS
+        assert pair not in llm_router._REGISTRY_AUDIT_PROBE
+        assert all(pair not in chain for chain in llm_router.SLOT_MODELS.values())
+        assert llm_router._refuse_reason(*pair) == "not_allowlisted"

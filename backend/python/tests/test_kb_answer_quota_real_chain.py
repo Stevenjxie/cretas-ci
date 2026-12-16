@@ -48,7 +48,7 @@ def real_chain(monkeypatch, tmp_path):
 def test_r1_real_chain_403(real_chain):
     result = asyncio.run(service.cloud_chat('system', 'question'))
     assert (result.provider, result.model) == ('mac-mini', 'qwen3:8b')
-    assert router._refuse_reason('aliyun_c_vl', 'qwen3.8-max-0902') == 'expired'
+    assert router._refuse_reason('aliyun_c_vl', 'qwen3.8-max-0902') == 'not_allowlisted'
     assert ('local_canada', 'qwen3:8b') in real_chain['calls']
 
 def test_r2_real_chain_quota_body(real_chain):

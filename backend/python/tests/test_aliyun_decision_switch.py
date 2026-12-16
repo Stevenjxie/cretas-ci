@@ -30,7 +30,7 @@ def test_decision_main_golden(monkeypatch):
 
     snapshot = (Path(__file__).parent / "golden/llm_router_chains.txt").read_text(encoding="utf8")
     expected = [tuple(line.split()[-1].split("/")) for line in
-                snapshot.split("== decision (len=8)\n")[1].splitlines()]
+                snapshot.split("== decision (len=6)\n")[1].splitlines()]
     assert r.ALIYUN_DECISION_PAIRS == (("aliyun_b_vl", "decision-model"),
                                       ("aliyun_c_vl", "decision-model"))
     assert r._build_chain(SLOT.DECISION) == expected
@@ -222,8 +222,6 @@ def test_decision_probe_budget(monkeypatch, tmp_path):
     monkeypatch.setattr(r, "_REGISTRY_AUDIT_DATE", datetime.date.today())
     monkeypatch.setattr(r, "_provider_config", lambda a: (f"https://{a}.test", "offline"))
     expected = {
-        ("aliyun_a_vl", "kimi-k3.1-pro"): 7,
-        ("aliyun_c_vl", "kimi-k3.1-pro"): 7,
         ("aliyun_b_vl", "kimi-k3.1-pro"): 8,
         ("aliyun_b_vl", "qwen4-max"): 8,
         ("aliyun_b_vl", "deepseek-v4.1-flash-1017"): 8,

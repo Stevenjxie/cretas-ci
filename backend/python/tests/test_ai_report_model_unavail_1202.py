@@ -124,7 +124,7 @@ def _report_request(slot="chat"):
 # ── 经营报告: /api/llm/chat slot=chat ─────────────────────────────────────────────────────────
 
 def test_operating_report_chat_route_answers_from_allowlisted_model_today(prod_1202):
-    """12-02 的真实可用面(UP_1202): 链头 A kimi 就能答 —— 前提是 kimi 不再收到会 400 的 temperature。"""
+    """12-17 移除 A/C Kimi，首跳改为 B qwen4-max。"""
     provider = prod_1202(FakeProvider(UP_1202, content="本周销售额环比上升。"))
     with TestClient(_llm_app()) as client:
         res = client.post("/api/llm/chat", json=dict(_report_request(), temperature=0.4))
@@ -133,20 +133,19 @@ def test_operating_report_chat_route_answers_from_allowlisted_model_today(prod_1
     assert body["choices"][0]["message"]["content"] == "本周销售额环比上升。"
     # 一定会发生: 模型调用真的发出, 落在白名单型号上
     sends = provider.cloud_sends()
-    assert sends == [("aliyun_a_vl", "kimi-k3.1-pro")], sends
-    assert all("temperature" not in body or body["temperature"] in (0, 1) for _a, _m, body in provider.sent)
+    assert sends == [("aliyun_b_vl", "qwen4-max")], sends
+    assert provider.sent[0][2]["temperature"] == 0.4
     _assert_only_allowlisted(provider)
 
 
-def test_operating_report_falls_through_ac_kimi_to_b_allowlist_in_order(prod_1202):
-    """A/C 的 kimi 也用完时, 报告接着走 B 白名单(修复前链在 A/C kimi 之后只剩超时的本地 8B ⇒ MODEL_UNAVAILABLE)。"""
+def test_operating_report_falls_through_b_allowlist_in_order(prod_1202):
+    """A/C Kimi 已移除，重放 12-02 仍在有效期内的 B 四档回落。"""
     provider = prod_1202(FakeProvider({("aliyun_b_vl", "deepseek-v4.1-flash")}, content="解读"))
     with TestClient(_llm_app()) as client:
         res = client.post("/api/llm/chat", json=_report_request())
     assert res.status_code == 200, res.text
     assert res.json()["choices"][0]["message"]["content"] == "解读"
     assert provider.cloud_sends() == [
-        ("aliyun_a_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "kimi-k3.1-pro"),
         ("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
         ("aliyun_b_vl", "kimi-k3.1-pro"), ("aliyun_b_vl", "deepseek-v4.1-flash")]
     _assert_only_allowlisted(provider)
@@ -168,7 +167,7 @@ def test_negative_injected_forbidden_models_are_refused_before_any_request(prod_
     assert reasons == {("aliyun_b_vl", "qwen3.8-flash"): "paid_denylist",
                        ("aliyun_a_vl", "qwen-max"): "paid_denylist",
                        ("aliyun_a_vl", "qwen3.8-flash"): "paid_denylist",
-                       ("aliyun_c_vl", "qwen3.8-max-0902"): "expired"}
+                       ("aliyun_c_vl", "qwen3.8-max-0902"): "not_allowlisted"}
 
 
 def test_text_slots_contain_only_allowlisted_aliyun_pairs_and_no_expired_model():
@@ -177,12 +176,10 @@ def test_text_slots_contain_only_allowlisted_aliyun_pairs_and_no_expired_model()
                  llm_router.SLOT.DECISION):
         chain = llm_router._build_chain(slot)
         aliyun = [p for p in chain if p[0].startswith("aliyun")]
-        assert aliyun, (slot, chain)
-        # chat 保留 c2 的 A→C kimi 在前、B 白名单兜底; reasoning 只用 A/C kimi(仍有额度); 其余 B 在前
-        if slot is llm_router.SLOT.CHAT:
-            assert [p for p in aliyun if p[0] == "aliyun_b_vl"], (slot, chain)
-        elif slot is not llm_router.SLOT.REASONING:
-            assert aliyun[0][0] == "aliyun_b_vl", (slot, chain)
+        if slot is llm_router.SLOT.REASONING:
+            assert chain == [("local_canada", "qwen3:8b")]
+        else:
+            assert aliyun and aliyun[0][0] == "aliyun_b_vl", (slot, chain)
         for pair in aliyun:
             assert llm_router._in_decision_allowlist(pair) or (
                 slot in (llm_router.SLOT.CHAT, llm_router.SLOT.INSIGHTS, llm_router.SLOT.REVIEW,
@@ -191,9 +188,8 @@ def test_text_slots_contain_only_allowlisted_aliyun_pairs_and_no_expired_model()
             ), (slot, pair)
             # 链里允许留着到期样本，但调用时只能因到期被拒。
             assert llm_router._slot_refuse_reason(slot, *pair, datetime.date(2026, 12, 2)) in (None, "expired"), (slot, pair)
-    # main 把过期的 C qwen3.8-max-0902 留在名单/顺序表里当「有到期日」的样本(调用时到期闸跳过, 不发请求;
-    # 见上面经营报告两条用例的发送序列里都没有它)。这里量: 12-02 名单里被拒的只能是到期(一定会发生: 0902 在其中)。
-    today = datetime.date(2026, 12, 2)
+    # 12-17 以 B 的 12-13 到期项校验到期拒绝。
+    today = datetime.date(2026, 12, 17)
     expired = set()
     for account, models in llm_router.DECISION_ALIYUN_ALLOWLIST.items():
         for model in models:
@@ -206,21 +202,20 @@ def test_text_slots_contain_only_allowlisted_aliyun_pairs_and_no_expired_model()
             assert reason in (None, "expired"), (account, model, reason)
             if reason == "expired":
                 expired.add((account, model))
-    assert ("aliyun_c_vl", "qwen3.8-max-0902") in expired
+    assert expired == {("aliyun_b_vl", "deepseek-v4.1-flash")}
 
 
 # ── 问数 / 驾驶舱解读: insights `call_llm` (temperature=0.4) ─────────────────────────────────────
 
 def test_ask_data_insights_kimi_gets_no_unsupported_temperature(prod_1202):
     from smartbi.services.insights import llm_client as insights_llm
-    provider = prod_1202(FakeProvider({("aliyun_a_vl", "kimi-k3.1-pro")},
+    provider = prod_1202(FakeProvider({("aliyun_b_vl", "kimi-k3.1-pro")},
                                       content='{"summary": "本月毛利率下降 2 个百分点"}'))
     out = asyncio.run(insights_llm.call_llm("分析本月毛利", max_tokens=200))
     assert "毛利率" in out
     sends = provider.sent
     assert [(a, m) for a, m, _ in sends] == [
-        ("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017"), ("aliyun_b_vl", "kimi-k3.1-pro"),
-        ("aliyun_b_vl", "deepseek-v4.1-flash"), ("aliyun_a_vl", "kimi-k3.1-pro")]
+        ("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017"), ("aliyun_b_vl", "kimi-k3.1-pro")]
     kimi = [body for a, m, body in sends if m == "kimi-k3.1-pro"]
     assert kimi and all("temperature" not in body for body in kimi), kimi
     # 非 kimi 照旧带调用方的 temperature

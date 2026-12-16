@@ -121,8 +121,9 @@ def test_workspace_decision_model_is_not_a_chat_model():
             service.assert_model_allowed(provider, model)
     # 阳性对照: 同账号的聊天型号照常放行
     service.assert_model_allowed("aliyun_b_vl", "kimi-k3.1-pro")
-    service.assert_model_allowed("aliyun_c_vl", "kimi-k3.1-pro")
-    service.assert_model_allowed("aliyun_a_vl", "kimi-k3.1-pro")
+    for account in ("aliyun_a_vl", "aliyun_c_vl"):
+        with pytest.raises(ValueError, match="not in allowlist"):
+            service.assert_model_allowed(account, "kimi-k3.1-pro")
 
 
 def test_route_is_internal_only_and_registered():
@@ -397,14 +398,14 @@ def test_default_cloud_routes_and_checks_actual_model(monkeypatch):
     monkeypatch.setattr(llm_router, 'begin_served_capture', lambda: holder)
     async def call(slot, payload, **kwargs):
         seen.update(slot=slot, **kwargs)
-        holder['served_by'] = 'aliyun_a_vl/kimi-k3.1-pro'
+        holder['served_by'] = 'aliyun_b_vl/kimi-k3.1-pro'
         return {'choices': [{'message': {'content': '依据[101]'}, 'finish_reason': 'stop'}], 'usage': {'prompt_tokens': 3, 'completion_tokens': 4}}
     monkeypatch.setattr(llm_router, 'call_chain', call)
     monkeypatch.setattr(service, 'assert_model_allowed', lambda p, m: checked.append((p, m)))
     reply = run(service.configured_chat('system', 'user'))
     assert seen == {'slot': llm_router.SLOT.CHAT, 'chain': ['aliyun_a_vl', 'aliyun_c_vl', 'aliyun_b_vl'], 'ordered_accounts': True, 'timeout': 25, 'total_timeout': 45}
-    assert checked == [('aliyun_a_vl', 'kimi-k3.1-pro')]
-    assert (reply.provider, reply.model, reply.input_tokens, reply.output_tokens) == ('aliyun_a_vl', 'kimi-k3.1-pro', 3, 4)
+    assert checked == [('aliyun_b_vl', 'kimi-k3.1-pro')]
+    assert (reply.provider, reply.model, reply.input_tokens, reply.output_tokens) == ('aliyun_b_vl', 'kimi-k3.1-pro', 3, 4)
 
 
 def test_explicit_local_rollback_and_cloud_shadow_skip(monkeypatch):
@@ -470,7 +471,7 @@ def test_endpoint_logs_one_safe_result_with_actual_route_and_cited_articles(
     holder = {}
     monkeypatch.setattr(llm_router, "begin_served_capture", lambda: holder)
     async def call(*args, **kwargs):
-        holder["served_by"] = "aliyun_a_vl/" + model
+        holder["served_by"] = "aliyun_b_vl/" + model
         return {"choices": [{"message": {"content": "应当执行[101]。"}, "finish_reason": "stop"}]}
     monkeypatch.setattr(llm_router, "call_chain", call)
     app = FastAPI()
@@ -486,7 +487,7 @@ def test_endpoint_logs_one_safe_result_with_actual_route_and_cited_articles(
     assert len(lines) == 1
     assert "私密问题" not in lines[0] and "第九十九条" not in lines[0]
     assert json.loads(lines[0].removeprefix("kb_answer_result ")) == {
-        "outcome": outcome, "reason": reason, "slot": "CHAT", "provider": "aliyun_a_vl",
+        "outcome": outcome, "reason": reason, "slot": "CHAT", "provider": "aliyun_b_vl",
         "model": model, "cited_document_ids": ids, "cited_article_numbers": articles,
         "citations": 1 if ids else 0,
     }
@@ -540,6 +541,11 @@ def test_cloud_falls_back_to_allowed_b_after_a_and_c(monkeypatch, egress_as_fact
     from common import llm_router, ai_level_context
 
     monkeypatch.setattr(llm_router, "_today", lambda: date(2026, 12, 7))
+    # Recreate the grants in effect on 12-07 for this account-order test.
+    for account in ("aliyun_a_vl", "aliyun_c_vl"):
+        pair = (account, "kimi-k3.1-pro")
+        monkeypatch.setitem(llm_router.DECISION_ALIYUN_ALLOWLIST[account], pair[1], ("compatible", date(2027, 2, 2)))
+        monkeypatch.setitem(llm_router._SAFE_MODELS, pair, date(2027, 2, 2))
     # Deliberately reverse the router pool: the KB account order must still win.
     monkeypatch.setattr(llm_router, "SLOT_MODELS", {llm_router.SLOT.CHAT: [
         ("aliyun_b_vl", "deepseek-v4.1-flash"),

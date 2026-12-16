@@ -16,8 +16,7 @@ pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline", "egress_as_factor
 
 AURORA = ("aurora_chart", "qwen3:14b")
 REX = ("local_canada", "qwen3:8b")
-ALIYUN_A = ("aliyun_a_vl", "kimi-k3.1-pro")
-ALIYUN_C = ("aliyun_c_vl", "kimi-k3.1-pro")
+B_MAX = ("aliyun_b_vl", "qwen4-max")
 C35 = ("aliyun_c_vl", "qwen4-35b-a3b")
 ALIYUN_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 BASE_URL = "http://127.0.0.1:11440/v1"
@@ -35,9 +34,8 @@ def configured_router(monkeypatch):
     monkeypatch.setattr(llm_router, "_QUOTA_EXHAUSTED_UNTIL", {})
     monkeypatch.setattr(llm_router, "_EMPTY_KEY_WARNED", set())
     monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 11, 20))
-    monkeypatch.setenv("LLM_ALIYUN_A_API_KEY", "a-test")
     monkeypatch.setenv("LLM_ALIYUN_C_API_KEY", "c-test")
-    monkeypatch.delenv("LLM_ALIYUN_B_API_KEY", raising=False)  # 下面的回落读数只量 A/C 两跳; B 没 key 按空 key 跳过
+    monkeypatch.delenv("LLM_ALIYUN_B_API_KEY", raising=False)  # 默认不配 B，测试共享回落时单独注入
     monkeypatch.setenv("LLM_CHART_ALIYUN_A_FREE_ONLY_CONFIRMED", "1")
     monkeypatch.delenv("SMARTBI_CHART_PLANNER_BACKGROUND", raising=False)
     monkeypatch.setenv("LLM_LOCAL_CANADA_BASE_URL", REX_URL)
@@ -53,7 +51,7 @@ def test_shared_chart_chain_and_f006_stay_on_their_original_routes():
     chart = llm_router.SLOT_MODELS[llm_router.SLOT.CHART]; assert chart[0] == REX and AURORA not in chart
     assert all(AURORA not in chain for chain in llm_router.SLOT_MODELS.values())
     assert llm_router.SLOT_MODELS[llm_router.SLOT.CHAT] == [
-        *llm_router._CHAT_ALIYUN_ORDER, *llm_router._Q1_B_FALLBACK_ORDER,
+        *llm_router._Q1_B_FALLBACK_ORDER,
         *llm_router._QWEN4_35B_TEXT_PAIRS, REX,
     ]
     assert f006_mini_provider.PROVIDER == "mac-mini"
@@ -178,7 +176,7 @@ async def test_chart_reports_aurora_timeout_or_busy_without_switching_provider(c
 @pytest.mark.asyncio
 async def test_foreground_plan_ignores_shared_chart_cloud_candidates(configured_router, monkeypatch):
     client = _ChartClient()
-    monkeypatch.setitem(llm_router.SLOT_MODELS, llm_router.SLOT.CHART, [ALIYUN_A, REX])
+    monkeypatch.setitem(llm_router.SLOT_MODELS, llm_router.SLOT.CHART, [B_MAX, REX])
     monkeypatch.setattr(llm_router, "get_llm_http_client", lambda: client)
     assert (await llm_router.call_chain(llm_router.SLOT.CHART, PAYLOAD, chart_background=False))["choices"]
     assert client.calls == [(REX_URL + "/chat/completions", "Bearer canada-test", REX[1], 15.0)]
@@ -377,7 +375,8 @@ async def test_shared_chart_callers_keep_cloud_fallback_and_timeouts(configured_
     monkeypatch.setattr(llm_router, "_LOCAL_ATTEMPT_TIMEOUT_S", 8.0)
     # Inject approved test hops to exercise generic fallback after the c2
     # default chart chain removed the exhausted Aliyun candidates.
-    monkeypatch.setitem(llm_router.SLOT_MODELS, llm_router.SLOT.CHART, [REX, ALIYUN_A, ALIYUN_C])
+    monkeypatch.setenv("LLM_ALIYUN_B_API_KEY", "b-test")
+    monkeypatch.setitem(llm_router.SLOT_MODELS, llm_router.SLOT.CHART, [REX, B_MAX, C35])
     outer_timeouts = []
 
     async def observe_outer_timeout(awaitable, timeout):
@@ -424,8 +423,8 @@ async def test_shared_chart_callers_keep_cloud_fallback_and_timeouts(configured_
 
     assert calls == [
         ("Bearer canada-test", "qwen3:8b", 8.0),
-        ("Bearer a-test", ALIYUN_A[1], 30.0),
-        ("Bearer c-test", ALIYUN_A[1], 30.0),
+        ("Bearer b-test", B_MAX[1], 30.0),
+        ("Bearer c-test", C35[1], 30.0),
     ]
     assert outer_timeouts == ([12] if consumer == "ranking" else [])
     assert result == {
