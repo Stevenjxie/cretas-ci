@@ -423,7 +423,19 @@ public class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFix
                 assertThat(smartBi().get("pending_count").toString()).isEqualTo("1");
                 assertThat(jdbc.queryForObject("select cost_unit_price from sales_order_items where sales_order_id=?",
                         BigDecimal.class,F+"-opening")).isEqualByComparingTo("99");
-                if ("APPROVE".equals(action)) reverseAndReclose(reviewer.getId());
+                if ("APPROVE".equals(action)) {
+                    var reports = new com.cretas.aims.controller.finance.FinanceReportController(null, incomeStatements, null, service);
+                    var access = mock(StatementAmountAccess.class);
+                    ReflectionTestUtils.setField(reports, "statementAmountAccess", access);
+                    when(access.canView(F, null)).thenReturn(true);
+                    when(incomeStatements.generate(F,2026,11,2026,11,null))
+                            .thenReturn(new com.cretas.aims.dto.finance.report.IncomeStatementDTO());
+                    assertThat(reports.incomeStatement(F,2026,11,2026,11).getBody().getData().getCostAdjustmentMessage())
+                            .isEqualTo(service.generate(F,START,END).getRows().getFirst().getSources().getFirst().getUnavailableReason());
+                    assertThat(service.costAdjustmentMessage("OTHER",START,END)).isNull();
+                    assertThat(service.costAdjustmentMessage(F,START.minusMonths(1),START.minusDays(1))).isNull();
+                    reverseAndReclose(reviewer.getId());
+                }
             } else {
                 assertThat(price).isNull();
                 assertThat(costs.list(F)).hasSize(1);

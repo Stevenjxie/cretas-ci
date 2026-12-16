@@ -30,7 +30,12 @@
         </template>
         <template #quantity-cell="{ row }"><span class="num">{{ fmtQ(row.original.quantity) }}</span></template>
         <template #unitPrice-cell="{ row }"><span class="num">{{ fmtMoney(row.original.unitPrice) }}</span></template>
-        <template #costUnitPrice-cell="{ row }"><span class="num">{{ fmtMoney(row.original.costUnitPrice) }}</span></template>
+        <template #costUnitPrice-cell="{ row }">
+          <span class="num">{{ fmtMoney(row.original.costUnitPrice) }}</span>
+          <div v-if="row.original.pendingProductionCostMessage" class="text-sm text-warning whitespace-normal">
+            {{ row.original.pendingProductionCostMessage }}
+          </div>
+        </template>
         <template #grossProfit-cell="{ row }">
           <span class="num" :class="profitClass(row.original.grossProfit)">{{ fmtMoney(row.original.grossProfit) }}</span>
         </template>
@@ -86,6 +91,7 @@ interface SalesProductProfitRow {
   quantity: number | null;
   unitPrice: number | null;
   costUnitPrice: number | null;
+  pendingProductionCostMessage?: string | null;
   grossProfit: number | null;
   grossMarginPct: number | null;
   discountAmount: number | null;

@@ -52,6 +52,7 @@ public class IncomeStatementDTO {
 
     /** Human-readable explanation for clients and AI tools. */
     private String grossMarginStatusMessage;
+    private String costAdjustmentMessage;
 
     private String factoryId;
     private Integer startYear;

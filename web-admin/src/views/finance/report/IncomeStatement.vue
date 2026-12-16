@@ -24,6 +24,7 @@
       <div v-if="loading" class="animate-pulse py-10 text-center text-muted">正在读取…</div>
       <div v-else-if="!data" class="py-10 text-center text-muted">暂无数据 — 请选择期间后点击刷新</div>
       <template v-else>
+        <UAlert v-if="data.costAdjustmentMessage" color="info" variant="subtle" :title="data.costAdjustmentMessage" />
         <!-- F006 财务审计 Bug 6 (2026-07-04): 待过账提示 — 官方报表已切 POSTED-only. -->
         <UAlert
           v-if="(data.pendingDraftVoucherCount ?? 0) > 0"
