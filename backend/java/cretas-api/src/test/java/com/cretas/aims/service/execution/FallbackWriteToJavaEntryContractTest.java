@@ -254,6 +254,38 @@ class FallbackWriteToJavaEntryContractTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"/execute", "/execute/stream"})
+    void purposeUnavailableFallbackWriteStillNeedsConfirmation(String endpoint) throws Exception {
+        var configs = mock(IntentConfigManagementService.class);
+        when(configs.resolveBusinessDomain(F)).thenReturn("FACTORY");
+        when(configs.getIntentByCode(F, complete.getIntentCode())).thenReturn(Optional.of(complete));
+        var rest = new RestTemplate();
+        var python = MockRestServiceServer.bindTo(rest).build();
+        var timing = Map.of("fallbackWriteToJava", 1, "fallbackHop", 1, "purposeUnavailableWriteToConfirm", 1);
+        var data = Map.of("userInput", TURN, "bestMatch", Map.of("intentCode", complete.getIntentCode(),
+                        "intentName", complete.getIntentName(), "toolName", complete.getToolName(),
+                        "intentCategory", complete.getIntentCategory(), "sensitivityLevel", complete.getSensitivityLevel()),
+                "confidence", .9999, "matchMethod", "LLM", "requiresConfirmation", false, "timingMs", timing,
+                "topCandidates", List.of(Map.of("intentCode", complete.getIntentCode(), "confidence", .9999)));
+        python.expect(requestTo("http://python.test/api/ai/intent/match"))
+                .andRespond(withSuccess(json.writeValueAsString(Map.of("success", true, "data", data)),
+                        MediaType.APPLICATION_JSON));
+        var recognizer = new AIIntentServiceImpl(mock(IntentRecognitionPipelineService.class), configs, null);
+        ReflectionTestUtils.setField(recognizer, "usePythonMatcher", true);
+        ReflectionTestUtils.setField(recognizer, "pythonClient", new PythonAiMatcherClient(rest, "http://python.test", "test"));
+        ReflectionTestUtils.setField(recognizer, "intentResultCache", mock(IntentResultCache.class));
+        ReflectionTestUtils.setField(recognizer, "accessModeFilter",
+                new IntentAccessModeFilter(configs, new WriteGuardService(), toolRegistry));
+        ReflectionTestUtils.setField(httpPipeline, "aiIntentService", recognizer);
+        ReflectionTestUtils.setField(orchestrator, "aiIntentService", recognizer);
+        JsonNode result = httpTurn(endpoint, "operator");
+        python.verify();
+        assertThat(result.path("intentCode").asText()).isEqualTo(INTENT);
+        assertThat(result.path("status").asText()).as(result.toString()).isEqualTo("WRITE_CONFIRM_REQUIRED");
+        verify(taskService, never()).complete(anyString(), anyLong(), anyLong(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/execute", "/execute/stream"})
     @DisplayName("operator: 单一写意图交 Java → 写确认卡 (带产量 100 / 工序 101), 确认前零写入")
     void operatorGetsTheWriteConfirmCardAndNothingIsWritten(String endpoint) throws Exception {
         JsonNode result = httpTurn(endpoint, "operator");
