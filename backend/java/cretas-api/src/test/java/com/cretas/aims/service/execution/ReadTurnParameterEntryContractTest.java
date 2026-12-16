@@ -351,6 +351,71 @@ class ReadTurnParameterEntryContractTest {
         if (h.sse != null) h.sse.destroy();
     }
 
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void inventoryScopeAndPriceAccessAtExecute(boolean canSeePrices) throws Exception {
+        Harness h = new Harness(Entry.ORDINARY);
+        h.bindPriceActor("finance_manager", canSeePrices);
+        // The report itself is price-gated. Replace the shared fixture's allow-all tool check.
+        var guard = new com.cretas.aims.ai.tool.ToolRbacGuard();
+        var permissions = (com.cretas.aims.service.impl.PermissionServiceImpl)
+                ReflectionTestUtils.getField(h.activePriceAdvice, "permissionService");
+        org.mockito.Mockito.doReturn(canSeePrices).when(permissions)
+                .hasPermission(any(com.cretas.aims.entity.User.class), eq("finance:read"));
+        ReflectionTestUtils.setField(guard, "userRepository",
+                ReflectionTestUtils.getField(h.activePriceAdvice, "userRepository"));
+        ReflectionTestUtils.setField(guard, "permissionService", permissions);
+        var enforcer = new ToolRbacEnforcer();
+        ReflectionTestUtils.setField(enforcer, "rbacGuard", guard);
+        ReflectionTestUtils.setField(h.dispatch, "toolRbacEnforcer", enforcer);
+        h.matchMethod = IntentMatchResult.MatchMethod.LLM;
+        String question = "成品当前库存";
+        h.recognize(question, h.inventoryReport);
+        when(h.reportService.getInventoryReport(eq(FACTORY), any()))
+                .thenReturn(Map.of("totalValue", new BigDecimal("154373.28"), "totalBatches", 288));
+
+        var pipeline = OrdinaryEntryPipeline.pipeline(h.orchestrator, new RecognitionHistoryResolver(h.memory));
+        try {
+            var facade = new com.cretas.aims.service.impl.IntentExecutorServiceImpl(h.orchestrator, pipeline, null, null);
+            ReflectionTestUtils.setField(facade, "streamTurnCollector", new StreamTurnCollector(pipeline, h.orchestrator));
+            var jwt = mock(com.cretas.aims.utils.JwtUtil.class);
+            when(jwt.getUserIdFromToken("test-token")).thenReturn(USER);
+            when(jwt.getRoleFromToken("test-token")).thenReturn(h.executionRole);
+            var controller = new com.cretas.aims.controller.AIIntentConfigController(
+                    h.recognizer, facade, null, null, null, jwt, mock(IntentConfigManagementService.class));
+            var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller)
+                    .setControllerAdvice(h.activePriceAdvice).build();
+            var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                            .post("/api/mobile/F006/ai-intents/execute")
+                            .header("Authorization", "Bearer test-token")
+                            .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, h.currentActor)
+                            .contentType("application/json")
+                            .content(h.mapper.writeValueAsBytes(Map.of("userInput", question, "mode", "READ"))))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                    .andReturn().getResponse().getContentAsByteArray();
+            var reply = h.mapper.readTree(response).path("data");
+            assertThat(reply.path("intentCode").asText()).as(reply.toString()).isEqualTo("REPORT_INVENTORY");
+            if (!canSeePrices) {
+                assertThat(reply.path("status").asText()).as(reply.toString()).isEqualTo("PERMISSION_DENIED");
+                verify(h.reportService, never()).getInventoryReport(anyString(), any());
+                assertThat(h.mapper.readTree(response).toString().replace(",", "")).doesNotContain("154373.28", "totalValue");
+                return;
+            }
+            verify(h.reportService).getInventoryReport(eq(FACTORY), any());
+            String text = reply.path("formattedText").asText();
+            assertThat(text).as(reply.toString()).contains("288");
+            assertThat(reply.at("/resultData/data/totalBatches").asInt()).isEqualTo(288);
+            assertThat(text.replace(",", "")).contains("154373.28");
+            assertThat(reply.at("/resultData/data/totalValue").decimalValue()).isEqualByComparingTo("154373.28");
+            String scope = "原料库存（不含成品）";
+            assertThat(text).contains(scope);
+            assertThat(reply.path("message").asText()).contains(scope);
+            assertThat(reply.at("/resultData/inventoryScope").asText()).isEqualTo(scope);
+        } finally {
+            pipeline.destroy();
+        }
+    }
+
     static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> priceRoles() {
         var roles = Map.of("factory_super_admin", true, "finance_manager", true, "warehouse_manager", false,
                 "viewer", false, "no_factory", false, "platform_admin", false);
@@ -848,6 +913,7 @@ class ReadTurnParameterEntryContractTest {
     }
 
     private static final class Harness {
+        private IntentMatchResult.MatchMethod matchMethod = IntentMatchResult.MatchMethod.KEYWORD;
         private final Entry entry;
         private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
         private final List<Object[]> events = new ArrayList<>();
@@ -1129,7 +1195,7 @@ class ReadTurnParameterEntryContractTest {
             AIIntentConfig intent = byUtterance.get(utterance);
             if (intent == null) return IntentMatchResult.empty(utterance);
             return IntentMatchResult.builder().bestMatch(intent).confidence(0.99d)
-                    .matchMethod(IntentMatchResult.MatchMethod.KEYWORD).userInput(utterance)
+                    .matchMethod(matchMethod).userInput(utterance)
                     .requiresConfirmation(false).build();
         }
 

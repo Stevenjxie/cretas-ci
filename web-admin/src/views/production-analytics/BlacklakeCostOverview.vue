@@ -49,6 +49,11 @@ const unitCosts = computed(() => {
     <template v-else-if="data && data.summary">
       <h3>{{ t('common.blacklakeCost.overview') }}</h3>
       <p>{{ t('common.blacklakeCost.overviewTotals', { cost: fmtMoney(data.summary.totalCost, 2), orders: data.summary.workOrderCount, products: data.products.length }) }}</p>
+      <p v-if="data.summary.costUnreliableOrders">
+        {{ t('common.blacklakeCost.unreliable.excluded', {
+          count: data.summary.costUnreliableOrders, amount: fmtMoney(data.summary.excludedTotalCost ?? null, 2),
+        }) }}
+      </p>
       <p>{{ t('common.blacklakeCost.overheadExcluded') }}</p>
       <h3 v-if="showUnitCosts">{{ t('common.blacklakeCost.monthUnits', { month }) }}</h3>
       <el-table v-if="showUnitCosts" :data="unitCosts" data-testid="blacklake-unit-summary">

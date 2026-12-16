@@ -2535,6 +2535,8 @@
   "common.blacklakeCost.unreliable.tag": "Cost unreliable",
   "common.blacklakeCost.unreliable.raw": "Blacklake value {value} (not counted)",
   "common.blacklakeCost.unreliable.productNote": "{count} work orders unreliable, not counted",
+  "common.blacklakeCost.unreliable.excluded": "Work orders excluded: {count}. A material issue line has a positive quantity and a negative unit price. Excluded total: {amount}",
+  "common.blacklakeCost.unreliable.mismatch": "Total differs from the sum of components",
   "common.blacklakeCost.unreliable.drawer": "Negative issue unit price: cost unreliable, left out of totals (Blacklake value {value})",
   "common.blacklakeCost.drawer.title": "Work order {code}",
   "common.blacklakeCost.drawer.ask": "Ask AI about this work order",

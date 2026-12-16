@@ -24,6 +24,8 @@ import okhttp3.mockwebserver.MockWebServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.MediaType;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -59,6 +61,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AiTurnAuditWiringContractTest {
     private static final String EXECUTE = "/api/mobile/F-AUDIT/ai-intents/execute";
     private static final String TOOL = "production_batch_count";
+    private static final String MARKER = "918273";
+    private static final String READ_RESULT = "{\"success\":true,\"data\":{\"count\":" + MARKER + "}}";
     private static final String INTENT = "PRODUCTION_BATCH_COUNT_QUERY";
     private static final String DENIAL = "当前账号没有生产计划查看权限。";
     private static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules();
@@ -81,9 +85,10 @@ class AiTurnAuditWiringContractTest {
         when(tool.getAccessMode()).thenReturn(ToolExecutor.AccessMode.READ);
         when(tool.execute(any(), any())).thenAnswer(call -> {
             Map<?, ?> context = call.getArgument(1);
+            if (context.containsKey("toolResult")) return JSON.writeValueAsString(context.get("toolResult"));
             return Boolean.TRUE.equals(context.get("deny"))
                     ? JSON.writeValueAsString(Map.of("success", false, "errorCode", 403, "error", DENIAL))
-                    : "{\"success\":true,\"data\":{\"count\":58}}";
+                    : READ_RESULT;
         });
         AIIntentConfig intent = AIIntentConfig.builder().intentCode(INTENT).toolName(TOOL).build();
 
@@ -112,10 +117,20 @@ class AiTurnAuditWiringContractTest {
                 var completion = llm.chatCompletionWithTools(List.of(ChatMessage.user(input.getUserInput())),
                         List.of(), "auto");
                 assertThat(completion.hasError()).isFalse();
-                String result = ToolInvocationEntry.invoke(ToolInvocationEntry.Invocation.of(
+                var invocation = ToolInvocationEntry.Invocation.of(
                                 ToolInvocationEntry.Site.TOOL_DISPATCH_B, tool, new ToolCall(), input.getContext())
-                        .readOnly(new WriteGuardService()).role(Optional::empty));
-                answer = dispatch.parseToolResultToResponse(result, intent);
+                        .readOnly(new WriteGuardService()).role(Optional::empty);
+                boolean cacheHit = Boolean.TRUE.equals(input.getContext().get("cacheHit"));
+                try {
+                    String result = cacheHit ? ToolInvocationEntry.replayRead(invocation, READ_RESULT)
+                            : ToolInvocationEntry.invoke(invocation);
+                    answer = dispatch.parseToolResultToResponse(result, intent);
+                } catch (ToolInvocationEntry.Refused refused) {
+                    answer = ReflectionTestUtils.invokeMethod(dispatch, "invocationRefusal", tool, intent, refused);
+                }
+                if (cacheHit) {
+                    org.mockito.Mockito.verify(tool, org.mockito.Mockito.never()).execute(any(), any());
+                }
                 if (Boolean.TRUE.equals(input.getContext().get("wrapped"))) {
                     answer.setStatus("SUCCESS");
                 }
@@ -215,6 +230,87 @@ class AiTurnAuditWiringContractTest {
         assertThat(row.getOutputTokens()).isEqualTo(42);
     }
 
+    static java.util.stream.Stream<Arguments> toolOutcomes() {
+        return java.util.stream.Stream.of(false, true).flatMap(sse -> java.util.stream.Stream.of(
+                Arguments.of(sse, Map.of("success", false, "errorCode", "403"), "FAILED", "REFUSED_PERMISSION"),
+                Arguments.of(sse, Map.of("success", false, "status", "FORBIDDEN"), "FAILED", "REFUSED_PERMISSION"),
+                Arguments.of(sse, Map.of("success", false, "code", "FORBIDDEN",
+                        "data", Map.of("status", "FORBIDDEN", "code", "FORBIDDEN")), "FAILED", "REFUSED_PERMISSION"),
+                Arguments.of(sse, Map.of("success", true, "data", Map.of("denied", true)), "SUCCESS", "REFUSED_PERMISSION"),
+                Arguments.of(sse, Map.of("success", true, "data", Map.of("data", Map.of("denied", true))),
+                        "SUCCESS", "REFUSED_PERMISSION"),
+                Arguments.of(sse, Map.of("success", true, "data", Map.of("data",
+                        Map.of("status", "DENIED", "reason", "SELF_ONLY"))), "SUCCESS", "REFUSED_PERMISSION"),
+                Arguments.of(sse, Map.of("success", false, "errorCode", 410), "FAILED", "FAILED"),
+                Arguments.of(sse, Map.of("success", false, "error", "validation"), "FAILED", "FAILED"),
+                Arguments.of(sse, Map.of("success", false, "status", "NEED_MORE_INFO"), "NEED_MORE_INFO", "OK"),
+                Arguments.of(sse, Map.of("success", true, "data", Map.of("status", "DENIED")), "SUCCESS", "OK")));
+    }
+
+    @ParameterizedTest
+    @MethodSource("toolOutcomes")
+    void auditsToolOutcome(boolean sse, Map<String, Object> body, String terminal, String expected) throws Exception {
+        enqueueCompletion("{\"model\":\"test\"}");
+        assertToolOutcome(execute(sse, Map.of("toolResult", body), terminal), expected);
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"false,false", "true,false", "false,true", "true,true"})
+    void allowedReadExposesMarker(boolean sse, boolean cacheHit) throws Exception {
+        enqueueCompletion("{\"model\":\"test\"}");
+        assertThat(execute(sse, Map.of("cacheHit", cacheHit), "SUCCESS").getIsSuccess()).isTrue();
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"false,false", "true,false", "false,true", "true,true"})
+    void auditsFinalReadGateRefusal(boolean sse, boolean cacheHit) throws Exception {
+        assertReadRefusal(sse, cacheHit, false);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void refusesCachedReadBeforeReplay(boolean sse) throws Exception {
+        assertReadRefusal(sse, true, true);
+    }
+
+    private void assertReadRefusal(boolean sse, boolean cacheHit, boolean before) throws Exception {
+        var previous = ToolInvocationEntry.readPermissionHook();
+        var hook = mock(ToolInvocationEntry.ReadPermissionHook.class);
+        if (before) {
+            when(hook.beforeRead(any(), any(), any())).thenThrow(new IllegalStateException());
+        } else {
+            when(hook.beforeRead(any(), any(), any())).thenReturn(Optional.empty());
+            when(hook.afterRead(any(), any(), any(), any())).thenThrow(new IllegalStateException());
+        }
+        when(hook.failClosed(any())).thenReturn(true);
+        ToolInvocationEntry.installReadPermissionHook(hook);
+        try {
+            enqueueCompletion("{\"model\":\"test\"}");
+            AIAuditLog row = execute(sse, Map.of("cacheHit", cacheHit), "PERMISSION_DENIED");
+            org.mockito.Mockito.verify(hook).failClosed(any());
+            if (before) {
+                org.mockito.Mockito.verify(hook, org.mockito.Mockito.never()).afterRead(any(), any(), any(), any());
+            } else {
+                org.mockito.Mockito.verify(hook).afterRead(any(), any(), any(), org.mockito.ArgumentMatchers.eq(READ_RESULT));
+            }
+            assertThat(row.getToolCalls()).doesNotContain(MARKER);
+            assertThat(row.getErrorMessage()).doesNotContain(MARKER);
+            assertThat(JSON.writeValueAsString(row)).as("all AI_TURN fields").doesNotContain(MARKER);
+            assertThat(row.getToolCalls()).contains("\"tool\":\"" + TOOL + "\"");
+            assertToolOutcome(row, "REFUSED_PERMISSION");
+            assertThat(row.getErrorMessage()).contains("PERMISSION_DENIED");
+        } finally {
+            ToolInvocationEntry.installReadPermissionHook(previous);
+        }
+    }
+
+    private void assertToolOutcome(AIAuditLog row, String expected) throws Exception {
+        var calls = JSON.readTree(row.getToolCalls());
+        assertThat(calls.size()).isEqualTo(1);
+        assertThat(calls.get(0).path("status").asText()).isEqualTo(expected);
+        assertThat(row.getIsSuccess()).isEqualTo("OK".equals(expected));
+    }
+
     private void enqueueCompletion(String body) {
         python.enqueue(new MockResponse().setHeader("Content-Type", "application/json")
                 .setHeader("X-LLM-Provider", "deepseek").setBody(body));
@@ -228,11 +324,21 @@ class AiTurnAuditWiringContractTest {
         if (sse) {
             MvcResult pending = result.andExpect(request().asyncStarted()).andReturn();
             pending.getAsyncResult(10_000);
-            mvc.perform(asyncDispatch(pending)).andExpect(status().isOk())
-                    .andExpect(content().string(containsString("event:complete")))
-                    .andExpect(content().string(containsString("\"status\":\"" + expectedStatus + "\"")));
+            result = mvc.perform(asyncDispatch(pending)).andExpect(content().string(containsString("event:complete")));
+        }
+        result.andExpect(status().isOk());
+        if (context.containsKey("cacheHit")) {
+            var body = assertThat(result.andReturn().getResponse().getContentAsString()).as(sse ? "SSE stream" : "/execute body");
+            if ("SUCCESS".equals(expectedStatus)) {
+                body.contains(MARKER);
+            } else {
+                body.doesNotContain(MARKER);
+            }
+        }
+        if (sse) {
+            result.andExpect(content().string(containsString("\"status\":\"" + expectedStatus + "\"")));
         } else {
-            result.andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value(expectedStatus));
+            result.andExpect(jsonPath("$.data.status").value(expectedStatus));
         }
         AIAuditLog row = rows.poll(10, TimeUnit.SECONDS);
         assertThat(row).isNotNull();
