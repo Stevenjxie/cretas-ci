@@ -231,6 +231,15 @@ public final class ToolInvocationEntry {
      * 过闸并执行。拒绝抛 {@link Refused}; 工具自身异常原样抛出 (调用方的重试/纠错逻辑不变)。
      */
     public static String invoke(Invocation inv) throws Exception {
+        return invoke(inv, null);
+    }
+
+    /** Cache replaces only tool execution. Admission and output filtering still use this turn's context. */
+    public static String replayRead(Invocation inv, String payload) throws Exception {
+        return invoke(inv, Objects.requireNonNull(payload));
+    }
+
+    private static String invoke(Invocation inv, String cachedPayload) throws Exception {
         String toolName = inv.tool.getToolName();
         Optional<String> writeRefusal = writeRefusal(inv, toolName);
         if (writeRefusal.isPresent()) {
@@ -245,7 +254,7 @@ public final class ToolInvocationEntry {
             throw new Refused(Reason.PERMISSION_DENIED, inv.site, denied.get());
         }
         Map<String, Object> context = WriteGuardService.withoutServerConfirmationMarker(inv.toolContext);
-        return executeWithReadPermission(inv.site, inv.tool, inv.call, context);
+        return executeWithReadPermission(inv.site, inv.tool, inv.call, context, cachedPayload);
     }
 
     /**
@@ -253,14 +262,14 @@ public final class ToolInvocationEntry {
      * 这里只登记调用并执行 (不重复 W0/W9, 否则描述符审批过的确认会被旧标记口径误拒)。
      */
     static String invokeGoverned(ToolExecutor tool, ToolCall call, Map<String, Object> context) throws Exception {
-        return executeWithReadPermission(Site.GOVERNED_GATEWAY, tool, call, context);
+        return executeWithReadPermission(Site.GOVERNED_GATEWAY, tool, call, context, null);
     }
 
     private static String executeWithReadPermission(Site site, ToolExecutor tool, ToolCall call,
-                                                    Map<String, Object> context) throws Exception {
+                                                    Map<String, Object> context, String cachedPayload) throws Exception {
         ReadPermissionHook hook = readPermissionHook;
         if (hook == null) {
-            return execute(tool, call, context);
+            return cachedPayload != null ? cachedPayload : execute(tool, call, context);
         }
         Optional<String> readDenied;
         try {
@@ -274,7 +283,7 @@ public final class ToolInvocationEntry {
             AiTurnToolTrace.record(tool.getToolName(), 0L, AiTurnToolTrace.STATUS_REFUSED_PERMISSION);
             throw new Refused(Reason.PERMISSION_DENIED, site, readDenied.get());
         }
-        String result = execute(tool, call, context);
+        String result = cachedPayload != null ? cachedPayload : execute(tool, call, context);
         try {
             return hook.afterRead(site, tool, context, result);
         } catch (RuntimeException | StackOverflowError ex) {
