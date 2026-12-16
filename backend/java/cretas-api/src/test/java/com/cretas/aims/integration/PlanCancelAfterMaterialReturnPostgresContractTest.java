@@ -207,6 +207,11 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
     @Autowired OperatingReportGrossMarginQuery operatingMargin;
     @Autowired PendingProductionCost pendingProductionCost;
     @Autowired PendingSemiCostService costEntry;
+    @Autowired com.cretas.aims.repository.workflow.ApprovalWorkflowInstanceRepository costInstances;
+    @Autowired com.cretas.aims.repository.workflow.ApprovalHistoryRepository costHistories;
+    @Autowired com.cretas.aims.repository.workflow.OaActionIdempotencyLedgerRepository costLedgers;
+    @Autowired com.cretas.aims.repository.VoucherRepository costVouchers;
+    @Autowired com.cretas.aims.service.yield.impl.InterimSettleServiceImpl costSettlement;
     @MockBean com.cretas.aims.service.factory.WarehouseResolver warehouseResolver;
     @MockBean com.cretas.aims.service.processentry.ClerkProcessEntryService clerk;
     @MockBean com.cretas.aims.service.reversal.ReversalConsumptionCleanupService cleanup;
@@ -624,6 +629,12 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
                 status.setRollbackOnly();
             });
             assertThat(pythonMargin(day).get("pending_count").toString()).isEqualTo("1");
+            for (String mode : List.of("A","B","C","PENDING_CLOSE","POSTED")) {
+                tx.executeWithoutResult(status -> {
+                    verifySemiPolicy(mode,day,orderId,stock,entry);
+                    status.setRollbackOnly();
+                });
+            }
             when(workflows.startWorkflowIfConfigured(anyString(),anyString(),anyString(),any(),any()))
                     .thenAnswer(call -> {
                         var instance = ApprovalWorkflowInstance.builder().id(UUID.randomUUID().toString())
@@ -729,6 +740,77 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
             assertThat(smart.get("pending_count").toString()).isEqualTo("0");
             assertThat((BigDecimal) smart.get("cost")).isEqualByComparingTo(margin.getTotalCost());
             assertThat((BigDecimal) smart.get("revenue")).isEqualByComparingTo(margin.getTotalRevenue());
+        }
+    }
+
+    private void verifySemiPolicy(String mode, LocalDate day, String orderId, long stock,
+                                  PendingSemiCostService.Entry input) {
+        var previous = day.minusMonths(1).withDayOfMonth(1);
+        jdbc.update("UPDATE sales_delivery_records SET delivery_date=? WHERE factory_id=? AND sales_order_id=?",
+                previous,F,orderId);
+        boolean pending = mode.equals("PENDING_CLOSE") || mode.equals("POSTED");
+        jdbc.update("""
+                INSERT INTO accounting_periods(id,factory_id,year,month,status,created_at,updated_at)
+                VALUES ('previous-345',?,?,?,?,now(),now())
+                """,F,previous.getYear(),previous.getMonthValue(),pending ? "PENDING_CLOSE" : "CLOSED");
+        if (mode.equals("POSTED")) costDocument("POSTED",F,previous);
+        if (mode.equals("B") || mode.equals("C")) {
+            jdbc.update("INSERT INTO cost_period_policy(factory_id,mode,updated_by) VALUES(?,?,7)",F,mode);
+        }
+        com.cretas.aims.service.finance.FinishedInboundCostPostgresContractTest.ApprovalFixture fixture;
+        try {
+            fixture = com.cretas.aims.service.finance.FinishedInboundCostPostgresContractTest.approvalFixture(
+                    F,costInstances,costHistories,costLedgers,users,entityManager,costVouchers);
+        } catch (java.io.IOException ex) {
+            throw new AssertionError(ex);
+        }
+        var service = new PendingSemiCostService(unitContractService,jdbc,entityManager,users,permissions,
+                fixture.workflow(),costSettlement,productionCostConsistency);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"vouchers",fixture.vouchers());
+        org.springframework.test.util.ReflectionTestUtils.setField(fixture.controller(),"semiCosts",service);
+        if (mode.equals("C")) {
+            assertCostConflict(() -> service.enter(F,stock,input),"COST_REOPEN");
+            return;
+        }
+        var result = service.enter(F,stock,input);
+        if (mode.equals("PENDING_CLOSE")) {
+            assertThat(result.workflowId()).isNull();
+            assertThat(result.updatedBatches()).isOne();
+            return;
+        }
+        assertThat(result.workflowId()).isNotNull();
+        var reviewer = new com.cretas.aims.entity.User();
+        reviewer.setId(97L);
+        reviewer.setUsername("reviewer");
+        reviewer.setFactoryId(F);
+        reviewer.setIsActive(true);
+        reviewer.setRoleCode("finance_manager");
+        doReturn(java.util.Optional.of(reviewer)).when(users).findByIdAndFactoryId(97L,F);
+        fixture.controller().executeAction(F,result.workflowId(),"Bearer 97",
+                new com.cretas.aims.controller.workflow.WorkflowInstanceController.WorkflowActionRequest(
+                        "APPROVE","审核",UUID.randomUUID().toString(),"check"));
+        entityManager.flush();
+        assertThat(jdbc.queryForObject("SELECT unit_cost FROM semi_finished_inventory WHERE factory_id=? AND id=?",
+                BigDecimal.class,F,stock)).isEqualByComparingTo("10");
+        boolean restate = mode.equals("B");
+        assertThat(jdbc.queryForObject("""
+                SELECT v.total_debit FROM cost_period_adjustments a JOIN vouchers v ON v.factory_id=a.factory_id
+                    AND v.id=a.voucher_id AND v.voucher_date=a.posting_date AND v.status='POSTED'
+                WHERE a.factory_id=? AND a.entry_id=? AND a.original_month=?
+                    AND date_trunc('month',v.voucher_date)=?
+                """,BigDecimal.class,F,result.entryId(),previous,restate ? previous : day.withDayOfMonth(1)))
+                .isEqualByComparingTo("7"); // Only the previously unpriced shipment. The other 6 was already costed.
+        var margin = shipmentMargin.generate(F,previous,previous);
+        if (restate) {
+            assertThat(margin.getGrossProfit()).isEqualByComparingTo("92");
+        } else {
+            assertThat(margin.getGrossProfit()).isNull();
+            assertThat(margin.getPendingProductionCostMessage()).contains(java.time.YearMonth.from(day).toString());
+            assertThat(profitReports.getSalesOrderProductProfitDetail(F,orderId,90).getFirst()
+                    .getPendingProductionCostMessage()).contains(java.time.YearMonth.from(day).toString());
+            assertThat(jdbc.queryForObject("SELECT cost_unit_price FROM sales_order_items WHERE sales_order_id=?",
+                    BigDecimal.class,orderId)).isEqualByComparingTo("3");
+            assertThat(pythonMargin(day).get("pending_count").toString()).isEqualTo("1");
         }
     }
 

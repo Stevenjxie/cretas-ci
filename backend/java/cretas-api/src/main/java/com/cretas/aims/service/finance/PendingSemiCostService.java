@@ -162,9 +162,9 @@ public class PendingSemiCostService {
     public void approve(String factory,String entry,String workflowId,long author,long reviewer) {
         ProductionCostConsistency.lockFactory(em,factory);
         em.flush();
-        record Review(Pool pool,BigDecimal cost,boolean applied) {}
+        record Review(Pool pool,BigDecimal cost) {}
         var reviews = jdbc.query("""
-                SELECT a.stock_id,a.plan_id,a.anchor,a.unit,a.quantity,i.version,a.unit_cost,i.unit_cost
+                SELECT a.stock_id,a.plan_id,a.anchor,a.unit,a.quantity,i.version,a.unit_cost
                 FROM pending_semi_cost_entries a JOIN semi_finished_inventory i ON i.factory_id=a.factory_id
                     AND i.id=a.stock_id AND i.intermediate_batch_no=a.anchor AND i.unit=a.unit
                     AND i.produced_quantity=a.quantity AND i.deleted_at IS NULL
@@ -173,7 +173,7 @@ public class PendingSemiCostService {
                 WHERE a.factory_id=? AND a.id=? AND a.workflow_id=? AND a.entered_by=?
                     AND (i.unit_cost IS NULL OR i.unit_cost=a.unit_cost) FOR UPDATE OF a,i
                 """,(rs,n) -> new Review(new Pool(rs.getLong(1),rs.getString(2),rs.getString(3),null,
-                rs.getBigDecimal(5),rs.getString(4),rs.getLong(6),0,0),rs.getBigDecimal(7),rs.getBigDecimal(8)!=null),
+                rs.getBigDecimal(5),rs.getString(4),rs.getLong(6),0,0),rs.getBigDecimal(7)),
                 factory,entry,workflowId,author);
         if (reviews.size()!=1 || reviewer==author) throw conflict("STALE");
         var review = reviews.getFirst();
@@ -297,8 +297,10 @@ public class PendingSemiCostService {
                     SELECT end_time FROM production_plans WHERE factory_id=? AND id=?
                     UNION SELECT posted_at FROM production_interim_settlement
                         WHERE factory_id=? AND production_plan_id=? AND deleted_at IS NULL
-                    UNION SELECT m.order_date FROM semi_cost_shipments m JOIN finished_goods_batches f
-                      ON f.factory_id=m.factory_id AND f.id=m.batch_id WHERE m.factory_id=? AND f.production_plan_id=?
+                    UNION SELECT dates.d FROM semi_cost_shipments m JOIN finished_goods_batches f
+                      ON f.factory_id=m.factory_id AND f.id=m.batch_id
+                      CROSS JOIN LATERAL (VALUES (m.order_date),(m.delivery_date),(m.event_time)) dates(d)
+                      WHERE m.factory_id=? AND f.production_plan_id=?
                 )
                 SELECT EXISTS(SELECT 1 FROM dates JOIN cost_locked_months period
                   ON period.month_start=date_trunc('month',d) WHERE period.factory_id=?)

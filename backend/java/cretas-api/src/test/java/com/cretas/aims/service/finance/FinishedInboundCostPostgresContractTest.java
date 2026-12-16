@@ -53,7 +53,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="CRETAS_WORKFLOW_PG_VERIFY", matches="true")
-class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFixture {
+public class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFixture {
     @Autowired UnitContractService units;
     @Autowired com.cretas.aims.repository.VoucherRepository voucherRepo;
     @Autowired FinishedGoodsBatchRepository batches;
@@ -68,6 +68,55 @@ class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFixture {
     private PendingFinishedCostService costs;
     private Tenant own;
     private AuthenticatedActor actor;
+
+    public record ApprovalFixture(WorkflowInstanceController controller,WorkflowEngineServiceImpl workflow,
+                                  com.cretas.aims.service.voucher.VoucherService vouchers) {}
+
+    public static ApprovalFixture approvalFixture(String factoryId,ApprovalWorkflowInstanceRepository instances,
+            ApprovalHistoryRepository histories,OaActionIdempotencyLedgerRepository ledgers,
+            com.cretas.aims.repository.UserRepository users, jakarta.persistence.EntityManager em,
+            com.cretas.aims.repository.VoucherRepository voucherRepo) throws java.io.IOException {
+        var om = new com.fasterxml.jackson.databind.ObjectMapper();
+        var nodes = List.of(
+                ApprovalWorkflowNode.builder().id("start").type("start").build(),
+                ApprovalWorkflowNode.builder().id("check").type("approval")
+                        .config(Map.of("approverRoles",List.of("finance_manager"))).build(),
+                ApprovalWorkflowNode.builder().id("yes").type("end").config(Map.of("outcome","APPROVED")).build(),
+                ApprovalWorkflowNode.builder().id("no").type("end").config(Map.of("outcome","REJECTED")).build());
+        var edges = List.of(
+                ApprovalWorkflowEdge.builder().id("e0").source("start").target("check").build(),
+                ApprovalWorkflowEdge.builder().id("e1").source("check").target("yes").condition("#decision == 'APPROVE'").build(),
+                ApprovalWorkflowEdge.builder().id("e2").source("check").target("no").condition("#decision == 'REJECT'").priority(1).build());
+        var canvas = ApprovalWorkflow.builder().id(UUID.randomUUID().toString()).factoryId(factoryId)
+                .decisionType(DecisionType.INVENTORY_ADJUSTMENT_APPROVAL).name("成品成本")
+                .nodesJson(om.writeValueAsString(nodes)).edgesJson(om.writeValueAsString(edges))
+                .startNodeId("start").version(1).publishStatus("published").enabled(true).build();
+        ApprovalWorkflowService definitions = new ApprovalWorkflowServiceImpl(null,om) {
+            @Override public Optional<ApprovalWorkflow> getByIdForUpdate(String factory,String id) {
+                return getById(factory,id);
+            }
+            @Override public Optional<ApprovalWorkflow> getById(String factory,String id) {
+                return Optional.of(canvas).filter(c -> factoryId.equals(factory) && c.getId().equals(id));
+            }
+            @Override public Optional<ApprovalWorkflow> getActiveByDecisionType(String factory,DecisionType type) {
+                return Optional.of(canvas).filter(c -> factoryId.equals(factory) && type==c.getDecisionType());
+            }
+        };
+        var workflow = new WorkflowEngineServiceImpl(instances,histories,definitions,
+                new com.cretas.aims.service.workflow.SandboxedSpelEvaluator(),null);
+        var registry = new com.cretas.aims.service.workflow.DecisionTypeMetadataRegistry();
+        registry.init();
+        ReflectionTestUtils.setField(workflow,"decisionTypeMetadataRegistry",registry);
+        var mobile = mock(MobileService.class);
+        when(mobile.getUserFromToken(anyString())).thenAnswer(c ->
+                UserDTO.builder().id(Long.valueOf((String)c.getArgument(0))).build());
+        var controller = new WorkflowInstanceController(workflow,definitions,users,mobile,null,null,null,null);
+        ReflectionTestUtils.setField(controller,"oaActionIdempotencyService",new OaActionIdempotencyService(ledgers,em,om));
+        var vouchers = new com.cretas.aims.service.voucher.impl.VoucherServiceImpl(
+                voucherRepo,null,null,null,null,null,null,null,null,null,null);
+        ReflectionTestUtils.setField(vouchers,"entityManager",em);
+        return new ApprovalFixture(controller,workflow,vouchers);
+    }
 
     @BeforeEach
     void setup() throws java.io.IOException {
@@ -85,47 +134,12 @@ class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFixture {
                 .execute(jdbc.getDataSource());
         new ResourceDatabasePopulator(new ClassPathResource("db/flyway/V20261216_6859__cost_period_policy.sql"))
                 .execute(jdbc.getDataSource());
-        var om = new com.fasterxml.jackson.databind.ObjectMapper();
-        var nodes = List.of(
-                ApprovalWorkflowNode.builder().id("start").type("start").build(),
-                ApprovalWorkflowNode.builder().id("check").type("approval")
-                        .config(Map.of("approverRoles",List.of("finance_manager"))).build(),
-                ApprovalWorkflowNode.builder().id("yes").type("end").config(Map.of("outcome","APPROVED")).build(),
-                ApprovalWorkflowNode.builder().id("no").type("end").config(Map.of("outcome","REJECTED")).build());
-        var edges = List.of(
-                ApprovalWorkflowEdge.builder().id("e0").source("start").target("check").build(),
-                ApprovalWorkflowEdge.builder().id("e1").source("check").target("yes").condition("#decision == 'APPROVE'").build(),
-                ApprovalWorkflowEdge.builder().id("e2").source("check").target("no").condition("#decision == 'REJECT'").priority(1).build());
-        var canvas = ApprovalWorkflow.builder().id(UUID.randomUUID().toString()).factoryId(F)
-                .decisionType(DecisionType.INVENTORY_ADJUSTMENT_APPROVAL).name("成品成本")
-                .nodesJson(om.writeValueAsString(nodes)).edgesJson(om.writeValueAsString(edges))
-                .startNodeId("start").version(1).publishStatus("published").enabled(true).build();
-        ApprovalWorkflowService definitions = new ApprovalWorkflowServiceImpl(null,om) {
-            @Override public Optional<ApprovalWorkflow> getByIdForUpdate(String factory,String id) {
-                return getById(factory,id);
-            }
-            @Override public Optional<ApprovalWorkflow> getById(String factory,String id) {
-                return Optional.of(canvas).filter(c -> F.equals(factory) && c.getId().equals(id));
-            }
-            @Override public Optional<ApprovalWorkflow> getActiveByDecisionType(String factory,DecisionType type) {
-                return Optional.of(canvas).filter(c -> F.equals(factory) && type==c.getDecisionType());
-            }
-        };
-        var workflow = new WorkflowEngineServiceImpl(instances,histories,definitions,
-                new com.cretas.aims.service.workflow.SandboxedSpelEvaluator(),null);
-        var registry = new com.cretas.aims.service.workflow.DecisionTypeMetadataRegistry();
-        registry.init();
-        ReflectionTestUtils.setField(workflow,"decisionTypeMetadataRegistry",registry);
-        var mobile = mock(MobileService.class);
-        when(mobile.getUserFromToken(anyString())).thenAnswer(c ->
-                UserDTO.builder().id(Long.valueOf((String)c.getArgument(0))).build());
-        controller = new WorkflowInstanceController(workflow,definitions,users,mobile,null,null,null,null);
-        ReflectionTestUtils.setField(controller,"oaActionIdempotencyService",new OaActionIdempotencyService(ledgers,em,om));
+        var approval = approvalFixture(F,instances,histories,ledgers,users,em,voucherRepo);
+        controller = approval.controller();
+        var workflow = approval.workflow();
+        var vouchers = approval.vouchers();
         costs = new PendingFinishedCostService(units,jdbc,em,users,permissions,workflow,
                 new ProductionCostConsistency(em,null));
-        var vouchers = new com.cretas.aims.service.voucher.impl.VoucherServiceImpl(
-                voucherRepo,null,null,null,null,null,null,null,null,null,null);
-        ReflectionTestUtils.setField(vouchers,"entityManager",em);
         ReflectionTestUtils.setField(costs,"vouchers",vouchers);
         ReflectionTestUtils.setField(controller,"finishedCosts",costs);
         own = tenant(F);
@@ -253,6 +267,12 @@ class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFixture {
         reviewer.setPasswordHash("unused");
         em.persist(reviewer);
         close(START);
+        if ("APPROVE".equals(action)) {
+            var open = order(own,"open","30","0");
+            open.setOrderDate(START.plusMonths(1));
+            shipment(own,open,"open",START.plusMonths(1),orderItem(own,open,"3","10"),"3","10");
+            flush();
+        }
         // Only delivery_date is in November.
         jdbc.update("update batch_lineage_edges set event_time='2026-10-20' where factory_id=?",F);
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
@@ -300,6 +320,12 @@ class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFixture {
                 if (!restate) {
                     assertThat(price).isEqualByComparingTo("6");
                     assertThat(service.summarize(F,START,END).getCost()).isNull();
+                    if ("APPROVE".equals(action)) {
+                        assertThat(service.summarize(F,START.plusMonths(1),END.plusMonths(1)).getCost())
+                                .isEqualByComparingTo("18");
+                        assertThat(jdbc.queryForObject("select cost_unit_price from sales_order_items where sales_order_id=?",
+                                BigDecimal.class,F+"-open")).isEqualByComparingTo("6");
+                    }
                     assertThat(service.generate(F,START,END).getRows().getFirst().getSources().getFirst()
                             .getUnavailableReason()).contains(month.toString());
                     assertThat(smartBi().get("pending_count").toString()).isEqualTo("1");
