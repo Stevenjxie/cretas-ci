@@ -9,6 +9,7 @@ import pytest_asyncio
 
 from tests.analysis_cache_fixtures import analysis_cache  # noqa: F401
 from . import finance_sources
+from .conversation import facts_for, limitations_for
 from .test_cashflow_permissions import (
     MASKED_CASH_FLOW_DTO, caller, cards_for, finance_http, recommendations,  # noqa: F401
 )
@@ -146,3 +147,56 @@ async def test_close_warnings_and_all_skipped(snapshots):
         data = await recommendations(client)
         assert not cards_for(data, 'historical-inventory')
         assert '2 个物料未计入' in str(data['unavailable'])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("locale,label", [
+    ("zh-CN", "已关账，无月末库存快照"),
+    ("en-US", "Closed, no month-end stock snapshot"),
+    ("it-IT", "Periodo chiuso, nessuna istantanea delle scorte di fine mese"),
+])
+async def test_period_status(snapshots, locale, label):
+    await snapshots.execute("""
+        INSERT INTO accounting_periods VALUES
+            ('mar','F006',2026,3,'CLOSED'), ('apr','F006',2026,4,'OPEN'), ('may','other',2026,5,'CLOSED');
+        INSERT INTO inventory_ledger_snapshots VALUES
+            (3,'other','mar','A','kg',999,0,999,'PERIOD_CLOSE',NULL),
+            (4,'F006','mar','A','kg',999,0,999,'PERIOD_CLOSE',now()),
+            (5,'F006','mar','A','kg',999,0,999,'OTHER',NULL);
+        INSERT INTO operation_logs VALUES
+            (5,'other','mar','CREATE_INVENTORY_SNAPSHOTS','{"skippedMaterials":{"A":"NEGATIVE_OWN_STOCK"}}');
+    """)
+    async with caller(locale=locale, role="viewer") as client:
+        data = await recommendations(client)
+        [card] = cards_for(data, 'historical-inventory')
+        assert label in str(data["unavailable"])
+        assert any('NOT_CLOSED' in gap['id'] and gap['title'] == '2026-04-30' for gap in data['unavailable'])
+        assert label in str(card["findings"]["attention"])
+        assert label in str(limitations_for([card], []))
+        assert [fact["value"] for fact in facts_for([card])] == [label]
+        assert label in str(card["kpis"]) and "73591" not in str(card)
+        assert "2026-05" not in str(card)
+        detail = await client.post('/factory-details', json={'context_id': card['detailContext']['id']})
+        assert detail.status_code == 403
+        assert card["chart"]["echartsOption"]["series"][0]["data"] == [20, 12]
+    async with caller(locale=locale, role="department_admin") as client:
+        [card] = cards_for(await recommendations(client), 'historical-inventory')
+        assert [fact["value"] for fact in facts_for([card])] == [label]
+        detail = await client.post('/factory-details', json={'context_id': card['detailContext']['id']})
+        assert detail.status_code == 200, detail.text
+        records = detail.json()['data']['rows']
+        assert records[-1]['快照状态'] == label and records[-1]['库存数量'] is None
+        assert records[-1]['期末库存金额'] is None
+        assert float(records[1]['期末库存金额']) == 73591.25
+    rows = await snapshots.fetch(finance_sources.HISTORY_SQL, "F006", None, None)
+    assert [r["period_status"] for r in rows] == [
+        "HAS_SNAPSHOT", "HAS_SNAPSHOT", "HAS_SNAPSHOT", "HAS_SNAPSHOT",
+        "CLOSED_NO_SNAPSHOT", "NOT_CLOSED"]
+    await snapshots.execute("DELETE FROM pg_temp.inventory_ledger_snapshots")
+    rows = await snapshots.fetch(finance_sources.HISTORY_AMOUNT_SQL, "F006", None, None)
+    assert [r["period_status"] for r in rows] == [
+        "CLOSED_NO_SNAPSHOT", "HAS_SNAPSHOT", "HAS_SNAPSHOT", "CLOSED_NO_SNAPSHOT", "NOT_CLOSED"]
+    async with caller(locale=locale) as client:
+        data = await recommendations(client)
+        assert not cards_for(data, 'historical-inventory')
+        assert label in str(data["unavailable"])
