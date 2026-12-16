@@ -61,11 +61,15 @@ public class PendingSemiCostService {
                         SELECT 1 FROM pending_semi_feeds feed JOIN finished_goods_batches fg
                           ON fg.factory_id=feed.factory_id AND fg.id=feed.batch_id AND fg.unit_cost IS NULL
                         WHERE feed.factory_id=i.factory_id AND feed.anchor=i.intermediate_batch_no AND feed.needs_price)
-                      AND EXISTS (
+                      -- Materialized steps post the stock anchor in the settlement.
+                      -- SAVED_SFI steps already posted at save time and carry it on the row.
+                      AND (src.summary#>'{reversalDetail,sfiIn}' @>
+                             jsonb_build_array(jsonb_build_object('anchor',i.intermediate_batch_no))
+                        OR EXISTS (
                         SELECT 1 FROM process_sheet_rows r
                         WHERE r.factory_id=src.factory_id AND r.plan_id=src.production_plan_id
                           AND r.interim_settled_at=src.posted_at AND r.deleted_at IS NULL
-                          AND r.batch_number=i.intermediate_batch_no AND r.row_payload->>'finished'='false'))
+                          AND r.batch_number=i.intermediate_batch_no AND r.row_payload->>'finished'='false')))
                   ) HAVING count(DISTINCT src.production_plan_id)=1)
             JOIN production_plans p ON p.id=s.production_plan_id AND p.factory_id=i.factory_id
                 AND p.status='COMPLETED' AND p.deleted_at IS NULL

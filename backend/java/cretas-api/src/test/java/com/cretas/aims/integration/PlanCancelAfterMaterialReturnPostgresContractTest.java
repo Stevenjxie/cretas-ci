@@ -699,12 +699,13 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
         producer.setPlanId(plan);
         producer.setProcessCode("SEASON");
         producer.setClientRowId("season-345");
-        producer.setBatchNumber(anchor);
+        producer.setBatchNumber("PB-season-" + plan);
         producer.setRowStatus(ProcessSheetRow.STATUS_SAVED_SFI);
         producer.setSubmissionStatus(ProcessSheetRow.SUBMISSION_SUBMITTED);
         producer.setInterimSettledAt(output.getInterimSettledAt().minusMinutes(1));
-        interimSettlements.save(ProductionInterimSettlement.builder()
-                .factoryId(F).productionPlanId(plan).sessionSeq(0).postedBy(7L)
+        jdbc.update("UPDATE production_interim_settlement SET session_seq=2 WHERE factory_id=? AND production_plan_id=?", F, plan);
+        var earlier = interimSettlements.save(ProductionInterimSettlement.builder()
+                .factoryId(F).productionPlanId(plan).sessionSeq(1).postedBy(7L)
                 .postedAt(producer.getInterimSettledAt()).summary(Map.of("finishedQuantity", 0)).build());
         producer.setRowPayload("""
                 {"productTypeId":"SFI-1","outputQuantity":1,"finished":false,"seasoningStep":true,
@@ -722,6 +723,15 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
         entityManager.flush();
         jdbc.update("UPDATE production_plans SET status='COMPLETED' WHERE factory_id=? AND id=?", F, plan);
         jdbc.update("UPDATE finished_goods_batches SET produced_quantity=2 WHERE factory_id=? AND production_plan_id=? AND unit_cost IS NULL", F, plan);
+        // A feed alone does not prove which accounting period owns the stock.
+        assertThat(costEntry.list(F)).extracting(PendingSemiCostService.Pool::batch).doesNotContain(anchor);
+        earlier.setSummary(Map.of("reversalDetail", Map.of("sfiIn", List.of(Map.of("anchor", anchor)))));
+        entityManager.flush();
+        assertThat(costEntry.list(F)).extracting(PendingSemiCostService.Pool::batch).contains(anchor);
+        // Restore the live SAVED_SFI shape, with no settlement stock-in detail.
+        earlier.setSummary(Map.of("finishedQuantity", 0));
+        producer.setBatchNumber(anchor);
+        entityManager.flush();
         var before = costEntry.list(F);
         assertThat(before).extracting(PendingSemiCostService.Pool::batch).contains(first.batch(), anchor);
         var partial = costEntry.enter(F, first.stockId(), new PendingSemiCostService.Entry(
