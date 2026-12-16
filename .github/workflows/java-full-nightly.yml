@@ -187,6 +187,18 @@ jobs:
       - name: Select this shard
         run: python3 scripts/ci/java_nightly.py select >> "$GITHUB_ENV"
 
+      - name: Validate Maven parent and model before tests
+        working-directory: backend/java/cretas-api
+        run: |
+          set -euo pipefail
+          MVN=$(bash "$GITHUB_WORKSPACE/scripts/ci/resolve-maven.sh")
+          # DNS and cached parent-resolution failures can bypass HTTP retries.
+          for attempt in 1 2 3; do
+            "$MVN" -B -V -q -U validate -Daether.connector.http.retryHandler.count=3 -Daether.connector.http.connectionMaxTtl=60 && break
+            if (( attempt == 3 )); then exit 2; fi
+            sleep "$((attempt * 5))"
+          done
+
       - name: Run the full Java suite
         id: full-suite
         working-directory: backend/java/cretas-api
@@ -226,7 +238,7 @@ jobs:
           /usr/bin/time -v -o "$RUNNER_TEMP/java-full-resources.txt" \
           bash "$GITHUB_WORKSPACE/scripts/ci/run-with-test-postgres.sh" bash -c '
             set -euo pipefail
-            env -u CRETAS_WORKFLOW_PG_VERIFY -u SHARD -u NIGHTLY_TESTS \
+            env -u CRETAS_WORKFLOW_PG_VERIFY -u SHARD -u NIGHTLY_TESTS -u NIGHTLY_PG_TESTS \
                 -u SMARTBI_PG_DSN \
                 -u CRETAS_WORKFLOW_PG_URL \
                 -u CRETAS_WORKFLOW_PG_USER \
@@ -234,7 +246,7 @@ jobs:
                 -u SPRING_DATASOURCE_URL \
                 -u SPRING_DATASOURCE_USERNAME \
                 -u SPRING_DATASOURCE_PASSWORD \
-                "$MVN" -B test \
+                "$MVN" -B test -Daether.connector.http.retryHandler.count=3 -Daether.connector.http.connectionMaxTtl=60 \
                   -Dmaven.test.failure.ignore=true \
                   -Dtest=!FactoryConfigServiceImplReorderIT"${NIGHTLY_TESTS:+,$NIGHTLY_TESTS}" \
                   -Dspring.profiles.active=test \
@@ -268,7 +280,7 @@ jobs:
             SPRING_DATASOURCE_URL="$CRETAS_WORKFLOW_PG_URL" \
             SPRING_DATASOURCE_USERNAME="$CRETAS_WORKFLOW_PG_USER" \
             SPRING_DATASOURCE_PASSWORD="$CRETAS_WORKFLOW_PG_PASSWORD" \
-            "$MVN" -B test \
+            "$MVN" -B test -Daether.connector.http.retryHandler.count=3 -Daether.connector.http.connectionMaxTtl=60 \
               -Dmaven.test.failure.ignore=true \
               -Dtest=FactoryConfigServiceImplReorderIT \
               -Dspring.profiles.active=test \
@@ -294,6 +306,24 @@ jobs:
               raise SystemExit(86)
           PY
           '
+
+      - uses: actions/setup-python@v5
+        if: contains(env.NIGHTLY_PG_TESTS, '.FactoryDataPackageRestorePostgresContractTest')
+        with:
+          python-version: '3.12'
+
+      - name: Run switch-gated PostgreSQL classes
+        id: pg-suite
+        working-directory: backend/java/cretas-api
+        env:
+          MAVEN_OPTS: -Xmx2g
+        run: |
+          set -euo pipefail
+          MVN=$(bash "$GITHUB_WORKSPACE/scripts/ci/resolve-maven.sh")
+          /usr/bin/time -v -o "$RUNNER_TEMP/java-pg-resources.txt" \
+            python3 "$GITHUB_WORKSPACE/scripts/ci/nightly_pg.py" "$MVN" -B test -Daether.connector.http.retryHandler.count=3 -Daether.connector.http.connectionMaxTtl=60 \
+              -Dmaven.test.failure.ignore=true -Dspring.profiles.active=test \
+              -DargLine="-XX:+EnableDynamicAgentLoading -Xshare:off -Xmx${CRETAS_JAVA_NIGHTLY_XMX:-3g}"
 
       - name: Full-suite instrument gate
         if: always()
@@ -352,6 +382,7 @@ jobs:
           name: java-inventory-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}/java-full-resources.txt
+            ${{ runner.temp }}/java-pg-resources.txt
             ${{ runner.temp }}/java-case-inventory.json
           if-no-files-found: warn
 
@@ -361,6 +392,7 @@ jobs:
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           SUITE_OUTCOME: ${{ steps.full-suite.outcome }}
+          PG_OUTCOME: ${{ steps.pg-suite.outcome }}
           GATE_STATUS: ${{ job.status }}
         run: python3 scripts/ci/java_nightly.py measure >> "$GITHUB_STEP_SUMMARY"
 
