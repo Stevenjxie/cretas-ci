@@ -16,6 +16,17 @@ import java.util.List;
 public class PendingFinishedCostController {
     private final PendingFinishedCostService costs;
 
+    @GetMapping("/policy")
+    public ApiResponse<com.cretas.aims.service.finance.CostPeriodPolicy> policy(@PathVariable String factoryId) {
+        return ApiResponse.success(costs.policy(factoryId));
+    }
+
+    @PostMapping("/policy")
+    public ApiResponse<com.cretas.aims.service.finance.CostPeriodPolicy> configure(@PathVariable String factoryId,
+            @RequestBody com.cretas.aims.service.finance.CostPeriodPolicy policy) {
+        return ApiResponse.success(costs.configure(factoryId,policy));
+    }
+
     @GetMapping
     public ApiResponse<List<PendingFinishedCostService.Pool>> list(@PathVariable String factoryId) {
         return ApiResponse.success(costs.list(factoryId));

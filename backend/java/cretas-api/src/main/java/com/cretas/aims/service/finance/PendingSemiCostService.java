@@ -30,6 +30,9 @@ public class PendingSemiCostService {
     private final WorkflowEngineService workflow;
     private final InterimSettleServiceImpl settlement;
     private final ProductionCostConsistency consistency;
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.cretas.aims.service.voucher.VoucherService vouchers;
 
     public record Pool(long stockId, String planId, String batch, String product, BigDecimal quantity,
                        String unit, long version, long outputs, long shipments) {}
@@ -152,13 +155,45 @@ public class PendingSemiCostService {
                 """, entry,factory,stock,pool.planId(),pool.batch(),pool.unit(),pool.quantity(),input.unitCost(),
                 input.documentRef().trim(),input.attachmentRef(),version,input.idempotencyKey().trim(),author);
 
+        return replay(factory,stock,input,pool,entry,version,author,null);
+    }
+
+    @Transactional
+    public void approve(String factory,String entry,String workflowId,long author,long reviewer) {
+        ProductionCostConsistency.lockFactory(em,factory);
+        em.flush();
+        record Review(Pool pool,BigDecimal cost,boolean applied) {}
+        var reviews = jdbc.query("""
+                SELECT a.stock_id,a.plan_id,a.anchor,a.unit,a.quantity,i.version,a.unit_cost,i.unit_cost
+                FROM pending_semi_cost_entries a JOIN semi_finished_inventory i ON i.factory_id=a.factory_id
+                    AND i.id=a.stock_id AND i.intermediate_batch_no=a.anchor AND i.unit=a.unit
+                    AND i.produced_quantity=a.quantity AND i.deleted_at IS NULL
+                JOIN approval_workflow_instances w ON w.id=a.workflow_id AND w.factory_id=a.factory_id
+                    AND w.business_entity_id=a.id AND w.status='APPROVED'
+                WHERE a.factory_id=? AND a.id=? AND a.workflow_id=? AND a.entered_by=?
+                    AND (i.unit_cost IS NULL OR i.unit_cost=a.unit_cost) FOR UPDATE OF a,i
+                """,(rs,n) -> new Review(new Pool(rs.getLong(1),rs.getString(2),rs.getString(3),null,
+                rs.getBigDecimal(5),rs.getString(4),rs.getLong(6),0,0),rs.getBigDecimal(7),rs.getBigDecimal(8)!=null),
+                factory,entry,workflowId,author);
+        if (reviews.size()!=1 || reviewer==author) throw conflict("STALE");
+        var review = reviews.getFirst();
+        var pool = review.pool();
+        replay(factory,pool.stockId(),new Entry(review.cost(),null,null,pool.version(),null,pool.unit()),
+                pool,entry,pool.version()+1,author,reviewer);
+    }
+
+    private Result replay(String factory,long stock,Entry input,Pool pool,String entry,long version,
+                          long author,Long reviewer) {
         List<String> frozen = new ArrayList<>();
         // Freeze the entire replay before updating even the semi stock. A single anchor
         // may feed multiple plans and order items with different shipment months.
-        var posted = postedShipment(jdbc,factory,pool.batch(),false);
-        boolean sourceClosed = posted!=null || closed(factory,pool.planId());
+        var posted = reviewer==null ? postedShipment(jdbc,factory,pool.batch(),false) : null;
+        boolean sourceClosed = reviewer==null && (posted!=null || closed(factory,pool.planId()));
+        boolean alreadyApplied = reviewer!=null && Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT unit_cost IS NOT NULL FROM semi_finished_inventory WHERE factory_id=? AND id=?",
+                Boolean.class,factory,stock));
         if (sourceClosed) frozen.add(pool.planId());
-        else if (jdbc.update("""
+        else if (!alreadyApplied && jdbc.update("""
                 UPDATE semi_finished_inventory SET unit_cost=?, accumulated_cost=round(produced_quantity*?,2),
                     updated_at=now(), version=version+1 WHERE factory_id=? AND id=? AND version=? AND unit_cost IS NULL
                 """, input.unitCost(),input.unitCost(),factory,stock,pool.version())!=1) throw conflict("STALE");
@@ -186,7 +221,7 @@ public class PendingSemiCostService {
         List<PendingOutput> pending = new ArrayList<>();
         // Several pending pools may feed one output. Only the last price completes it.
         for (Output out : outputs) {
-            if (posted!=null || closed(factory,out.plan())) {
+            if (reviewer==null && (sourceClosed || closed(factory,out.plan()))) {
                 frozen.add(out.id());
                 continue;
             }
@@ -213,9 +248,11 @@ public class PendingSemiCostService {
             jdbc.update("INSERT INTO pending_semi_cost_effects VALUES(?,'FINISHED',?,NULL,?)",entry,out.id(),cost);
             updated++;
         }
+        if (reviewer!=null) CostPeriodPolicy.read(jdbc,factory).adjust(jdbc,vouchers,factory,entry,reviewer);
         if (updated>0) refreshOrderItems(factory,entry);
         String workflowId = null;
         if (!frozen.isEmpty()) {
+            CostPeriodPolicy.read(jdbc,factory).requireAdjustment();
             var instance = workflow.startWorkflowIfConfigured(factory,"INVENTORY_ADJUSTMENT",entry,
                     Map.of("requestType","SEMI_COST_ADJUSTMENT","batch",pool.batch(),"planId",pool.planId(),
                             "frozenTargets",frozen,"unit",pool.unit(),"quantity",pool.quantity()),author)
@@ -250,7 +287,7 @@ public class PendingSemiCostService {
 
     private boolean closed(String factory, String plan) {
         try {
-            consistency.assertAffectedPeriodsOpen(factory,plan);
+            consistency.assertAffectedPeriodsOpen(factory,plan,!CostPeriodPolicy.read(jdbc,factory).freezePending());
         } catch (BusinessException ex) {
             if ("COST_PERIOD_NOT_OPEN".equals(ex.getErrorCode())) return true;
             throw ex;
@@ -263,9 +300,8 @@ public class PendingSemiCostService {
                     UNION SELECT m.order_date FROM semi_cost_shipments m JOIN finished_goods_batches f
                       ON f.factory_id=m.factory_id AND f.id=m.batch_id WHERE m.factory_id=? AND f.production_plan_id=?
                 )
-                SELECT EXISTS(SELECT 1 FROM dates JOIN accounting_periods period
-                  ON period.year=extract(year FROM d) AND period.month=extract(month FROM d)
-                  WHERE period.factory_id=? AND period.deleted_at IS NULL AND period.status<>'OPEN')
+                SELECT EXISTS(SELECT 1 FROM dates JOIN cost_locked_months period
+                  ON period.month_start=date_trunc('month',d) WHERE period.factory_id=?)
                 """,Boolean.class,factory,plan,factory,plan,factory,plan,factory));
     }
 
@@ -297,7 +333,7 @@ public class PendingSemiCostService {
                       ON v.factory_id=? AND v.voucher_date>=date_trunc('month',d)
                       AND v.voucher_date<date_trunc('month',d)+interval '1 month'
                     WHERE v.deleted_at IS NULL AND v.status='POSTED' AND v.original_voucher_id IS NULL
-                      AND v.source_business_type<>'VOUCHER_REVERSAL' AND v.voucher_type='COST_CARRYOVER'
+                      AND v.source_business_type IS DISTINCT FROM 'VOUCHER_REVERSAL' AND v.source_business_type IS DISTINCT FROM 'COST_ADJUSTMENT' AND v.voucher_type='COST_CARRYOVER'
                     UNION ALL
                     SELECT d,x.id FROM dates JOIN voucher_export_records x
                       ON x.factory_id=? AND d BETWEEN x.period_start AND x.period_end
@@ -336,6 +372,10 @@ public class PendingSemiCostService {
                     SELECT ?,'ORDER_ITEM',CAST(i.id AS text),i.cost_unit_price,p.price
                     FROM prices p JOIN sales_order_items i ON i.id=p.item_id
                     JOIN sales_orders so ON so.id=i.sales_order_id AND so.factory_id=?
+                    WHERE NOT EXISTS (SELECT 1 FROM semi_cost_shipments s JOIN batch_lineage_edges b
+                        ON b.factory_id=s.factory_id AND b.source_id=s.batch_id AND b.deleted_at IS NULL
+                        AND b.meta->>'deliveryItemId'=CAST(s.line_id AS text)
+                        WHERE s.factory_id=so.factory_id AND s.item_id=i.id AND b.meta->>'costOrderFrozen'='true')
                     RETURNING target_id,new_price
                 )
                 UPDATE sales_order_items i SET cost_unit_price=a.new_price,updated_at=now()

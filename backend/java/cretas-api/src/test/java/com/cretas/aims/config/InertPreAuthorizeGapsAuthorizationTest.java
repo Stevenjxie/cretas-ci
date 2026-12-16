@@ -161,6 +161,8 @@ class InertPreAuthorizeGapsAuthorizationTest {
             registry.registerSingleton("aiReportPromptConfigService", promptConfigs);
             // WorkflowInstanceController
             registry.registerSingleton("workflowEngine", workflowEngine);
+            registry.registerSingleton("semiCosts",
+                    mock(com.cretas.aims.service.finance.PendingSemiCostService.class));
             registry.registerSingleton("finishedCosts",
                     mock(com.cretas.aims.service.finance.PendingFinishedCostService.class));
             registry.registerSingleton("approvalWorkflowService",

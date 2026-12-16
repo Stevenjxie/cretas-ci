@@ -89,6 +89,9 @@ public class WorkflowInstanceController {
     @Autowired
     private com.cretas.aims.service.finance.PendingFinishedCostService finishedCosts;
 
+    @Autowired
+    private com.cretas.aims.service.finance.PendingSemiCostService semiCosts;
+
     private final WorkflowEngineService workflowEngine;
     private final ApprovalWorkflowService approvalWorkflowService;
     private final UserRepository userRepository;
@@ -726,11 +729,14 @@ public class WorkflowInstanceController {
                 throw new BusinessException(403, com.cretas.aims.i18n.ErrorMessages.text("semiCost.denied"))
                         .withCode("SEMI_COST_SELF_APPROVAL");
             }
-            // Approval records a decision only. It must never rewrite a closed ledger.
+            String entry = instance.getBusinessEntityId();
             var decision = workflowEngine.transitionNode(instanceId, user.getId(), user.getRoleCode(),
                     action, notes, expectedNodeId);
             businessEntityId = instance.getBusinessEntityId();
             businessStatus = decision.getStatus().name();
+            if ("APPROVED".equals(businessStatus)) {
+                semiCosts.approve(factoryId,entry,instanceId,instance.getInitiatedBy(),user.getId());
+            }
         } else if ("INVENTORY_ADJUSTMENT".equals(instance.getModuleCode())) {
             com.cretas.aims.entity.factory.FactoryStocktake stocktake = stocktakeService.applyWorkflowActionAtNode(
                     factoryId, instance.getBusinessEntityId(), instanceId, user.getId(), user.getRoleCode(),

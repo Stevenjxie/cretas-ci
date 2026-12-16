@@ -31,6 +31,10 @@ public class ProductionCostConsistency {
 
     /** Read-only preflight. Cost writes must use assertChangeAllowed to recheck under the lock. */
     public void assertAffectedPeriodsOpen(String factoryId, String planId) {
+        assertAffectedPeriodsOpen(factoryId,planId,false);
+    }
+
+    void assertAffectedPeriodsOpen(String factoryId,String planId,boolean allowPending) {
         // Include both the ledger's delivery date and the immutable shipment event. Allocation rows
         // also count: changing one shared batch must not rewrite another closed month's cost basis.
         List<?> dates = entityManager.createNativeQuery("""
@@ -71,7 +75,8 @@ public class ProductionCostConsistency {
             """).setParameter("factory", factoryId).setParameter("plan", planId).getResultList();
         for (Object value : dates) {
             LocalDate date = value instanceof java.sql.Date d ? d.toLocalDate() : (LocalDate) value;
-            if (periods.getStatus(factoryId, date.getYear(), date.getMonthValue()) != AccountingPeriod.Status.OPEN) {
+            var status = periods.getStatus(factoryId, date.getYear(), date.getMonthValue());
+            if (status != AccountingPeriod.Status.OPEN && !(allowPending && status==AccountingPeriod.Status.PENDING_CLOSE)) {
                 throw new BusinessException(409, String.format("%d-%02d 已进入结账流程，请先由财务反结账，再更正成本并重新结转", date.getYear(), date.getMonthValue()))
                         .withCode("COST_PERIOD_NOT_OPEN")
                         .withHint("请联系财务在结账管理中反结账对应期间，再更正成本并重新结转");

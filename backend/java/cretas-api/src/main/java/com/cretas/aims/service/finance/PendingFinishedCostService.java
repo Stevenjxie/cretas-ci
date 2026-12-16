@@ -30,6 +30,27 @@ public class PendingFinishedCostService {
     private final PermissionService permissions;
     private final WorkflowEngineService workflow;
     private final ProductionCostConsistency consistency;
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.cretas.aims.service.voucher.VoucherService vouchers;
+
+    public CostPeriodPolicy policy(String factory) {
+        actor(factory);
+        return CostPeriodPolicy.read(jdbc,factory);
+    }
+
+    @Transactional
+    public CostPeriodPolicy configure(String factory,CostPeriodPolicy policy) {
+        long author = actor(factory);
+        if (policy.mode()==null) throw error(400,"INVALID");
+        ProductionCostConsistency.lockFactory(em,factory);
+        jdbc.update("""
+                INSERT INTO cost_period_policy(factory_id,mode,freeze_pending,updated_by) VALUES(?,?,?,?)
+                ON CONFLICT(factory_id) DO UPDATE SET mode=excluded.mode,freeze_pending=excluded.freeze_pending,
+                    updated_by=excluded.updated_by,updated_at=now()
+                """,factory,policy.mode().name(),policy.freezePending(),author);
+        return policy;
+    }
 
     public record Pool(String stockId, String batch, String product, BigDecimal quantity,
                        String unit, long version, long shipments) {}
@@ -210,6 +231,7 @@ public class PendingFinishedCostService {
                 input.attachmentRef(),version,key,author,input.unit());
         var posted = PendingSemiCostService.postedShipment(jdbc,factory,id,true);
         if (posted!=null || closed(factory,id)) {
+            CostPeriodPolicy.read(jdbc,factory).requireAdjustment();
             var instance = workflow.startWorkflowIfConfigured(factory,"INVENTORY_ADJUSTMENT",entry,
                     Map.of("requestType","FINISHED_COST_ADJUSTMENT","batch",row.batch(),"batchId",id,
                             "unit",row.unit(),"quantity",row.quantity()),author)
@@ -219,7 +241,7 @@ public class PendingFinishedCostService {
                     instance.getId(),factory,entry);
             return new PendingSemiCostService.Result(entry,version,0,instance.getId(),List.of());
         }
-        apply(factory,entry,id,price,row.version());
+        apply(factory,entry,id,price,row.version(),null);
         return new PendingSemiCostService.Result(entry,version,1,null,List.of());
     }
 
@@ -250,19 +272,20 @@ public class PendingFinishedCostService {
                     AND produced_quantity=? AND unit=? FOR UPDATE
                     """,Long.class,factory,request.id(),request.quantity(),request.unit());
             if (versions.size()!=1) throw error(409,"STALE");
-            apply(factory,entry,request.id(),request.price(),versions.getFirst());
+            apply(factory,entry,request.id(),request.price(),versions.getFirst(),reviewer);
         }
     }
 
     private record Request(String id,BigDecimal price,BigDecimal quantity,String unit) {}
 
-    private void apply(String factory,String entry,String id,BigDecimal price,long version) {
+    private void apply(String factory,String entry,String id,BigDecimal price,long version,Long reviewer) {
         if (jdbc.update("""
                 UPDATE finished_goods_batches SET unit_cost=?,version=version+1,updated_at=now()
                 WHERE factory_id=? AND id=? AND version=? AND deleted_at IS NULL
                   AND production_plan_id IS NULL AND unit_cost IS NULL
                 """,price,factory,id,version)!=1) throw error(409,"STALE");
         jdbc.update("INSERT INTO pending_finished_cost_effects VALUES(?,'FINISHED',?,NULL,?)",entry,id,price);
+        if (reviewer!=null) CostPeriodPolicy.read(jdbc,factory).adjust(jdbc,vouchers,factory,entry,reviewer);
         PendingSemiCostService.refreshOrderItems(jdbc,factory,entry,true);
         consistency.invalidateCostIndicators(factory);
     }
@@ -285,9 +308,8 @@ public class PendingFinishedCostService {
                               AND a.delivery_item_id=CAST(i.id AS varchar) AND a.finished_goods_batch_id=?
                               AND a.deleted_at IS NULL))
                 )
-                SELECT EXISTS(SELECT 1 FROM dates JOIN accounting_periods p
-                    ON p.year=extract(year FROM d) AND p.month=extract(month FROM d)
-                    WHERE p.factory_id=? AND p.deleted_at IS NULL AND p.status<>'OPEN')
+                SELECT EXISTS(SELECT 1 FROM dates JOIN cost_locked_months p
+                    ON p.month_start=date_trunc('month',d) WHERE p.factory_id=?)
                 """,Boolean.class,factory,id,factory,id,factory,id,factory,id,id,factory));
     }
 }
