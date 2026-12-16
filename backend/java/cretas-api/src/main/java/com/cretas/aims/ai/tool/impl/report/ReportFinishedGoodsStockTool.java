@@ -107,7 +107,7 @@ public class ReportFinishedGoodsStockTool extends AbstractBusinessTool {
         boolean maskCost = mask || prices.shouldMaskOperationalCost();
         var products = new LinkedHashMap<Product, Summary>();
         var lots = new ArrayList<Map<String, Object>>();
-        int lotsTotal = 0;
+        int lotsCount = 0;
         var owners = new HashMap<String, Optional<Customer>>();
         int page = 1;
         while (true) {
@@ -119,7 +119,7 @@ public class ReportFinishedGoodsStockTool extends AbstractBusinessTool {
                 products.computeIfAbsent(product, k -> new Summary(batch.getProductName())).add(batch, quantity);
                 if (quantity.signum() == 0) continue;
                 // SalesService orders by createdAt DESC, id DESC. Count every page, project only the newest lots.
-                if (++lotsTotal > LOT_LIMIT) continue;
+                if (++lotsCount > LOT_LIMIT) continue;
                 var lot = new LinkedHashMap<String, Object>();
                 lot.put("productTypeId", product.id());
                 lot.put("productName", batch.getProductName());
@@ -151,10 +151,10 @@ public class ReportFinishedGoodsStockTool extends AbstractBusinessTool {
         text.add(InterfaceMessages.text(products.isEmpty() ? "finishedStock.empty" : "finishedStock.title"));
         var summaries = new ArrayList<Map<String, Object>>();
         products.forEach((product, summary) -> summaries.add(summary.render(product, text)));
-        if (lotsTotal > LOT_LIMIT) {
-            text.add(InterfaceMessages.text("finishedStock.truncated", LOT_LIMIT, lotsTotal));
+        if (lotsCount > LOT_LIMIT) {
+            text.add(InterfaceMessages.text("finishedStock.truncated", LOT_LIMIT, lotsCount));
             return Map.of("message", text.toString(), "products", summaries, "lots", lots,
-                    "lotsTruncated", true, "lotsTotal", lotsTotal);
+                    "lotsTruncated", true, "lotsCount", lotsCount);
         }
         return Map.of("message", text.toString(), "products", summaries, "lots", lots);
     }
