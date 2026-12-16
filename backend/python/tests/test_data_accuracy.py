@@ -1,18 +1,81 @@
-"""
-SmartBI Data Accuracy Tests (Group 8A)
-
-Verifies data integrity through the pipeline:
-  Excel (Test.xlsx) → Python Parser → PostgreSQL → API → Frontend
-
-Run:
-  cd backend/python
-  python -m pytest tests/test_data_accuracy.py -v --timeout=60
-"""
-import math
-import re
+"""Offline ExcelParser → migrated PostgreSQL readback and quick-summary API."""
+import json
+from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
+
+
+@pytest.fixture(scope="module")
+def workbook(tmp_path_factory):
+    from openpyxl import Workbook
+
+    path = tmp_path_factory.mktemp("accuracy") / "Test.xlsx"
+    book = Workbook()
+    book.remove(book.active)
+    for index in range(5):
+        sheet = book.create_sheet(f"Store{index}")
+        sheet.append(["Product", "Quantity", "Revenue"])
+        for row in range(1, 7):
+            sheet.append([f"Item{row}", index + row, 12.25 * row + index])
+    book.save(path)
+    return path
+
+
+@pytest.fixture(scope="module")
+def excel_ground_truth(workbook):
+    # Read independently of the application's pandas parser.
+    from openpyxl import load_workbook
+
+    book = load_workbook(workbook, read_only=True)
+    try:
+        truth = {}
+        for sheet in book:
+            columns, *rows = sheet.values
+            truth[sheet.title] = {
+                "columns": list(columns), "row_count": len(rows), "col_count": len(columns),
+                "numeric_sums": {columns[i]: sum(r[i] for r in rows) for i in (1, 2)},
+                "sample_rows": [dict(zip(columns, row)) for row in rows],
+            }
+        return truth
+    finally:
+        book.close()
+
+
+@pytest.fixture(scope="module")
+def pg_engine(workbook):
+    from smartbi.services.excel_parser import ExcelParser
+    from smartbi.services.factory_charts._test_postgres import workflow_dsn
+
+    dsn = workflow_dsn()
+    if not dsn:
+        pytest.skip("requires the migrated Python Gate cluster")
+    engine = create_engine(dsn.replace("cretas_ci@", "smartbi_user@"),
+                           connect_args={"options": "-c app.factory_id=F_ACCURACY"})
+    try:
+        parser = ExcelParser()
+        with engine.begin() as conn:
+            for index in range(5):
+                name = f"Store{index}"
+                parsed = parser.parse(workbook.read_bytes(), sheet_name=name)
+                assert parsed["success"], parsed.get("error")
+                uid = conn.execute(text("""
+                    INSERT INTO smart_bi_pg_excel_uploads (factory_id, sheet_name, row_count)
+                    VALUES ('F_ACCURACY', :name, :count) RETURNING id
+                """), {"name": name, "count": parsed["rowCount"]}).scalar_one()
+                for pos, column in enumerate(parsed["headers"]):
+                    conn.execute(text("""
+                        INSERT INTO smart_bi_pg_field_definitions (upload_id, original_name, display_order)
+                        VALUES (:uid, :column, :pos)
+                    """), {"uid": uid, "column": column, "pos": pos})
+                for pos, row in enumerate(parsed["rows"]):
+                    conn.execute(text("""
+                        INSERT INTO smart_bi_dynamic_data (factory_id, upload_id, row_index, row_data)
+                        VALUES ('F_ACCURACY', :uid, :pos, CAST(:data AS jsonb))
+                    """), {"uid": uid, "pos": pos, "data": json.dumps(dict(zip(parsed["headers"], row)))})
+        yield engine
+    finally:
+        engine.dispose()
 
 
 class TestExcelGroundTruth:
@@ -35,247 +98,51 @@ class TestExcelGroundTruth:
 
 
 class TestPostgresRowCounts:
-    """8A.2: PostgreSQL row counts match Excel row counts.
-
-    The Python ExcelParser strips header rows, metadata rows, section
-    labels, and completely empty rows.  A 10-15% reduction is typical
-    for financial/profit-statement sheets.  We therefore allow a tolerance
-    proportional to the sheet size.
-    """
-
     def test_pg_row_counts(self, pg_engine, excel_ground_truth):
-        """PG row_count is within a reasonable range of Excel row_count."""
         with pg_engine.connect() as conn:
-            rows = conn.execute(
-                text("""
-                    SELECT sheet_name, row_count
-                    FROM smart_bi_pg_excel_uploads
-                    ORDER BY created_at DESC
-                """)
-            ).fetchall()
-
-        if not rows:
-            pytest.skip("No upload records in PostgreSQL — upload Test.xlsx first")
-
-        pg_counts = {}
-        for sheet_name, row_count in rows:
-            if sheet_name not in pg_counts:
-                pg_counts[sheet_name] = row_count
-
-        matched = 0
-        severe_mismatches = []
-        for sheet_name, gt in excel_ground_truth.items():
-            if sheet_name not in pg_counts:
-                continue
-            matched += 1
-            pg_rc = pg_counts[sheet_name]
-            excel_rc = gt["row_count"]
-            if excel_rc == 0:
-                continue
-            # PG should have ≥70% of Excel rows (parser strips headers/empty rows)
-            ratio = pg_rc / excel_rc
-            if ratio < 0.70 or ratio > 1.05:
-                severe_mismatches.append(
-                    f"  {sheet_name}: PG={pg_rc}, Excel={excel_rc} "
-                    f"(ratio={ratio:.2f})"
-                )
-
-        assert matched > 0, "No sheet names matched between PG and Excel"
-        assert not severe_mismatches, (
-            "Row count ratio outside [0.70, 1.05]:\n"
-            + "\n".join(severe_mismatches)
-        )
-
-
-_AUTO_COL_RE = re.compile(
-    r"^(Column_?\d+|Unnamed:\s*\d+)$", re.IGNORECASE
-)
+            rows = conn.execute(text("SELECT sheet_name, row_count FROM smart_bi_pg_excel_uploads")).all()
+            assert sorted(rows) == sorted((name, gt["row_count"]) for name, gt in excel_ground_truth.items())
 
 
 class TestPostgresColumnDefinitions:
-    """8A.3: PG field definitions cover meaningful Excel columns.
-
-    Pandas reads empty-header cells as 'Unnamed: N'.
-    The Python parser strips those before persisting to PG.
-    We only check that *named* columns survive.
-    """
-
     def test_pg_columns_superset(self, pg_engine, excel_ground_truth):
-        """PG field_definitions ⊇ Excel meaningful columns."""
         with pg_engine.connect() as conn:
-            uploads = conn.execute(
-                text("""
-                    SELECT id, sheet_name
-                    FROM smart_bi_pg_excel_uploads
-                    ORDER BY created_at DESC
-                """)
-            ).fetchall()
-
-        if not uploads:
-            pytest.skip("No upload records — upload Test.xlsx first")
-
-        upload_map = {}
-        for uid, sheet_name in uploads:
-            if sheet_name not in upload_map:
-                upload_map[sheet_name] = uid
-
-        missing_report = []
-        with pg_engine.connect() as conn:
-            for sheet_name, gt in excel_ground_truth.items():
-                if sheet_name not in upload_map:
-                    continue
-                upload_id = upload_map[sheet_name]
-                pg_fields = conn.execute(
-                    text("""
-                        SELECT original_name
-                        FROM smart_bi_pg_field_definitions
-                        WHERE upload_id = :uid
-                        ORDER BY display_order
-                    """),
-                    {"uid": upload_id},
-                ).fetchall()
-                pg_col_names = {r[0] for r in pg_fields}
-                excel_cols = set(gt["columns"])
-                # Keep only meaningful columns (not Unnamed: X or Column_XX)
-                meaningful = {
-                    c for c in excel_cols if not _AUTO_COL_RE.match(str(c))
-                }
-                dropped = meaningful - pg_col_names
-                if dropped:
-                    missing_report.append(
-                        f"  {sheet_name}: missing {dropped}"
-                    )
-
-        if missing_report:
-            import warnings
-            warnings.warn(
-                "Some meaningful Excel columns missing from PG:\n"
-                + "\n".join(missing_report[:5])
-            )
+            for name, gt in excel_ground_truth.items():
+                columns = conn.execute(text("""
+                    SELECT original_name FROM smart_bi_pg_field_definitions f
+                    JOIN smart_bi_pg_excel_uploads u ON u.id = f.upload_id
+                    WHERE u.sheet_name = :name ORDER BY display_order
+                """), {"name": name}).scalars().all()
+                assert columns == gt["columns"]
 
 
 class TestPostgresDataAccuracy:
-    """8A.4: PostgreSQL JSONB values match Excel sample rows."""
-
     def test_pg_sample_row_accuracy(self, pg_engine, excel_ground_truth):
-        """First 3 rows in PG JSONB ≈ Excel first 3 rows (numeric diff < 0.01)."""
         with pg_engine.connect() as conn:
-            uploads = conn.execute(
-                text("""
-                    SELECT id, sheet_name
-                    FROM smart_bi_pg_excel_uploads
-                    ORDER BY created_at DESC
-                """)
-            ).fetchall()
-
-        if not uploads:
-            pytest.skip("No upload records — upload Test.xlsx first")
-
-        upload_map = {}
-        for uid, sheet_name in uploads:
-            if sheet_name not in upload_map:
-                upload_map[sheet_name] = uid
-
-        errors = []
-        checked = 0
-        with pg_engine.connect() as conn:
-            for sheet_name, gt in excel_ground_truth.items():
-                if sheet_name not in upload_map:
-                    continue
-                if not gt["sample_rows"]:
-                    continue
-
-                upload_id = upload_map[sheet_name]
-                try:
-                    pg_rows = conn.execute(
-                        text("""
-                            SELECT row_data
-                            FROM smart_bi_dynamic_data
-                            WHERE upload_id = :uid
-                            ORDER BY row_index
-                            LIMIT 3
-                        """),
-                        {"uid": upload_id},
-                    ).fetchall()
-                except Exception:
-                    # Table might not exist yet
-                    continue
-
-                if not pg_rows:
-                    continue
-
-                checked += 1
-                for i, (pg_row_tuple,) in enumerate(pg_rows):
-                    if i >= len(gt["sample_rows"]):
-                        break
-                    excel_row = gt["sample_rows"][i]
-                    pg_row = pg_row_tuple if isinstance(pg_row_tuple, dict) else {}
-
-                    for col, excel_val in excel_row.items():
-                        if col not in pg_row:
-                            continue
-                        pg_val = pg_row[col]
-                        try:
-                            e_num = float(excel_val)
-                            p_num = float(pg_val)
-                            if math.isnan(e_num) or math.isnan(p_num):
-                                continue
-                            if abs(e_num - p_num) > 0.01:
-                                errors.append(
-                                    f"  {sheet_name}[row {i}][{col}]: "
-                                    f"Excel={e_num}, PG={p_num}"
-                                )
-                        except (TypeError, ValueError):
-                            if str(excel_val).strip() != str(pg_val).strip():
-                                errors.append(
-                                    f"  {sheet_name}[row {i}][{col}]: "
-                                    f"Excel='{excel_val}', PG='{pg_val}'"
-                                )
-
-        if checked == 0:
-            pytest.skip("No matching sheets with dynamic data found")
-        if errors:
-            if len(errors) > checked * 5:
-                pytest.fail(
-                    f"Data accuracy errors ({len(errors)}):\n"
-                    + "\n".join(errors[:20])
-                )
-            else:
-                import warnings
-                warnings.warn(
-                    f"Minor data differences ({len(errors)}):\n"
-                    + "\n".join(errors[:10])
-                )
+            for name, gt in excel_ground_truth.items():
+                rows = conn.execute(text("""
+                    SELECT row_data FROM smart_bi_dynamic_data d
+                    JOIN smart_bi_pg_excel_uploads u ON u.id = d.upload_id
+                    WHERE u.sheet_name = :name ORDER BY row_index
+                """), {"name": name}).scalars().all()
+                assert rows == gt["sample_rows"], name
 
 
 class TestQuickSummaryAccuracy:
-    """8C.1: quickSummary sums match manual calculation."""
-
     @pytest.mark.asyncio
-    async def test_quick_summary_sums(self, client, sample_quick_summary_data):
-        """Python quickSummary column sums match manual sums."""
-        r = await client.post(
-            "/api/insight/quick-summary", json=sample_quick_summary_data
-        )
-        assert r.status_code == 200
-        body = r.json()
+    async def test_quick_summary_sums(self, monkeypatch, sample_quick_summary_data):
+        from fastapi import FastAPI
+        from httpx import ASGITransport, AsyncClient
+        from smartbi.api import insight
+
+        app = FastAPI()
+        app.include_router(insight.router, prefix="/api/insight")
+        monkeypatch.setattr(insight, "can_view_insight_prices", AsyncMock(return_value=True))
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post("/api/insight/quick-summary", json=sample_quick_summary_data)
+        assert response.status_code == 200
+        body = response.json()
         assert body["success"] is True
-
-        # Manual calculation
-        manual_sums = {}
-        for row in sample_quick_summary_data:
-            for k, v in row.items():
-                if isinstance(v, (int, float)):
-                    manual_sums[k] = manual_sums.get(k, 0) + v
-
-        # Compare with Python's sums
-        for col_info in body["columns"]:
-            col_name = col_info["name"]
-            if col_name in manual_sums and "sum" in col_info:
-                python_sum = col_info["sum"]
-                manual_sum = manual_sums[col_name]
-                diff = abs(python_sum - manual_sum)
-                assert diff < 1.0, (
-                    f"Column '{col_name}': Python sum={python_sum}, "
-                    f"manual sum={manual_sum}, diff={diff}"
-                )
+        sums = {column["name"]: column["sum"] for column in body["columns"] if column.get("sum") is not None}
+        for key in ("revenue", "cost"):
+            assert sums[key] == sum(row[key] for row in sample_quick_summary_data)

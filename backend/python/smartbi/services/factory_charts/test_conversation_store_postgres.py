@@ -23,8 +23,12 @@ async def test_postgres_schema_only_runner_fixture():
         pytest.skip("set FACTORY_ANALYSIS_CONVERSATION_SCHEMA_DSN and ..._SCHEMA for local PG17 fixture")
     assert dsn and schema and re.fullmatch(r"fadctx27_validation_[0-9a-f]{12,32}", schema)
     target = urlparse(dsn)
-    assert target.hostname in ("localhost", "127.0.0.1") and target.port == 5432
-    assert (target.path or "").lstrip("/") == "smartbi_db"
+    if admin_dsn := workflow_dsn():
+        assert dsn == admin_dsn.replace("cretas_ci@", "smartbi_user@")
+    else:
+        assert not target.query and not target.fragment and not target.params
+        assert target.hostname in ("localhost", "127.0.0.1") and target.port == 5432
+        assert (target.path or "").lstrip("/") == "smartbi_db"
     asyncpg = pytest.importorskip("asyncpg")
     root = Path(__file__).parents[3]
     migration = root / "smartbi" / "database" / "migrations" / "V20261101_20__factory_analysis_conversations.sql"
@@ -47,6 +51,11 @@ async def test_postgres_schema_only_runner_fixture():
             created = await conversation.create_shared_context(owner, "business", None, {"period_type": "all"}, question="首轮")
             conversation.touch_context(created, "首轮", [])
             await conversation.save_shared_context(created)
+            lookup = "SELECT factory_id FROM smart_bi_factory_analysis_conversations WHERE context_id=$1"
+            assert await conn.fetchval(lookup, created.context_id) == "F006"
+            await conn.execute("SELECT set_config('app.factory_id','F999',false)")
+            assert await conn.fetchval(lookup, created.context_id) is None
+            await conn.execute("SELECT set_config('app.factory_id','F006',false)")
             script = r'''
 import asyncio, os, asyncpg
 from smartbi.services.factory_charts import conversation, conversation_store

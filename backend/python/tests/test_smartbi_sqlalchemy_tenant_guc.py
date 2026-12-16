@@ -461,6 +461,22 @@ FACTORY_INSERTS = {
 
 
 
+def migrate_smartbi(cur):
+    import psycopg2
+
+    cur.execute("CREATE EXTENSION vector; CREATE EXTENSION pg_trgm; CREATE EXTENSION pgcrypto")
+    for migration in (*LEGACY_DDL, *sorted(MIGRATIONS.glob("V*.sql"))):
+        try:
+            cur.execute(migration.read_text(encoding="utf-8"))
+            cur.execute("DISCARD ALL")
+        except psycopg2.Error as err:
+            raise AssertionError(f"SmartBI migration failed: {migration.name}") from err
+        if migration.name.startswith("V20260601_03__"):
+            cur.execute("SELECT to_regclass('smart_bi_field_mapping_candidates') IS NULL,"
+                        " to_regclass('smart_bi_learning_candidates') IS NOT NULL")
+            assert cur.fetchone() == (True, True)
+
+
 @pytest.fixture(scope="module")
 def migrated_rls():
     if os.environ.get("SMARTBI_RLS_PG_TEST") != "1":
@@ -487,17 +503,7 @@ def migrated_rls():
                 with closing(psycopg2.connect(dbname=database, **settings)) as admin:
                     admin.autocommit = True
                     with admin.cursor() as cur:
-                        cur.execute("CREATE EXTENSION vector; CREATE EXTENSION pg_trgm; CREATE EXTENSION pgcrypto")
-                        for migration in (*LEGACY_DDL, *sorted(MIGRATIONS.glob("V*.sql"))):
-                            try:
-                                cur.execute(migration.read_text(encoding="utf-8"))
-                                cur.execute("DISCARD ALL")
-                            except psycopg2.Error as err:
-                                raise AssertionError(f"SmartBI migration failed: {migration.name}") from err
-                            if migration.name.startswith("V20260601_03__"):
-                                cur.execute("SELECT to_regclass('smart_bi_field_mapping_candidates') IS NULL,"
-                                            " to_regclass('smart_bi_learning_candidates') IS NOT NULL")
-                                assert cur.fetchone() == (True, True)
+                        migrate_smartbi(cur)
                         # Verify the guards and idempotency using a missing optional table
                         # inside a transaction, then restore the full schema for runtime checks.
                         cur.execute("BEGIN; DROP TABLE gold_read_cache")
@@ -577,7 +583,7 @@ def test_pg_factory_request_sees_only_own_rows(rls_table):
         with request_tenant(FA):
             guc, _, rows = _read(engine, table)
         assert guc == FA
-        assert rows == [FA, FA]
+        assert rows == [FA, FA], rows
     finally:
         engine.dispose()
 

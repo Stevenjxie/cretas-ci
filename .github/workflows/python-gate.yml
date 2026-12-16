@@ -294,6 +294,8 @@ jobs:
             echo "   ⇒ 本次读数**不等于**托管上的读数。额度恢复切回托管后这份清单不生效。"
             EXCLUDES="$EXCLUDES $SH"
           fi
+          # Dedicated cluster for migrated SmartBI, RLS and Blacklake. Reject skips.
+          bash "$GITHUB_WORKSPACE/scripts/ci/run-with-test-postgres.sh" python -m tests.ci_postgres_contracts
           bash "$GITHUB_WORKSPACE/scripts/ci/run-with-test-postgres.sh" pytest \
             tests/ \
             ota/tests \
@@ -305,6 +307,8 @@ jobs:
             smartbi/services \
             smartbi/tests \
             --timeout=60 \
+            --ignore=tests/test_blacklake_storage.py \
+            --deselect=smartbi/services/factory_charts/test_conversation_store_postgres.py::test_postgres_schema_only_runner_fixture \
             --ignore=tests/test_data_accuracy.py \
             $EXCLUDES \
             -k "not e2e and not integration" \
