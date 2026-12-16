@@ -19,6 +19,13 @@ const props = defineProps<{ factoryId: string; finished?: boolean }>();
 const { t } = useT();
 const endpoint = `/${props.factoryId}/finance/${props.finished ? 'pending-finished-costs' : 'pending-semi-costs'}`;
 const pools = ref<Pool[]>([]);
+interface Waiting {
+  stockId: string;
+  batch: string;
+  sourceId: string;
+  ready: boolean;
+}
+const waiting = ref<Waiting[]>([]);
 const selected = ref<Pool>();
 const cost = ref('');
 const documentRef = ref('');
@@ -33,10 +40,16 @@ async function load() {
   failed.value = false;
   selected.value = undefined;
   pools.value = [];
+  waiting.value = [];
   try {
     const response = await get<Pool[]>(endpoint);
     if (!response.success || !response.data) throw new Error(response.message);
     pools.value = response.data;
+    if (props.finished) {
+      const sources = await get<Waiting[]>(endpoint + '/waiting-on-source');
+      if (!sources.success || !sources.data) throw new Error(sources.message);
+      waiting.value = sources.data;
+    }
   } catch {
     failed.value = true;
   } finally {
@@ -48,6 +61,25 @@ function edit(row: Pool) {
   selected.value = row;
   cost.value = documentRef.value = attachmentRef.value = notice.value = '';
   key = crypto.randomUUID();
+}
+
+async function inherit(row: Waiting) {
+  if (busy.value || selected.value || !row.ready) return;
+  busy.value = true;
+  notice.value = '';
+  try {
+    const result = await post<{ workflowId?: string; updatedBatches: number }>(
+      endpoint + '/' + encodeURIComponent(row.stockId) + '/inherit', {});
+    if (!result.success || !result.data) throw new Error(result.message);
+    notice.value = result.data.workflowId
+      ? t('common.semiCost.approval')
+      : t('common.semiCost.saved', { count: result.data.updatedBatches });
+    await load();
+  } catch (error) {
+    notice.value = error instanceof Error ? error.message : t('common.semiCost.failure');
+  } finally {
+    busy.value = false;
+  }
 }
 
 async function save() {
@@ -81,7 +113,7 @@ onMounted(load);
     </header>
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="failed" role="alert">{{ t('common.semiCost.failure') }}</p>
-    <p v-else-if="!busy && !pools.length">{{ t('common.semiCost.empty') }}</p>
+    <p v-else-if="!busy && !pools.length && !waiting.length">{{ t('common.semiCost.empty') }}</p>
     <div v-if="pools.length" class="scroll">
       <table>
         <thead><tr>
@@ -98,6 +130,13 @@ onMounted(load);
         </tbody>
       </table>
     </div>
+    <p v-for="row in waiting" :key="row.stockId + ':' + row.sourceId">
+      {{ row.batch }} · {{ t('common.finishedCost.source', { batch: row.sourceId }) }}
+      <UButton v-if="row.ready" :disabled="busy || !!selected" @click="inherit(row)">
+        {{ t('common.finishedCost.inherit') }}
+      </UButton>
+      <span v-else>{{ t('common.finishedCost.waiting') }}</span>
+    </p>
     <form v-if="selected" @submit.prevent="save">
       <strong>{{ selected.batch }}</strong>
       <p>{{ t('common.semiCost.note') }}</p>

@@ -30,6 +30,12 @@ import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import java.math.BigDecimal;
 import java.util.Optional;
 import java.util.List;
+import com.cretas.aims.entity.inventory.*;
+import com.cretas.aims.entity.outsource.*;
+import com.cretas.aims.dto.outsource.OutsourceDtos.*;
+import com.cretas.aims.repository.inventory.*;
+import com.cretas.aims.service.inventory.impl.ReturnOrderServiceImpl;
+import com.cretas.aims.service.outsource.OutsourceService;
 import java.util.Map;
 import java.util.UUID;
 import com.cretas.aims.controller.workflow.WorkflowInstanceController;
@@ -298,6 +304,345 @@ class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFixture {
             when(permissions.hasPermission(any(),eq("finance:read_write"))).thenReturn(false);
             reject(() -> costs.enter(F,own.batch(),entry(v,"6","盒")),"FG_COST_DENIED");
             reject(() -> costs.atInbound(em.find(FinishedGoodsBatch.class,own.batch()),BigDecimal.ONE,"DOC"),"FG_COST_DENIED");
+        }
+    }
+
+    @Autowired ReturnOrderRepository returns;
+    @Autowired ReturnOrderItemRepository returnItems;
+    @Autowired SalesOrderItemRepository salesItems;
+    @Autowired SalesDeliveryRecordRepository deliveries;
+    @Autowired com.cretas.aims.repository.sales.SalesDeliveryItemBatchAllocationRepository allocations;
+
+    private WarehouseResolver warehouse() {
+        var resolver = mock(WarehouseResolver.class);
+        when(resolver.resolveFinishedGoodsId(F)).thenReturn(F+"-warehouse");
+        when(resolver.resolveWorkshopId(F)).thenReturn(F+"-warehouse");
+        return resolver;
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"open","closed","planned","pending","override"})
+    void salesReturn(String scenario) {
+        var source = em.find(FinishedGoodsBatch.class,own.batch());
+        if (scenario.equals("planned") || scenario.equals("pending")) source.setUnitCost(null);
+        if (scenario.equals("planned")) source.setProductionPlanId("plan");
+        var original = order(own,"sale","20","0");
+        var item = orderItem(own,original,"2","10");
+        var delivery = shipment(own,original,"sale",START.minusDays(1),item,"2","10");
+        flush();
+        var allocation = new com.cretas.aims.entity.sales.SalesDeliveryItemBatchAllocation();
+        allocation.setId("allocation");
+        allocation.setFactoryId(F);
+        allocation.setDeliveryItemId(jdbc.queryForObject("select cast(id as text) from sales_delivery_items where delivery_record_id=?",String.class,delivery.getId()));
+        allocation.setFinishedGoodsBatchId(source.getId());
+        allocation.setBatchNumber(source.getBatchNumber());
+        allocation.setUnit("盒");
+        allocation.setAllocatedQty(BigDecimal.valueOf(2));
+        em.persist(allocation);
+        var ret = new ReturnOrder();
+        ret.setFactoryId(F);
+        ret.setReturnNumber("RT");
+        ret.setReturnType(com.cretas.aims.entity.enums.ReturnType.SALES_RETURN);
+        ret.setStatus(com.cretas.aims.entity.enums.ReturnOrderStatus.FINANCE_APPROVED);
+        ret.setSourceOrderId(original.getId());
+        ret.setCounterpartyId(own.customer());
+        ret.setReturnDate(START);
+        ret.setCreatedBy(actor.id());
+        ret.setApprovedBy(actor.id());
+        ret.setTotalAmount(BigDecimal.valueOf(20));
+        em.persist(ret);
+        var line = new ReturnOrderItem();
+        line.setReturnOrderId(ret.getId());
+        line.setProductTypeId(own.product());
+        line.setSourceFinishedGoodsBatchId(source.getId());
+        line.setBatchNumber(source.getBatchNumber());
+        line.setQuantity(BigDecimal.valueOf(2));
+        line.setUnitPrice(BigDecimal.TEN);
+        em.persist(line);
+        flush();
+        var svc = new ReturnOrderServiceImpl(returns,returnItems,mock(ArApService.class),event -> {});
+        ReflectionTestUtils.setField(svc,"entityManager",em);
+        ReflectionTestUtils.setField(svc,"warehouseResolver",warehouse());
+        ReflectionTestUtils.setField(svc,"finishedGoodsBatchRepository",batches);
+        ReflectionTestUtils.setField(svc,"finishedGoodsInboundLedger",new FinishedGoodsInboundLedgerService(ledger));
+        ReflectionTestUtils.setField(svc,"inboundCosts",costs);
+        ReflectionTestUtils.setField(svc,"unitContractService",units);
+        ReflectionTestUtils.setField(svc,"salesOrderItemRepository",salesItems);
+        ReflectionTestUtils.setField(svc,"salesDeliveryRecordRepository",deliveries);
+        ReflectionTestUtils.setField(svc,"salesDeliveryItemBatchAllocationRepository",allocations);
+        ReflectionTestUtils.setField(svc,"accountingPeriodService",mock(AccountingPeriodService.class));
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            if ("override".equals(scenario)) {
+                reject(() -> svc.completeReturnOrder(F,ret.getId(),Map.of(line.getId(),
+                        new com.cretas.aims.service.inventory.ReturnOrderService.InboundCost(BigDecimal.ONE,"D"))),"FG_COST_KNOWN");
+                return;
+            }
+            if ("closed".equals(scenario)) close(java.time.LocalDate.now());
+            svc.completeReturnOrder(F,ret.getId());
+            flush();
+            var returned = batches.findByFactoryIdAndBatchNumber(F,"RTN-RT-1").orElseThrow();
+            if (source.getUnitCost()==null) {
+                assertWaiting(returned.getId(),source.getId());
+                return;
+            }
+            assertShipment(returned,"closed".equals(scenario),"6");
+        }
+    }
+
+    private void assertWaiting(String id,String source) {
+        assertThat(costs.waiting(F)).anyMatch(w -> id.equals(w.stockId()) && source.equals(w.sourceId()));
+        assertThat(costs.list(F)).noneMatch(p -> id.equals(p.stockId()));
+        reject(() -> costs.enter(F,id,entry(0,"7","盒")),"FG_COST_STALE");
+    }
+
+    private void assertShipment(FinishedGoodsBatch batch,boolean closed,String expected) {
+        own = new Tenant(F,own.user(),own.customer(),own.product(),batch.getId());
+        ship();
+        if (closed) {
+            assertThat(batch.getUnitCost()).isNull();
+            assertThat(service.generate(F,START,END).getRows().getFirst().getCost()).isNull();
+            assertThat(jdbc.queryForObject("select unit_cost from pending_finished_cost_entries where factory_id=? and batch_id=? and workflow_id is not null",
+                    BigDecimal.class,F,batch.getId())).isEqualByComparingTo(expected);
+            assertThat(jdbc.queryForObject("select count(*) from pending_finished_cost_effects",Integer.class)).isZero();
+        } else {
+            assertThat(batch.getUnitCost()).isEqualByComparingTo(expected);
+            assertThat(service.generate(F,START,END).getRows().getFirst().getCost())
+                    .isEqualByComparingTo(new BigDecimal(expected).multiply(BigDecimal.valueOf(2)));
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={true,false})
+    void transferWaiting(boolean planned) {
+        var source = em.find(FinishedGoodsBatch.class,own.batch());
+        source.setUnitCost(null);
+        if (planned) source.setProductionPlanId("plan");
+        var target = batch(own,"target","1");
+        target.setUnitCost(null);
+        var transfer = new InternalTransfer();
+        transfer.setId("T");
+        transfer.setTransferNumber("T");
+        transfer.setTransferType(com.cretas.aims.entity.enums.TransferType.HQ_TO_BRANCH);
+        transfer.setSourceFactoryId(F);
+        transfer.setTargetFactoryId(F);
+        transfer.setTransferDate(START);
+        em.persist(transfer);
+        var item = new InternalTransferItem();
+        item.setTransferId(transfer.getId());
+        item.setItemType(com.cretas.aims.entity.enums.TransferItemType.FINISHED_GOODS);
+        item.setSourceBatchId(source.getId());
+        item.setTargetBatchId(target.getId());
+        item.setQuantity(BigDecimal.TEN);
+        item.setUnit("盒");
+        em.persist(item);
+        flush();
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            assertWaiting(target.getId(),source.getId());
+            assertThat(costs.list(F)).hasSize(planned ? 0 : 1);
+            reject(() -> costs.inherit(F,target.getId()),"FG_COST_STALE");
+            jdbc.update("update finished_goods_batches set unit_cost=8 where factory_id=? and id=?",F,source.getId());
+            assertThat(costs.waiting(F).getFirst().ready()).isTrue();
+            assertThat(costs.inherit(F,target.getId()).updatedBatches()).isOne();
+            assertThat(costs.waiting(F)).isEmpty();
+            assertThat(jdbc.queryForObject("select unit_cost from finished_goods_batches where factory_id=? and id=?",
+                    BigDecimal.class,F,target.getId())).isEqualByComparingTo("8");
+        }
+    }
+
+    @Test void otherFactoryOrderNotRepriced() {
+        opening(null,null);
+        var other = tenant(OTHER);
+        var foreign = order(other,"sale","20","0");
+        var item = orderItem(other,foreign,"2","10");
+        item.setCostUnitPrice(BigDecimal.TEN);
+        shipment(own,foreign,"bad",START,item,"2","10");
+        flush();
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            costs.enter(F,own.batch(),entry(costs.list(F).getFirst().version(),"6","盒"));
+            assertThat(em.find(SalesOrderItem.class,item.getId()).getCostUnitPrice()).isEqualByComparingTo("10");
+        }
+    }
+
+    @Test void orchestratorConvertsActualQuantity() {
+        var product = products.findById(own.product()).orElseThrow();
+        product.setUnit("盒");
+        product.setGramsPerUnit(BigDecimal.valueOf(250));
+        var production = new com.cretas.aims.entity.ProductionBatch();
+        production.setFactoryId(F);
+        production.setProductTypeId(own.product());
+        production.setId(858L);
+        production.setBatchNumber("P858");
+        production.setUnit("kg");
+        production.setActualQuantity(BigDecimal.valueOf(2));
+        production.setGoodQuantity(null);
+        production.setUnitCost(BigDecimal.TEN);
+        var svc = mock(com.cretas.aims.service.orchestration.SupplyChainOrchestrator.class,CALLS_REAL_METHODS);
+        ReflectionTestUtils.setField(svc,"finishedGoodsBatchRepository",batches);
+        ReflectionTestUtils.setField(svc,"productTypeRepository",products);
+        ReflectionTestUtils.setField(svc,"warehouseResolver",warehouse());
+        ReflectionTestUtils.setField(svc,"finishedGoodsInboundLedger",new FinishedGoodsInboundLedgerService(ledger));
+        ReflectionTestUtils.setField(svc,"disciplinePolicy",com.cretas.aims.service.discipline.DisciplineFixtures.policy(
+                Map.of(com.cretas.aims.service.canvas.ThresholdKeys.PRODUCTION_COMPLETION_REQUIRE_SETTLEMENT,"0")));
+        ReflectionTestUtils.setField(svc,"batchConsumptionService",mock(com.cretas.aims.service.BatchConsumptionService.class));
+        // Keep the real PG writes inside this fixture's rollback boundary.
+        ReflectionTestUtils.setField(svc,"transactionManager",mock(org.springframework.transaction.PlatformTransactionManager.class));
+        svc.onBatchCompleted(new com.cretas.aims.event.BatchCompletedEvent(this,production));
+        flush();
+        var output = em.find(FinishedGoodsBatch.class,jdbc.queryForObject(
+                "select id from finished_goods_batches where factory_id=? and batch_number like 'FG-AUTO-%'",String.class,F));
+        assertThat(output.getProducedQuantity()).isEqualByComparingTo("8");
+        assertThat(output.getUnitCost()).isEqualByComparingTo("2.5");
+    }
+
+    @Autowired com.cretas.aims.repository.outsource.OutsourceOrderRepository outsourceOrders;
+    @Autowired com.cretas.aims.repository.outsource.OutsourceOrderLineRepository outsourceLines;
+    @Autowired com.cretas.aims.repository.outsource.OutsourceMovementRepository movements;
+    @Autowired com.cretas.aims.repository.MaterialBatchRepository materials;
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
+    void outsourceReceipt(boolean closed) {
+        var order = new OutsourceOrder();
+        order.setId("O");
+        order.setFactoryId(F);
+        order.setOrderNo("OS858");
+        order.setSupplierId("supplier");
+        order.setStatus(OutsourceOrder.Status.RELEASED);
+        order.setCreatedBy(actor.id());
+        em.persist(order);
+        var line = new OutsourceOrderLine();
+        line.setId("L");
+        line.setOrderId("O");
+        line.setLineNo(1);
+        line.setFactoryId(F);
+        line.setOutsourceType(OutsourceOrderLine.OutsourceType.WHOLE);
+        line.setOutputKind(OutsourceOrderLine.OutputKind.FINISHED);
+        line.setProductTypeId(own.product());
+        line.setUnit("盒");
+        line.setPlannedQuantity(BigDecimal.TEN);
+        line.setUnitFee(BigDecimal.ZERO);
+        line.setReworkPendingQuantity(BigDecimal.valueOf(2));
+        em.persist(line);
+        var material = new com.cretas.aims.entity.RawMaterialType();
+        material.setId("material");
+        material.setFactoryId(F);
+        material.setCode("M858");
+        material.setName("原料");
+        material.setUnit("kg");
+        em.persist(material);
+        var raw = new com.cretas.aims.entity.MaterialBatch();
+        raw.setId("raw");
+        raw.setBatchNumber("RAW858");
+        raw.setFactoryId(F);
+        raw.setWarehouseId(F+"-warehouse");
+        raw.setMaterialTypeId("material");
+        raw.setSourceDocType("OUTSOURCE_ISSUE");
+        raw.setSourceDocId("L");
+        raw.setQuantityUnit("kg");
+        raw.setReceiptQuantity(BigDecimal.TEN);
+        raw.setReceiptDate(START);
+        raw.setCreatedBy(actor.id());
+        raw.setUnitPrice(null);
+        em.persist(raw);
+        var original = em.find(FinishedGoodsBatch.class,own.batch());
+        original.setUnitCost(null);
+        for (var kind : List.of(OutsourceMovement.Type.RECEIVE,OutsourceMovement.Type.CONSUME,OutsourceMovement.Type.GOODS_RETURN)) {
+            var mv = new OutsourceMovement();
+            mv.setId(kind.name());
+            mv.setFactoryId(F);
+            mv.setOrderId("O");
+            mv.setLineId("L");
+            mv.setMovementType(kind);
+            mv.setBizDate(START.minusDays(1));
+            mv.setQuantity(BigDecimal.valueOf(2));
+            mv.setUnit("盒");
+            mv.setCreatedBy(actor.id());
+            if (kind==OutsourceMovement.Type.RECEIVE) mv.setTargetBatchId(original.getId());
+            if (kind==OutsourceMovement.Type.GOODS_RETURN) mv.setSourceBatchId(original.getId());
+            if (kind==OutsourceMovement.Type.CONSUME) {
+                mv.setSourceBatchId(raw.getId());
+                mv.setParentMovementId("RECEIVE");
+            }
+            em.persist(mv);
+        }
+        flush();
+        var qc = mock(com.cretas.aims.service.quality.release.QcInspectionPolicy.class);
+        when(qc.finishedGoodsStatusForOutput(eq(F),anyString(),isNull(),anyString(),any(String[].class)))
+                .thenReturn("AVAILABLE");
+        var svc = spy(new OutsourceService(outsourceOrders,outsourceLines,movements,materials,batches,
+                mock(com.cretas.aims.repository.MaterialConsumptionRepository.class),null,null,products,null,null,null,
+                warehouse(),qc,null,null,mock(com.cretas.aims.service.lineage.LineageEdgeRecorder.class)));
+        doReturn(null).when(svc).detail(F,"O");
+        ReflectionTestUtils.setField(svc,"inboundCosts",costs);
+        ReflectionTestUtils.setField(svc,"finishedGoodsInboundLedger",new FinishedGoodsInboundLedgerService(ledger));
+        if (closed) close(START);
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            svc.receive(F,"O","L",new ReceiveRequest("receipt",START,BigDecimal.valueOf(6),BigDecimal.valueOf(3),
+                    List.of(new BatchQuantity("raw",BigDecimal.ONE)),BigDecimal.valueOf(5),BigDecimal.valueOf(7),
+                    BigDecimal.valueOf(9),"OS-DOC"),actor.id());
+            flush();
+            var rows = jdbc.queryForList("""
+                    select b.id,b.produced_quantity,b.unit_cost,b.status,a.unit_cost requested,a.workflow_id
+                    from finished_goods_batches b join pending_finished_cost_entries a on a.batch_id=b.id and a.factory_id=b.factory_id
+                    where b.factory_id=? and a.document_ref='OS-DOC' order by b.produced_quantity desc
+                    """,F);
+            assertThat(rows).hasSize(3);
+            for (int i=0;i<3;i++) {
+                var row = rows.get(i);
+                String expected = List.of("5","7","9").get(i);
+                assertThat(((BigDecimal)row.get("produced_quantity")).intValueExact()).isEqualTo(4-i);
+                assertThat(row.get("status")).isEqualTo(i==1 ? "DEFECTIVE" : "AVAILABLE");
+                assertThat((BigDecimal)row.get("requested")).isEqualByComparingTo(expected);
+                if (closed) {
+                    assertThat(row.get("unit_cost")).isNull();
+                    assertThat(row.get("workflow_id")).isNotNull();
+                } else assertThat((BigDecimal)row.get("unit_cost")).isEqualByComparingTo(expected);
+            }
+            assertShipment(em.find(FinishedGoodsBatch.class,rows.getFirst().get("id")),closed,"5");
+        }
+    }
+
+    private void costDocument(String scenario,String factory,java.time.LocalDate date) {
+        if (scenario.equals("INCOME_STATEMENT") || scenario.equals("SEQUENTIAL_LEDGER")) {
+            jdbc.update("""
+                    INSERT INTO voucher_export_records(id,factory_id,export_type,period_start,period_end,row_count,exported_by,created_at,updated_at)
+                    VALUES ('export858',?,?,?,?,1,7,now(),now())
+                    """,factory,scenario,date,date);
+            return;
+        }
+        String state = switch (scenario) {
+            case "VOID","REVERSED","DRAFT" -> scenario;
+            default -> "POSTED";
+        };
+        jdbc.update("""
+                INSERT INTO vouchers(id,factory_id,voucher_number,voucher_type,voucher_date,source_business_type,
+                      source_business_id,total_debit,total_credit,status,created_at,updated_at)
+                VALUES ('voucher858',?,'V858',?,?,'COST_CARRYOVER','cost-858',10,10,?,now(),now())
+                """,scenario.equals("OTHER") ? "OTHER858" : factory,
+                scenario.equals("REVENUE") ? "SALES_RECEIPT" : "COST_CARRYOVER",date,state);
+        if (scenario.equals("REVERSED")) {
+            jdbc.update("""
+                    INSERT INTO vouchers(id,factory_id,voucher_number,voucher_type,voucher_date,source_business_type,
+                          source_business_id,total_debit,total_credit,status,original_voucher_id,created_at,updated_at)
+                    VALUES ('mirror858',?,'R858','COST_CARRYOVER',?,'VOUCHER_REVERSAL','voucher858',10,10,'POSTED','voucher858',now(),now())
+                    """,factory,date);
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"POSTED","VOID","REVERSED","DRAFT","OTHER","REVENUE","INCOME_STATEMENT","SEQUENTIAL_LEDGER"})
+    void postedFinished(String scenario) {
+        opening(null,null);
+        ship();
+        costDocument(scenario,F,START);
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            var result = costs.enter(F,own.batch(),entry(costs.list(F).getFirst().version(),"6","盒"));
+            boolean frozen = List.of("POSTED","INCOME_STATEMENT","SEQUENTIAL_LEDGER").contains(scenario);
+            assertThat(result.updatedBatches()).isEqualTo(frozen ? 0 : 1);
+            assertThat(result.workflowId()!=null).isEqualTo(frozen);
+            assertThat(jdbc.queryForObject("select cost_unit_price from sales_order_items where sales_order_id=?",
+                    BigDecimal.class,F+"-opening")).isEqualByComparingTo(frozen ? "99" : "6");
+            if (frozen) assertThat(em.find(FinishedGoodsBatch.class,own.batch()).getUnitCost()).isNull();
         }
     }
 

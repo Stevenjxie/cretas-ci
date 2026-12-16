@@ -1,4 +1,7 @@
 {
+  "common.finishedCost.source": "Source batch {batch}",
+  "common.finishedCost.waiting": "Waiting for source cost",
+  "common.finishedCost.inherit": "Use source cost",
   "common.finishedCost.title": "Pending finished product costs",
   "common.finishedCost.shipments": "Shipment lines",
   "common.semiCost.title": "Pending semi-finished costs",
@@ -11,7 +14,7 @@
   "common.semiCost.impact": "Output batches / shipment lines",
   "common.semiCost.action": "Action",
   "common.semiCost.enter": "Enter cost",
-  "common.semiCost.note": "Submitting recalculates open margins. Closed items go to adjustment approval.",
+  "common.semiCost.note": "Shipment costs are recalculated for open periods without posted costs or exports. Other changes require approval.",
   "common.semiCost.cost": "Unit cost",
   "common.semiCost.document": "Document reference (required)",
   "common.semiCost.attachment": "Attachment reference (optional)",

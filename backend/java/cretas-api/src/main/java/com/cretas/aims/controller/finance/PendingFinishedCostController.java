@@ -21,6 +21,17 @@ public class PendingFinishedCostController {
         return ApiResponse.success(costs.list(factoryId));
     }
 
+    @GetMapping("/waiting-on-source")
+    public ApiResponse<List<PendingFinishedCostService.Waiting>> waiting(@PathVariable String factoryId) {
+        return ApiResponse.success(costs.waiting(factoryId));
+    }
+
+    @PostMapping("/{batchId}/inherit")
+    public ApiResponse<PendingSemiCostService.Result> inherit(@PathVariable String factoryId,
+            @PathVariable String batchId) {
+        return ApiResponse.success(costs.inherit(factoryId,batchId));
+    }
+
     @PostMapping("/{batchId}")
     public ApiResponse<PendingSemiCostService.Result> enter(@PathVariable String factoryId,
             @PathVariable String batchId, @RequestBody PendingSemiCostService.Entry input) {
