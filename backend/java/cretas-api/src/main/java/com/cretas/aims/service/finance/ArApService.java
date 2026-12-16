@@ -158,6 +158,9 @@ public interface ArApService {
                                      PaymentMethod method, String paymentReference,
                                      Long operatedBy, String remark);
 
+    /** 已核实的登记收款，来源唯一，不与同额快速收款合并。 */
+    ArApTransaction postVerifiedPayment(com.cretas.aims.entity.finance.PaymentRecord record, Long verifiedBy);
+
     /** 向供应商付款（AP_PAYMENT） */
     ArApTransaction recordApPayment(String factoryId, String supplierId,
                                      BigDecimal amount, PaymentMethod method,

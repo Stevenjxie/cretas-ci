@@ -135,13 +135,15 @@ class CounterpartyAmountWritePostgresContractTest {
     private static final String SCHEMA = "amount_write_" + UUID.randomUUID().toString().replace("-", "");
     private static final String FACTORY = "F-B577";
     private static final Set<String> TABLES = Set.of("users", "role_definitions", "ar_ap_transactions",
+            "payment_records", "sales_orders", "sales_delivery_records", "purchase_orders",
+            "purchase_receive_records", "ar_ap_payment_allocations", "payment_requests", "return_orders",
             "factory_module_configs", "platform_role_permissions", "customers", "suppliers");
 
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories(basePackages = "com.cretas.aims.repository", includeFilters = @Filter(
-            type = FilterType.REGEX, pattern = ".*\\.(UserRepository|RoleDefinitionRepository|ArApTransactionRepository"
+            type = FilterType.REGEX, pattern = ".*\\.(UserRepository|RoleDefinitionRepository|PaymentRecordRepository|ArApTransactionRepository"
             + "|FactoryModuleConfigRepository|PlatformRolePermissionRepository|CustomerRepository|SupplierRepository"
             + "|FactoryEntityDirectoryRepository)"))
     @Import({PermissionServiceImpl.class, PriceVisibility.class, PriceFieldResponseAdvice.class, ArApAmountAccess.class,
@@ -228,17 +230,6 @@ class CounterpartyAmountWritePostgresContractTest {
 
     @BeforeEach
     void seed() throws Exception {
-        try (var connection = DriverManager.getConnection(pgUrl(), System.getenv("CRETAS_WORKFLOW_PG_USER"), pgPassword());
-             var statement = connection.createStatement()) {
-            connection.setSchema(SCHEMA);
-            if (!connection.getMetaData().getTables(null, SCHEMA, "sales_orders", null).next()) {
-                FinanceScopePostgresContractTest.createOwnershipSourceTables(statement);
-            }
-        }
-        jdbc.execute("ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS order_number varchar,"
-                + " ADD COLUMN IF NOT EXISTS order_date date, ADD COLUMN IF NOT EXISTS status varchar,"
-                + " ADD COLUMN IF NOT EXISTS customer_id varchar, ADD COLUMN IF NOT EXISTS total_amount numeric,"
-                + " ADD COLUMN IF NOT EXISTS invoiced_amount numeric");
         jdbc.execute("CREATE TABLE IF NOT EXISTS sales_order_items (sales_order_id varchar, product_name varchar,"
                 + " quantity numeric, unit varchar, unit_price numeric, delivered_quantity numeric, deleted_at timestamp)");
         jdbc.execute("CREATE TABLE IF NOT EXISTS factory_role_data_scopes (factory_id varchar, role_code varchar, data_scope varchar)");
@@ -333,9 +324,12 @@ class CounterpartyAmountWritePostgresContractTest {
     }
 
     private void seedOrders() {
-        jdbc.update("INSERT INTO sales_orders(id,factory_id,order_number,order_date,status,customer_id,total_amount,invoiced_amount)"
-                + " VALUES ('SO1',?,'SO1',CURRENT_DATE,'CONFIRMED','C1',2154.69,0),"
-                + " ('SO2',?,'SO2',CURRENT_DATE,'COMPLETED','C1',831.55,100)", FACTORY, FACTORY);
+        jdbc.update("INSERT INTO sales_orders(id,factory_id,order_number,order_date,status,customer_id,total_amount,invoiced_amount,"
+                + " created_at,updated_at,created_by,version,vflag,customer_stock_fulfillment_mode)"
+                + " VALUES ('SO1',?,'SO1',CURRENT_DATE,'CONFIRMED','C1',2154.69,0,"
+                + " now(),now(),?,0,'UNCREATED','ORDER_DRIVEN'),"
+                + " ('SO2',?,'SO2',CURRENT_DATE,'COMPLETED','C1',831.55,100,"
+                + " now(),now(),?,0,'UNCREATED','ORDER_DRIVEN')", FACTORY, sales.id(), FACTORY, sales.id());
         jdbc.update("INSERT INTO sales_order_items VALUES ('SO1','苹果',3,'箱',718.23,1,NULL)");
     }
 

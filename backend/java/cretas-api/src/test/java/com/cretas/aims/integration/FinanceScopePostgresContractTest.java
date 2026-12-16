@@ -158,9 +158,10 @@ class FinanceScopePostgresContractTest {
     }
 
     static void createOwnershipSourceTables(Statement statement) throws Exception {
+        statement.execute("CREATE TABLE payment_records(id varchar PRIMARY KEY, factory_id varchar, sales_order_id varchar, customer_id varchar, status varchar, deleted_at timestamp)");
         statement.execute("CREATE TABLE sales_orders ("
                 + "id varchar(64) PRIMARY KEY, factory_id varchar(64) NOT NULL,"
-                + "created_by bigint, deleted_at timestamp NULL)");
+                + "created_by bigint, deleted_at timestamp NULL, customer_id varchar)");
         statement.execute("CREATE TABLE purchase_orders ("
                 + "id varchar(64) PRIMARY KEY, factory_id varchar(64) NOT NULL,"
                 + "created_by bigint, deleted_at timestamp NULL)");

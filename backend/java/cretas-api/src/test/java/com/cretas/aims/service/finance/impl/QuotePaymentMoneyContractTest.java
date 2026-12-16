@@ -33,6 +33,7 @@ class QuotePaymentMoneyContractTest {
         o.setTaxAmount(new BigDecimal("14.27")); o.setPaidAmount(BigDecimal.ZERO); return o;
     }
     void stubRecord() {
+        when(ledger.sumOrderCredits(any(), any())).thenReturn(BigDecimal.ZERO);
         when(ledger.sumArPaymentsBySalesOrderId(any(), any())).thenReturn(BigDecimal.ZERO);
         when(payments.sumForOrder(any(), any(), any())).thenReturn(BigDecimal.ZERO);
         when(orders.findByIdAndFactoryIdForUpdate("SO-1", "TEST-A")).thenReturn(Optional.of(order));
@@ -55,6 +56,7 @@ class QuotePaymentMoneyContractTest {
     }
     @Test void acceptsRemaining14AfterVerified110() {
         stubRecord(); order.setPaidAmount(new BigDecimal("110.00"));
+        when(ledger.sumArPaymentsBySalesOrderId(any(), any())).thenReturn(new BigDecimal("110.00"));
         assertThatCode(() -> record("14.00")).doesNotThrowAnyException();
     }
     @Test void netAmountDoesNotMeanFullyPaidAndDiscountIsRespected() {
@@ -74,30 +76,43 @@ class QuotePaymentMoneyContractTest {
         p.setCustomerId("C-1"); p.setAmount(new BigDecimal(amount)); p.setStatus(PaymentRecordStatus.PENDING);
         when(payments.findById("P-1")).thenReturn(Optional.of(p)); when(payments.save(any())).thenAnswer(i->i.getArgument(0));
         when(orders.findById("SO-1")).thenReturn(Optional.of(order));
-        when(payments.sumVerifiedAmountBySalesOrderId("SO-1")).thenReturn(new BigDecimal(amount));
     }
-    @Test void verification110DoesNotPublishSettlementBeforeGross124() {
-        stubVerify("110.00"); service.verifyPayment("TEST-A", "P-1", 2L);
-        assertThat(order.getSettlementFlag()).isFalse(); verify(events, never()).publishEvent(any(SalesOrderSettledEvent.class));
-    }
-    @Test void verification124SettlesAndPublishesOnce() {
-        stubVerify("124.00"); service.verifyPayment("TEST-A", "P-1", 2L);
-        assertThat(order.getSettlementFlag()).isTrue(); verify(events).publishEvent(any(SalesOrderSettledEvent.class));
-    }
-    @Test void arPosting110PreservesRemaining14AndDoesNotMarkOrderSettled() {
-        var transactions = mock(ArApTransactionRepository.class);
+    private ArApServiceImpl postingService(String amount) {
+        var transactions = ledger;
         var customer = new Customer(); customer.setId("C-1"); customer.setFactoryId("TEST-A");
         customer.setName("TEST ONLY"); customer.setCurrentBalance(new BigDecimal("124.00"));
         when(customers.findByIdAndFactoryId("C-1", "TEST-A")).thenReturn(Optional.of(customer));
         when(transactions.save(any())).thenAnswer(i->i.getArgument(0));
         when(orders.findById("SO-1")).thenReturn(Optional.of(order));
-        when(transactions.sumArPaymentsBySalesOrderId("TEST-A", "SO-1")).thenReturn(new BigDecimal("110.00"));
+        when(orders.findByIdAndFactoryIdForUpdate("SO-1", "TEST-A")).thenReturn(Optional.of(order));
+        when(transactions.sumOrderCredits(any(), any())).thenReturn(BigDecimal.ZERO);
+        when(payments.sumForOrder(any(), any(), any())).thenReturn(BigDecimal.ZERO);
+        when(transactions.sumArPaymentsBySalesOrderId("TEST-A", "SO-1")).thenReturn(BigDecimal.ZERO, new BigDecimal(amount));
         var actualAr = new ArApServiceImpl(transactions, customers, mock(SupplierRepository.class));
         ReflectionTestUtils.setField(actualAr, "salesOrderRepository", orders);
+        ReflectionTestUtils.setField(actualAr, "paymentRecordRepository", payments);
         ReflectionTestUtils.setField(actualAr, "allocationRepository", mock(ArApPaymentAllocationRepository.class));
         var referenceLock = mock(com.cretas.aims.service.finance.FinancePaymentReferenceLock.class);
         when(referenceLock.acquire("TEST-A", "TEST-PART")).thenReturn("TEST-PART");
         ReflectionTestUtils.setField(actualAr, "paymentReferenceLock", referenceLock);
+        return actualAr;
+    }
+    private void verifyReceipt(String amount) {
+        stubVerify(amount);
+        new PaymentRecordServiceImpl(ledger, payments, orders, customers, postingService(amount), events)
+                .verifyPayment("TEST-A", "P-1", 2L);
+    }
+    @Test void verification110DoesNotPublishSettlementBeforeGross124() {
+        verifyReceipt("110.00");
+        assertThat(order.getSettlementFlag()).isFalse(); verify(events, never()).publishEvent(any(SalesOrderSettledEvent.class));
+    }
+    @Test void verification124SettlesAndPublishesOnce() {
+        verifyReceipt("124.00");
+        assertThat(order.getSettlementFlag()).isTrue(); verify(events).publishEvent(any(SalesOrderSettledEvent.class));
+    }
+    @Test void arPosting110PreservesRemaining14AndDoesNotMarkOrderSettled() {
+        var actualAr = postingService("110.00");
+        var customer = customers.findByIdAndFactoryId("C-1", "TEST-A").orElseThrow();
         actualAr.recordArPayment("TEST-A", "C-1", "SO-1", new BigDecimal("110.00"), PaymentMethod.BANK_TRANSFER, "TEST-PART", 1L, "TEST ONLY");
         assertThat(customer.getCurrentBalance()).isEqualByComparingTo("14.00");
         assertThat(order.getSettlementFlag()).isFalse();

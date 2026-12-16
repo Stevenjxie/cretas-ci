@@ -33,7 +33,8 @@ class VoucherLedgerScopePostgresContractTest {
             statement.execute("CREATE SCHEMA " + schema);
             connection.setSchema(schema);
             try {
-                statement.execute("CREATE TABLE sales_orders(id varchar PRIMARY KEY, factory_id varchar, created_by bigint, deleted_at timestamp NULL)");
+                statement.execute("CREATE TABLE payment_records(id varchar PRIMARY KEY, factory_id varchar, sales_order_id varchar, customer_id varchar, status varchar, deleted_at timestamp)");
+                statement.execute("CREATE TABLE sales_orders(id varchar PRIMARY KEY, factory_id varchar, created_by bigint, deleted_at timestamp NULL, customer_id varchar)");
                 statement.execute("CREATE TABLE purchase_orders(id varchar PRIMARY KEY, factory_id varchar, created_by bigint, deleted_at timestamp NULL)");
                 statement.execute("CREATE TABLE sales_delivery_records(id varchar PRIMARY KEY, factory_id varchar, sales_order_id varchar, deleted_at timestamp NULL)");
                 statement.execute("CREATE TABLE purchase_receive_records(id varchar PRIMARY KEY, factory_id varchar, purchase_order_id varchar, deleted_at timestamp NULL)");
