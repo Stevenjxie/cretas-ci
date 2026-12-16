@@ -522,6 +522,12 @@ class FinancePreviewDispatchPostgresContractTest {
 
     @Test
     void refusesNonPositiveAndOverBalance() {
+        jdbc.update("""
+                insert into ar_ap_transactions(id,factory_id,transaction_number,transaction_type,counterparty_type,
+                    counterparty_id,sales_order_id,amount,balance_after,transaction_date,approval_status,
+                    self_approved,version,created_at,updated_at)
+                values ('QA-old',?,'QA-old','AR_PAYMENT','CUSTOMER','C1',?,-30,70,current_date,'APPROVED',false,0,now(),now())
+                """, FACTORY, orderId);
         for (int amount : List.of(-1, 0, 71)) {
             var response = call(payment, true, "finance_manager", Map.of("salesOrderId", orderId, "amount", amount));
             assertThat(response.getMessage()).contains(amount > 0 ? "待收余额" : "大于");

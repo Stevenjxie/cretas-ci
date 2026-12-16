@@ -167,7 +167,7 @@ class FactoryTradeCaliberConfigPostgresContractTest {
     private static final Set<String> TABLES = Set.of("factories", "users", "factory_settings", "factory_feature_config",
             "factory_tool_configs", "factory_module_configs", "platform_role_permissions", "role_definitions",
             "intent_preview_tokens", "tool_execution_idempotency", "tool_execution_audit_events", "operation_logs",
-            "ar_ap_transactions", "ar_ap_payment_allocations", "payment_requests", "return_orders",
+            "ar_ap_transactions", "ar_ap_payment_allocations", "payment_records", "payment_requests", "return_orders",
             "sales_orders", "sales_order_items", "sales_delivery_records",
             "purchase_orders", "purchase_order_items", "purchase_receive_records",
             "customers", "product_types", "customer_price_history", "price_lists", "price_list_items",

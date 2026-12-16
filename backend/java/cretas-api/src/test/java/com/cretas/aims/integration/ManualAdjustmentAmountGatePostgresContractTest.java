@@ -108,13 +108,15 @@ class ManualAdjustmentAmountGatePostgresContractTest {
     private static final String FACTORY = "F-ADJ1202";
     private static final String BASE = "/api/mobile/" + FACTORY + "/finance";
     private static final Set<String> TABLES = Set.of("users", "role_definitions", "ar_ap_transactions",
+            "payment_records", "sales_orders", "sales_delivery_records", "purchase_orders",
+            "purchase_receive_records", "ar_ap_payment_allocations", "payment_requests", "return_orders",
             "factory_module_configs", "platform_role_permissions", "customers", "suppliers");
 
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories(basePackages = "com.cretas.aims.repository", includeFilters = @Filter(
-            type = FilterType.REGEX, pattern = ".*\\.(UserRepository|RoleDefinitionRepository|ArApTransactionRepository"
+            type = FilterType.REGEX, pattern = ".*\\.(UserRepository|RoleDefinitionRepository|PaymentRecordRepository|ArApTransactionRepository"
             + "|FactoryModuleConfigRepository|PlatformRolePermissionRepository|CustomerRepository|SupplierRepository)"))
     @Import({PermissionServiceImpl.class, PriceVisibility.class, PriceFieldResponseAdvice.class, ArApAmountAccess.class,
             ArApReportProjection.class, ArApServiceImpl.class, FinanceRowScopeQuery.class,
@@ -200,13 +202,6 @@ class ManualAdjustmentAmountGatePostgresContractTest {
 
     @BeforeEach
     void seed() throws Exception {
-        try (var connection = DriverManager.getConnection(pgUrl(), System.getenv("CRETAS_WORKFLOW_PG_USER"), pgPassword());
-             var statement = connection.createStatement()) {
-            connection.setSchema(SCHEMA);
-            if (!connection.getMetaData().getTables(null, SCHEMA, "sales_orders", null).next()) {
-                FinanceScopePostgresContractTest.createOwnershipSourceTables(statement);
-            }
-        }
         jdbc.execute("CREATE TABLE IF NOT EXISTS factory_role_data_scopes (factory_id varchar, role_code varchar, data_scope varchar)");
         for (String table : List.of("factory_role_data_scopes", "ar_ap_transactions", "customers", "suppliers",
                 "users", "factory_module_configs")) {

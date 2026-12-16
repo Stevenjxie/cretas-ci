@@ -31,6 +31,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class PaymentRecordServiceImplCrossTenantTest {
 
+    @Mock private com.cretas.aims.repository.finance.ArApTransactionRepository ledger;
     @Mock private PaymentRecordRepository paymentRecordRepository;
     @Mock private com.cretas.aims.repository.inventory.SalesOrderRepository salesOrderRepository;
     @Mock private com.cretas.aims.repository.CustomerRepository customerRepository;
@@ -79,6 +80,9 @@ class PaymentRecordServiceImplCrossTenantTest {
         so.setStatus(com.cretas.aims.entity.enums.SalesOrderStatus.FINANCE_APPROVED);
         // Bug 5 fix (defense-in-depth, 2026-07): recordPayment 现有服务端超额收款拦截,
         // 需要 totalAmount 足够大, 让本测试实际触发的是"重复"分支 (409) 而非"超额"分支.
+        when(ledger.sumOrderCredits(any(), any())).thenReturn(java.math.BigDecimal.ZERO);
+        when(ledger.sumArPaymentsBySalesOrderId(any(), any())).thenReturn(java.math.BigDecimal.ZERO);
+        when(paymentRecordRepository.sumForOrder(any(), any(), any())).thenReturn(java.math.BigDecimal.ZERO);
         so.setTotalAmount(new java.math.BigDecimal("500.00"));
         when(salesOrderRepository.findByIdAndFactoryIdForUpdate("so-1", "F001")).thenReturn(Optional.of(so));
 
@@ -117,6 +121,9 @@ class PaymentRecordServiceImplCrossTenantTest {
         so.setStatus(com.cretas.aims.entity.enums.SalesOrderStatus.FINANCE_APPROVED);
         // Bug 5 fix (defense-in-depth, 2026-07): recordPayment 现有服务端超额收款拦截, 需要
         // totalAmount 覆盖本测试录入的 200.00, 否则会被新增的超额校验拦成 409 而非走到 save().
+        when(ledger.sumOrderCredits(any(), any())).thenReturn(java.math.BigDecimal.ZERO);
+        when(ledger.sumArPaymentsBySalesOrderId(any(), any())).thenReturn(java.math.BigDecimal.ZERO);
+        when(paymentRecordRepository.sumForOrder(any(), any(), any())).thenReturn(java.math.BigDecimal.ZERO);
         so.setTotalAmount(new java.math.BigDecimal("500.00"));
         when(salesOrderRepository.findByIdAndFactoryIdForUpdate("so-2", "F001")).thenReturn(Optional.of(so));
         when(paymentRecordRepository.findRecentDuplicatePayments(

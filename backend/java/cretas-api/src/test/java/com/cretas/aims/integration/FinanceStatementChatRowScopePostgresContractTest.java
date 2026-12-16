@@ -606,7 +606,8 @@ class FinanceStatementChatRowScopePostgresContractTest {
     private void createSourceTables() {
         for (String ddl : List.of(
                 "factory_role_data_scopes(factory_id varchar, role_code varchar, data_scope varchar)",
-                "sales_orders(id varchar PRIMARY KEY, factory_id varchar, created_by bigint, deleted_at timestamp)",
+                "payment_records(id varchar PRIMARY KEY, factory_id varchar, sales_order_id varchar, customer_id varchar, status varchar, deleted_at timestamp)",
+                "sales_orders(id varchar PRIMARY KEY, factory_id varchar, created_by bigint, deleted_at timestamp, customer_id varchar)",
                 "purchase_orders(id varchar PRIMARY KEY, factory_id varchar, created_by bigint, deleted_at timestamp)",
                 "sales_delivery_records(id varchar PRIMARY KEY, factory_id varchar, sales_order_id varchar, deleted_at timestamp)",
                 "purchase_receive_records(id varchar PRIMARY KEY, factory_id varchar, purchase_order_id varchar, deleted_at timestamp)",
