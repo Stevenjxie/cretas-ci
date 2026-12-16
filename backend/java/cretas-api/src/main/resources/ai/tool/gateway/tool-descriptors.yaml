@@ -538,6 +538,7 @@ descriptors:
   - toolName: "report_finished_goods_stock"
     implementationClass: "com.cretas.aims.ai.tool.impl.report.ReportFinishedGoodsStockTool"
     provenance: EXPLICIT
+    allowedRoles: []
     actionType: READ
     riskLevel: LOW
     supportsPreview: false
