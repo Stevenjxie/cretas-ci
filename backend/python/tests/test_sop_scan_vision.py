@@ -48,6 +48,9 @@ async def test_sop_scan_uses_only_registered_ac_vision(
     monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
     candidates = [PAID, ("openai", "gpt-5.4-nano")]
     if eligible:
+        # Simulate historical grants to exercise the SOP-specific filter offline.
+        for pair in (VISION_A, VISION_C):
+            monkeypatch.setitem(llm_router._ALIYUN_FREE_QUOTA, pair, llm_router._FAR_FUTURE)
         candidates.extend([VISION_A, VISION_C])
     monkeypatch.setattr(llm_router, "_VL_CHAIN", [*candidates, BANNED])
     with pytest.raises(ValueError, match="outside the free-quota allowlist"):

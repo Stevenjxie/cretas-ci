@@ -146,7 +146,7 @@ class StageModelGuardTest(unittest.TestCase):
         self.assertIn("$configuredModels.Count -gt 0", smoke)
 
     def test_recorded_set_is_stage_accounts_and_excludes_pairs_the_router_refuses_today(self):
-        expired = ("aliyun_c_vl", "qwen3.8-max-0902")
+        expired = ("aliyun_b_vl", "deepseek-v4.1-flash")
         live = self.stage_pairs()[0]
         pairs = router.stage_allowed_pairs()
         self.assertIn(expired, pairs, "fixture pair left the router chains; pick another expired registry pair")

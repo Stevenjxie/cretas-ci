@@ -27,6 +27,7 @@ B_NAMES = {"aliyun_b", "aliyun_b_vl", "LLM_ALIYUN_B_API_KEY", "LLM_ALIYUN_B_BASE
 
 #: 允许出现的地方, 逐条写明赋值的名字 —— 只放「禁用名单」「停用说明」「认账」, 不放整个文件。
 ALLOWED = {
+    ("smartbi/scripts/minimal_safe_set_liveness.py", "POSITIVE_CONTROL"),  # pinned below; no extra requests
     ("common/llm_router.py", "_PAID_MODEL_DENYLIST"),
     ("common/llm_router.py", "_PAID_MODEL_PREFIX_DENYLIST"),
     ("common/llm_metrics.py", "_guess_provider"),
@@ -287,7 +288,9 @@ def test_runtime_chains_only_use_compatible_free_quota_models():
 ])
 def test_vl_env_override_cannot_bring_them_back(monkeypatch, pair):
     """An off-list startup candidate is rejected even if its vision capability is registered."""
-    good = next(p for p in llm_router._ALIYUN_FREE_QUOTA if p[0] == "aliyun_c_vl" and p in llm_router._VISION_VERIFIED)
+    good = ("aliyun_c_vl", "kimi-k3.1-pro")
+    assert good not in llm_router._ALIYUN_FREE_QUOTA
+    monkeypatch.setitem(llm_router._ALIYUN_FREE_QUOTA, good, llm_router._FAR_FUTURE)
     monkeypatch.setitem(llm_router._VISION_VERIFIED, pair, "假装登记过")
     monkeypatch.setattr(llm_router, "_VL_CHAIN", llm_router._parse_pairs("%s/%s,%s/%s" % (pair + good)))
     with pytest.raises(ValueError, match="LLM_VL_CHAIN.*outside the free-quota allowlist"):
@@ -312,7 +315,7 @@ def test_the_gate_refuses_them_even_if_someone_registers_them(monkeypatch, pair,
     monkeypatch.setitem(llm_router._SAFE_MODELS, pair, None)
     monkeypatch.setattr(llm_router, "_registry_stale", lambda *a, **k: False)
     assert llm_router._refuse_reason(*pair) == reason
-    good = ("aliyun_a_vl", "kimi-k3.1-pro")
+    good = ("aliyun_b_vl", "kimi-k3.1-pro")
     assert llm_router._refuse_reason(*good, today=llm_router._REGISTRY_AUDIT_DATE) is None
 
 
@@ -323,7 +326,7 @@ def test_steve_1130_ruling_b_allowed_only_on_allowlist_and_qwen38_flash_banned_e
     b_allowed = sorted(p for p in llm_router._ALIYUN_FREE_QUOTA if p[0] == "aliyun_b_vl")
     assert b_allowed, "白名单里没有 B 的型号 —— 与 11-30 裁定不符"
     for pair in b_allowed:
-        expected = "choice_only" if pair[1] == "glm-5.4" else None
+        expected = {"glm-5.4": "choice_only", "deepseek-v4.1-flash": "expired"}.get(pair[1])
         assert llm_router._refuse_reason(*pair, today=audit) == expected, pair
     # 阴性对照: B + 白名单外型号
     for model in ("qwen3.8-max-0902", "qwen-plus", "qwen3.5-flash", "some-unlisted-model"):
@@ -345,6 +348,8 @@ def test_startup_builder_rejects_a_retired_cloud_model(monkeypatch):
 
 def test_liveness_positive_control_is_not_a_banned_model():
     module = importlib.import_module("smartbi.scripts.minimal_safe_set_liveness")
+    assert module.POSITIVE_CONTROL == ("aliyun_b_vl", "qwen4-max")
+    assert module.POSITIVE_CONTROL in llm_router.SLOT_MODELS[llm_router.SLOT.DECISION]
     assert _offenders([module.POSITIVE_CONTROL]) == []
 
 

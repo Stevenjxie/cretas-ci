@@ -49,7 +49,7 @@ def harness(monkeypatch):
         if error:
             raise error
         state["capture"]["served_by"] = ("local_canada/qwen3:8b" if local
-                                          else "aliyun_c_vl/kimi-k3.1-pro")
+                                          else "aliyun_b_vl/kimi-k3.1-pro")
         return BODY
 
     monkeypatch.setattr(llm_router, "begin_served_capture", capture)
@@ -124,7 +124,7 @@ def test_local_failure_is_chained(harness):
 def test_cloud_success(harness):
     reply = asyncio.run(service.cloud_chat("s", "u"))
     assert len(harness["calls"]) == 1
-    assert (reply.provider, reply.model) == ("aliyun_c_vl", "kimi-k3.1-pro")
+    assert (reply.provider, reply.model) == ("aliyun_b_vl", "kimi-k3.1-pro")
 
 
 def test_cb_open_with_quota_marks_falls_back(harness, monkeypatch, tmp_path):
