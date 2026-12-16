@@ -22,7 +22,7 @@ def test_decision_pool_is_exactly_the_verified_entries_in_written_order():
     chain = llm_router.SLOT_MODELS[SLOT.DECISION]
     assert chain, "DECISION 链为空 —— 意图决策层会整体回落旧路径"
     # 2026-11-12: 登记表里的付费候选(openai/gpt-4.1-mini)默认不进链, 只在可选启用时追加。
-    # 2026-11-30 (AI-DECISION-HOTFIX-1130): 阿里云部分 = 白名单内的 ③④⑤⑥ 书写顺序。
+    # 2026-11-30 (AI-DECISION-HOTFIX-1130): 阿里云部分 = 白名单内的 ③④⑤ 书写顺序。
     expected = [p for p in llm_router._DECISION_ALIYUN_ORDER if llm_router._in_decision_allowlist(p)]
     # 12-11 (DECISION-JSON-FREE-1211): 短 JSON 的免费尾巴 C → B qwen4-35b-a3b(只服务生成短 JSON, 不读概率)
     tail = [("aliyun_c_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-35b-a3b")]
@@ -30,7 +30,8 @@ def test_decision_pool_is_exactly_the_verified_entries_in_written_order():
     assert chain[:-1] == expected + tail == [
         ("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
         ("aliyun_b_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "kimi-k3.1-pro"), ("aliyun_a_vl", "kimi-k3.1-pro"),
-        ("aliyun_c_vl", "qwen3.8-max-0902")] + tail
+    ] + tail
+    assert ("aliyun_c_vl", "qwen3.8-max-0902") not in chain
     # 读首 token logprobs 的两跳(③④)有读概率登记; 尾巴两条虽在登记表里, 只供动作池(见 call_chain 的摘除)
     assert [p for p in chain[:-3] if p in llm_router._LOGPROB_VERIFIED] == chain[:2]
     for pair in chain[:-3]:

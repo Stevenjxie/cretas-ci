@@ -452,16 +452,17 @@ _QWEN4_35B_VISION_PAIRS = [pair for pair in _QWEN4_35B_TEXT_PAIRS if pair in _VI
 _QWEN4_35B_STRICT_JSON_PAIRS = list(_QWEN4_35B_TEXT_PAIRS)
 
 # 决策槽 chat 形状的阿里云回落顺序(工作空间决策模型 ①② 不走 chat 链, 见 `ALIYUN_DECISION_PAIRS`):
-#   ③ B qwen4-max → ④ B deepseek-v4.1-flash-1017 → ⑤ kimi-k3.1-pro B → C → A → ⑥ C qwen3.8-max-0902(到 12-01)。
+#   ③ B qwen4-max → ④ B deepseek-v4.1-flash-1017 → ⑤ kimi-k3.1-pro B → C → A。
 # 形状: ③④ 在 `_LOGPROB_VERIFIED` 里, 读首 token logprobs 的调用(qwen_act / choose_qwen)只用它们;
-#       ⑤⑥ 没有读概率实测, 只服务生成短 JSON 的调用(request_purpose / shortlist / understand)。
+#       ⑤ 没有读概率实测, 只服务生成短 JSON 的调用(request_purpose / shortlist / understand)。
+# B855 2026-12-16: qwen4-35b-a3b A/B/C 配额耗尽 (A 仅动作池, C/B 也供短 JSON)。
+# 由 _quota_should_skip 按账号和模型跳过, 配额恢复后保留原顺序。
 _DECISION_ALIYUN_ORDER: List[Tuple[str, str]] = [
     ("aliyun_b_vl", "qwen4-max"),
     ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
     ("aliyun_b_vl", "kimi-k3.1-pro"),
     ("aliyun_c_vl", "kimi-k3.1-pro"),
     ("aliyun_a_vl", "kimi-k3.1-pro"),
-    ("aliyun_c_vl", "qwen3.8-max-0902"),
 ]
 
 
