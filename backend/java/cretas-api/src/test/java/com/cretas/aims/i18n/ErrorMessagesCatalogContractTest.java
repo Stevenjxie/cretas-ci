@@ -7,10 +7,12 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -23,6 +25,27 @@ import static org.mockito.Mockito.mockStatic;
 
 /** Every supported catalog has the same keys and placeholders, with the original zh-CN texts preserved. */
 class ErrorMessagesCatalogContractTest {
+    @Test
+    void keysAreUniqueWithinEachCatalogFile() throws IOException {
+        try (var paths = Files.list(Path.of("src/main/resources/i18n/errors"))) {
+            var catalogs = paths.filter(p -> p.toString().endsWith(".properties")).toList();
+            assertThat(catalogs).isNotEmpty();
+            for (Path path : catalogs) {
+                // Check before Properties.load silently replaces the first value.
+                var properties = new Properties() {
+                    @Override
+                    public synchronized Object put(Object key, Object value) {
+                        assertThat(containsKey(key)).as("Duplicate key %s in %s", key, path).isFalse();
+                        return super.put(key, value);
+                    }
+                };
+                try (var reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+                    properties.load(reader);
+                }
+            }
+        }
+    }
+
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{(\\w+)}");
     private static final Pattern CJK = Pattern.compile("[\\u3400-\\u9fff\\uff00-\\uffef\\u3000-\\u303f]");
     private static final Pattern REVERSAL_KEY = Pattern.compile("\"(reportReversal\\.\\w+)\"");

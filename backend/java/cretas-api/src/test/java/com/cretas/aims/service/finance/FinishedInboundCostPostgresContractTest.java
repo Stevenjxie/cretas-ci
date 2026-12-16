@@ -284,6 +284,17 @@ public class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFix
                 deliveryItems,voucherService,voucherRepo,returnCosts);
         ReflectionTestUtils.setField(closing,"entityManager",em);
         jdbc.update("update accounting_periods set status='OPEN' where factory_id=?",F);
+        var adjustmentId = jdbc.queryForObject(
+                "select id from vouchers where factory_id=? and source_business_type='COST_ADJUSTMENT'",String.class,F);
+        var adjustment = voucherRepo.findByIdAndFactoryIdAndDeletedAtIsNull(adjustmentId,F).orElseThrow();
+        reject(() -> voucherService.voidVoucher(F,adjustmentId,"作废",reviewer),"COST_ADJUSTMENT_VOID_FORBIDDEN");
+        reject(() -> ReflectionTestUtils.invokeMethod(voucherService,"reversePostedVoucher",adjustment,"冲销",reviewer),
+                "COST_ADJUSTMENT_VOID_FORBIDDEN");
+        flush();
+        assertThat(jdbc.queryForObject("select status from vouchers where factory_id=? and id=?",String.class,F,adjustmentId))
+                .isEqualTo("POSTED");
+        assertThat(jdbc.queryForObject("select count(*) from vouchers where factory_id=? and original_voucher_id=?",
+                Long.class,F,adjustmentId)).isZero();
         closing.reverseCostCarryover(F,2026,11,reviewer);
         flush();
         assertThat(jdbc.queryForObject("select status from vouchers where id='voucher858' and factory_id=?",String.class,F))
