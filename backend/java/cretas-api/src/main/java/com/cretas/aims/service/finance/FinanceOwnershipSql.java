@@ -64,6 +64,15 @@ public final class FinanceOwnershipSql {
     /** Expression for the fixed native-query alias {@code t}. */
     public static final String AR_AP_OWNER_T =
             "(CASE "
+            + "WHEN t.source_type='PAYMENT_RECORD' AND t.transaction_type='AR_PAYMENT' "
+            + "AND t.counterparty_type='CUSTOMER' AND t.purchase_order_id IS NULL THEN "
+            + "(SELECT paid_so.created_by FROM payment_records paid_pr "
+            + "JOIN sales_orders paid_so ON paid_so.factory_id=paid_pr.factory_id "
+            + "AND paid_so.id=paid_pr.sales_order_id AND paid_so.deleted_at IS NULL "
+            + "WHERE paid_pr.factory_id=t.factory_id AND paid_pr.id=t.source_id "
+            + "AND paid_pr.deleted_at IS NULL AND paid_pr.status='VERIFIED' "
+            + "AND paid_pr.sales_order_id=t.sales_order_id AND paid_pr.customer_id=t.counterparty_id "
+            + "AND paid_so.customer_id=t.counterparty_id) "
             + "WHEN t.source_type='SALES_DELIVERY' THEN "
             + "(SELECT so2.created_by FROM sales_delivery_records d "
             + "JOIN sales_orders so2 ON so2.id=d.sales_order_id AND so2.factory_id=d.factory_id "

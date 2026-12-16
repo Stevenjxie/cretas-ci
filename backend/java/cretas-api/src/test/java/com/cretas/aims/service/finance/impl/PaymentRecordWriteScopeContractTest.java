@@ -43,6 +43,7 @@ class PaymentRecordWriteScopeContractTest {
         ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
         DataScopeResolver resolver = mock(DataScopeResolver.class);
         var ledger = mock(com.cretas.aims.repository.finance.ArApTransactionRepository.class);
+        when(ledger.sumOrderCredits(any(), any())).thenReturn(BigDecimal.ZERO);
         when(ledger.sumArPaymentsBySalesOrderId(any(), any())).thenReturn(BigDecimal.ZERO);
         when(payments.sumForOrder(any(), any(), any())).thenReturn(BigDecimal.ZERO);
         PaymentRecordServiceImpl service = new PaymentRecordServiceImpl(ledger, payments, orders, customers, arAp, events);
@@ -80,6 +81,7 @@ class PaymentRecordWriteScopeContractTest {
         ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
         DataScopeResolver resolver = mock(DataScopeResolver.class);
         var ledger = mock(com.cretas.aims.repository.finance.ArApTransactionRepository.class);
+        when(ledger.sumOrderCredits(any(), any())).thenReturn(BigDecimal.ZERO);
         when(ledger.sumArPaymentsBySalesOrderId(any(), any())).thenReturn(BigDecimal.ZERO);
         when(payments.sumForOrder(any(), any(), any())).thenReturn(BigDecimal.ZERO);
         PaymentRecordServiceImpl service = new PaymentRecordServiceImpl(ledger, payments, orders, customers, arAp, events);
@@ -115,6 +117,7 @@ class PaymentRecordWriteScopeContractTest {
         ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
         DataScopeResolver resolver = mock(DataScopeResolver.class);
         var ledger = mock(com.cretas.aims.repository.finance.ArApTransactionRepository.class);
+        when(ledger.sumOrderCredits(any(), any())).thenReturn(BigDecimal.ZERO);
         when(ledger.sumArPaymentsBySalesOrderId(any(), any())).thenReturn(BigDecimal.ZERO);
         when(payments.sumForOrder(any(), any(), any())).thenReturn(BigDecimal.ZERO);
         PaymentRecordServiceImpl service = new PaymentRecordServiceImpl(ledger, payments, orders, customers, arAp, events);

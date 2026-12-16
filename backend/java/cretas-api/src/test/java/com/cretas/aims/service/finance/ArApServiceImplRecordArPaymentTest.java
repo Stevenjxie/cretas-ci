@@ -67,6 +67,9 @@ class ArApServiceImplRecordArPaymentTest {
 
     private ArApServiceImpl service() {
         ArApServiceImpl service = new ArApServiceImpl(transactionRepository, customerRepository, supplierRepository);
+        var records = org.mockito.Mockito.mock(com.cretas.aims.repository.PaymentRecordRepository.class);
+        org.mockito.Mockito.lenient().when(records.sumForOrder(any(), any(), any())).thenReturn(BigDecimal.ZERO);
+        ReflectionTestUtils.setField(service, "paymentRecordRepository", records);
         ReflectionTestUtils.setField(service, "salesOrderRepository", salesOrderRepository);
         ReflectionTestUtils.setField(service, "allocationRepository", allocationRepository);
         ReflectionTestUtils.setField(service, "paymentReferenceLock", paymentReferenceLock);
@@ -125,7 +128,8 @@ class ArApServiceImplRecordArPaymentTest {
 
     /** Only needed by scenarios that pass a non-null salesOrderId (SO.paidAmount sync block). */
     private void stubSalesOrder() {
-        when(salesOrderRepository.findById(SO_ID)).thenReturn(Optional.of(so("1000.00")));
+        when(transactionRepository.sumOrderCredits(FACTORY, SO_ID)).thenReturn(BigDecimal.ZERO);
+        when(salesOrderRepository.findByIdAndFactoryIdForUpdate(SO_ID, FACTORY)).thenReturn(Optional.of(so("1000.00")));
     }
 
     @Test
