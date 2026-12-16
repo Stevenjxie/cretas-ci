@@ -3153,16 +3153,6 @@ public class ToolDispatchService {
         @Override String userMessage() { return "客户查询条件暂时无法识别，未执行查询，请稍后重试。"; }
     }
 
-    /**
-     * 原话里已有确定的客户名 (档案目标 / 明确点名): 由工具自己的按名档案读取 (NamedReadQuery) 负责,
-     * 不再让大模型抽 keyword —— 抽出的 keyword 会把档案读取换成模糊搜索, 丢掉「名称正好是」的口径。
-     */
-    private static boolean customerNameAlreadyStructured(String userInput) {
-        // 与 NamedReadQuery.resolve 同一判据: 只有查不到也会如实回「没有」的名字才算已结构化;
-        // canReportMissing 为假的档案句式查不到时 resolve 给空目标, 工具会拿空 keyword 列全表, 必须走严格抽取。
-        return com.cretas.aims.ai.tool.NamedReadQuery.reportsMissingTarget(userInput, NamedReadPhrases.Domain.CUSTOMER);
-    }
-
     /** 严格客户抽取给出的 keyword (规整后) 必须是用户原话的子串, 否则是模型编的, 视为抽取失败。 */
     private static boolean customerKeywordGrounded(String keyword, String userInput) {
         if (userInput == null) return false;
@@ -3224,10 +3214,11 @@ public class ToolDispatchService {
         boolean strictMaterial = "material_batch_query".equals(tool.getToolName());
         boolean blankCustomerSearch = "customer_search".equals(tool.getToolName())
                 && (existingParams.get("keyword") == null || existingParams.get("keyword").toString().isBlank());
-        if (blankCustomerSearch && customerNameAlreadyStructured(userInput)) {
-            // 已点名 → 工具按名档案读取, 不需要模型。
-            return extractedParams;
-        }
+        // 已点名时保留按名档案读取，不能让抽出的 keyword 把它换成模糊搜索。
+        Optional<String> target = blankCustomerSearch
+                ? com.cretas.aims.ai.tool.NamedReadQuery.structuredTargetInput(userInput, NamedReadPhrases.Domain.CUSTOMER)
+                : Optional.empty();
+        if (target.isPresent()) return extractedParams;
         boolean strictCustomer = blankCustomerSearch;
         boolean extractedSuccessfully = false;
         try {
