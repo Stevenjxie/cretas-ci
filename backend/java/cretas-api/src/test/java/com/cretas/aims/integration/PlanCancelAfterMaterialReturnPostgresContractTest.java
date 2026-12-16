@@ -701,7 +701,10 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
         producer.setBatchNumber(anchor);
         producer.setRowStatus(ProcessSheetRow.STATUS_SAVED_SFI);
         producer.setSubmissionStatus(ProcessSheetRow.SUBMISSION_SUBMITTED);
-        producer.setInterimSettledAt(output.getInterimSettledAt());
+        producer.setInterimSettledAt(output.getInterimSettledAt().minusMinutes(1));
+        interimSettlements.save(ProductionInterimSettlement.builder()
+                .factoryId(F).productionPlanId(plan).sessionSeq(0).postedBy(7L)
+                .postedAt(producer.getInterimSettledAt()).summary(Map.of("finishedQuantity", 0)).build());
         producer.setRowPayload("""
                 {"productTypeId":"SFI-1","outputQuantity":1,"finished":false,"seasoningStep":true,
                  "upstreamSources":[{"semiFinished":true,"sourceBatchNumber":"priced","feedQuantityKg":1,
@@ -719,9 +722,17 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
         jdbc.update("UPDATE production_plans SET status='COMPLETED' WHERE factory_id=? AND id=?", F, plan);
         jdbc.update("UPDATE finished_goods_batches SET produced_quantity=2 WHERE factory_id=? AND production_plan_id=? AND unit_cost IS NULL", F, plan);
         var before = costEntry.list(F);
+        assertThat(before).extracting(PendingSemiCostService.Pool::batch).contains(first.batch(), anchor);
         var partial = costEntry.enter(F, first.stockId(), new PendingSemiCostService.Entry(
                 new BigDecimal("3"), "first", null, first.version(), "first", "kg"));
         assertThat(partial.updatedBatches()).isZero();
+        assertThat(partial.pendingOutputs()).singleElement().satisfies(p -> {
+            assertThat(p.missingAnchors()).containsExactly(anchor);
+            assertThat(p.reason()).contains("其他半成品投料未定价");
+            assertThat(p.batchId()).isEqualTo(jdbc.queryForObject("""
+                    SELECT batch_id FROM pending_semi_outputs WHERE factory_id=? AND anchor=?
+                    """, String.class, F, anchor));
+        });
         assertThat(jdbc.queryForObject("SELECT count(*) FROM effective_semi_costs WHERE factory_id=? AND id=?",
                 Integer.class, F, partial.entryId())).isOne();
         var second = before.stream().filter(p -> anchor.equals(p.batch())).findFirst().orElseThrow();
@@ -734,6 +745,8 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
         var last = costEntry.enter(F, second.stockId(), new PendingSemiCostService.Entry(
                 new BigDecimal("5"), "second", null, second.version(), "second", "kg"));
         assertThat(last.updatedBatches()).isOne();
+        assertThat(last.pendingOutputs()).isEmpty();
+        assertThat(costEntry.list(F)).doesNotContain(first, second);
         // Base 2 + 3 + 5 over two units. One shipped, plus a separate known cost of 6.
         assertThat(shipmentMargin.generate(F,day,day).getTotalCost()).isEqualByComparingTo("11");
         assertThat(shipmentMargin.summarize(F,day,day).getGrossProfit()).isEqualByComparingTo("108");

@@ -37,7 +37,9 @@ public class PendingSemiCostService {
                         @NotBlank @Size(max=200) String documentRef, @Size(max=500) String attachmentRef,
                         @NotNull @PositiveOrZero Long version, @NotBlank @Size(max=100) String idempotencyKey,
                         @NotBlank @Size(max=16) String unit) {}
-    public record Result(String entryId, long effectiveVersion, int updatedBatches, String workflowId) {}
+    public record PendingOutput(String batchId, List<String> missingAnchors, String reason) {}
+    public record Result(String entryId, long effectiveVersion, int updatedBatches, String workflowId,
+                         List<PendingOutput> pendingOutputs) {}
     private record Output(String id, String plan, String product, LocalDateTime posted, BigDecimal quantity) {}
 
     private static final String POOL = """
@@ -50,8 +52,21 @@ public class PendingSemiCostService {
                     WHERE o.factory_id=i.factory_id AND o.anchor=i.intermediate_batch_no) shipments
             FROM semi_finished_inventory i
             JOIN production_interim_settlement s ON s.factory_id=i.factory_id AND s.deleted_at IS NULL
-                AND s.summary->>'stopCostPending'='true'
-                AND jsonb_exists(s.summary->'stopCostPendingSemiAnchors',i.intermediate_batch_no)
+                AND CAST(s.id AS text)=(
+                  SELECT min(CAST(src.id AS text)) FROM production_interim_settlement src
+                  WHERE src.factory_id=i.factory_id AND src.deleted_at IS NULL AND (
+                    (src.summary->>'stopCostPending'='true'
+                     AND jsonb_exists(src.summary->'stopCostPendingSemiAnchors',i.intermediate_batch_no))
+                    OR (EXISTS (
+                        SELECT 1 FROM pending_semi_feeds feed JOIN finished_goods_batches fg
+                          ON fg.factory_id=feed.factory_id AND fg.id=feed.batch_id AND fg.unit_cost IS NULL
+                        WHERE feed.factory_id=i.factory_id AND feed.anchor=i.intermediate_batch_no AND feed.needs_price)
+                      AND EXISTS (
+                        SELECT 1 FROM process_sheet_rows r
+                        WHERE r.factory_id=src.factory_id AND r.plan_id=src.production_plan_id
+                          AND r.interim_settled_at=src.posted_at AND r.deleted_at IS NULL
+                          AND r.batch_number=i.intermediate_batch_no AND r.row_payload->>'finished'='false'))
+                  ) HAVING count(DISTINCT src.production_plan_id)=1)
             JOIN production_plans p ON p.id=s.production_plan_id AND p.factory_id=i.factory_id
                 AND p.status='COMPLETED' AND p.deleted_at IS NULL
             WHERE i.factory_id=? AND i.deleted_at IS NULL AND i.unit_cost IS NULL
@@ -152,15 +167,16 @@ public class PendingSemiCostService {
         var prices = new HashMap<String,Price>();
         jdbc.query("""
                 SELECT a.anchor,a.unit,a.unit_cost,a.valuation_unit FROM effective_semi_costs a
-                WHERE a.factory_id=? AND EXISTS (
+                WHERE a.factory_id=? AND (a.anchor=? OR EXISTS (
                     SELECT 1 FROM pending_semi_outputs o JOIN pending_semi_outputs shared
                       ON shared.factory_id=o.factory_id AND shared.batch_id=o.batch_id
-                    WHERE o.factory_id=a.factory_id AND o.anchor=? AND shared.anchor=a.anchor)
+                    WHERE o.factory_id=a.factory_id AND o.anchor=? AND shared.anchor=a.anchor))
                 """, rs -> {
                     requireEquivalent(factory, rs.getString(4), rs.getString(2));
                     prices.put(rs.getString(1), new Price(rs.getString(2),rs.getBigDecimal(3)));
-                },factory,pool.batch());
+                },factory,pool.batch(),pool.batch());
         int updated = 0;
+        List<PendingOutput> pending = new ArrayList<>();
         // Several pending pools may feed one output. Only the last price completes it.
         for (Output out : outputs) {
             if (closed(factory,out.plan())) {
@@ -175,14 +191,12 @@ public class PendingSemiCostService {
                         return price.amount();
                     });
             if (cost == null) {
-                if (!Boolean.TRUE.equals(jdbc.queryForObject("""
-                        SELECT EXISTS(SELECT 1 FROM pending_semi_outputs o
-                          JOIN production_interim_settlement s ON s.factory_id=o.factory_id AND s.deleted_at IS NULL
-                            AND s.summary->>'stopCostPending'='true'
-                            AND jsonb_exists(s.summary->'stopCostPendingSemiAnchors',o.anchor)
-                          WHERE o.factory_id=? AND o.batch_id=? AND NOT EXISTS (
-                            SELECT 1 FROM effective_semi_costs a WHERE a.factory_id=o.factory_id AND a.anchor=o.anchor))
-                        """,Boolean.class,factory,out.id()))) throw conflict("INCOMPLETE");
+                var missing = jdbc.queryForList("""
+                        SELECT DISTINCT anchor FROM pending_semi_feeds
+                        WHERE factory_id=? AND batch_id=? AND needs_price ORDER BY anchor
+                        """, String.class, factory, out.id()).stream().filter(a -> !prices.containsKey(a)).toList();
+                if (missing.isEmpty()) throw conflict("REPLAY");
+                pending.add(new PendingOutput(out.id(), missing, ErrorMessages.text("semiCost.otherInputs")));
                 continue;
             }
             if (jdbc.update("""
@@ -204,17 +218,27 @@ public class PendingSemiCostService {
             jdbc.update("UPDATE pending_semi_cost_entries SET workflow_id=? WHERE factory_id=? AND id=?",
                     workflowId,factory,entry);
         }
+        // Shipment reports (including SmartBI) mask legacy order prices via the stop marker
+        // until all affected batches have a cost. The last co-feed can belong to another plan.
         if (frozen.isEmpty()) {
-            jdbc.update("""
+            for (String anchor : prices.keySet()) {
+                jdbc.update("""
                     UPDATE production_interim_settlement SET summary=jsonb_set(
                         jsonb_set(summary,'{stopCostPendingSemiAnchors}',(summary->'stopCostPendingSemiAnchors')-CAST(? AS text)),
                         '{stopCostPending}',to_jsonb(jsonb_array_length(summary->'stopCostPendingSemiAnchors')>1))
-                    WHERE factory_id=? AND production_plan_id=? AND deleted_at IS NULL
+                    WHERE factory_id=? AND production_plan_id IN (
+                        SELECT plan_id FROM effective_semi_costs WHERE factory_id=? AND anchor=?)
+                      AND deleted_at IS NULL
                       AND jsonb_exists(summary->'stopCostPendingSemiAnchors',?)
-                    """,pool.batch(),factory,pool.planId(),pool.batch());
+                      AND NOT EXISTS (
+                        SELECT 1 FROM pending_semi_feeds feed JOIN finished_goods_batches fg
+                          ON fg.factory_id=feed.factory_id AND fg.id=feed.batch_id
+                        WHERE feed.factory_id=? AND feed.anchor=? AND feed.needs_price AND fg.unit_cost IS NULL)
+                    """,anchor,factory,factory,anchor,anchor,factory,anchor);
+            }
         }
         if (!sourceClosed || updated>0) consistency.invalidateCostIndicators(factory);
-        return new Result(entry,version,updated,workflowId);
+        return new Result(entry,version,updated,workflowId,pending);
     }
 
     private boolean closed(String factory, String plan) {
