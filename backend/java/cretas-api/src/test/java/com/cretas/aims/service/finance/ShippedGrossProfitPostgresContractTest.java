@@ -251,6 +251,7 @@ class ShippedGrossProfitPostgresContractTest extends ShipmentPostgresFixture {
                     when(permissions.hasPermission(any(User.class), eq("procurement:purchase_price:view")))
                             .thenReturn(false);
                     when(permissions.hasConfiguredPermission(any(User.class), eq("sales:read"), anySet())).thenReturn(true);
+                    when(permissions.hasPermission(any(User.class), eq("sales_amount:view"))).thenReturn(true);
                     assertThat(gate.afterRead(site, tool, context, raw)).doesNotContain("38.00");
                     when(permissions.hasPermission(any(User.class), eq("procurement:purchase_price:view")))
                             .thenReturn(true);
@@ -259,6 +260,9 @@ class ShippedGrossProfitPostgresContractTest extends ShipmentPostgresFixture {
                     String fields = gate.afterRead(site, tool, context, "{\"revenue\":50,\"cost\":12}");
                     assertThat(fields.contains("revenue")).isEqualTo(configuredFinance);
                     assertThat(fields.contains("cost")).isEqualTo(configuredFinance);
+                    // Revoke only sales amounts. DTO prose requires every scanned permission.
+                    when(permissions.hasPermission(any(User.class), eq("sales_amount:view"))).thenReturn(false);
+                    assertThat(gate.afterRead(site, tool, context, raw)).doesNotContain("38.00");
                 }
             }
         }
