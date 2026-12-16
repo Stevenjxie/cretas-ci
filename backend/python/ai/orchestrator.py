@@ -80,6 +80,33 @@ PURPOSE_UNAVAILABLE_WRITE_PASS_INTENTS = frozenset({"WORK_PROCESS_TASK_COMPLETE"
 logger = logging.getLogger(__name__)
 
 
+def _accept_missing_action_read(fallback, by_code, purpose, luna_reason, ask_tier, threshold):
+    """Only replace forced questions. Explicit asks and cancellations are model decisions."""
+    code = fallback.intent
+    # The Aliyun slot can also serve local or GLM results. Check the actual source.
+    if (fallback.hop != "intent_ask"
+            or fallback.reason != "no_act_signal_aliyun" or fallback.intent_source != "aliyun"
+            or code not in by_code or _is_write_row(by_code[code])
+            or not is_unique_choice_winner(code, fallback.choice_probs)):
+        return False
+    legacy = FallbackThresholds.from_env().unavailable_action_read
+    if legacy > 1:  # Existing invalid-config kill switch
+        return False
+    score = fallback.choice_probs.get(code)
+    if score is None or not 0 < score <= 1:
+        return False
+    if luna_reason not in ("timeout", "cb_open", "model_refusal"):
+        return purpose == RequestPurpose.CURRENT and score >= legacy
+
+    # No action vote, but the intent distribution itself can still ask.
+    ask_limit = 0.15 if ask_tier and ask_tier.name.lower() == "conservative" else 0.3
+    # Java IntentAskPolicyResolver owns the factory threshold. Default only for older callers.
+    minimum = 0.9 if threshold is None else max(0.7, threshold)
+    return (purpose in (RequestPurpose.CURRENT, None)
+            and fallback.choice_probs.get(CLARIFY_KEY, 0) < ask_limit
+            and score >= minimum)
+
+
 def decision_f2p_execute(probabilities, by_code, fallback, ask_tier, purpose, thresholds):
     """Allow the fallback's read only for the narrowly calibrated B distribution."""
     if not (thresholds.f2p_enabled and fallback is not None and fallback.intent_source == 'aliyun'
@@ -138,6 +165,7 @@ class Orchestrator:
         enable_llm: bool = True,
         task_state: Optional[Dict[str, Any]] = None,
         ask_policy: Optional[str] = None,
+        fallback_accept_threshold: Optional[float] = None,
         catalog_version: Optional[str] = None,
         phrase_candidate_codes: Optional[List[str]] = None,
         require_decision: bool = False,
@@ -193,6 +221,7 @@ class Orchestrator:
             try:
                 result = await self._match_decision(query, factoryId, businessType, role, visible_intents,
                                                     history, task_state=task_state, ask_policy=ask_policy,
+                                                    fallback_accept_threshold=fallback_accept_threshold,
                                                     catalog_version=catalog_version, scope_state=scope_state, phrase_hints=hints,
                                                     upload_candidate=upload_candidate, write_options=write_options,
                                                     locale=locale, multi_read=multi_read)
@@ -202,6 +231,7 @@ class Orchestrator:
                     # 不许静默答「没有这个功能」(不降级原则) ⇒ 用全部可见意图再判一次 (宁可放宽)。
                     result = await self._match_decision(query, factoryId, businessType, role, visible_intents,
                                                         history, task_state=task_state, ask_policy=ask_policy,
+                                                        fallback_accept_threshold=fallback_accept_threshold,
                                                         catalog_version=catalog_version, scope_state=scope_state,
                                                         widen=True, phrase_hints=hints,
                                                         upload_candidate=upload_candidate, write_options=write_options,
@@ -269,6 +299,7 @@ class Orchestrator:
         history: Optional[List[Dict[str, Any]]] = None,
         task_state: Optional[Dict[str, Any]] = None,
         ask_policy: Optional[str] = None,
+        fallback_accept_threshold: Optional[float] = None,
         catalog_version: Optional[str] = None,
         scope_state: Optional[Dict[str, Any]] = None,
         widen: bool = False,
@@ -496,21 +527,20 @@ class Orchestrator:
             return self._blocked_write_result(query, timing, t0, state, purpose)
         if not special:
             purpose = None
-        # A missing action signal is distinct from a model vote to clarify. Only
-        # a CURRENT request and the uniquely winning, classified read may proceed.
-        if (fallback is not None and fallback.hop == "intent_ask"
-                and fallback.reason == "no_act_signal_aliyun"
-                and purpose == RequestPurpose.CURRENT and fallback.intent in by_code
-                and not _is_write_row(by_code[fallback.intent])
-                and fallback.choice_probs.get(fallback.intent, 0.0) >= FallbackThresholds.from_env().unavailable_action_read
-                and is_unique_choice_winner(fallback.intent, fallback.choice_probs)):
-            fallback.outcome = "EXECUTE"
-            fallback.reason = "unavailable_action_confident_read"
-            timing["fallbackUnavailableActionRead"] = 1
-            exit_metrics.record_unavailable_action_read_promotion()
-            # Python's catalog classifier is intentionally narrower than Java's
-            # declaration-aware tool registry. Require the Java read-only check.
-            timing["purposeReadOnly"] = 1
+        if fallback is not None:
+            score = fallback.choice_probs.get(fallback.intent)
+            if _accept_missing_action_read(fallback, by_code, purpose, luna_reason, ask_tier,
+                                           fallback_accept_threshold):
+                fallback.outcome = "EXECUTE"
+                fallback.reason = "unavailable_action_confident_read"
+                timing["fallbackUnavailableActionRead"] = 1
+                exit_metrics.record_unavailable_action_read_promotion()
+                # Java checks its live registry before allowing this read.
+                timing["purposeReadOnly"] = 1
+            logger.info("fallbackAccepted=%s provider=%s score=%s model=%s",
+                        "true" if fallback.outcome == "EXECUTE" else "false",
+                        getattr(fallback.choice_probs, "account", None) or fallback.intent_source, score,
+                        fallback.intent_model)
         if (not probs and phrase_hints and (fallback is None or fallback.reason == "no_model_signal")
                 and purpose not in (RequestPurpose.CONSULTATION, RequestPurpose.SOCIAL)):
             return None

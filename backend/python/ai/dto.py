@@ -451,6 +451,7 @@ class IntentMatchRequest(_CamelBase):
     # 本厂先问档位 (Steve 2026-11-14): Java 读 factory_thresholds ai.intent.ask_policy 后传来,
     # CONSERVATIVE 保守 / AGGRESSIVE 激进; 没带 / 认不出 ⇒ 默认档并计数 (ai/ask_policy.py)。
     askPolicy: Optional[str] = None
+    fallbackAcceptThreshold: Optional[float] = Field(default=None, gt=0, le=1)
     # INTENT-DISTILL-20261111 第二批: 服务端任务状态摘要 (Java TaskStateSummary, 值已脱敏)。
     # 只加字段; None = 老客户端 / 开关关。进提示词前再按白名单清洗一次 (decision.sanitize_task_state)。
     taskState: Optional[Dict[str, Any]] = None

@@ -183,6 +183,7 @@ class FallbackDecision:
     clarify_p: Optional[float] = None
     clarify_a: Optional[float] = None
     intent_source: Optional[str] = None
+    intent_model: Optional[str] = None
     failures: Dict[str, str] = field(default_factory=dict)         # 哪一边、为什么失败 (计数用)
     timing: Dict[str, int] = field(default_factory=dict)
     choice_probs: Dict[str, float] = field(default_factory=dict)   # 原完整分布，包含特殊选项
@@ -289,19 +290,30 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
     ``prev_intent``: 上一轮执行的意图; 线上 Python 拿不到 (Java 只传 role/content 的上文) ⇒ None,
     续句交给意图选择 + Java 的翻页/续句意图; 评测可传入以对齐离线读数。
     """
-    from common.llm_router import aliyun_decision_enabled, decision_cloud_enabled
+    from common.llm_router import aliyun_decision_enabled, begin_served_capture, decision_cloud_enabled
 
     t0 = time.time()
     failures: Dict[str, str] = {}
     timing: Dict[str, int] = {}
     act_source = None
+    intent_model = None
+
+    async def capture_intent(call):
+        # Runs in the intent task only. The parallel action and purpose votes
+        # may use different models and must never replace the winning id.
+        nonlocal intent_model
+        served = begin_served_capture()
+        result = await call
+        intent_model = served.get("served_by", "").partition("/")[2] or None
+        return result
 
     async def _aliyun():
         if decision_cloud_enabled() and not aliyun_decision_enabled():
             raise LookupError('aliyun_not_configured')
         t = time.time()
         try:
-            return await aliyun_intent(matcher, query, role, options, history, notes, thresholds.aliyun_timeout_s)
+            return await capture_intent(aliyun_intent(
+                matcher, query, role, options, history, notes, thresholds.aliyun_timeout_s))
         finally:
             timing['fallbackAliyunMs'] = int((time.time() - t) * 1000)
 
@@ -329,7 +341,8 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
         t = time.time()
         try:
             return await asyncio.wait_for(
-                matcher.choose_qwen(query, role, options, history, special_options=True, free_logprobs_only=True),
+                capture_intent(matcher.choose_qwen(
+                    query, role, options, history, special_options=True, free_logprobs_only=True)),
                 thresholds.qwen_timeout_s,
             )
         finally:
@@ -393,6 +406,7 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
         if getattr(intent, 'account', None) in ('glm_a', 'glm_c', 'glm_b', 'local'):
             fd.intent_source = intent.account
         fd.choice_probs = intent or {}
+        fd.intent_model = intent_model if intent else None
         timing['fallbackMs'] = int((time.time() - t0) * 1000)
         return fd
 

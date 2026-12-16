@@ -1,6 +1,33 @@
 package com.cretas.aims.service.execution;
 
 import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.audit.AiTurnToolTrace;
+import com.cretas.aims.ai.tool.ToolRbacEnforcer;
+import com.cretas.aims.ai.tool.ToolRbacGuard;
+import com.cretas.aims.ai.tool.gateway.ToolInvocationEntry;
+import com.cretas.aims.ai.tool.gateway.readperm.ReadPermModeResolver;
+import com.cretas.aims.ai.tool.gateway.readperm.ToolReadPermissionGate;
+import com.cretas.aims.ai.tool.impl.purchase.PurchaseOrderListTool;
+import com.cretas.aims.cache.IntentResultCache;
+import com.cretas.aims.client.PythonAiMatcherClient;
+import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.inventory.PurchaseOrder;
+import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.BusinessRowScope;
+import com.cretas.aims.security.PriceFieldResponseAdvice;
+import com.cretas.aims.security.PriceVisibility;
+import com.cretas.aims.service.impl.AIIntentServiceImpl;
+import com.cretas.aims.service.impl.ResultFormatterServiceImpl;
+import com.cretas.aims.service.intent.IntentAccessModeFilter;
+import com.cretas.aims.service.intent.IntentConfigManagementService;
+import com.cretas.aims.service.intent.IntentRecognitionPipelineService;
+import com.cretas.aims.service.inventory.PurchaseService;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestTemplate;
+
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+import static org.mockito.Mockito.doReturn;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.impl.workprocess.WorkProcessTaskCompleteTool;
@@ -101,6 +128,8 @@ class FallbackWriteToJavaEntryContractTest {
     private AIIntentConfig complete;
     private SseStreamingService httpPipeline;
     private MockMvc mvc;
+    private ToolRegistry toolRegistry;
+    private IntentExecutionOrchestrator orchestrator;
 
     @BeforeEach
     void setUp() {
@@ -112,7 +141,7 @@ class FallbackWriteToJavaEntryContractTest {
                         .actualQuantity(new BigDecimal("20")).build()), 1, 50, 1L));
         completeTool = new WorkProcessTaskCompleteTool(taskService);
         ReflectionTestUtils.setField(completeTool, "objectMapper", new ObjectMapper());
-        ToolRegistry toolRegistry = mock(ToolRegistry.class);
+        toolRegistry = mock(ToolRegistry.class);
         when(toolRegistry.getExecutor(completeTool.getToolName())).thenReturn(Optional.of(completeTool));
         when(toolRegistry.isToolEnabledForFactory(F, completeTool.getToolName())).thenReturn(true);
 
@@ -169,7 +198,7 @@ class FallbackWriteToJavaEntryContractTest {
 
         SemanticCacheService semanticCache = mock(SemanticCacheService.class);
         when(semanticCache.queryCache(anyString(), anyString())).thenReturn(SemanticCacheHit.miss(0L));
-        IntentExecutionOrchestrator orchestrator = new IntentExecutionOrchestrator(
+        orchestrator = new IntentExecutionOrchestrator(
                 aiIntentService, mock(IntentSemanticsParser.class), semanticCache, mock(RuleEngineService.class),
                 conversations, mock(ConversationMemoryService.class), new ObjectMapper(),
                 mock(DashScopeClient.class), mock(DashScopeConfig.class), knowledgeBase,
@@ -277,8 +306,12 @@ class FallbackWriteToJavaEntryContractTest {
     }
 
     private JsonNode httpTurn(String endpoint, String role) throws Exception {
+        return httpTurn(endpoint, role, TURN);
+    }
+
+    private JsonNode httpTurn(String endpoint, String role, String input) throws Exception {
         AuthenticatedActor actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, F, role);
-        IntentExecuteRequest body = IntentExecuteRequest.builder().userInput(TURN).build();
+        IntentExecuteRequest body = IntentExecuteRequest.builder().userInput(input).build();
         MvcResult result = mvc.perform(post("/api/mobile/{factoryId}/ai-intents" + endpoint, F)
                         .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
                         .header("Authorization", "Bearer " + role).contentType(MediaType.APPLICATION_JSON)
@@ -294,6 +327,162 @@ class FallbackWriteToJavaEntryContractTest {
         int event = lines.indexOf("event:result");
         assertThat(event).as(stream).isGreaterThanOrEqualTo(0);
         return json.readTree(lines.get(event + 1).stripLeading().substring("data:".length()));
+    }
+
+    private MockRestServiceServer pythonMatch(AIIntentConfig config, String input, boolean fallback) throws Exception {
+        var configs = mock(IntentConfigManagementService.class);
+        when(configs.resolveBusinessDomain(F)).thenReturn("FACTORY");
+        when(configs.getIntentByCode(F, config.getIntentCode())).thenReturn(Optional.of(config));
+        var rest = new RestTemplate();
+        var python = MockRestServiceServer.bindTo(rest).build();
+        var timing = fallback ? Map.of("fallbackUnavailableActionRead", 1, "purposeReadOnly", 1) : Map.of();
+        var data = Map.of("userInput", input, "bestMatch", Map.of("intentCode", config.getIntentCode(),
+                        "intentName", config.getIntentName(), "toolName", config.getToolName(),
+                        "intentCategory", config.getIntentCategory(), "sensitivityLevel", config.getSensitivityLevel()),
+                "confidence", .9999, "matchMethod", "LLM", "requiresConfirmation", false, "timingMs", timing,
+                "topCandidates", List.of(Map.of("intentCode", config.getIntentCode(), "confidence", .9999)));
+        python.expect(requestTo("http://python.test/api/ai/intent/match"))
+                .andRespond(withSuccess(json.writeValueAsString(Map.of("success", true, "data", data)),
+                        MediaType.APPLICATION_JSON));
+        var recognizer = new AIIntentServiceImpl(mock(IntentRecognitionPipelineService.class), configs, null);
+        ReflectionTestUtils.setField(recognizer, "usePythonMatcher", true);
+        ReflectionTestUtils.setField(recognizer, "pythonClient", new PythonAiMatcherClient(rest, "http://python.test", "test"));
+        ReflectionTestUtils.setField(recognizer, "intentResultCache", mock(IntentResultCache.class));
+        ReflectionTestUtils.setField(recognizer, "accessModeFilter",
+                new IntentAccessModeFilter(configs, new WriteGuardService(), toolRegistry));
+        ReflectionTestUtils.setField(httpPipeline, "aiIntentService", recognizer);
+        ReflectionTestUtils.setField(orchestrator, "aiIntentService", recognizer);
+        return python;
+    }
+
+    @org.junit.jupiter.api.Test
+    void promotedWriteMustAskBeforeItCanReachDispatch() throws Exception {
+        var python = pythonMatch(complete, TURN, true);
+        JsonNode result = httpTurn("/execute", "operator");
+        python.verify();
+        verify(taskService, never()).complete(anyString(), anyLong(), anyLong(), any());
+        assertThat(result.path("status").asText()).as(result.toString()).isEqualTo("NEED_CLARIFICATION");
+        verify(dispatch, never()).executeWithTool(eq(completeTool), anyString(), any(), any(), any(), any(), any());
+    }
+
+    enum Access { REVOKED_AT_INVOCATION, READ_ONLY, WITH_PRICE }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "true,REVOKED_AT_INVOCATION", "false,REVOKED_AT_INVOCATION",
+            "true,READ_ONLY", "false,READ_ONLY", "true,WITH_PRICE", "false,WITH_PRICE"})
+    void samePurchaseReadGates(boolean fallback, Access access) throws Exception {
+        String input = "采购那边的单子列给我看看";
+        var tool = new PurchaseOrderListTool();
+        var config = AIIntentConfig.builder().intentCode("PURCHASE_ORDER_LIST").intentName("采购订单")
+                .intentCategory("PURCHASE").businessType("FACTORY").sensitivityLevel("LOW").isActive(true)
+                .requiredPermission("procurement:read").toolName(tool.getToolName()).build();
+        when(toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
+        when(toolRegistry.isToolEnabledForFactory(F, tool.getToolName())).thenReturn(true);
+        var python = pythonMatch(config, input, fallback);
+        var purchases = mock(PurchaseService.class);
+        var order = new PurchaseOrder();
+        order.setId("b846");
+        order.setOrderNumber("PO-B846");
+        order.setTotalAmount(new BigDecimal("876.54"));
+        order.setItems(List.of());
+        when(purchases.searchPurchaseOrdersForChat(eq(F), any(), any(), any(), any(),
+                org.mockito.ArgumentMatchers.anyBoolean(), anyInt(), anyInt()))
+                .thenReturn(PageResponse.of(List.of(order), 1, 10, 1L));
+        var rows = mock(BusinessRowScope.class);
+        when(rows.recordAccessForExecution(F, USER, "operator"))
+                .thenReturn(new BusinessRowScope.RecordAccess(null, "operator", true));
+        ReflectionTestUtils.setField(tool, "rowScope", rows);
+        ReflectionTestUtils.setField(tool, "purchaseService", purchases);
+        ReflectionTestUtils.setField(tool, "objectMapper", json.copy().registerModule(
+                new com.cretas.aims.config.PriceSensitiveJacksonConfig().priceSensitiveJacksonModule()));
+        doReturn(Map.of()).when(dispatch).extractParametersWithLLM(eq(F), anyString(), eq(tool), anyMap());
+
+        // Exercise the last check independently: the earlier RBAC snapshot admits the request.
+        // A static denial at intent admission would never produce an invocation audit row.
+        var guard = mock(ToolRbacGuard.class);
+        when(guard.hasAnyPermission(anyMap(), any(String[].class))).thenReturn(true);
+        var intentGate = spy(new IntentPermissionGate());
+        ReflectionTestUtils.setField(intentGate, "rbacGuard", guard);
+        ReflectionTestUtils.setField(httpPipeline, "intentPermissionGate", intentGate);
+        var enforcer = spy(new ToolRbacEnforcer());
+        ReflectionTestUtils.setField(enforcer, "rbacGuard", guard);
+        ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", enforcer);
+
+        var user = new User();
+        user.setId(USER);
+        user.setFactoryId(F);
+        user.setRoleCode("operator");
+        user.setIsActive(true);
+        var users = mock(UserRepository.class);
+        when(users.findById(USER)).thenReturn(Optional.of(user));
+        when(users.findByIdAndFactoryId(USER, F)).thenReturn(Optional.of(user));
+        var permissions = mock(PermissionService.class);
+        when(permissions.hasAnyPermission(eq(user), any(String[].class))).thenAnswer(call ->
+                access != Access.REVOKED_AT_INVOCATION &&
+                        List.of((String[]) call.getRawArguments()[1]).contains("procurement:read"));
+        when(permissions.hasPermission(user, "procurement:purchase_price:view")).thenReturn(access == Access.WITH_PRICE);
+        var advice = new PriceFieldResponseAdvice();
+        ReflectionTestUtils.setField(advice, "permissionService", permissions);
+        ReflectionTestUtils.setField(advice, "userRepository", users);
+        ReflectionTestUtils.setField(advice, "objectMapper", json);
+        ReflectionTestUtils.setField(tool, "priceView", advice);
+        ReflectionTestUtils.setField(dispatch, "toolPriceAdvice", advice);
+        var formatter = new ResultFormatterServiceImpl();
+        ReflectionTestUtils.setField(formatter, "priceView", advice);
+        for (Object target : List.of(orchestrator, httpPipeline)) {
+            ReflectionTestUtils.setField(target, "priceView", advice);
+            ReflectionTestUtils.setField(target, "resultFormatterService", formatter);
+        }
+
+        var modes = mock(ReadPermModeResolver.class);
+        when(modes.mode(F)).thenReturn(ReadPermModeResolver.Mode.ENFORCE);
+        var gate = spy(new ToolReadPermissionGate(modes, new WriteGuardService(), users, permissions,
+                new PriceVisibility(permissions), null, json));
+        var previous = ToolInvocationEntry.readPermissionHook();
+        ToolInvocationEntry.installReadPermissionHook(gate);
+        AiTurnToolTrace.beginTurn();
+        try {
+            // New session, empty mock redundancy store per case. A replay cannot reach beforeRead.
+            JsonNode result = httpTurn("/execute", "operator", input);
+            python.verify();
+            var audit = com.cretas.aims.ai.audit.AiTurnAuditFields.applyAndClear(new com.cretas.aims.entity.AIAuditLog());
+            assertThat(audit.getToolCalls()).as(result.toString()).isNotNull();
+            var calls = json.readTree(audit.getToolCalls());
+            assertThat(calls.size()).isEqualTo(1);
+            assertThat(calls.get(0).path("tool").asText()).isEqualTo(tool.getToolName());
+            String status = calls.get(0).path("status").asText();
+            JsonNode data = result.path("resultData");
+            String text = result.path("formattedText").asText();
+            if (access == Access.REVOKED_AT_INVOCATION) {
+                assertThat(status).isEqualTo("REFUSED_PERMISSION");
+                assertThat(result.path("status").asText()).isEqualTo("PERMISSION_DENIED");
+                assertThat(data.isMissingNode() || data.isNull()).isTrue();
+                assertThat(result.toString()).doesNotContain("PO-B846", "876.54");
+                org.mockito.Mockito.verifyNoInteractions(purchases);
+            } else {
+                assertThat(status).as(result.toString()).isEqualTo("OK");
+                assertThat(data.toString()).contains("PO-B846");
+                assertThat(text).as(result.toString()).contains("PO-B846");
+                if (access == Access.READ_ONLY) {
+                    assertThat(data.findValues("totalAmount")).allMatch(JsonNode::isNull);
+                    assertThat(result.toString()).doesNotContain("876.54");
+                    assertThat(text).doesNotContain("¥", "下单金额");
+                } else {
+                    assertThat(data.findValue("totalAmount")).as(result.toString()).isNotNull();
+                    assertThat(data.findValue("totalAmount").asDouble()).isEqualTo(876.54);
+                    assertThat(text).contains("876.54");
+                }
+                verify(gate).afterRead(eq(ToolInvocationEntry.Site.TOOL_DISPATCH_B), eq(tool), anyMap(), anyString());
+            }
+            verify(intentGate).check(any(), eq(USER), eq("operator"));
+            verify(enforcer, org.mockito.Mockito.atLeastOnce()).check(eq(tool), anyMap());
+            verify(gate).beforeRead(eq(ToolInvocationEntry.Site.TOOL_DISPATCH_B), eq(tool), anyMap());
+        } finally {
+            AiTurnToolTrace.clear();
+            com.cretas.aims.security.PriceSensitiveContext.clear();
+            ToolInvocationEntry.installReadPermissionHook(previous);
+        }
     }
 
     private ConversationSessionRepository inMemorySessions() {
