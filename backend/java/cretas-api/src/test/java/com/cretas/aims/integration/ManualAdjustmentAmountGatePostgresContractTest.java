@@ -114,7 +114,7 @@ class ManualAdjustmentAmountGatePostgresContractTest {
     @EnableAutoConfiguration
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories(basePackages = "com.cretas.aims.repository", includeFilters = @Filter(
-            type = FilterType.REGEX, pattern = ".*\\.(UserRepository|RoleDefinitionRepository|ArApTransactionRepository"
+            type = FilterType.REGEX, pattern = ".*\\.(UserRepository|RoleDefinitionRepository|PaymentRecordRepository|ArApTransactionRepository"
             + "|FactoryModuleConfigRepository|PlatformRolePermissionRepository|CustomerRepository|SupplierRepository)"))
     @Import({PermissionServiceImpl.class, PriceVisibility.class, PriceFieldResponseAdvice.class, ArApAmountAccess.class,
             ArApReportProjection.class, ArApServiceImpl.class, FinanceRowScopeQuery.class,
