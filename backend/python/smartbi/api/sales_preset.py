@@ -600,7 +600,7 @@ JOIN batch_lineage_edges shipped ON shipped.factory_id = r.factory_id AND shippe
     AND shipped.meta ->> 'origin' = 'SALES_DELIVERY_SHIPMENT'
     AND shipped.meta ->> 'deliveryItemId' = CAST(i.id AS text)
 JOIN finished_goods_batches f ON f.factory_id = r.factory_id AND f.id = shipped.source_id
-    AND f.product_type_id = i.product_type_id AND f.deleted_at IS NULL AND f.unit_cost IS NULL
+    AND f.product_type_id = i.product_type_id AND f.deleted_at IS NULL
 LEFT JOIN process_sheet_rows ps ON ps.factory_id = f.factory_id AND ps.plan_id = f.production_plan_id
     AND ps.row_payload ->> 'productTypeId' = f.product_type_id
     AND ps.row_payload ->> 'finished' = 'true' AND ps.deleted_at IS NULL
@@ -616,13 +616,13 @@ LEFT JOIN production_interim_settlement downstream ON downstream.factory_id = ps
 WHERE r.factory_id = $1 AND r.deleted_at IS NULL
     AND COALESCE(r.record_role, 'LEGACY') <> 'MASTER' AND r.status IN ('SHIPPED', 'DELIVERED')
     AND i.delivered_quantity > 0 AND so.order_date BETWEEN $2 AND $3
-    AND (f.production_plan_id IS NULL OR (downstream.id IS NOT NULL AND EXISTS (
+    AND (shipped.meta->>'costOrderFrozen'='true' OR (f.unit_cost IS NULL AND (f.production_plan_id IS NULL OR (downstream.id IS NOT NULL AND EXISTS (
         SELECT 1 FROM jsonb_array_elements(CASE
             WHEN jsonb_typeof(ps.row_payload -> 'upstreamSources') = 'array'
             THEN ps.row_payload -> 'upstreamSources' ELSE '[]'::jsonb END) AS src(value)
         JOIN pending_anchors a ON a.anchor = src.value ->> 'sourceBatchNumber'
         WHERE src.value ->> 'semiFinished' = 'true'
-    )))
+    )))))
 """
 
 

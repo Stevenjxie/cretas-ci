@@ -56,7 +56,8 @@ public interface SalesDeliveryItemRepository extends JpaRepository<SalesDelivery
 
     /** Actual deduction quantities are in each batch's native unit; allocation intent is not cost truth. */
     @Query(value = """
-        SELECT r.delivery_date, e.quantity_used, b.unit_cost,
+        SELECT r.delivery_date, e.quantity_used,
+               CASE WHEN e.meta->>'costAdjustedMonth' IS NULL THEN b.unit_cost END,
                COALESCE(b.product_type_id,i.product_type_id), b.batch_number,
                COALESCE(i.product_name,b.product_name), r.delivery_number,
                i.id, i.delivered_quantity, i.unit, b.unit, p.grams_per_unit,
@@ -88,7 +89,8 @@ public interface SalesDeliveryItemRepository extends JpaRepository<SalesDelivery
     }
 
     @Query(value = """
-        SELECT r.delivery_date, e.quantity_used, b.unit_cost,
+        SELECT r.delivery_date, e.quantity_used,
+               CASE WHEN e.meta->>'costAdjustedMonth' IS NULL THEN b.unit_cost END,
                COALESCE(b.product_type_id,i.product_type_id), b.batch_number,
                COALESCE(i.product_name,b.product_name), r.delivery_number,
                i.id, i.delivered_quantity, i.unit, b.unit, p.grams_per_unit,

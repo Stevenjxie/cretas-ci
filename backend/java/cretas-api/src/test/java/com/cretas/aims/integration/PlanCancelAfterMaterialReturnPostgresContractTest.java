@@ -568,7 +568,8 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
 
     private void verifyCostEntry(String anchor, LocalDate day, String orderId) {
         new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
-                new org.springframework.core.io.ClassPathResource("db/flyway/V20261215_6791__pending_semi_cost_entry.sql"))
+                new org.springframework.core.io.ClassPathResource("db/flyway/V20261215_6791__pending_semi_cost_entry.sql"),
+                new org.springframework.core.io.ClassPathResource("db/flyway/V20261216_6859__cost_period_policy.sql"))
                 .execute(jdbc.getDataSource());
         var account = new com.cretas.aims.entity.User();
         account.setId(7L);
