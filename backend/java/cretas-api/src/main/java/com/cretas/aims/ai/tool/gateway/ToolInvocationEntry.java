@@ -139,6 +139,10 @@ public final class ToolInvocationEntry {
      * 安装。beforeRead 返回非空 = 拒绝 (仅 enforce); afterRead 返回给调用方的结果 (shadow 原样, enforce 剔除)。
      */
     public interface ReadPermissionHook {
+        default boolean failClosed(Map<String, Object> context) {
+            return false;
+        }
+
         Optional<String> beforeRead(Site site, ToolExecutor tool, Map<String, Object> context);
 
         String afterRead(Site site, ToolExecutor tool, Map<String, Object> context, String result);
@@ -258,12 +262,32 @@ public final class ToolInvocationEntry {
         if (hook == null) {
             return execute(tool, call, context);
         }
-        Optional<String> readDenied = hook.beforeRead(site, tool, context);
+        Optional<String> readDenied;
+        try {
+            readDenied = hook.beforeRead(site, tool, context);
+        } catch (RuntimeException | StackOverflowError ex) {
+            logGateError("before", tool, site, ex);
+            readDenied = hook.failClosed(context)
+                    ? Optional.of("没有读取「" + tool.getToolName() + "」数据的权限，未执行任何操作。") : Optional.empty();
+        }
         if (readDenied.isPresent()) {
             AiTurnToolTrace.record(tool.getToolName(), 0L, AiTurnToolTrace.STATUS_REFUSED_PERMISSION);
             throw new Refused(Reason.PERMISSION_DENIED, site, readDenied.get());
         }
-        return hook.afterRead(site, tool, context, execute(tool, call, context));
+        String result = execute(tool, call, context);
+        try {
+            return hook.afterRead(site, tool, context, result);
+        } catch (RuntimeException | StackOverflowError ex) {
+            logGateError("after", tool, site, ex);
+            return hook.failClosed(context)
+                    ? "{\"success\":false,\"errorCode\":403,\"message\":\"按权限不显示\"}" : result;
+        }
+    }
+
+    private static void logGateError(String phase, ToolExecutor tool, Site site, Throwable ex) {
+        log.error("AI_READ_PERM_GATE_ERROR phase={} tool={} site={} {}: {}",
+                phase, tool.getToolName(), site, ex.getClass().getName(), ex.getMessage());
+        log.debug("Read permission hook failed", ex);
     }
 
     private static Optional<String> writeRefusal(Invocation inv, String toolName) {
