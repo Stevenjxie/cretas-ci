@@ -925,7 +925,7 @@ public class SalesController {
         PageResponse<SalesDeliveryRecord> result = filtered
                 ? salesDeliverySearchService.search(factoryId, keyword, orderNumber, status, fromDate, toDate, page, size)
                 : salesService.getDeliveryRecords(factoryId, page, size);
-        return ApiResponse.success("查询成功", SalesDeliveryResponseCopies.page(result));
+        return ApiResponse.success("查询成功", SalesDeliveryResponseCopies.page(factoryId, productTypeRepository, result));
     }
 
     /**
@@ -943,7 +943,7 @@ public class SalesController {
             @PathVariable @NotBlank String factoryId,
             @PathVariable @NotBlank String deliveryId) {
         SalesDeliveryRecord record = salesService.getDeliveryRecordById(factoryId, deliveryId);
-        return ApiResponse.success("查询成功", SalesDeliveryResponseCopies.record(record));
+        return ApiResponse.success("查询成功", SalesDeliveryResponseCopies.namedRecords(factoryId, productTypeRepository, List.of(record)).get(0));
     }
 
     @GetMapping("/deliveries/{deliveryId}/signature-photos/{index}/download-url")
@@ -1012,7 +1012,7 @@ public class SalesController {
             @PathVariable @NotBlank String factoryId,
             @PathVariable @NotBlank String orderId) {
         List<SalesDeliveryRecord> records = salesService.getDeliveryRecordsByOrder(factoryId, orderId);
-        return ApiResponse.success("查询成功", SalesDeliveryResponseCopies.records(records));
+        return ApiResponse.success("查询成功", SalesDeliveryResponseCopies.namedRecords(factoryId, productTypeRepository, records));
     }
 
     // ==================== 成品库存 ====================

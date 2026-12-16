@@ -39,6 +39,8 @@ public class WarehouseDeliveryController {
 
     private final SalesService salesService;
     private final MobileService mobileService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.repository.ProductTypeRepository productTypeRepository;
 
     /** Optional so slice tests keep their constructor; production always has it. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -59,7 +61,7 @@ public class WarehouseDeliveryController {
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
         PageResponse<SalesDeliveryRecord> result = salesService.getPendingWarehouseDeliveries(factoryId, page, size);
-        return withScopeHint(factoryId, ApiResponse.success("查询成功", SalesDeliveryResponseCopies.page(result)));
+        return withScopeHint(factoryId, ApiResponse.success("查询成功", SalesDeliveryResponseCopies.page(factoryId, productTypeRepository, result)));
     }
 
     /**
@@ -78,7 +80,7 @@ public class WarehouseDeliveryController {
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
         PageResponse<SalesDeliveryRecord> result = salesService.getWarehouseDeliveryHistory(factoryId, page, size);
-        return withScopeHint(factoryId, ApiResponse.success("查询成功", SalesDeliveryResponseCopies.page(result)));
+        return withScopeHint(factoryId, ApiResponse.success("查询成功", SalesDeliveryResponseCopies.page(factoryId, productTypeRepository, result)));
     }
 
     /**

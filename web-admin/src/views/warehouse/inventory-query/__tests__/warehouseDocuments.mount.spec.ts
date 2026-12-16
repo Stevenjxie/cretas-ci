@@ -36,6 +36,35 @@ beforeEach(() => {
   writeFile.mockClear();
 });
 
+it('localizes pending sales shipments in the table and export', async () => {
+  const row = { ...transfer, documentType: 'SALES_SHIPMENT', status: 'PENDING_WAREHOUSE_CONFIRM' };
+  get.mockImplementation(async (url: string) => ({
+    success: true, data: url.endsWith('/warehouses') ? [] : { rows: [row], hasNext: false, showAmount: false },
+  }));
+  const wrapper = mount(WarehouseDocuments, { global: { plugins: [ElementPlus] } });
+  try {
+    await flushPromises();
+    expect(wrapper.text()).toContain('待仓库确认');
+    await wrapper.findAll('button').find(button => button.text() === '导出 Excel')!.trigger('click');
+    await vi.waitFor(() => expect(writeFile).toHaveBeenCalledOnce());
+    expect(writeFile.mock.calls[0]![0].Sheets.Sheet1.E2.v).toBe('待仓库确认');
+    for (const [locale, label] of [
+      ['en-US', 'Pending warehouse confirmation'],
+      ['it-IT', 'In attesa di conferma del magazzino'],
+    ] as const) {
+      setExplicitLocale(locale);
+      await whenLocaleReady();
+      await flushPromises();
+      expect(wrapper.text()).toContain(label);
+      expect(wrapper.text()).not.toContain(row.status);
+    }
+  } finally {
+    setExplicitLocale();
+    await whenLocaleReady();
+    wrapper.unmount();
+  }
+});
+
 it.each([
   { list: false, export: false, column: false },
   { list: true, export: true, column: true },

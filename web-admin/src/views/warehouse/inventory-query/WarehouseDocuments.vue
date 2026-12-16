@@ -5,6 +5,7 @@ import { computed, ref, watch } from 'vue';
 import { get } from '@/api/request';
 import { useAuthStore } from '@/store/modules/auth';
 import { localizedUnit } from '@/utils/localizedUnit';
+import { SALES_DELIVERY_STATUS_LABELS } from '@/utils/enumDisplay';
 import { exportTableToExcel } from '@/utils/tableFormatters';
 import { ElMessage } from 'element-plus';
 import { useT } from '@/i18n-pilot/useT';
@@ -154,7 +155,12 @@ function displayRow(row: DocumentRow, showAmount: boolean) {
     ...fields,
     documentType: translateCode(typeKeys, row.documentType),
     direction: translateCode(directionKeys, row.direction),
-    status: [translateCode(statusKeys, row.status), ...(row.qualityStatuses ?? []).map(stockLabel)].join(' · '),
+    status: [
+      row.documentType === 'SALES_SHIPMENT' && Object.hasOwn(SALES_DELIVERY_STATUS_LABELS, row.status)
+        ? SALES_DELIVERY_STATUS_LABELS[row.status]
+        : translateCode(statusKeys, row.status),
+      ...(row.qualityStatuses ?? []).map(stockLabel),
+    ].join(' · '),
     unit: localizedUnit(row.unit ?? ''),
     ...(showAmount ? { amount } : {}),
   };

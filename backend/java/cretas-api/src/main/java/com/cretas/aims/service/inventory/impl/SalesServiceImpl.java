@@ -5517,7 +5517,7 @@ public class SalesServiceImpl implements SalesService {
                             salesOrderId, sourceOrderItemId, batch, ledgerDeduction);
                     if (unreleased.signum() > 0) {
                         BigDecimal missingInTarget = convertBatchToDeliveryUnit(unreleased, batch, item, gramsPerUnit);
-                        throw automaticShipmentReservationConflict(salesOrder, item,
+                        throw automaticShipmentReservationConflict(factoryId, salesOrder, item,
                                 java.util.Collections.singletonList(batch.getBatchNumber()),
                                 missingInTarget != null ? missingInTarget : unreleased,
                                 missingInTarget != null ? targetUnit : batch.getUnit(), gramsPerUnit);
@@ -5530,7 +5530,7 @@ public class SalesServiceImpl implements SalesService {
 
         if (remaining.compareTo(BigDecimal.ZERO) > 0) {
             if (!blockedReservationBatches.isEmpty()) {
-                throw automaticShipmentReservationConflict(salesOrder, item, blockedReservationBatches,
+                throw automaticShipmentReservationConflict(factoryId, salesOrder, item, blockedReservationBatches,
                         remaining, targetUnit, gramsPerUnit);
             }
             String warehouseDisplay = hasExplicitSource ? sourceCode : "全部可售仓库(除研发库)";
@@ -5618,9 +5618,9 @@ public class SalesServiceImpl implements SalesService {
                         .withHint("请刷新库存或重新分配发货批次"));
     }
 
-    private BusinessException automaticShipmentReservationConflict(SalesOrder order, SalesDeliveryItem item,
+    private BusinessException automaticShipmentReservationConflict(String factoryId, SalesOrder order, SalesDeliveryItem item,
             List<String> batchNumbers, BigDecimal missing, String unit, BigDecimal gramsPerUnit) {
-        return new BusinessException(409, ShipmentStockShortage.message("inventory.shipmentReservationNotAttributed",
+        return new BusinessException(409, ShipmentStockShortage.message(factoryId, productTypeRepository, "inventory.shipmentReservationNotAttributed",
                 order, item.getDeliveryRecord(), item, batchNumbers, missing, unit, gramsPerUnit))
                 .withCode("FG_SHIPMENT_RESERVATION_NOT_ATTRIBUTED")
                 .withHint(ErrorMessages.text("inventory.shipmentReservationNotAttributedHint"));
@@ -5742,7 +5742,7 @@ public class SalesServiceImpl implements SalesService {
         if (!shortBatches.isEmpty()) {
             var held = HeldFinishedGoods.explain(finishedGoodsBatchRepository, warehouseResolver,
                     reservationLedgerService, factoryId, salesOrder, item.getProductTypeId(), item.getSourceWarehouseCode());
-            throw new BusinessException(409, ShipmentStockShortage.message("inventory.shipmentStockShortfall",
+            throw new BusinessException(409, ShipmentStockShortage.message(factoryId, productTypeRepository, "inventory.shipmentStockShortfall",
                     salesOrder, item.getDeliveryRecord(), item, shortBatches, missingFromAllocatedBatches,
                     targetUnit, gramsPerUnit) + HeldFinishedGoods.text(held)).withHeldBatches(held)
                     .withHint(ErrorMessages.text("inventory.shipmentDeductionShortfallHint"))
@@ -5757,7 +5757,7 @@ public class SalesServiceImpl implements SalesService {
         // 短发的正确姿势是先经「仓库确认」把 deliveredQuantity 调到与实际一致 (actualQuantities),
         // 而不是留一份对不上号的分配记录。remaining > 漂移容差时仍然 loud-fail, 而不是静默少发。
         if (remaining.compareTo(driftEps) > 0) {
-            throw new BusinessException(409, ShipmentStockShortage.message("inventory.shipmentAllocatedTotalShortfall",
+            throw new BusinessException(409, ShipmentStockShortage.message(factoryId, productTypeRepository, "inventory.shipmentAllocatedTotalShortfall",
                     salesOrder, item.getDeliveryRecord(), item, allocations.stream()
                             .map(com.cretas.aims.entity.sales.SalesDeliveryItemBatchAllocation::getBatchNumber).toList(),
                     remaining, targetUnit, gramsPerUnit))
