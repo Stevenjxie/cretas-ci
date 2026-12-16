@@ -480,7 +480,7 @@ class ShippedGrossProfitPostgresContractTest extends ShipmentPostgresFixture {
                 "RTN-current-1", F);
         var result = service.summarize(F, START, END);
         assertThat(result.getStatus()).isEqualTo(ShippedGrossProfitDTO.COST_INCOMPLETE);
-        assertThat(result.getUnavailableReason()).contains("退货回库批次成本不完整", "缺少回库证据");
+        assertThat(result.getUnavailableReason()).contains("实际批次成本不完整，请核对出库及退货回库记录", "缺少回库证据");
         assertThat(result.getRevenue()).isEqualByComparingTo("101");
         assertThat(result.getCost()).isNull();
         assertThat(result.getGrossProfit()).isNull();

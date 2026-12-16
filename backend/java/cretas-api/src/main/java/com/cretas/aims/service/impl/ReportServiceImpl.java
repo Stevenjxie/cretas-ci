@@ -367,7 +367,7 @@ public class ReportServiceImpl implements ReportService {
                 .unitPrice(unitPrice)
                 .pendingProductionCostCount(pendingCount)
                 .pendingProductionCostMessage(pendingCount > 0
-                        ? FinanceReportText.say("shipped.unavailable.costPending", pendingCount) : null)
+                        ? FinanceReportText.pendingShipmentCost(pendingCount) : null)
                 .costUnitPrice(costUnitPrice)
                 .historicalAvgPrice(historicalAvg);
 

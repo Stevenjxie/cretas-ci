@@ -10,6 +10,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
+import { i18n, preloadAllLocales } from '@/i18n';
 import { ApiError } from '@/types/api';
 import type { ShippedGrossProfit } from '@/api/financeReport';
 
@@ -97,6 +98,26 @@ describe('ShippedGrossProfitCard', () => {
     expect(text(w, 'shipped-gp-revenue-note')).toContain('缺少发货确认数据');
     expect(text(w, 'shipped-gp-profit-note')).toContain('缺少发货确认数据');
     expect(w.text()).not.toMatch(/0\.00/);
+  });
+
+  it.each(['zh-CN', 'it-IT', 'en-US'] as const)('shows the pending reason in %s', async locale => {
+    await preloadAllLocales();
+    const previous = i18n.global.locale.value;
+    i18n.global.locale.value = locale;
+    try {
+      const reason = i18n.global.t('smartbi.salesMargin.pending', { count: 7 });
+      expect(reason).toContain('7');
+      mockGet.mockResolvedValue({ success: true, data: payload({
+        status: 'COST_PENDING', shipmentLineCount: 8, revenue: 50, unavailableReason: reason,
+      }) });
+      const w = await render();
+      const note = text(w, 'shipped-gp-profit-note');
+      expect(note).toBe(reason);
+      if (locale !== 'zh-CN') expect(note).not.toMatch(/\p{Script=Han}/u);
+      w.unmount();
+    } finally {
+      i18n.global.locale.value = previous;
+    }
   });
 
   it('COST_INCOMPLETE: 收入照数, 成本与毛利「—」并带原因', async () => {

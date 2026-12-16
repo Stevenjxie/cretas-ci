@@ -145,7 +145,16 @@ class ShipmentSkuMarginRecoveryContractTest {
                         result.getRows().get(0).getSources().get(0).getUnavailableReason());
                 assertEquals(reason,
                         result.getRows().get(0).getUnavailableReason());
-                assertEquals(ShippedGrossProfitDTO.COST_INCOMPLETE, service.summarize(F, START, END).getStatus());
+                var summary = service.summarize(F, START, END);
+                assertEquals(ShippedGrossProfitDTO.COST_INCOMPLETE, summary.getStatus());
+                assertEquals(reason, summary.getUnavailableReason());
+                assertEquals(reason, result.getReconciliationMessage());
+                String localized = FinanceReportText.incompleteBatchCost("");
+                assertTrue(new ShippedGrossProfitChatQuery(service, null, null, null).answer(summary).contains(localized));
+                if (!language.equals("zh-CN")) {
+                    assertFalse(reason.matches(".*\\p{IsHan}.*"));
+                    assertFalse(FinanceReportText.pendingShipmentCost(1).matches(".*\\p{IsHan}.*"));
+                }
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.cretas.aims.service.reports;
 
+import com.cretas.aims.service.finance.FinanceReportText;
 import com.cretas.aims.service.production.PendingProductionCost;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -123,7 +124,7 @@ public class OperatingReportGrossMarginQuery {
     }
 
     public static String pendingReason(int count) {
-        return PendingProductionCost.message(count) + "，毛利和毛利率未知";
+        return FinanceReportText.pendingShipmentCost(count);
     }
 
     public static Map<String,Object> payload(List<Map<String,Object>> rows,boolean ascending){

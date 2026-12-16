@@ -28,12 +28,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.*;
 
-import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;

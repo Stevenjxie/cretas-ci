@@ -129,6 +129,7 @@ export interface ShipmentMarginBatchSource {
 }
 
 export interface ShipmentMarginSourceLine {
+  unavailableReason?: string | null;
   shipmentLineId: number;
   deliveryNumber: string;
   deliveryDate: string;
@@ -141,6 +142,7 @@ export interface ShipmentMarginSourceLine {
 }
 
 export interface ShipmentSkuMarginRow {
+  unavailableReason?: string | null;
   productTypeId: string;
   productName: string;
   unit: string;
@@ -169,7 +171,8 @@ export interface ShipmentSkuMargin {
   reconciliationNetRevenue?: number | null;
   reconciliationNetCost?: number | null;
   reconciliationNetGrossProfit?: number | null;
-  reconciliationStatus: 'MATCH' | 'MISMATCH' | 'PENDING_VOUCHERS' | 'PARTIAL_PERIOD';
+  reconciliationStatus: 'MATCH' | 'MISMATCH' | 'PENDING_VOUCHERS' | 'PARTIAL_PERIOD' | 'COST_PENDING' | 'COST_INCOMPLETE';
+  pendingProductionCostMessage?: string | null;
   reconciliationMessage: string;
   financialStatement: IncomeStatementDTO | null;
 }

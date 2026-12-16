@@ -8,10 +8,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.ResultActions;
 
-import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import java.math.BigDecimal;
 
-import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.Mockito.mock;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;

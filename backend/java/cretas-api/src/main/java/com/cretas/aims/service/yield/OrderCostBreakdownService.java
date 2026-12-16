@@ -1,5 +1,6 @@
 package com.cretas.aims.service.yield;
 
+import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import com.cretas.aims.service.yield.costview.ByproductCostAllocation;
 import com.cretas.aims.service.yield.costview.ByproductCostAllocation.Inputs;
 import com.cretas.aims.service.yield.costview.ByproductCostAllocation.MeasuredByproduct;
@@ -288,7 +289,7 @@ public class OrderCostBreakdownService {
 
     private OrderCostBreakdownDTO pendingBreakdown(String label, boolean maskPrice, int count) {
         var result = empty(label, maskPrice);
-        result.setCalculationStatus("COST_PENDING");
+        result.setCalculationStatus(ShippedGrossProfitDTO.COST_PENDING);
         result.setCostComplete(false);
         result.setPendingProductionCostCount(count);
         result.setPendingProductionCostMessage(com.cretas.aims.service.production.PendingProductionCost.message(count));

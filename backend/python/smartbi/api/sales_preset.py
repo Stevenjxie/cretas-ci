@@ -569,6 +569,7 @@ _GROSS_MARGIN_FORBIDDEN = (
 )
 
 
+# Both row and summary costStatus mirror ShippedGrossProfitDTO.COST_PENDING.
 # Keep this lineage query identical to PendingProductionCost (order-date basis).
 _PENDING_SHIPMENT_LINES = """
 WITH pending_anchors AS (

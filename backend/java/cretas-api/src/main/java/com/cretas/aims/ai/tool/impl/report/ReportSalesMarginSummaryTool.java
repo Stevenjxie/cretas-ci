@@ -1,5 +1,6 @@
 package com.cretas.aims.ai.tool.impl.report;
 
+import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope;
 import com.cretas.aims.service.reports.OperatingReportAssembler;
@@ -184,7 +185,7 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
         int pending = OperatingReportGrossMarginQuery.pendingCount(summary);
         if (pending > 0) {
             data.put("pendingProductionCostCount", pending);
-            data.put("costStatus", "COST_PENDING");
+            data.put("costStatus", ShippedGrossProfitDTO.COST_PENDING);
         }
         if (!showAmounts) {
             return amountsHiddenResult(heading, summary, margin, showCoverage ? coverage : null, excludedProtected, rank, data);

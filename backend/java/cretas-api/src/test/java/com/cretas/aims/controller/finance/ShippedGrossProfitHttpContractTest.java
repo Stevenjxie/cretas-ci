@@ -33,13 +33,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
-import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.Optional;
 
-import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.*;
@@ -200,7 +198,7 @@ class ShippedGrossProfitHttpContractTest {
                 .andExpect(jsonPath("$.data.cost").value(nullValue()))
                 .andExpect(jsonPath("$.data.grossProfit").value(nullValue()))
                 .andExpect(jsonPath("$.data.marginRate").value(nullValue()))
-                .andExpect(jsonPath("$.data.unavailableReason", containsString("出库批次成本不完整")))
+                .andExpect(jsonPath("$.data.unavailableReason", containsString("实际批次成本不完整，请核对出库及退货回库记录")))
                 .andExpect(jsonPath("$.data.unavailableReason", containsString("出货批次扣库记录或单位不完整")));
     }
 

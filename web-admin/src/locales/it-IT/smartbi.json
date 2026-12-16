@@ -140,7 +140,7 @@
   "smartbi.dashboard.quick.margin": "Quale prodotto ha il margine lordo più alto?",
   "smartbi.dashboard.quick.materialCost": "I costi delle materie prime sono aumentati?",
   "smartbi.dashboard.quick.topCustomer": "Quale cliente ha acquistato di più questo mese?",
-  "smartbi.salesMargin.pending": "Costo di produzione in attesa per {count} righe di spedizione",
+  "smartbi.salesMargin.pending": "Costo di produzione in attesa per {count} righe di spedizione. Margine lordo e percentuale non disponibili.",
   "smartbi.salesMargin.unavailable": "I costi coprono il {coverage} dei ricavi. Il margine lordo percentuale non è disponibile.",
   "smartbi.shippedGp.title": "Margine lordo di sistema (su ricavi spediti)",
   "smartbi.shippedGp.loadFailedBackend": "Impossibile caricare il margine lordo di sistema ({reason})",
