@@ -2538,6 +2538,8 @@
   "common.blacklakeCost.unreliable.tag": "成本不可靠",
   "common.blacklakeCost.unreliable.raw": "黑湖原值 {value}（未计入）",
   "common.blacklakeCost.unreliable.productNote": "{count} 张工单成本不可靠，未计入",
+  "common.blacklakeCost.unreliable.excluded": "已剔除 {count} 张工单，领料行数量为正、单价为负。剔除总额 {amount}",
+  "common.blacklakeCost.unreliable.mismatch": "总成本与分项之和不符",
   "common.blacklakeCost.unreliable.drawer": "领料单价为负，成本不可靠，未计入合计（黑湖原值 {value}）",
   "common.blacklakeCost.detail.rowHint": "点一行可看该工单领料明细并让 AI 分析",
   "common.blacklakeCost.drawer.title": "工单 {code}",

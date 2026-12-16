@@ -196,6 +196,7 @@ export interface ExternalCostMetrics {
   overheadMissingCount: number;
   /** Orders whose Blacklake cost includes a negatively priced issue line; withheld from every sum. */
   costUnreliableOrders?: number;
+  excludedTotalCost?: number | null;
 }
 
 export interface ExternalUnreliableLine {
@@ -242,6 +243,7 @@ export interface ExternalWorkOrderCost {
   processLaborMatchesOrder?: boolean | null;
   /** True: cost fields are null because Blacklake summed a negatively priced line; raw values below. */
   costUnreliable?: boolean;
+  componentMismatch?: boolean | null;
   rawMaterialCost?: number | null;
   rawTotalCost?: number | null;
   unreliableLines?: ExternalUnreliableLine[];
