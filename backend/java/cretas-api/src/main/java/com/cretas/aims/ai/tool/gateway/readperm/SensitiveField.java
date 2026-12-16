@@ -82,8 +82,9 @@ public enum SensitiveField {
         if (RECEIVABLE.keyFragments.stream().anyMatch(key::contains)
                 || key.startsWith("arap") || key.startsWith("credit") || key.equals("pendingcollection")
                 || key.equals("receivedamount")) return RECEIVABLE;
-        if (key.contains("purchase") || key.contains("procurement") || key.contains("采购")) return UNIT_PRICE;
-        if (COST.keyFragments.stream().anyMatch(key::contains) || key.contains("unitcost")) return COST;
+        if (key.contains("purchaseprice") || key.contains("purchaseamount") || key.contains("procurement")
+                || key.contains("采购") || key.contains("unitcost")) return UNIT_PRICE;
+        if (COST.keyFragments.stream().anyMatch(key::contains)) return COST;
         if (key.contains("profit") || key.contains("margin") || key.contains("利润") || key.contains("毛利")) return AMOUNT;
         if (UNIT_PRICE.keyFragments.stream().anyMatch(key::contains)
                 || AMOUNT.keyFragments.stream().anyMatch(key::contains)

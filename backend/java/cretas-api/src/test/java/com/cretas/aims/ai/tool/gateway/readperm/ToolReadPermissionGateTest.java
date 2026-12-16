@@ -315,6 +315,15 @@ class ToolReadPermissionGateTest {
     }
 
     @Test
+    void purchaseHistoryIsASalesContainer() throws Exception {
+        when(statements.canView(FACTORY, 7L)).thenReturn(false);
+        when(prices.canView(viewer, PriceSensitive.SALES)).thenReturn(true);
+        assertRestricted("customer_purchase_history",
+                "{\"purchaseHistory\":[{\"unitPrice\":12,\"amount\":24,\"quantity\":2}]}",
+                "{\"purchaseHistory\":[{\"unitPrice\":12,\"amount\":24}]}");
+    }
+
+    @Test
     void salesDoesNotGrantPurchaseCostOrReceivable() throws Exception {
         when(statements.canView(FACTORY, 7L)).thenReturn(false);
         when(prices.canView(viewer, PriceSensitive.SALES)).thenReturn(true);
