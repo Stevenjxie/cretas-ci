@@ -92,6 +92,15 @@ public class PriceMaskResolver {
         return !new PriceVisibility(permissionService).canView(currentUser, priceSpec);
     }
 
+    /** Tool workers have no bearer header. Use only the authenticated dispatch snapshot. */
+    public boolean shouldMaskToolPrice(AuthenticatedActor actor) {
+        if (PlatformFactoryViewReadPolicy.isCurrentView() || actor == null
+                || actor.type() != AuthenticatedActorType.FACTORY_USER || actor.id() == null) return true;
+        var decision = PriceFieldResponseAdvice.boundToolPrice(actor.id());
+        return decision == null || !actor.equals(decision.actor())
+                || !decision.canView(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION);
+    }
+
     /** SSE has no servlet request. Require the authenticated worker and the dispatch snapshot to agree. */
     public boolean shouldMaskOperationalCost() {
         if (PlatformFactoryViewReadPolicy.isCurrentView()) return true;

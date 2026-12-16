@@ -50,7 +50,7 @@ class FactoryCatalogRuntimeBindingContractTest {
         Map<String, ToolExecutor> metadata = scanToolMetadata();
 
         // 2026-11-18 v3 复核缺口 +4 意图 (CUSTOMER_CREATE / HR_MY_WAGE_QUERY / HR_EMPLOYEE_WORK_LOCATION_QUERY / SSOP_SCHEDULE_PLAN_CREATE)
-        assertThat(catalog.canonicalCodes).hasSize(283)
+        assertThat(catalog.canonicalCodes).hasSize(284)
                 .contains("HR_LEAVE_WITHDRAW", "MATERIAL_CATALOG_SEARCH", "WAREHOUSE_FINISHED_GOODS_RECEIPT_STATUS");
         assertThat(catalog.reclassifiedCodes).hasSize(29);
         Set<String> canonicalReclassifiedCodes = catalog.reclassifiedCodes.stream()
@@ -58,10 +58,10 @@ class FactoryCatalogRuntimeBindingContractTest {
                 .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
         assertThat(canonicalReclassifiedCodes).hasSize(29);
         assertThat(FactoryIntentCatalog.canonicalCodes())
-                .hasSize(283)
+                .hasSize(284)
                 .containsAll(canonicalReclassifiedCodes);
         // +4 工具名: customer_create (之前没有意图绑定) / my_wage_query / employee_work_location_query / ssop_schedule_plan
-        assertThat(catalog.toolNames).hasSize(269)
+        assertThat(catalog.toolNames).hasSize(270)
                 .contains("hr_leave_withdraw", "material_catalog_search", "finished_goods_receipt_status");
         assertThat(metadata.keySet()).containsAll(catalog.toolNames);
 

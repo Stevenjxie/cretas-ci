@@ -2450,6 +2450,18 @@
       "route_type": "TOOL"
     },
     {
+      "intent_code": "REPORT_FINISHED_GOODS_STOCK",
+      "intent_name": "成品库存",
+      "intent_category": "REPORT",
+      "description": "查询当前成品库存的批次、货权、可用数量与待检或冻结数量。",
+      "tool_name": "report_finished_goods_stock",
+      "required_entities": "[]",
+      "is_active": true,
+      "business_type": "FACTORY",
+      "factory_id": null,
+      "route_type": "TOOL"
+    },
+    {
       "intent_code": "REPORT_INVENTORY",
       "intent_name": "库存汇总报表",
       "intent_category": "REPORT",
