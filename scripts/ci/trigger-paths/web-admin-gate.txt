@@ -94,6 +94,7 @@ backend/java/cretas-api/src/main/java/com/cretas/aims/service/impl/QualityCheckI
 # permissionGateMatchesBackend.spec.ts 读它, 断言前端菜单/路由的 module 与后端
 # @RequirePermission 是同一个权限码 (ARCH-PERMISSION-ADMIN-L1-EDITOR-20260906)
 backend/java/cretas-api/src/main/java/com/cretas/aims/controller/permission/PermissionMatrixController.java
+backend/java/cretas-api/src/main/java/com/cretas/aims/controller/warehouse/WarehouseReceivingController.java
 
 # 判定仪器自身: 改了它们就该触发本闸 (否则清单/判定改坏了这道闸无从发现)。
 scripts/ci/changed-paths.py
