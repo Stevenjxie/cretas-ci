@@ -447,11 +447,11 @@ class ToolReadPermissionGateTest {
                 "completionPercent", "passRatio");
         assertThat(ToolReadPermissionGate.DAILY).containsExactlyInAnyOrder("dailyOutput", "dailyQuantity", "dailyWeight");
         String input = """
-                {"batchId":41,"actualQuantity":42.5,"weight":3,"count":2,"passRate":98,"yieldRatio":0.8,
+                {"currentPage":1,"batchId":41,"actualQuantity":42.5,"weight":3,"count":2,"passRate":98,"yieldRatio":0.8,
                  "dailyOutput":{"2026-12-16":350,"other":25},"other":{"2026-12-16":350},"priceId":9,
                  "actualQuantityText":"¥12","badId":4.5,"unknownRate":9}""";
         assertRestricted("processing_batch_list", Set.of("production:read"), input, """
-                {"batchId":41,"actualQuantity":42.5,"weight":3,"count":2,"passRate":98,"yieldRatio":0.8,"dailyOutput":{"2026-12-16":350},"other":{}}""");
+                {"currentPage":1,"batchId":41,"actualQuantity":42.5,"weight":3,"count":2,"passRate":98,"yieldRatio":0.8,"dailyOutput":{"2026-12-16":350},"other":{}}""");
         ReadPermShadowLedger.reset();
         assertRestricted("report_finance", input, """
                 {"dailyOutput":{},"other":{}}""");
