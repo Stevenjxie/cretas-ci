@@ -111,6 +111,7 @@ on:
       # permissionGateMatchesBackend.spec.ts 读它, 断言前端菜单/路由的 module 与后端
       # @RequirePermission 是同一个权限码 (ARCH-PERMISSION-ADMIN-L1-EDITOR-20260906)
       - 'backend/java/cretas-api/src/main/java/com/cretas/aims/controller/permission/PermissionMatrixController.java'
+      - 'backend/java/cretas-api/src/main/java/com/cretas/aims/controller/warehouse/WarehouseReceivingController.java'
   # pull_request 不带 paths (合并队列/必需检查要求每个 PR 都报告结果); 触发路径清单在
   # scripts/ci/trigger-paths/web-admin-gate.txt, 由下面的 changes 作业判定原作业跑不跑。
   pull_request:

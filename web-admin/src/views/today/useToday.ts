@@ -1,4 +1,5 @@
 import { get } from '@/api/request';
+import { canReadReceivingTasks } from '@/api/receivingAccess';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore, type ModuleName } from '@/store/modules/permission';
 import { useDisposalApprovalStore } from '@/store/modules/disposalApproval';
@@ -18,6 +19,7 @@ export function useToday() {
     return {
       factoryId,
       userId,
+      receivingAllowed: canReadReceivingTasks(perm),
       canRead: (modules) => modules.some((m) => perm.canAccess(m as ModuleName)),
       // 与侧栏同一判据：没有 finance 模块的人不问；资格只看 disposalApproval store
       disposalCanApprove: async () => {
