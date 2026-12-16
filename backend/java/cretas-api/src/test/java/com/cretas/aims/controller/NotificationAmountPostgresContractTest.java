@@ -104,7 +104,11 @@ class NotificationAmountPostgresContractTest {
             var response = mvc.perform(request.requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor))
                     .andExpect(status().isOk()).andReturn().getResponse();
             var data = new ObjectMapper().readTree(response.getContentAsByteArray()).required("data");
-            assertThat(data.toString()).contains(title, "PO-17", "按权限不显示").doesNotContain("40,000", "40000");
+            // Timestamp fractions can also contain "40000". Check each returned message independently.
+            assertThat(data.findValuesAsText("title")).contains(title);
+            assertThat(data.findValuesAsText("content"))
+                    .anySatisfy(content -> assertThat(content).contains("PO-17", "按权限不显示"))
+                    .allSatisfy(content -> assertThat(content).doesNotContain("40,000", "40000"));
         }
         // Outside the controller transaction. BaseEntity.onUpdate also refreshes updated_at.
         var after = jdbc.queryForMap(sql, id);
