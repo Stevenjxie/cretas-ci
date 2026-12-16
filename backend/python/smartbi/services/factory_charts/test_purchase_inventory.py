@@ -229,6 +229,35 @@ def test_real_pg_purchase_lineage_and_inventory_matrix():
             no_chart, no_gap = purchase_inventory.build(bad_frame, _request(True), False,
                 "purchase-batch-lineage · 已确认收货与物料批次双向来源")
             assert not no_chart and no_gap
+
+            # A cancelled draft can retain a stale link to the re-received batch.
+            await conn.execute("""
+                UPDATE material_batches SET reserved_quantity=1 WHERE id='mb6';
+                UPDATE purchase_receive_items SET deleted_at=now() WHERE id IN (602,603);
+                INSERT INTO purchase_receive_records VALUES ('void6','F006','2026-10-29','CANCELLED',NULL);
+                INSERT INTO purchase_receive_items VALUES
+                  (604,'void6','mt6','面粉','mb6',10,'kg','kg','kg',1,10,NULL);
+            """)
+
+            async def lineage_metrics():
+                receipts = await conn.fetch(trusted_business_sources.PURCHASE_BATCH_LINEAGE_SQL, "F006", None, None)
+                facts, source_gaps = trusted_business_sources.qualify_purchase_batch_rows(receipts, "F006")
+                dataset = engine.Dataset(pd.DataFrame(facts), source_name)
+                charts, metric_gaps = engine.build([dataset], _request(True), False)
+                return charts, source_gaps + metric_gaps
+
+            charts, gaps = await lineage_metrics()
+            assert not gaps
+            assert {c["analysis"]["familyId"] for c in charts} >= {
+                "purchase-batch-lineage.purchase.material_batch.receipt",
+                "purchase-batch-lineage.purchase.inventory",
+            }
+
+            # The cancelled receipt alone cannot substantiate the batch.
+            await conn.execute("UPDATE purchase_receive_items SET deleted_at=now() WHERE id=601")
+            charts, gaps = await lineage_metrics()
+            assert not charts and any(g["title"] == source_name and "所选期间没有来源记录" in g["missing"]
+                                      for g in gaps)
         finally:
             await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
             await conn.close()
