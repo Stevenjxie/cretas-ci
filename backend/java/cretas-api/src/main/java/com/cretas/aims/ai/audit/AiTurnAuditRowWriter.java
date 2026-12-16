@@ -61,10 +61,10 @@ public class AiTurnAuditRowWriter {
      */
     public boolean record(String factoryId, Long userId, String intentCode, String sessionId,
                           boolean success, long responseTimeMs) {
-        return record(factoryId, userId, intentCode, sessionId, success, null, responseTimeMs);
+        return record(factoryId, userId, intentCode, sessionId, success, success ? null : "FAILED", responseTimeMs);
     }
 
-    /** Record the existing permission outcome. The completion event can carry an SSE-only denial. */
+    /** The completion event can carry an SSE-only denial or failure. */
     public boolean recordOutcome(String factoryId, Long userId, String intentCode, String sessionId,
                                  IntentExecuteResponse response, String terminalStatus, long responseTimeMs) {
         String status = response == null ? null : response.getStatus();
@@ -79,8 +79,19 @@ public class AiTurnAuditRowWriter {
         }
         String message = responseDenied ? response.getMessage() : null;
         String reason = denial == null || message == null || message.isBlank() ? denial : denial + ": " + message;
-        boolean success = response != null && denial == null && !"FAILED".equals(status) && !"ERROR".equals(status);
+        boolean success = response != null && denial == null && !failed(status) && !failed(terminalStatus);
+        if (!success && denial == null) {
+            // Do not persist response text, exception details, tool arguments or raw terminal values.
+            reason = response == null ? "NO_RESPONSE" : response.getAuditFailureCode();
+            if (reason == null || reason.isBlank()) {
+                reason = failed(status) ? status : terminalStatus;
+            }
+        }
         return record(factoryId, userId, intentCode, sessionId, success, reason, responseTimeMs);
+    }
+
+    private static boolean failed(String status) {
+        return "FAILED".equals(status) || "ERROR".equals(status);
     }
 
     private boolean record(String factoryId, Long userId, String intentCode, String sessionId,

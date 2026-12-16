@@ -82,6 +82,10 @@ public class IntentExecuteResponse {
      */
     private String status;
 
+    /** Server-generated failure code only. User-facing text can contain request data. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private transient String auditFailureCode;
+
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private WriteNotAllowed writeNotAllowed;
 
