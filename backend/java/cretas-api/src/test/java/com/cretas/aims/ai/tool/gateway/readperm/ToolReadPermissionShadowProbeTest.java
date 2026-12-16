@@ -130,7 +130,7 @@ class ToolReadPermissionShadowProbeTest {
         }
     }
 
-    private static ToolReadPermissionGate gate(User user) {
+    static ToolReadPermissionGate gate(User user) {
         UserRepository users = mock(UserRepository.class);
         when(users.findById(anyLong())).thenAnswer(inv -> user.getId().equals(inv.getArgument(0))
                 ? Optional.of(user) : Optional.empty());
