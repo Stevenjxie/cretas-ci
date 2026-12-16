@@ -17,7 +17,7 @@ function body(fn: string): string {
 describe('成品库存列表: 待检状态优先于数量', () => {
   it('statusLabel / statusType 先判待检再算数量', () => {
     const label = body('statusLabel');
-    expect(label).toContain("'待检(质检放行后可发货)'");
+    expect(label).toContain('return stockLabel(row.status)');
     expect(label.indexOf('isPendingInspection')).toBeLessThan(label.indexOf('availableQty'));
     const type = body('statusType');
     expect(type.indexOf('isPendingInspection')).toBeLessThan(type.indexOf('availableQty'));

@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { ReleaseLinks, type HeldBatch } from '../../../components/warehouse/FinishedGoodsNotice';
 import { isAxiosError } from 'axios';
 import { WHOutboundStackParamList } from '../../../types/navigation';
 import {
@@ -56,6 +57,7 @@ interface EditableItem {
    */
   shortfallQty?: number;
   stockHint?: string;
+  held?: HeldBatch[];
 }
 
 function itemDisplayName(it: WarehouseDeliveryItem): string {
@@ -149,7 +151,7 @@ export function WHDeliveryConfirmScreen() {
             // ⇒ 事实在手里就该事先说 (防呆 Rule 1: 预先显示边界, 不要事后报错)。
             // ⛔ 判断本身放在 logic 文件里(纯函数)而不是写在这儿 —— 实测扫源码的闸
             //    量不到它(见 shortfallOf 的说明), 判据必须落在可测的行为上。
-            return { ...row, pickBatches: picks, shortfallQty: shortfallOf(need, picks), stockHint: rec.actionHint };
+            return { ...row, pickBatches: picks, shortfallQty: shortfallOf(need, picks), stockHint: rec.actionHint, held: rec.heldBatches };
           }));
           setItems(withPicks);
         } catch {
@@ -181,6 +183,7 @@ export function WHDeliveryConfirmScreen() {
   const canSubmit = !readOnlyHistory && !loading && !submitting && canSubmitRows(items);
 
   // 库存不足时的出路对话框(⛔ 不是只弹一句他做不到的话)
+  const [blocked, setBlocked] = useState<HeldBatch[]>([]);
   const [shortageDialogVisible, setShortageDialogVisible] = useState(false);
   // 规格对不上时手机上没有下一步能做 (App 不写分配, 2026-08-20 owner 拍板), 所以说清去哪, ⛔ 不用会消失的提示条。
   const [specMismatchNotice, setSpecMismatchNotice] = useState<string | null>(null);
@@ -217,14 +220,15 @@ export function WHDeliveryConfirmScreen() {
       let stockShortage = false;
       let specMismatch = false;
       if (isAxiosError(error)) {
-        const data = error.response?.data as { message?: string; actionHint?: string; errorCode?: string } | undefined;
+        const data = error.response?.data as { message?: string; actionHint?: string; errorCode?: string; heldBatches?: HeldBatch[] } | undefined;
         specMismatch = data?.errorCode === 'BATCH_PACKAGING_SPEC_MISMATCH';
         if (data?.message) {
           message = data.actionHint ? `${data.message}（${data.actionHint}）` : data.message;
           // 🔴 2026-08-20: 库存不足这一条要给**手机上走得通**的下一步。
           // 原来只弹一句「请先入库补货，或从其它库区调拨」——话是对的，但他点不到调拨。
           // (Steve: 「总不能他所有的功能都是通过网页端做的吧，首页端也要支持直接去调拨」)
-          stockShortage = data.message.includes('可用库存不足');
+          setBlocked(data.heldBatches ?? []);
+          stockShortage = data.message.includes('可用库存不足') || Boolean(data.heldBatches?.length);
         }
       }
       if (specMismatch) {
@@ -419,6 +423,7 @@ export function WHDeliveryConfirmScreen() {
                           {`库存可能不够：还差约 ${it.shortfallQty} ${it.unit}`}
                         </Text>
                       </View>
+                      <ReleaseLinks rows={it.held} />
                       <Text style={styles.shortHint}>
                         {it.stockHint || '可以先去调拨补货；也可以直接确认，以仓库实际扣减为准。'}
                       </Text>
@@ -482,6 +487,7 @@ export function WHDeliveryConfirmScreen() {
             <Text style={{ color: '#606266', lineHeight: 20 }}>
               {snackbar.message}
             </Text>
+            <ReleaseLinks rows={blocked} />
           </Dialog.Content>
           <Dialog.Actions>
             <Button onPress={() => setShortageDialogVisible(false)}>知道了</Button>

@@ -1,4 +1,23 @@
 {
+  "fgStock": {
+    "available": "可发货",
+    "depleted": "已用完",
+    "expired": "已过期",
+    "frozen": "已冻结",
+    "reversed": "已撤回",
+    "defective": "不良品已隔离",
+    "pending": "待质检放行",
+    "company": "公司自有",
+    "customer": "客户自有（代加工）",
+    "release": "去质检放行",
+    "pendingHelp": "暂不能发货。请质检员到「质量管理 → 质检放行」完成成品质检，合格放行后重试。",
+    "frozenHelp": "暂不能发货。请在质量管理核查冻结或召回原因，或改选可发批次。",
+    "defectiveHelp": "暂不能发货。请联系质量负责人复核隔离品，或改选可发批次。",
+    "expiredHelp": "过期不能发货，请改选未过期批次并处理报损。",
+    "reversedHelp": "已撤回入库，请选择其他批次。",
+    "depletedHelp": "没有剩余数量，请选择其他批次。",
+    "unknown": "状态待核实"
+  },
   "home": {
     "title": "仓储工作台",
     "headerSubtitle": "今日入库 {{inbound}} 单 | 待发货 {{pending}} 单",

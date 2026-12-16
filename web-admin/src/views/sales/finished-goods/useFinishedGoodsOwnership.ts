@@ -2,6 +2,8 @@ import { ref, watch, type ComputedRef } from 'vue';
 import { get } from '@/api/request';
 import type { Customer } from '@/api/customer';
 
+import { useFinishedGoodsDisplay } from '@/utils/finishedGoodsDisplay';
+
 export interface FinishedGoodsOwnershipSource {
   ownership?: unknown;
   ownerCustomerId?: unknown;
@@ -11,7 +13,7 @@ export type CustomerLookupState = 'idle' | 'loading' | 'loaded' | 'failed';
 
 export interface OwnershipPresentation {
   isCustomerOwned: boolean;
-  ownershipLabel: '公司库存' | '客户专属';
+  ownershipLabel: string;
   customerLabel: string;
   tagType: 'success' | 'warning' | 'danger';
 }
@@ -102,13 +104,15 @@ export function useFinishedGoodsOwnership(factoryId: ComputedRef<string>) {
     return 'idle';
   }
 
+  const { stockLabel } = useFinishedGoodsDisplay();
   function presentation(row: FinishedGoodsOwnershipSource): OwnershipPresentation {
     const customerId = ownerCustomerIdOf(row);
-    return ownershipPresentation(
+    const display = ownershipPresentation(
       row,
       customerId ? customerById.value[customerId] : undefined,
       lookupState(row),
     );
+    return { ...display, ownershipLabel: stockLabel(isCustomerOwnedBatch(row) ? 'CUSTOMER_OWNED' : 'COMPANY_OWNED') };
   }
 
   async function loadOwnerCustomers(rows: FinishedGoodsOwnershipSource[]): Promise<void> {

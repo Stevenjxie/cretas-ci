@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useFinishedGoodsDisplay } from '@/utils/finishedGoodsDisplay';
+const { stockLabel } = useFinishedGoodsDisplay();
 import { computed, ref, watch } from 'vue';
 import { get } from '@/api/request';
 import { useAuthStore } from '@/store/modules/auth';
@@ -15,6 +17,7 @@ interface DocumentRow {
   direction: string;
   warehouseName: string | null;
   status: string;
+  qualityStatuses?: string[];
   documentDate: string | null;
   quantity: number | null;
   unit: string | null;
@@ -151,7 +154,7 @@ function displayRow(row: DocumentRow, showAmount: boolean) {
     ...fields,
     documentType: translateCode(typeKeys, row.documentType),
     direction: translateCode(directionKeys, row.direction),
-    status: translateCode(statusKeys, row.status),
+    status: [translateCode(statusKeys, row.status), ...(row.qualityStatuses ?? []).map(stockLabel)].join(' · '),
     unit: localizedUnit(row.unit ?? ''),
     ...(showAmount ? { amount } : {}),
   };

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import HeldBatchLinks from '@/components/HeldBatchLinks.vue';
+import { heldBatches, type HeldBatch } from '@/utils/finishedGoodsDisplay';
 import { useT } from '@/i18n-pilot/useT';
 import { quantityIsValid } from '@/views/procurement/orders/orderEntryValidation';
 import { salesTaxRateIsValid } from './salesOrderEntryFields';
@@ -378,7 +380,7 @@ interface DeliveryAllocationLine {
 }
 // 🔴 G1: sourceWarehouseCode (发货行声明的来源仓, 空=未声明) + stockWarehouses (该产品实际有货的仓库 code,
 // 仅在无推荐批次时查, 用于诚实空态提示「成品在 X 仓」而非误导的「请先生产」)。
-type AllocItem = { deliveryItemId: string; productName: string; productTypeId: string; deliveredQuantity: number; unit: string; sourceWarehouseCode: string; allocations: AllocRow[]; stockWarehouses: string[]; isMaterial: boolean; stockHint?: string; ineligibleNotice: string };
+type AllocItem = { deliveryItemId: string; productName: string; productTypeId: string; deliveredQuantity: number; unit: string; sourceWarehouseCode: string; allocations: AllocRow[]; stockWarehouses: string[]; isMaterial: boolean; held: HeldBatch[]; stockHint?: string; ineligibleNotice: string };
 const batchAllocForm = ref<{ deliveryId: string; deliveryNumber: string; items: AllocItem[] }>({
   deliveryId: '', deliveryNumber: '', items: [],
 });
@@ -1659,6 +1661,7 @@ async function openBatchAllocDialog(deliveryId: string, deliveryNumber: string) 
 
       let allocations: AllocRow[] = [];
       let stockWarehouses: string[] = [];
+      let held: HeldBatch[] = [];
       let stockHint: string | undefined;
       let ineligibleNotice = '';
       // 物料行不查成品批次 —— 查了必然是空, 然后显示一句误导仓管的空态。
@@ -1696,6 +1699,7 @@ async function openBatchAllocDialog(deliveryId: string, deliveryNumber: string) 
             `/${factoryId.value}/sales-deliveries/items/${deliveryItemId}/batch-allocations/recommend-fifo?productTypeId=${productTypeId}&requiredQty=${deliveredQuantity}${unitParam}${swcParam}`
           );
           if (recRes.success && Array.isArray(recRes.data)) {
+            held = heldBatches(recRes);
             if ('actionHint' in recRes && typeof recRes.actionHint === 'string') {
               stockHint = recRes.actionHint.trim() || undefined;
             }
@@ -1724,7 +1728,7 @@ async function openBatchAllocDialog(deliveryId: string, deliveryNumber: string) 
           } catch { /* 非关键: 查不到就退回通用提示 */ }
         }
       }
-      items.push({ deliveryItemId, productName, productTypeId, deliveredQuantity, unit, sourceWarehouseCode, allocations, stockWarehouses, isMaterial, stockHint, ineligibleNotice });
+      items.push({ deliveryItemId, productName, productTypeId, deliveredQuantity, unit, sourceWarehouseCode, allocations, stockWarehouses, isMaterial, held, stockHint, ineligibleNotice });
     }
     batchAllocForm.value = { deliveryId, deliveryNumber, items };
     batchAllocDialogVisible.value = true;
@@ -3144,6 +3148,7 @@ async function handleQuickPayFull() {
         />
         <el-alert v-if="item.allocations.length && item.stockHint" type="warning"
           :closable="false" :title="item.stockHint" />
+        <HeldBatchLinks :rows="item.held" />
       </div>
       <template #footer>
         <el-button @click="batchAllocDialogVisible = false">取消</el-button>

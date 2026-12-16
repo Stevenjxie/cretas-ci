@@ -17,6 +17,7 @@ interface ApiResponse<T> {
   success: boolean;
   message?: string;
   actionHint?: string;
+  heldBatches?: import('../../components/warehouse/FinishedGoodsNotice').HeldBatch[];
   data?: T;
 }
 
