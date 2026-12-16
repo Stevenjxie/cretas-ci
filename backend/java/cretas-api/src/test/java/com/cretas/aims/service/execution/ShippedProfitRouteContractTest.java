@@ -90,9 +90,10 @@ class ShippedProfitRouteContractTest {
             when(h.toolRegistry.getExecutor(executor.getToolName())).thenReturn(Optional.of(executor));
             when(h.toolRegistry.hasExecutor(executor.getToolName())).thenReturn(true);
         }
-        when(h.toolRegistry.getAllToolDefinitions()).thenReturn(List.of(
+        var definitions = List.of(
                 Tool.of(SHIP, shipped.getDescription(), shipped.getParametersSchema()),
-                Tool.of(SALES, sale.getDescription(), sale.getParametersSchema())));
+                Tool.of(SALES, sale.getDescription(), sale.getParametersSchema()));
+        when(h.toolRegistry.getAllToolDefinitions()).thenReturn(definitions);
         h.useRealDispatch();
         var rbac = mock(ToolRbacEnforcer.class);
         when(rbac.check(any(), anyMap())).thenReturn(ToolRbacEnforcer.Decision.allow());
