@@ -9,6 +9,7 @@ import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.repository.inventory.SalesDeliveryItemRepository;
 import com.cretas.aims.service.inventory.SalesService;
+import com.cretas.aims.service.factory.WarehouseResolver;
 import com.cretas.aims.service.sales.impl.SalesDeliveryBatchAllocationServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -83,7 +84,7 @@ class OutboundProductNameContractTest {
         when(products.findById(ID)).thenReturn(Optional.of(product));
         when(products.findByIdAndFactoryId(ID, "F006")).thenReturn(Optional.of(product));
         var service = new SalesDeliveryBatchAllocationServiceImpl(null, mock(SalesDeliveryItemRepository.class),
-                mock(FinishedGoodsBatchRepository.class), null, products, null, null, null);
+                mock(FinishedGoodsBatchRepository.class), mock(WarehouseResolver.class), products, null, null, null);
         assertThat(service.fifoShipmentShortfall("F006", record, item).getMessage())
                 .contains("牛肉丸", "DLV-1", "2 kg").doesNotContain(ID);
         assertThat(item.getProductName()).isNull();
