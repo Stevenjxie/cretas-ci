@@ -264,6 +264,13 @@ public class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFix
         }
     }
 
+    @Test void policyTableRejectsRestatement() {
+        assertThatThrownBy(() -> jdbc.update(
+                "insert into cost_period_policy(factory_id,mode,updated_by) values(?,'B',7)",F))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class)
+                .hasMessageContaining("cost_period_policy_mode_check");
+    }
+
     @Test void policyAdminAndHistory() {
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
             reject(() -> costs.configure(F,new CostPeriodPolicy(CostPeriodPolicy.Mode.C,false)),"FG_COST_POLICY_ADMIN");
@@ -342,6 +349,8 @@ public class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFix
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
             var input = entry(costs.list(F).getFirst().version(),"ZERO".equals(action) ? "0.0001" : "6","盒");
             if ("B".equals(action)) {
+                // Simulate a legacy row without weakening the migrated table's CHECK.
+                jdbc.execute("CREATE TEMP TABLE cost_period_policy (LIKE cost_period_policy INCLUDING DEFAULTS) ON COMMIT DROP");
                 jdbc.update("insert into cost_period_policy(factory_id,mode,updated_by) values(?,'B',7)",F);
                 assertThat(costs.policy(F).mode()).isEqualTo(CostPeriodPolicy.Mode.A);
             }

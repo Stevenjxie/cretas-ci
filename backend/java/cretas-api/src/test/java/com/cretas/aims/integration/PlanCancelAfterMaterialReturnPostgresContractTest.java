@@ -754,6 +754,10 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
                 VALUES ('previous-345',?,?,?,?,now(),now())
                 """,F,previous.getYear(),previous.getMonthValue(),pending ? "PENDING_CLOSE" : "CLOSED");
         if (mode.equals("POSTED")) costDocument("POSTED",F,previous);
+        if (mode.equals("B")) {
+            // Simulate a legacy row without weakening the migrated table's CHECK.
+            jdbc.execute("CREATE TEMP TABLE cost_period_policy (LIKE cost_period_policy INCLUDING DEFAULTS) ON COMMIT DROP");
+        }
         if (mode.equals("B") || mode.equals("C")) {
             jdbc.update("INSERT INTO cost_period_policy(factory_id,mode,updated_by) VALUES(?,?,7)",F,mode);
         }
