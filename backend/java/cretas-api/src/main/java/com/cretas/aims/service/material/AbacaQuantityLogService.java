@@ -168,12 +168,11 @@ public class AbacaQuantityLogService {
 
     private Box resolveBox(String factoryId, CreateAbacaQuantityLogRequest req) {
         // 解析 batchId — 支持 materialBatchId 或 batchNumber 二选一 (PDF 扫码场景 RN 端常拿 batchNumber)
-        String batchId = resolveBatchId(factoryId, req);
+        MaterialBatch batch = resolveBatch(factoryId, req);
+        String batchId = batch.getId();
         String materialTypeId = req.getRawMaterialTypeId();
         if (materialTypeId == null || materialTypeId.isBlank()) {
             // 自动从 batch 取 (避免 caller 重复传)
-            MaterialBatch batch = materialBatchRepo.findById(batchId)
-                    .orElseThrow(() -> new BusinessException("批次不存在: " + batchId));
             materialTypeId = batch.getMaterialTypeId();
         }
 
@@ -203,15 +202,15 @@ public class AbacaQuantityLogService {
     }
 
     /** materialBatchId 优先; 否则按 batchNumber + factoryId lookup; 二者皆空抛 400. */
-    private String resolveBatchId(String factoryId, CreateAbacaQuantityLogRequest req) {
+    private MaterialBatch resolveBatch(String factoryId, CreateAbacaQuantityLogRequest req) {
         if (req.getMaterialBatchId() != null && !req.getMaterialBatchId().isBlank()) {
-            return req.getMaterialBatchId();
+            return materialBatchRepo.findByIdAndFactoryId(req.getMaterialBatchId(), factoryId)
+                    .orElseThrow(() -> new BusinessException("批次不存在"));
         }
         if (req.getBatchNumber() != null && !req.getBatchNumber().isBlank()) {
             return materialBatchRepo.findByFactoryIdAndBatchNumber(factoryId, req.getBatchNumber())
                     .orElseThrow(() -> new BusinessException(
-                            "批次号不存在 (工厂 " + factoryId + "): " + req.getBatchNumber()))
-                    .getId();
+                            "批次号不存在 (工厂 " + factoryId + "): " + req.getBatchNumber()));
         }
         throw new BusinessException("必须提供 materialBatchId 或 batchNumber 之一");
     }
