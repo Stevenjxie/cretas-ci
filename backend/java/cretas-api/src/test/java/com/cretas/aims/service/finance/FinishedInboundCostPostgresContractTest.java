@@ -133,9 +133,9 @@ public class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFix
                     "select to_regclass('pending_semi_cost_entries') is not null",Boolean.class));
             jdbc.execute(tables ? migration.substring(migration.indexOf("CREATE VIEW semi_cost_shipments AS")) : migration);
         }
-        new ResourceDatabasePopulator(new ClassPathResource("db/flyway/V20261216_6858__pending_finished_cost.sql"))
+        new ResourceDatabasePopulator(new ClassPathResource("db/flyway/V20261216_6898__pending_finished_cost.sql"))
                 .execute(jdbc.getDataSource());
-        new ResourceDatabasePopulator(new ClassPathResource("db/flyway/V20261216_6859__cost_period_policy.sql"))
+        new ResourceDatabasePopulator(new ClassPathResource("db/flyway/V20261216_6899__cost_period_policy.sql"))
                 .execute(jdbc.getDataSource());
         var approval = approvalFixture(F,instances,histories,ledgers,users,em,voucherRepo);
         controller = approval.controller();
