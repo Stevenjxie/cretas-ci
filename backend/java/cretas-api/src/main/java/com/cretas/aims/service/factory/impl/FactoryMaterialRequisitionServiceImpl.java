@@ -2219,13 +2219,13 @@ public class FactoryMaterialRequisitionServiceImpl implements FactoryMaterialReq
         batch.setUsedQuantity(used.subtract(returnQty));
         // 退料恢复后若批次曾被打满 USED_UP 或 DEPLETED (两者都是"耗尽终态", 见
         // ReportReversalServiceImpl.restoreMaterialBatchConsumption / MaterialBatchServiceImpl.releaseBatchReservation
-        // 的同 pattern), 且退料后现存 > 0, 必须翻回 AVAILABLE —— 否则批次永久滞留耗尽状态,
+        // 的同 pattern), 且退料后现存 > 0, 必须退出耗尽状态，保留质检结论和预留前的冻品形态。
         // FEFO/FIFO 查询硬编码 status='AVAILABLE' 捞不到, 库存被冻结不可用 (2026-07 F006 事故: 10 批 67.40kg 冻结)。
         if ((batch.getStatus() == MaterialBatchStatus.USED_UP || batch.getStatus() == MaterialBatchStatus.DEPLETED)
                 && batch.getCurrentQuantity().compareTo(BigDecimal.ZERO) > 0) {
             // 判过不合格的批次退料回来仍是不良品 (交接单 11-11 二.1)
-            batch.setStatus(com.cretas.aims.service.quality.release.MaterialQcRejectionGuard.statusWhenRestored(
-                    qcReleaseRecordRepository, processTimeLimitEventRepository, batch));
+            batch.setStatus(batch.statusAfterRelease(com.cretas.aims.service.quality.release.MaterialQcRejectionGuard
+                    .statusWhenRestored(qcReleaseRecordRepository, processTimeLimitEventRepository, batch)));
         }
         materialBatchRepository.save(batch);
     }
