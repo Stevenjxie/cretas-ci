@@ -282,6 +282,13 @@
     "yieldOperator": "Yield Operator",
     "warehouseWorker": "Warehouse Worker"
   },
+  "batchCost": {
+    "title": "Batch costs",
+    "select": "Select a batch for AI cost analysis",
+    "empty": "No batches",
+    "retry": "Load failed. Retry",
+    "more": "Load more"
+  },
   "navigation": {
     "clockIn": "Clock In",
     "workHoursStats": "Work Hours Summary",

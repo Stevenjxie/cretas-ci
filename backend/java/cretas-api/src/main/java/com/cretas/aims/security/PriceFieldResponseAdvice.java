@@ -411,6 +411,40 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
     /** 遍历中当前子树被 {@link PriceSpecOverride} 覆盖成的默认口径 (栈顶)。 */
     private static final ThreadLocal<Deque<String>> SPEC_OVERRIDES = ThreadLocal.withInitial(ArrayDeque::new);
 
+    private static final Set<String> MATERIAL_LINE_AMOUNTS = Set.of("unitPrice", "unitCost", "cost");
+    private static final Set<String> MATERIAL_DERIVED_AMOUNTS = Set.of(
+            "materialCost", "totalMaterialCost", "rawMaterialCost", "totalCost", "unitCost",
+            "materialCostRatio", "laborCostRatio", "equipmentCostRatio", "otherCostRatio",
+            "rawMaterialPercentage", "laborPercentage", "equipmentPercentage");
+
+    private static void maskMaterialPurchaseAmounts(Object body) {
+        if (!(body instanceof ApiResponse<?> response)
+                || !(response.getData() instanceof Map<?, ?> analysis)) return;
+
+        // 单原料批次的汇总和占比也可能还原采购价。保留独立的人工、设备费用。
+        clearBatchAmounts(analysis, MATERIAL_DERIVED_AMOUNTS);
+        clearBatchAmounts(analysis.get("costSummary"), MATERIAL_DERIVED_AMOUNTS);
+        clearBatchAmounts(analysis.get("costBreakdown"), MATERIAL_DERIVED_AMOUNTS);
+        if (analysis.get("materialConsumptions") instanceof List<?> rows) {
+            rows.forEach(row -> clearBatchAmounts(row, MATERIAL_LINE_AMOUNTS));
+        }
+        if (analysis.get("risks") instanceof List<?> risks) {
+            // ProcessingServiceImpl 同时把原料占比写进风险文案。保留预警及条数。
+            @SuppressWarnings("unchecked")
+            List<String> messages = (List<String>) risks;
+            messages.replaceAll(message -> message != null && message.startsWith("原材料成本占比过高（")
+                    ? "原材料成本占比过高，建议优化采购" : message);
+        }
+    }
+
+    private static void clearBatchAmounts(Object value, Set<String> keys) {
+        if (value instanceof Map<?, ?> map) {
+            for (var field : map.entrySet()) {
+                if (field.getKey() instanceof String key && keys.contains(key)) field.setValue(null);
+            }
+        }
+    }
+
     @Override
     public boolean supports(MethodParameter returnType, Class<? extends HttpMessageConverter<?>> converterType) {
         // Only intercept JSON-serializable responses (skip binary streams, file uploads).
@@ -496,6 +530,10 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
                 : scope != null && !scope.purchase().isBlank() ? scope.purchase() : PriceSensitive.PURCHASE;
         MaskDecision decision = decide(currentUser, defaultSpec, purchaseSpec);
         java.util.function.Predicate<String> visible = decision.visible();
+        if (returnType != null && returnType.hasMethodAnnotation(BatchCostResponse.class)
+                && !visible.test(PriceSensitive.PURCHASE)) {
+            maskMaterialPurchaseAmounts(body);
+        }
         boolean canViewPrices = decision.canViewPrices();
         List<String> hiddenSpecs = decision.hiddenSpecs();
         boolean canViewFinance = decision.canViewFinance()
