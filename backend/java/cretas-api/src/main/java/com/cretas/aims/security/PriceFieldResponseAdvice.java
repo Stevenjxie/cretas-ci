@@ -298,21 +298,6 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
             "factoryId", "year", "month", "week", "day", "quarter", "x", "y"
     );
 
-    /**
-     * Amount-shaped substring detector for AI-insight text redaction. Matches:
-     *   • Currency-prefixed: ¥1,234.56 / ￥123 / $1,000
-     *   • Comma-grouped: 1,234,567.89 (≥1 comma group required to avoid plain "123")
-     *   • Suffix-units: 1.2万 / 23亿 / 5000 元 / 1234 RMB / 999 CNY
-     */
-    private static final Pattern AMOUNT_PATTERN = Pattern.compile(
-            "[¥￥$]\\s*[0-9]+(?:[,.][0-9]+)*"
-                    + "|[0-9]{1,3}(?:,[0-9]{3})+(?:\\.[0-9]+)?"
-                    + "|[0-9]+(?:\\.[0-9]+)?\\s*(?:元|万|亿|RMB|CNY)"
-    );
-
-    /** Sentinel inserted in AI-insight text to replace matched amount substrings. */
-    private static final String REDACTED_AMOUNT_PLACEHOLDER = "[REDACTED]";
-
     @Autowired
     private PermissionService permissionService;
 
@@ -1070,7 +1055,7 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
 
                 // Rule 3 — AI-insight prose: redact amount-shaped substrings.
                 if (inAIInsight && AI_INSIGHT_TEXT_KEYS.contains(key) && value instanceof String) {
-                    String redacted = redactAmounts((String) value);
+                    String redacted = AmountTextMask.redactAmounts((String) value);
                     if (!redacted.equals(value)) {
                         trySetEntryValue((Map.Entry<Object, Object>) entry, redacted, "AI_INSIGHT_REDACT");
                     }
@@ -1128,13 +1113,6 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
         return false;
     }
 
-    /** Replace amount-shaped substrings with the redaction placeholder. */
-    private String redactAmounts(String text) {
-        if (text == null || text.isEmpty()) {
-            return text;
-        }
-        return AMOUNT_PATTERN.matcher(text).replaceAll(REDACTED_AMOUNT_PLACEHOLDER);
-    }
 
     /** Set entry value to null; swallow {@link UnsupportedOperationException} for immutable maps. */
     private void trySetEntryNull(Map.Entry<Object, Object> entry, String reason) {

@@ -476,7 +476,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/security/DataScopeFilterTe
 backend/java/cretas-api/src/test/java/com/cretas/aims/security/DataScopeResolverTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/security/FinanceRbacBugFixTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/security/MaterialAbacaControllerRBACTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/security/PriceFieldResponseAdviceNestedMapTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/security/PriceFieldResponseAdviceTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/security/PriceMaskResolverTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/security/PriceSensitiveJacksonModifierTest.java

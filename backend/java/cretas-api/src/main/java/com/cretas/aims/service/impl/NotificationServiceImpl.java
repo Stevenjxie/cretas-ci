@@ -12,6 +12,8 @@ import com.cretas.aims.entity.enums.NotificationType;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.NotificationRepository;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.NotificationAmountMask;
+import com.cretas.aims.security.PriceVisibility;
 import com.cretas.aims.service.NotificationService;
 import com.cretas.aims.service.canvas.ThresholdKeys;
 import com.cretas.aims.service.canvas.ThresholdResolverService;
@@ -52,8 +54,16 @@ public class NotificationServiceImpl implements NotificationService {
     private final RecipientLocale recipientLocale;
     private final NotificationTitles notificationTitles;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private PriceVisibility priceVisibility;
+
+    private List<Notification> forViewer(String factoryId, List<Notification> rows) {
+        return NotificationAmountMask.forViewer(factoryId, rows, userRepository, priceVisibility);
+    }
+
     // ==================== 发送通知 ====================
 
+    /** 按当前查看者权限返回脱敏副本，定时任务无登录用户时按无权限脱敏。禁止再次保存或转发返回值。 */
     @Override
     @Transactional
     public Notification sendNotification(String factoryId, Long userId, String title, String content,
@@ -71,9 +81,10 @@ public class NotificationServiceImpl implements NotificationService {
                 .isRead(false)
                 .build();
 
-        return notificationRepository.save(notification);
+        return forViewer(factoryId, List.of(notificationRepository.save(notification))).get(0);
     }
 
+    /** 按当前查看者权限返回脱敏副本，定时任务无登录用户时按无权限脱敏。禁止再次保存或转发返回值。 */
     @Override
     @Transactional
     public Notification sendToAllUsers(String factoryId, String title, String content,
@@ -92,9 +103,10 @@ public class NotificationServiceImpl implements NotificationService {
                 .isRead(false)
                 .build();
 
-        return notificationRepository.save(notification);
+        return forViewer(factoryId, List.of(notificationRepository.save(notification))).get(0);
     }
 
+    /** 按当前查看者权限返回脱敏副本，定时任务无登录用户时按无权限脱敏。禁止再次保存或转发返回值。 */
     @Override
     @Transactional
     public List<Notification> sendToRole(String factoryId, FactoryUserRole role, String title,
@@ -105,6 +117,7 @@ public class NotificationServiceImpl implements NotificationService {
     /**
      * 发给一组角色: 按用户去重 (一个人身兼多个角色只收一条); 这些角色一个人都没有时改发厂长, 不静默丢弃
      * (一人厂只有厂长时, 所有通知都落到厂长; 厂长也没有人才会丢, 并打 ERROR 日志)。
+     * 按当前查看者权限返回脱敏副本，定时任务无登录用户时按无权限脱敏。禁止再次保存或转发返回值。
      */
     @Override
     @Transactional
@@ -150,13 +163,14 @@ public class NotificationServiceImpl implements NotificationService {
                         .build())
                 .collect(Collectors.toList());
 
-        return notificationRepository.saveAll(notifications);
+        return forViewer(factoryId, notificationRepository.saveAll(notifications));
     }
 
     /**
      * 与 {@link #sendToRoles} 同一收件人规则，但标题/正文在发送时按<b>每个收件人</b>的语言渲染
      * （个人语言 → 工厂默认 → zh-CN），一人一条记录，所以各自语言互不影响。
      * 没有请求上下文（定时任务/异步线程）也成立：语言只看收件人和收件工厂。
+     * 按当前查看者权限返回脱敏副本，定时任务无登录用户时按无权限脱敏。禁止再次保存或转发返回值。
      */
     private List<Notification> sendToRolesLocalized(String factoryId, List<FactoryUserRole> roles,
                                                     NotificationText text, NotificationType type,
@@ -206,9 +220,10 @@ public class NotificationServiceImpl implements NotificationService {
                     return notificationTitles.fitForInsert(notification);
                 })
                 .collect(Collectors.toList());
-        return notificationRepository.saveAll(notifications);
+        return forViewer(factoryId, notificationRepository.saveAll(notifications));
     }
 
+    /** 按当前查看者权限返回脱敏副本，定时任务无登录用户时按无权限脱敏。禁止再次保存或转发返回值。 */
     @Override
     @Transactional
     public List<Notification> sendByPolicy(String factoryId, String policyKey, List<FactoryUserRole> defaultRoles,
@@ -221,6 +236,7 @@ public class NotificationServiceImpl implements NotificationService {
     /**
      * 每类通知发给谁由工厂配置 (factory_thresholds, key 见 ThresholdKeys 的 *_NOTIFY_*), 值是逗号分隔的角色码;
      * 没配或一个角色都认不出时用 defaultRoles。
+     * 按当前查看者权限返回脱敏副本，定时任务无登录用户时按无权限脱敏。禁止再次保存或转发返回值。
      */
     @Override
     @Transactional
@@ -256,6 +272,7 @@ public class NotificationServiceImpl implements NotificationService {
         return roles.isEmpty() ? defaultRoles : roles;
     }
 
+    /** 按当前查看者权限返回脱敏副本，定时任务无登录用户时按无权限脱敏。禁止再次保存或转发返回值。 */
     @Override
     @Transactional
     public List<Notification> sendToUsers(String factoryId, List<Long> userIds, String title,
@@ -275,7 +292,7 @@ public class NotificationServiceImpl implements NotificationService {
                         .build())
                 .collect(Collectors.toList());
 
-        return notificationRepository.saveAll(notifications);
+        return forViewer(factoryId, notificationRepository.saveAll(notifications));
     }
 
     // ==================== 调度专用通知 ====================
@@ -367,7 +384,7 @@ public class NotificationServiceImpl implements NotificationService {
         }
 
         return PageResponse.of(
-                page.getContent(),
+                forViewer(factoryId, page.getContent()),
                 pageRequest.getPage(),
                 pageRequest.getSize(),
                 page.getTotalElements()
@@ -384,7 +401,7 @@ public class NotificationServiceImpl implements NotificationService {
 
     @Override
     public List<Notification> getRecentNotifications(String factoryId, int limit) {
-        return notificationRepository.findTop10ByFactoryIdOrderByCreatedAtDesc(factoryId);
+        return forViewer(factoryId, notificationRepository.findTop10ByFactoryIdOrderByCreatedAtDesc(factoryId));
     }
 
     // ==================== 更新通知 ====================
