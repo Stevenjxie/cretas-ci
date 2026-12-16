@@ -1,0 +1,1864 @@
+{
+  "replay": {
+    "processing_batch_list": "{\"content\":[{\"batchId\":41,\"batchNumber\":\"PB-20261216-001\",\"productName\":\"三文鱼\",\"startTime\":\"2026-12-16T08:00:00\",\"actualQuantity\":42}],\"totalElements\":1,\"totalPages\":1,\"currentPage\":1}",
+    "leave_balance_query": "{\"message\":\"2026年12月 年假剩余12.5小时\",\"data\":[{\"leaveType\":\"ANNUAL\",\"earnedHours\":16,\"usedHours\":3.5,\"balanceHours\":12.5}]}",
+    "quality_stats_query": "{\"period\":{\"startDate\":\"2026-12-16\"},\"counts\":{\"totalInspections\":10,\"totalSampleSize\":100,\"totalPassCount\":98,\"totalFailCount\":2},\"rates\":{\"averagePassRate\":\"98.00%\"},\"issues\":{\"totalIssues\":2},\"summary\":\"共完成 10 次检验，合格率98%\",\"message\":\"今日完成10次检验\",\"inspectionPassRatePct\":98}",
+    "report_production": "{\"reportType\":\"PRODUCTION\",\"startDate\":\"2026-12-16\",\"data\":{\"totalOutput\":350,\"dailyOutput\":{\"2026-12-16\":350}}}",
+    "order_list": "{\"orders\":[{\"orderNumber\":\"SO-20261216-01\",\"customerName\":\"三江食品\",\"orderDate\":\"2026-12-16\",\"totalAmount\":1250,\"status\":\"CONFIRMED\"}],\"total\":1,\"totalPages\":1,\"message\":\"查询到 1 个销售订单\"}",
+    "report_finance": "{\"reportType\":\"FINANCE\",\"period\":\"monthly\",\"startDate\":\"2026-12-01\",\"data\":{\"totalRevenue\":15000,\"totalCost\":11000,\"accountsReceivable\":2300,\"grossProfit\":4000},\"message\":\"本月收入15000元\"}"
+  },
+  "defaultInput": "{\"message\":\"共 3 条\",\"totalCount\":3,\"totalPages\":1}",
+  "samples": [
+    "{\"message\":\"补贴 ¥12.50\"}",
+    "{\"message\":\"共 2 项，价格无权限查看\"}",
+    "{\"message\":\"单价是12.5\"}",
+    "[\"单价\",\"12.5\"]",
+    "{\"message\":\"{\\\"unitPrice\\\":12.5}\"}",
+    "{\"analysis\":\"金额：壹仟贰佰元整\"}",
+    "{\"remark\":\"RMB1200\"}"
+  ],
+  "groups": [
+    {
+      "tools": [
+        "abaca_weight_summary",
+        "purchase_order_period_summary",
+        "purchase_statistics",
+        "supplier_can_order_check"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "operations_coordinator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_manager",
+        "viewer",
+        "warehouse_manager"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "operations_coordinator",
+        "permission_admin",
+        "procurement_manager",
+        "production_manager",
+        "viewer",
+        "warehouse_manager"
+      ]
+    },
+    {
+      "tools": [
+        "account_query",
+        "account_tree_lookup",
+        "period_status_query",
+        "tax_group_invoice"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "viewer"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "permission_admin",
+        "procurement_manager",
+        "viewer"
+      ]
+    },
+    {
+      "tools": [
+        "accounts_receivable_aging"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "viewer"
+      ],
+      "original": [
+        "department_admin",
+        "dispatcher",
+        "viewer"
+      ],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "permission_admin",
+        "procurement_manager",
+        "viewer"
+      ]
+    },
+    {
+      "tools": [
+        "additive_bom_compliance_check",
+        "additive_compliance_check",
+        "additive_compliance_check_quality",
+        "additive_smart_match",
+        "approval_record_query",
+        "customer_quality_standard",
+        "food_sample_query_pending_dispose",
+        "quality_check_query",
+        "quality_check_summary",
+        "quality_defect_query",
+        "quality_disposition_evaluate",
+        "quality_record_query",
+        "quality_return_query",
+        "quality_stats_query",
+        "recall_loss_estimate",
+        "ssop_monthly_audit_report"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "group_leader",
+        "permission_admin",
+        "platform_admin",
+        "production_manager",
+        "quality_inspector",
+        "quality_manager",
+        "team_leader",
+        "viewer",
+        "workshop_supervisor"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "group_leader",
+        "permission_admin",
+        "production_manager",
+        "quality_inspector",
+        "quality_manager",
+        "team_leader",
+        "viewer",
+        "workshop_supervisor"
+      ]
+    },
+    {
+      "tools": [
+        "alert_active",
+        "alert_by_equipment",
+        "alert_by_level",
+        "alert_diagnose",
+        "alert_list",
+        "alert_stats",
+        "alert_triage",
+        "approval_config",
+        "approval_pending_query",
+        "attendance_history",
+        "attendance_status",
+        "attendance_today",
+        "batch_supervisor_query",
+        "bom_recipe_query",
+        "bom_reverse_query",
+        "bom_version_history",
+        "camera_detail",
+        "camera_list",
+        "camera_status",
+        "camera_streams",
+        "ccp_monitor_detection",
+        "context_continue",
+        "equipment_breakdown_report",
+        "execute_switch",
+        "factory_material_requisition_query_pending",
+        "food_knowledge_query",
+        "generic_detail",
+        "home_layout_suggest",
+        "isapi_smart_capabilities_query",
+        "material_batch_supervisor",
+        "material_batch_workers",
+        "material_fifo_recommend",
+        "material_processing_current_step",
+        "material_processing_step",
+        "navigate_out_of_domain",
+        "out_of_domain",
+        "pagination_next",
+        "pagination_previous",
+        "permission_query",
+        "process_task_analysis",
+        "process_task_query",
+        "process_task_summary",
+        "processing_batch_detail",
+        "processing_batch_list",
+        "processing_batch_timeline",
+        "processing_batch_workers",
+        "processing_capacity_today",
+        "processing_step_query",
+        "product_type_query",
+        "production_plan_delivery_warn_query",
+        "production_progress_dashboard",
+        "profile_edit",
+        "quality_critical_items",
+        "query_drools_rules",
+        "query_entity_schema",
+        "query_retry_last",
+        "rbac_audit",
+        "report_analyze_equipment",
+        "report_approval_record",
+        "report_attendance_stats_by_dept",
+        "report_batch_yield_rank",
+        "report_equipment_status_by_name",
+        "report_online_staff_count",
+        "report_scheduling_list",
+        "reusable_container_query",
+        "scale_calibrate",
+        "scale_device_detail",
+        "scale_list_devices",
+        "scale_list_protocols",
+        "scale_troubleshoot",
+        "scheduling_list",
+        "send_wechat_notification",
+        "supplier_active",
+        "supplier_by_category",
+        "supplier_list",
+        "supplier_ranking",
+        "supplier_search",
+        "switch_factory",
+        "system_ai_value_summary",
+        "system_feedback",
+        "system_help",
+        "system_notification_settings",
+        "system_settings",
+        "test_intent_matching",
+        "trace_batch",
+        "trace_code_format",
+        "trace_full",
+        "trace_public",
+        "unsupported_capability",
+        "workdesk_role_capabilities",
+        "worker_realtime_count",
+        "workflow_rule_test",
+        "workflow_variable_test"
+      ],
+      "granted": [
+        "cashier",
+        "department_admin",
+        "dispatcher",
+        "equipment_admin",
+        "factory_super_admin",
+        "finance_manager",
+        "group_leader",
+        "hr_admin",
+        "operations_coordinator",
+        "operator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_controller",
+        "quality_inspector",
+        "quality_manager",
+        "restaurant_chef",
+        "restaurant_manager",
+        "restaurant_owner",
+        "restaurant_purchaser",
+        "sales_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor",
+        "yield_operator"
+      ],
+      "original": [],
+      "restricted": [
+        "cashier",
+        "department_admin",
+        "dispatcher",
+        "equipment_admin",
+        "group_leader",
+        "hr_admin",
+        "operations_coordinator",
+        "operator",
+        "permission_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_controller",
+        "quality_inspector",
+        "quality_manager",
+        "restaurant_chef",
+        "restaurant_manager",
+        "restaurant_owner",
+        "restaurant_purchaser",
+        "sales_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor",
+        "yield_operator"
+      ]
+    },
+    {
+      "tools": [
+        "alert_event_query",
+        "canvas_product_work_process_draft_preview",
+        "notify_log_query",
+        "operation_log_query",
+        "rule_test_evaluate"
+      ],
+      "granted": [
+        "factory_super_admin",
+        "permission_admin"
+      ],
+      "original": [],
+      "restricted": [
+        "permission_admin"
+      ]
+    },
+    {
+      "tools": [
+        "attendance_anomaly",
+        "attendance_department",
+        "attendance_monthly",
+        "attendance_stats",
+        "attendance_stats_by_dept",
+        "leave_balance_query",
+        "query_employee_profile",
+        "query_online_staff_count",
+        "wage_cost_summary",
+        "wage_policy_query"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "hr_admin",
+        "permission_admin",
+        "platform_admin",
+        "viewer",
+        "workshop_supervisor"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "hr_admin",
+        "permission_admin",
+        "viewer",
+        "workshop_supervisor"
+      ]
+    },
+    {
+      "tools": [
+        "balance_sheet_query",
+        "cashflow_statement_query",
+        "income_statement_query"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "viewer"
+      ],
+      "original": [
+        "permission_admin",
+        "procurement_manager",
+        "viewer"
+      ],
+      "restricted": [
+        "permission_admin",
+        "procurement_manager",
+        "viewer"
+      ]
+    },
+    {
+      "tools": [
+        "batch_consumption_query",
+        "employee_work_location_query"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "group_leader",
+        "operations_coordinator",
+        "operator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_inspector",
+        "quality_manager",
+        "sales_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "workshop_supervisor",
+        "yield_operator"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "group_leader",
+        "operations_coordinator",
+        "operator",
+        "permission_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_inspector",
+        "quality_manager",
+        "sales_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "workshop_supervisor",
+        "yield_operator"
+      ]
+    },
+    {
+      "tools": [
+        "batch_full_trace",
+        "batch_trace_by_customer_date",
+        "material_today_receiving_query",
+        "query_transport_line",
+        "shipment_by_customer",
+        "shipment_by_date",
+        "shipment_query",
+        "shipment_stats_query"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "operations_coordinator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "sales_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "operations_coordinator",
+        "permission_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "sales_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor"
+      ]
+    },
+    {
+      "tools": [
+        "call_record_followup_pending",
+        "customer_active",
+        "customer_by_type",
+        "customer_crm_status_query",
+        "customer_list",
+        "customer_price_memory_query",
+        "customer_priority_query",
+        "customer_purchase_history",
+        "customer_revenue_trend",
+        "customer_search",
+        "customer_stats",
+        "finance_invoice_status",
+        "opportunity_stage_alert",
+        "order_list",
+        "order_query",
+        "order_today",
+        "production_demand_query",
+        "reminder_query_mine",
+        "report_sheet_gross_profit",
+        "return_order_list",
+        "sales_forecast_7day",
+        "shipment_pending_today",
+        "wechat_record_recent_query"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "operations_coordinator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_manager",
+        "sales_manager",
+        "viewer",
+        "warehouse_manager"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "operations_coordinator",
+        "permission_admin",
+        "procurement_manager",
+        "production_manager",
+        "sales_manager",
+        "viewer",
+        "warehouse_manager"
+      ]
+    },
+    {
+      "tools": [
+        "camera_events",
+        "system_go_back"
+      ],
+      "granted": [
+        "cashier",
+        "department_admin",
+        "dispatcher",
+        "equipment_admin",
+        "factory_super_admin",
+        "finance_manager",
+        "group_leader",
+        "hr_admin",
+        "operations_coordinator",
+        "operator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_controller",
+        "quality_inspector",
+        "quality_manager",
+        "restaurant_chef",
+        "restaurant_manager",
+        "restaurant_owner",
+        "restaurant_purchaser",
+        "sales_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor",
+        "yield_operator"
+      ],
+      "original": [],
+      "restricted": []
+    },
+    {
+      "tools": [
+        "canvas_product_work_process_recommend",
+        "receive_quality_check_today"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "group_leader",
+        "operations_coordinator",
+        "operator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_inspector",
+        "quality_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor",
+        "yield_operator"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "group_leader",
+        "operations_coordinator",
+        "operator",
+        "permission_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_inspector",
+        "quality_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor",
+        "yield_operator"
+      ]
+    },
+    {
+      "tools": [
+        "cold_chain_alert_active"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "equipment_admin",
+        "factory_super_admin",
+        "group_leader",
+        "operations_coordinator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_inspector",
+        "quality_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor"
+      ],
+      "original": [],
+      "restricted": []
+    },
+    {
+      "tools": [
+        "cold_chain_query",
+        "cold_chain_temp_query"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "equipment_admin",
+        "factory_super_admin",
+        "group_leader",
+        "operations_coordinator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_inspector",
+        "quality_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "equipment_admin",
+        "group_leader",
+        "operations_coordinator",
+        "permission_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_inspector",
+        "quality_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor"
+      ]
+    },
+    {
+      "tools": [
+        "commission_pending_total",
+        "customer_tracking_recent_query",
+        "opportunity_funnel_stats"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "permission_admin",
+        "platform_admin",
+        "sales_manager"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "permission_admin",
+        "sales_manager"
+      ]
+    },
+    {
+      "tools": [
+        "dahua_device_discovery",
+        "scale_test_parse"
+      ],
+      "granted": [
+        "equipment_admin",
+        "factory_super_admin",
+        "permission_admin",
+        "platform_admin"
+      ],
+      "original": [],
+      "restricted": [
+        "equipment_admin",
+        "permission_admin"
+      ]
+    },
+    {
+      "tools": [
+        "dictionary_list",
+        "indicator_alert",
+        "indicator_comparison",
+        "indicator_query",
+        "smartbi_factory_analysis"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "operations_coordinator",
+        "permission_admin",
+        "platform_admin",
+        "production_clerk",
+        "production_manager",
+        "viewer"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "operations_coordinator",
+        "permission_admin",
+        "production_clerk",
+        "production_manager",
+        "viewer"
+      ]
+    },
+    {
+      "tools": [
+        "efficiency_comparison",
+        "workreport_checkin",
+        "workreport_daily_summary",
+        "workreport_hours",
+        "workreport_progress"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "group_leader",
+        "operator",
+        "permission_admin",
+        "platform_admin",
+        "production_clerk",
+        "production_manager",
+        "quality_inspector",
+        "team_leader",
+        "viewer",
+        "workshop_supervisor",
+        "yield_operator"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "group_leader",
+        "operator",
+        "permission_admin",
+        "production_clerk",
+        "production_manager",
+        "quality_inspector",
+        "team_leader",
+        "viewer",
+        "workshop_supervisor",
+        "yield_operator"
+      ]
+    },
+    {
+      "tools": [
+        "equipment_analyze",
+        "equipment_ccp_monitor",
+        "equipment_cold_chain",
+        "equipment_detail",
+        "equipment_health_diagnosis",
+        "equipment_list",
+        "equipment_maintenance",
+        "equipment_search_by_name",
+        "equipment_stats",
+        "equipment_status_query"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "equipment_admin",
+        "factory_super_admin",
+        "group_leader",
+        "permission_admin",
+        "platform_admin",
+        "production_manager",
+        "team_leader",
+        "viewer",
+        "workshop_supervisor"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "equipment_admin",
+        "group_leader",
+        "permission_admin",
+        "production_manager",
+        "team_leader",
+        "viewer",
+        "workshop_supervisor"
+      ]
+    },
+    {
+      "tools": [
+        "expense_request_query",
+        "leave_request_query",
+        "overtime_request_query",
+        "password_reset"
+      ],
+      "granted": [
+        "factory_super_admin",
+        "hr_admin",
+        "permission_admin",
+        "platform_admin"
+      ],
+      "original": [],
+      "restricted": [
+        "hr_admin",
+        "permission_admin"
+      ]
+    },
+    {
+      "tools": [
+        "finance_dupont",
+        "finance_liquidity",
+        "finance_roa",
+        "finance_roe",
+        "finance_solvency",
+        "payment_status",
+        "report_anomaly",
+        "report_benefit_overview",
+        "report_efficiency",
+        "report_finance_ratio",
+        "report_inventory",
+        "report_mrp_calculation",
+        "report_oee",
+        "report_payment_status",
+        "supply_impact_query"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_manager",
+        "sales_manager",
+        "viewer"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "permission_admin",
+        "procurement_manager",
+        "production_manager",
+        "sales_manager",
+        "viewer"
+      ]
+    },
+    {
+      "tools": [
+        "finance_stats",
+        "report_finance",
+        "report_kpi"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_manager",
+        "sales_manager",
+        "viewer"
+      ],
+      "original": [
+        "department_admin",
+        "dispatcher",
+        "permission_admin",
+        "procurement_manager",
+        "production_manager",
+        "sales_manager",
+        "viewer"
+      ],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "permission_admin",
+        "procurement_manager",
+        "production_manager",
+        "sales_manager",
+        "viewer"
+      ]
+    },
+    {
+      "tools": [
+        "finished_goods_receipt_status"
+      ],
+      "granted": [
+        "factory_super_admin",
+        "permission_admin",
+        "platform_admin",
+        "warehouse_manager",
+        "warehouse_worker"
+      ],
+      "original": [],
+      "restricted": [
+        "permission_admin",
+        "warehouse_manager",
+        "warehouse_worker"
+      ]
+    },
+    {
+      "tools": [
+        "food_sample_trace",
+        "ingredient_nutrition_fact_query",
+        "nutrition_label_lookup",
+        "ssop_execution_today"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "group_leader",
+        "permission_admin",
+        "platform_admin",
+        "production_manager",
+        "quality_inspector",
+        "quality_manager",
+        "team_leader",
+        "viewer",
+        "workshop_supervisor"
+      ],
+      "original": [],
+      "restricted": []
+    },
+    {
+      "tools": [
+        "gate_diagnose_batch",
+        "inventory_inbound_summary",
+        "material_batch_query",
+        "material_batch_wip_query",
+        "material_catalog_search",
+        "material_disposal_recommendation",
+        "material_expired_query",
+        "material_expiring_alert",
+        "material_low_stock_alert",
+        "material_pending_quantity",
+        "material_rejection_reason",
+        "source_individual_query",
+        "stock_alert",
+        "transfer_detail"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "operations_coordinator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "operations_coordinator",
+        "permission_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor"
+      ]
+    },
+    {
+      "tools": [
+        "haccp_checkpoint_review",
+        "lineage_query",
+        "production_batch_count",
+        "production_line_output_rank",
+        "production_plan_open_list"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "group_leader",
+        "operations_coordinator",
+        "operator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_inspector",
+        "quality_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "workshop_supervisor",
+        "yield_operator"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "group_leader",
+        "operations_coordinator",
+        "operator",
+        "permission_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_inspector",
+        "quality_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "workshop_supervisor",
+        "yield_operator"
+      ]
+    },
+    {
+      "tools": [
+        "haccp_status_query",
+        "ssop_production_gate_check"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "group_leader",
+        "operations_coordinator",
+        "operator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_inspector",
+        "quality_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "workshop_supervisor",
+        "yield_operator"
+      ],
+      "original": [],
+      "restricted": []
+    },
+    {
+      "tools": [
+        "material_stock_summary",
+        "system_finding_action_plan",
+        "transfer_list"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "operations_coordinator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "operations_coordinator",
+        "permission_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker"
+      ]
+    },
+    {
+      "tools": [
+        "my_wage_query"
+      ],
+      "granted": [
+        "cashier",
+        "department_admin",
+        "dispatcher",
+        "equipment_admin",
+        "factory_super_admin",
+        "finance_manager",
+        "group_leader",
+        "hr_admin",
+        "operations_coordinator",
+        "operator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_controller",
+        "quality_inspector",
+        "quality_manager",
+        "sales_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor",
+        "yield_operator"
+      ],
+      "original": [],
+      "restricted": [
+        "cashier",
+        "department_admin",
+        "dispatcher",
+        "equipment_admin",
+        "group_leader",
+        "hr_admin",
+        "operations_coordinator",
+        "operator",
+        "permission_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_controller",
+        "quality_inspector",
+        "quality_manager",
+        "sales_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor",
+        "yield_operator"
+      ]
+    },
+    {
+      "tools": [
+        "online_staff_count",
+        "report_ai_quality",
+        "report_dashboard_overview",
+        "report_production",
+        "report_production_weekly_comparison",
+        "report_quality",
+        "report_sales",
+        "report_workshop_daily",
+        "sales_report"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "equipment_admin",
+        "factory_super_admin",
+        "finance_manager",
+        "group_leader",
+        "hr_admin",
+        "operations_coordinator",
+        "operator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_inspector",
+        "quality_manager",
+        "sales_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor",
+        "yield_operator"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "equipment_admin",
+        "group_leader",
+        "hr_admin",
+        "operations_coordinator",
+        "operator",
+        "permission_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_inspector",
+        "quality_manager",
+        "sales_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor",
+        "yield_operator"
+      ]
+    },
+    {
+      "tools": [
+        "permission_audit"
+      ],
+      "granted": [
+        "factory_super_admin",
+        "permission_admin",
+        "platform_admin"
+      ],
+      "original": [],
+      "restricted": [
+        "permission_admin"
+      ]
+    },
+    {
+      "tools": [
+        "price_history_query"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "operations_coordinator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_manager",
+        "viewer",
+        "warehouse_manager"
+      ],
+      "original": [
+        "operations_coordinator",
+        "viewer",
+        "warehouse_manager"
+      ],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "operations_coordinator",
+        "permission_admin",
+        "procurement_manager",
+        "production_manager",
+        "viewer",
+        "warehouse_manager"
+      ]
+    },
+    {
+      "tools": [
+        "pricing_strategy_list",
+        "pricing_test_calculate"
+      ],
+      "granted": [
+        "factory_super_admin",
+        "finance_manager",
+        "permission_admin",
+        "sales_manager"
+      ],
+      "original": [],
+      "restricted": [
+        "permission_admin",
+        "sales_manager"
+      ]
+    },
+    {
+      "tools": [
+        "product_sales_ranking"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "operations_coordinator",
+        "permission_admin",
+        "platform_admin",
+        "production_manager",
+        "sales_manager",
+        "viewer",
+        "warehouse_manager"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "operations_coordinator",
+        "permission_admin",
+        "production_manager",
+        "sales_manager",
+        "viewer",
+        "warehouse_manager"
+      ]
+    },
+    {
+      "tools": [
+        "purchase_order_detail"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "operations_coordinator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor"
+      ],
+      "original": [
+        "operations_coordinator",
+        "production_clerk",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor"
+      ],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "operations_coordinator",
+        "permission_admin",
+        "production_clerk",
+        "production_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor"
+      ]
+    },
+    {
+      "tools": [
+        "purchase_order_list"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "operations_coordinator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_manager",
+        "viewer",
+        "warehouse_manager"
+      ],
+      "original": [
+        "operations_coordinator",
+        "viewer",
+        "warehouse_manager"
+      ],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "operations_coordinator",
+        "permission_admin",
+        "production_manager",
+        "viewer",
+        "warehouse_manager"
+      ]
+    },
+    {
+      "tools": [
+        "report_bom_cost",
+        "report_bom_cost_rank",
+        "report_cost_query",
+        "report_cost_trend_analysis"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "permission_admin",
+        "platform_admin"
+      ],
+      "original": [
+        "department_admin",
+        "dispatcher",
+        "permission_admin"
+      ],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "permission_admin"
+      ]
+    },
+    {
+      "tools": [
+        "report_cost_variance",
+        "report_trends"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_manager",
+        "sales_manager",
+        "viewer"
+      ],
+      "original": [
+        "department_admin",
+        "dispatcher",
+        "permission_admin",
+        "production_manager",
+        "sales_manager",
+        "viewer"
+      ],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "permission_admin",
+        "procurement_manager",
+        "production_manager",
+        "sales_manager",
+        "viewer"
+      ]
+    },
+    {
+      "tools": [
+        "report_labor_cost_share"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "permission_admin",
+        "platform_admin"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "permission_admin"
+      ]
+    },
+    {
+      "tools": [
+        "report_sales_margin_summary",
+        "report_shipped_gross_profit",
+        "report_sku_gross_margin"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "viewer"
+      ],
+      "original": [
+        "department_admin",
+        "dispatcher",
+        "permission_admin",
+        "procurement_manager",
+        "viewer"
+      ],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "permission_admin",
+        "procurement_manager",
+        "viewer"
+      ]
+    },
+    {
+      "tools": [
+        "return_order_detail",
+        "return_order_statistics"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "operations_coordinator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "sales_manager",
+        "viewer",
+        "warehouse_manager",
+        "workshop_supervisor"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "operations_coordinator",
+        "permission_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "sales_manager",
+        "viewer",
+        "warehouse_manager",
+        "workshop_supervisor"
+      ]
+    },
+    {
+      "tools": [
+        "sample_to_bom"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "permission_admin",
+        "platform_admin",
+        "production_manager",
+        "quality_manager",
+        "sales_manager",
+        "team_leader",
+        "viewer",
+        "workshop_supervisor"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "permission_admin",
+        "production_manager",
+        "quality_manager",
+        "sales_manager",
+        "team_leader",
+        "viewer",
+        "workshop_supervisor"
+      ]
+    },
+    {
+      "tools": [
+        "scheduling_rush_order_impact",
+        "sop_analyze_complexity",
+        "sop_parse_document"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "group_leader",
+        "operator",
+        "permission_admin",
+        "platform_admin",
+        "production_clerk",
+        "production_manager",
+        "team_leader",
+        "workshop_supervisor",
+        "yield_operator"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "group_leader",
+        "operator",
+        "permission_admin",
+        "production_clerk",
+        "production_manager",
+        "team_leader",
+        "workshop_supervisor",
+        "yield_operator"
+      ]
+    },
+    {
+      "tools": [
+        "shortage_analyze"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "group_leader",
+        "operations_coordinator",
+        "operator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_inspector",
+        "quality_manager",
+        "sales_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor",
+        "yield_operator"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "group_leader",
+        "operations_coordinator",
+        "operator",
+        "permission_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_inspector",
+        "quality_manager",
+        "sales_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor",
+        "yield_operator"
+      ]
+    },
+    {
+      "tools": [
+        "supplier_delivery_eta"
+      ],
+      "granted": [
+        "factory_super_admin",
+        "permission_admin",
+        "procurement_manager"
+      ],
+      "original": [],
+      "restricted": []
+    },
+    {
+      "tools": [
+        "supplier_price_alert"
+      ],
+      "granted": [
+        "cashier",
+        "department_admin",
+        "dispatcher",
+        "equipment_admin",
+        "factory_super_admin",
+        "finance_manager",
+        "group_leader",
+        "hr_admin",
+        "operations_coordinator",
+        "operator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_controller",
+        "quality_inspector",
+        "quality_manager",
+        "restaurant_chef",
+        "restaurant_manager",
+        "restaurant_owner",
+        "restaurant_purchaser",
+        "sales_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor",
+        "yield_operator"
+      ],
+      "original": [
+        "cashier",
+        "equipment_admin",
+        "group_leader",
+        "hr_admin",
+        "operations_coordinator",
+        "operator",
+        "production_clerk",
+        "quality_controller",
+        "quality_inspector",
+        "quality_manager",
+        "restaurant_chef",
+        "restaurant_manager",
+        "restaurant_owner",
+        "restaurant_purchaser",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor",
+        "yield_operator"
+      ],
+      "restricted": [
+        "cashier",
+        "department_admin",
+        "dispatcher",
+        "equipment_admin",
+        "group_leader",
+        "hr_admin",
+        "operations_coordinator",
+        "operator",
+        "permission_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "quality_controller",
+        "quality_inspector",
+        "quality_manager",
+        "restaurant_chef",
+        "restaurant_manager",
+        "restaurant_owner",
+        "restaurant_purchaser",
+        "sales_manager",
+        "team_leader",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor",
+        "yield_operator"
+      ]
+    },
+    {
+      "tools": [
+        "supplier_price_comparison"
+      ],
+      "granted": [
+        "factory_super_admin",
+        "finance_manager",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager"
+      ],
+      "original": [],
+      "restricted": [
+        "permission_admin",
+        "procurement_manager"
+      ]
+    },
+    {
+      "tools": [
+        "supplier_qualification_lookup",
+        "supplier_qualification_query_expiring"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "operations_coordinator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_manager",
+        "viewer",
+        "warehouse_manager"
+      ],
+      "original": [],
+      "restricted": []
+    },
+    {
+      "tools": [
+        "transfer_statistics"
+      ],
+      "granted": [
+        "department_admin",
+        "dispatcher",
+        "factory_super_admin",
+        "finance_manager",
+        "operations_coordinator",
+        "permission_admin",
+        "platform_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "sales_manager",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor"
+      ],
+      "original": [],
+      "restricted": [
+        "department_admin",
+        "dispatcher",
+        "operations_coordinator",
+        "permission_admin",
+        "procurement_manager",
+        "production_clerk",
+        "production_manager",
+        "sales_manager",
+        "viewer",
+        "warehouse_manager",
+        "warehouse_worker",
+        "workshop_supervisor"
+      ]
+    }
+  ]
+}
