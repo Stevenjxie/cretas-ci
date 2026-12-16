@@ -1574,7 +1574,7 @@ public class ToolDispatchService {
                     if ("material_batch_query".equals(tool.getToolName())) learnableParams.remove("queryScope");
                     if (!learnableParams.isEmpty()) {
                         parameterExtractionLearningService.learnFromLLMExtraction(
-                                factoryId, intent.getIntentCode(), userInputToUse, learnableParams);
+                                factoryId, intent.getIntentCode(), userInputToUse, learnableParams, requiredParams);
                     }
                 } catch (Exception e) {
                     log.warn("参数提取规则学习失败: {}", e.getMessage());

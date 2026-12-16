@@ -142,6 +142,13 @@ public class ParameterExtractionLearningServiceImpl implements ParameterExtracti
     public void learnFromLLMExtraction(
             String factoryId, String intentCode, String userInput, Map<String, Object> extractedParams) {
 
+        learnFromLLMExtraction(factoryId, intentCode, userInput, extractedParams, List.of());
+    }
+
+    @Override
+    @Transactional
+    public void learnFromLLMExtraction(String factoryId, String intentCode, String userInput,
+            Map<String, Object> extractedParams, List<String> requiredParams) {
         if (!learningEnabled || extractedParams == null || extractedParams.isEmpty()) {
             return;
         }
@@ -150,7 +157,7 @@ public class ParameterExtractionLearningServiceImpl implements ParameterExtracti
 
         for (Map.Entry<String, Object> entry : extractedParams.entrySet()) {
             String paramName = entry.getKey();
-            if (isScopeParameter(paramName)) continue;
+            if (isScopeParameter(paramName) && (requiredParams == null || !requiredParams.contains(paramName))) continue;
             Object value = entry.getValue();
 
             if (value == null) {

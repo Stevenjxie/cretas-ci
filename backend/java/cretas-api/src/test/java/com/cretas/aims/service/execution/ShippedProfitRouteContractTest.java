@@ -302,7 +302,11 @@ class ShippedProfitRouteContractTest {
 
     @Test void scopeIsNeverLearned() {
         setField(learning,"learningEnabled",true);
-        learning.learnFromLLMExtraction("F006",CODE,"本月销售额",Map.of("otherFilter","本月销售额"));
+        var scope = Map.<String, Object>of("otherFilter","本月销售额", "channel","线上", "customerId","C1");
+        String input = "本月销售额 线上 C1";
+        learning.learnFromLLMExtraction("F006", CODE, input, scope);
+        learning.learnFromLLMExtraction("F006", CODE, input, scope, List.of("startDate"));
+        learning.learnAndConfirm("F006", CODE, input, scope);
         verifyNoInteractions(rules);
     }
 }
