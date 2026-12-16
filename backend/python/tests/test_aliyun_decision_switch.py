@@ -30,7 +30,7 @@ def test_decision_main_golden(monkeypatch):
 
     snapshot = (Path(__file__).parent / "golden/llm_router_chains.txt").read_text(encoding="utf8")
     expected = [tuple(line.split()[-1].split("/")) for line in
-                snapshot.split("== decision (len=9)\n")[1].splitlines()]
+                snapshot.split("== decision (len=8)\n")[1].splitlines()]
     assert r.ALIYUN_DECISION_PAIRS == (("aliyun_b_vl", "decision-model"),
                                       ("aliyun_c_vl", "decision-model"))
     assert r._build_chain(SLOT.DECISION) == expected

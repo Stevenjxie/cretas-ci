@@ -1,6 +1,6 @@
 """REPORT-WORK-CLARIFY-1201: 「目的这一步不可用」不等于「目的判成不是当前任务」。
 
-目的一步失败 / 空 / 超时 / 坏 JSON 时, 只有已选中的报工写意图 (PURPOSE_UNAVAILABLE_WRITE_PASS_INTENTS)
+目的一步失败 / 空 / 超时 / 坏 JSON 时, 只有主路径选中的报工写意图 (PURPOSE_UNAVAILABLE_WRITE_PASS_INTENTS)
 照常交给 Java 写确认; 其余写意图仍压成澄清、读意图仍走 purposeReadOnly (fail closed, 阴性对照);
 目的明确判成非当前任务时报工也压住 (阴性对照)。
   - 单元: Orchestrator + FakeDecision (目的一步 None / 抛异常);
@@ -222,3 +222,78 @@ def test_entry_explicit_non_current_purpose_still_holds_write(monkeypatch):
     assert data["bestMatch"] is None and data["requiresConfirmation"]
     assert data["timingMs"]["purposeConfirmationOnly"] == 1
     assert not data["timingMs"].get("purposeUnavailableWriteToConfirm")
+
+
+@pytest.mark.usefixtures("aliyun_enabled_offline", "egress_as_factory_request")
+@pytest.mark.parametrize("primary,write", [(True, True), (False, True), (False, False)],
+                         ids=["primary-write", "fallback-write", "fallback-read"])
+def test_b855_timeout(monkeypatch, caplog, primary, write):
+    from common import llm_router as router
+    from tests.test_ai_decision_fallback_combo import NEW, ScriptedMatcher, _run
+
+    summary = "PROCESS_TASK_SUMMARY"
+    rows = [WROW, {**RROW, "intent_code": summary}]
+    winner = WRITE if write else summary
+    query = "b855-private-query"
+    calls = []
+
+    class Matcher(ScriptedMatcher):
+        request_purpose = DecisionMatcher.request_purpose
+
+        async def ask_probability(self, *args, **kwargs):
+            return 0.0
+
+        async def shortlist(self, *args, **kwargs):
+            return [WRITE, summary]
+
+        async def _call(self, payload, **kwargs):
+            if payload.get("max_tokens") == 32:
+                calls.append("purpose")
+                raise TimeoutError("purpose timeout")
+            return await super()._call(payload, **kwargs)
+
+    async def native(messages, choices, *, name, **kwargs):
+        if name == "purpose":
+            calls.append(name)
+            raise TimeoutError("purpose timeout")
+        if not primary:
+            raise TimeoutError("choice timeout")
+        return {value: .9999 if desc.startswith(winner + "：") else 0.0 for value, desc in choices}
+
+    async def workspace(state, choices, *, name, **kwargs):
+        if name != "intent":
+            calls.append(name)
+            raise TimeoutError(name + " timeout")
+        router._note_served("aliyun_b_vl", "decision-model")
+        return router.DecisionChoiceDistribution(
+            {code: .9999 if code == winner else 0.0 for code, _ in choices}, "b")
+
+    for flag in ("decision_choice_enabled", "decision_choice_available", "aliyun_decision_enabled",
+                 "decision_cloud_enabled"):
+        monkeypatch.setattr(router, flag, lambda: True)
+    monkeypatch.setattr(router, "call_decision_choice", native)
+    monkeypatch.setattr(router, "call_aliyun_decision_choice", workspace)
+    monkeypatch.setenv("AI_DECISION_ACTION_PRIMARY", "qwen")
+    monkeypatch.delenv("AI_DECISION_FALLBACK_ACT_WITH_CANDIDATES", raising=False)
+    with caplog.at_level("INFO", logger="ai.orchestrator"):
+        result = _run(Matcher(act=NEW), query=query, rows=rows)
+    assert "purpose" in calls
+    assert bool(result.timingMs.get("fallbackHop")) == (not primary)
+    assert result.topCandidates[0].intentCode == winner
+    assert result.topCandidates[0].confidence == pytest.approx(.9999)
+    if primary:
+        _assert_write_goes_on(result)
+    elif write:
+        assert result.bestMatch is None and result.requiresConfirmation
+        assert not result.timingMs.get("fallbackWriteToJava")
+        assert result.timingMs["purposeConfirmationOnly"] == 1
+        assert not result.timingMs.get("purposeUnavailableWriteToConfirm")
+    else:
+        assert result.bestMatch.intentCode == summary and not result.requiresConfirmation
+        assert result.timingMs["purposeReadOnly"] == 1
+    if write:
+        logs = [r.message for r in caplog.records if "purposeUnavailableWriteToConfirm=" in r.message]
+        assert len(logs) == 1 and query not in logs[0]
+        assert f"purposeUnavailableWriteToConfirm={int(primary)}" in logs[0]
+        assert ("provider=openai model=gpt-6-luna" if primary else
+                "provider=aliyun_b_vl model=decision-model") in logs[0]
