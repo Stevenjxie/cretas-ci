@@ -47,10 +47,16 @@ class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFixture {
     private AuthenticatedActor actor;
 
     @BeforeEach
-    void setup() {
-        new ResourceDatabasePopulator(
-                new ClassPathResource("db/flyway/V20261215_6791__pending_semi_cost_entry.sql"),
-                new ClassPathResource("db/flyway/V20261216_6858__pending_finished_cost.sql"))
+    void setup() throws java.io.IOException {
+        // The plan-cancellation fixture may already have committed the semi-cost tables.
+        // Hibernate recreates the entity tables between contexts, dropping dependent views.
+        if (!Boolean.TRUE.equals(jdbc.queryForObject(
+                "select to_regclass('semi_cost_shipments') is not null",Boolean.class))) {
+            String migration = new ClassPathResource("db/flyway/V20261215_6791__pending_semi_cost_entry.sql")
+                    .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+            jdbc.execute(migration.substring(migration.indexOf("CREATE VIEW semi_cost_shipments AS")));
+        }
+        new ResourceDatabasePopulator(new ClassPathResource("db/flyway/V20261216_6858__pending_finished_cost.sql"))
                 .execute(jdbc.getDataSource());
         costs = new PendingFinishedCostService(units,jdbc,em,users,permissions,workflow,
                 new ProductionCostConsistency(em,null));
