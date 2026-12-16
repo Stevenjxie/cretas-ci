@@ -38,14 +38,15 @@ public final class AmountTextMask {
                     .collect(Collectors.joining("|")) + ")";
     private static final String NUMBER = "[+−-]?(?:\\p{Nd}++(?:[.,，．'’\\h]++\\p{Nd}++)*+(?:[eE][+-]?\\d++)?"
             + "|[零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟]++)";
-    private static final Pattern MONEY = Pattern.compile(CURRENCY + "\\s*" + NUMBER
+    // In "PO-17 ¥40,000.00" the symbol starts the price, not a suffix on the document number.
+    private static final Pattern MONEY = Pattern.compile("(\\b(?:PO|SO|DN)-[A-Z0-9_-]+\\h+)?" + CURRENCY + "\\s*" + NUMBER
             + "|(?<!\\p{Nd})" + NUMBER + "\\s*" + CURRENCY, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CHARACTER_CLASS);
     private static final Pattern LABEL = Pattern.compile("总额|金额|合计|含税|未税");
     private static final Pattern VALUE = Pattern.compile(NUMBER);
 
     /** Unclassified notifications may contain quantities, even grouped or following a label. */
     static String maskCurrencyAmounts(String text) {
-        return text == null ? null : MONEY.matcher(text).replaceAll(HIDDEN);
+        return text == null ? null : MONEY.matcher(text).replaceAll("$1" + HIDDEN);
     }
 
     // return.priceDiff.line and arPosting.failed.amount embed plain BigDecimal strings without currency.
