@@ -32,12 +32,14 @@ ORDER BY id LIMIT 10001
 # CREATE logs only exceptions. A newer regeneration replaces the entire list,
 # including an empty list. A successful close retry can also fill a missing row.
 _PERIODS_AND_SKIPS = """
-WITH periods AS (
- SELECT p.id, (make_date(p.year,p.month,1)+INTERVAL '1 month'-INTERVAL '1 day')::date AS closing_date
+WITH selected_periods AS (
+ SELECT p.id, p.status, (make_date(p.year,p.month,1)+INTERVAL '1 month'-INTERVAL '1 day')::date AS closing_date
  FROM accounting_periods p
- WHERE p.factory_id=$1 AND p.deleted_at IS NULL AND p.status='CLOSED'
+ WHERE p.factory_id=$1 AND p.deleted_at IS NULL
  AND ($2::date IS NULL OR make_date(p.year,p.month,1) >= $2)
  AND ($3::date IS NULL OR make_date(p.year,p.month,1) <= $3)
+), periods AS (
+ SELECT id, closing_date FROM selected_periods WHERE status='CLOSED'
 ), skips AS (
  SELECT p.id, p.closing_date, item.key AS material, item.value AS reason
  FROM periods p
@@ -65,13 +67,24 @@ ORDER BY closing_date, material LIMIT 10001
 _HISTORY_QUERY = _PERIODS_AND_SKIPS + """
 SELECT p.closing_date AS "日期", s.material_type_id AS "原料", s.unit AS "单位", rmt.name AS "原料名称",
        s.customer_closing_qty AS "客供数量", s.closing_qty - s.customer_closing_qty AS "自有数量",
-       s.closing_qty AS "库存数量"{amount_column}, NULL::text AS skip_reason
+       s.closing_qty AS "库存数量"{amount_column}, NULL::text AS skip_reason,
+       'HAS_SNAPSHOT' AS period_status
 FROM inventory_ledger_snapshots s JOIN periods p ON p.id=s.accounting_period_id
 LEFT JOIN raw_material_types rmt ON rmt.id=s.material_type_id AND rmt.factory_id=s.factory_id
  AND rmt.deleted_at IS NULL
 WHERE s.factory_id=$1 AND s.deleted_at IS NULL AND s.snapshot_type='PERIOD_CLOSE'
 UNION ALL
-SELECT closing_date, material, NULL, NULL, NULL, NULL, NULL{missing_amount}, reason FROM skips
+SELECT closing_date, material, NULL, NULL, NULL, NULL, NULL{missing_amount}, reason, 'HAS_SNAPSHOT' FROM skips
+UNION ALL
+SELECT p.closing_date, NULL, NULL, NULL, NULL, NULL, NULL{missing_amount}, NULL,
+       CASE WHEN p.status='CLOSED' THEN 'CLOSED_NO_SNAPSHOT' ELSE 'NOT_CLOSED' END
+FROM selected_periods p
+WHERE NOT EXISTS (SELECT 1 FROM skips WHERE id=p.id)
+ AND NOT EXISTS (
+    SELECT 1 FROM inventory_ledger_snapshots s
+    WHERE s.factory_id=$1 AND s.accounting_period_id=p.id AND s.deleted_at IS NULL
+      AND s.snapshot_type='PERIOD_CLOSE' AND p.status='CLOSED'
+ )
 ORDER BY 1,2,3 LIMIT 10001
 """
 HISTORY_SQL = _HISTORY_QUERY.format(amount_column='', missing_amount='')
@@ -86,8 +99,20 @@ _SKIP_LABELS = {
 }
 
 
-def history_row(record):
+_PERIOD_LABELS = {
+    'zh-CN': {'NOT_CLOSED': '未关账', 'CLOSED_NO_SNAPSHOT': '已关账，无月末库存快照'},
+    'en-US': {'NOT_CLOSED': 'Not closed', 'CLOSED_NO_SNAPSHOT': 'Closed, no month-end stock snapshot'},
+    'it-IT': {'NOT_CLOSED': 'Periodo non chiuso',
+              'CLOSED_NO_SNAPSHOT': 'Periodo chiuso, nessuna istantanea delle scorte di fine mese'},
+}
+
+
+def history_row(record, locale='zh-CN'):
     row = dict(record)
+    status = row.pop('period_status', 'HAS_SNAPSHOT')
+    if status != 'HAS_SNAPSHOT':
+        labels = _PERIOD_LABELS.get(locale, _PERIOD_LABELS['zh-CN'])
+        return {'日期': row['日期'], 'period_status': status, '快照状态': labels[status]}
     reason = row.pop('skip_reason', None)
     if reason is not None:
         row['快照状态'] = '未计入：' + _SKIP_LABELS.get(reason, '请核对库存台账')
@@ -230,7 +255,7 @@ async def load(factory_id, request, access: FinanceAccess, *, auth_request=None,
             if name=='cashflow':
                 rows=cash_rows(rows)
             if name == 'historical-inventory':
-                rows = [history_row(row) for row in rows]
+                rows = [history_row(row, locale) for row in rows]
             frame=pd.DataFrame([dict(row) for row in rows])
             datasets.append(Dataset(frame,name+' · '+title,currency='CNY'))
         except ValueError:

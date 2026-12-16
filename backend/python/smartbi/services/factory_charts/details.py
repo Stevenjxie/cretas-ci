@@ -337,6 +337,7 @@ def history_rows(rows, material, unit_column, unit):
     # Audit exceptions have no unit or balance. Keep them visible alongside
     # the selected material, without importing balances from other series.
     return tuple(row for row in rows if
+                 row.get("period_status") == "CLOSED_NO_SNAPSHOT" or
                  str(row.get("快照状态", "")).startswith("未计入") or
                  (str(row.get("原料")) == material and str(row.get(unit_column, "")).strip() == unit))
 
