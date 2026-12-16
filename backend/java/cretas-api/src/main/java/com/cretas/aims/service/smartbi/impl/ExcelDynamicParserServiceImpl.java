@@ -28,11 +28,18 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.io.input.BOMInputStream;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -2047,6 +2054,48 @@ public class ExcelDynamicParserServiceImpl implements ExcelDynamicParserService 
     @Override
     public List<SheetInfo> listSheetsForReconciliation(InputStream inputStream) {
         return listSheets(inputStream, true);
+    }
+
+    @Override
+    public List<SheetInfo> listSheets(MultipartFile file, boolean reconcile) throws IOException {
+        String name = file.getOriginalFilename();
+        if (name == null || !name.toLowerCase(Locale.ROOT).endsWith(".csv")) {
+            try (InputStream input = file.getInputStream()) {
+                return listSheets(input, reconcile);
+            }
+        }
+        String sheet = name.substring(0, name.length() - 4);
+        try {
+            return List.of(csvSheet(file, sheet, StandardCharsets.UTF_8));
+        } catch (CharacterCodingException invalidUtf8) {
+            return List.of(csvSheet(file, sheet, Charset.forName("GBK")));
+        }
+    }
+
+    private SheetInfo csvSheet(MultipartFile file, String sheet, Charset charset) throws IOException {
+        int rows = 0;
+        int columns = 0;
+        List<String> headers = new ArrayList<>();
+        // Strip the BOM before CSV tokenization so a quoted first header stays quoted.
+        try (var input = new BOMInputStream(file.getInputStream());
+             var reader = new InputStreamReader(input, charset.newDecoder());
+             var parser = CSVFormat.DEFAULT.parse(reader)) {
+            for (var record : parser) {
+                if (rows == 0) {
+                    for (int i = 0; i < Math.min(record.size(), 10); i++) {
+                        headers.add(record.get(i).isEmpty() ? "Column_" + i : record.get(i));
+                    }
+                }
+                rows++;
+                columns = Math.max(columns, record.size());
+            }
+        } catch (IllegalStateException ex) {
+            // Commons CSV 1.8 wraps reader errors during iteration.
+            if (ex.getCause() instanceof IOException io) throw io;
+            throw ex;
+        }
+        return SheetInfo.builder().index(0).name(sheet).rowCount(rows).columnCount(columns)
+                .empty(rows == 0).previewHeaders(headers).build();
     }
 
     private List<SheetInfo> listSheets(InputStream inputStream, boolean reconcile) {

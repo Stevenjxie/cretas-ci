@@ -363,7 +363,7 @@ public class SmartBIUploadController {
         }
 
         try {
-            List<SheetInfo> sheets = excelParserService.listSheets(file.getInputStream());
+            List<SheetInfo> sheets = excelParserService.listSheets(new NormalizedFilenameMultipartFile(file), false);
             return ResponseEntity.ok(ApiResponse.success("Success", sheets));
         } catch (IOException e) {
             log.error("File read failed: {}", e.getMessage(), e);
