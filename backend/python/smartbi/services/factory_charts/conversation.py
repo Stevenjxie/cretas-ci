@@ -39,7 +39,8 @@ MAX_CONTEXTS = 128
 MAX_HISTORY = 8
 MAX_SELECTED_CHARTS = 4
 MAX_PLANNER_CATALOG = 512
-PLANNER_PROMPT_VERSION = "factory-chart-planner-v8"
+PLANNER_PROMPT_VERSION = "factory-chart-planner-v9"
+SUBJECT_KINDS = ("none", "group", "named", "unknown")
 PLANNER_MODEL_VERSION = "factory-chart-routing-v1"
 PLANNER_DEADLINE_SECONDS = 20.0
 BACKGROUND_PLANNER_DEADLINE_SECONDS = 60.0
@@ -457,6 +458,24 @@ def unsupported_part_note(part: str, locale: str, text: str = "") -> str:
     )
 
 
+def _scope_format(candidate_id):
+    """Ollama's OpenAI-compatible endpoint accepts a JSON Schema via response_format."""
+    def record(**properties):
+        return {"type": "object", "properties": properties, "required": list(properties),
+                "additionalProperties": False}
+
+    string = {"type": "string"}
+    schema = record(
+        selected_ids={"type": "array", "items": {"const": candidate_id}, "minItems": 1, "maxItems": 1},
+        subjectKind={"type": "string", "enum": list(SUBJECT_KINDS)}, subjectText=string,
+        periodKind={"type": "string", "enum": ["inherit", "range", "unknown"]}, periodText=string,
+        requiredFilter=string,
+        periods={"type": "array", "items": record(start=string, end=string, label=string)},
+        metrics={"type": "array", "items": record(text=string, unit=string, familyId={"type": ["string", "null"]})},
+    )
+    return {"type": "json_schema", "json_schema": {"name": "factory_business_scope", "strict": True, "schema": schema}}
+
+
 async def _plan_once(question, catalog, history, factory_id, authorized_subjects,
                      authorized_recommendations, background, catalog_limit_value, audit, period_context=None,
                      business_source=False):
@@ -569,22 +588,26 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
         "enable_thinking": False,
     }
     if native_scope:
+        payload["response_format"] = _scope_format(provider_semantic[0]["id"])
         payload["messages"][0]["content"] = (
             "只规划查询范围，不计算数值。选择唯一范围候选。仅返回JSON："
             '{"selected_ids":["候选id"],"subjectKind":"none","subjectText":"",'
             '"periodKind":"inherit","periodText":"","requiredFilter":"","periods":[],"metrics":[{"text":"原文片段","unit":"","familyId":null}]}。'
-            "subjectKind为group(按产品或物料分组)、none(未指定)、named(具体产品、物料或SKU，subjectText逐字摘录名称，"
-            "包括目录外名称)、unknown(歧义或多个产品)。非named时subjectText为空。"
+            "subjectKind只能是以下四个英文值。named：限定了具体商品或物料名称、品类名或SKU，"
+            "无论目录是否有该商品，subjectText逐字摘录名称。group：按产品或物料分别统计、排名。"
+            "none：未限定具体对象的总体指标、计数、库存或时间趋势。unknown：歧义或多个具名对象。"
+            "分组维度、泛称、规格条件都不是名称。非named时subjectText必须为空串。"
             "periodText独立逐字摘录本问的时间表达，任何语言都要保留原文，只有无时间表达才填空串。"
             "requiredFilter逐字摘录产品名称、期间、指标和单位之外的筛选条件（包括规格范围），没有才填空串。"
             "库存库龄批数不能计算周转天数，缺少所求口径时对应familyId必须为null。"
-            "periodKind仅在未指定时间时为inherit并返回空数组；有时间但无法确定为unknown并返回null；"
-            "有时间为range，periods逐段给出含首尾的日期[{\"start\":\"YYYY-MM-DD\","
-            "\"end\":\"YYYY-MM-DD\",\"label\":\"期间名称\"}]。识别所有语言，月份按整月，"
-            "未写年份参考referenceYear，相对时间按today，自然周从周一开始，本周截至今天。"
-            "metrics按原顺序逐项列全，包括无法回答的项。批数与重量等必须分项。每项text连续摘录，保留时间、主体、标点等，拼接后必须还原完整问题。"
+            "periodKind：无期间或当前快照为inherit，日期不确定为unknown，两者periods均为[]。"
+            "有期间为range。识别所有语言，未写年份用referenceYear。每段都填start、end、label。"
+            "单个指定月份只填月份精度：start为YYYY-MM，end为空串，由系统计算整月。"
+            "其他期间用YYYY-MM-DD含首尾，相对时间按today，本月从当月1日至today，本周从周一至today。"
+            "metrics列全所求指标，包括无法回答的项。只有一项时text必须原样复制整个question，保留问号。"
+            "多项如批数与重量必须分项，按顺序无损切分，逗号归前项，拼接必须等于完整question。"
             "unit照抄该项要求的单位，未指定填空串。familyId取periodContext.families中对应的指标，"
-            "没有对应指标填null，不得用近似指标替代。"
+            "business.scope只是范围候选，不能作为指标。没有对应指标填null，不得用近似指标替代。"
         )
     from common.llm_router import (
         CHART_PLAN_ATTEMPT_TIMEOUT_SECONDS,
