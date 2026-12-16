@@ -106,7 +106,8 @@ class NotificationAmountPostgresContractTest {
             var data = new ObjectMapper().readTree(response.getContentAsByteArray()).required("data");
             // Timestamp fractions can also contain "40000". Check each returned message independently.
             assertThat(data.findValuesAsText("title")).contains(title);
-            assertThat(data.findValuesAsText("content"))
+            var messages = data.path("content").isArray() ? data.required("content") : data;
+            assertThat(messages.findValuesAsText("content"))
                     .anySatisfy(content -> assertThat(content).contains("PO-17", "按权限不显示"))
                     .allSatisfy(content -> assertThat(content).doesNotContain("40,000", "40000"));
         }
