@@ -282,6 +282,7 @@ public class GlobalExceptionHandler {
             case 504 -> HttpStatus.GATEWAY_TIMEOUT;
             default -> HttpStatus.BAD_REQUEST;
         };
+        if (!e.getHeldBatches().isEmpty()) body.setHeldBatches(e.getHeldBatches());
         return org.springframework.http.ResponseEntity.status(status).body(body);
     }
 

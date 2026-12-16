@@ -20,7 +20,7 @@ import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
  *   - Rule 3 必填结论: 结论为空时提交按钮禁用, 按钮旁写明原因
  *   - 错误: 后端 409/400 由请求拦截器弹出常驻提示 (后端原话 + 下一步)
  */
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { Refresh } from '@element-plus/icons-vue';
@@ -91,6 +91,15 @@ async function loadPending() {
   try {
     const res = await listQcPending(factoryId.value);
     pending.value = res.success && Array.isArray(res.data) ? res.data : [];
+    const target = router.currentRoute?.value.query.batchId;
+    if (typeof target === 'string') {
+      const index = pending.value.findIndex(item => item.targetType === 'FINISHED_GOODS' && item.targetId === target);
+      if (index >= 0) {
+        pending.value.unshift(...pending.value.splice(index, 1));
+        await nextTick();
+        document.querySelector<HTMLElement>('[data-testid="qc-decide-' + CSS.escape(target) + '"]')?.focus();
+      }
+    }
     if (!res.success) loadError.value = res.message || t('quality.release.failedToLoadPendingInspections');
   } catch (e) {
     loadError.value = t('quality.release.failedToLoadPendingInspectionsSelect');

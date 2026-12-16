@@ -55,7 +55,8 @@ public class WarehouseDocumentQuery {
         List<DocumentRow> rows = jdbc.query(documentsSql, params, (rs, index) -> new DocumentRow(
                 rs.getString("document_number"), rs.getString("document_type"), rs.getString("direction"),
                 rs.getString("warehouse_name"), rs.getString("status"), rs.getObject("document_date", LocalDate.class),
-                rs.getBigDecimal("quantity"), rs.getString("unit"), rs.getBigDecimal("amount")));
+                rs.getBigDecimal("quantity"), rs.getString("unit"), rs.getBigDecimal("amount"),
+                rs.getString("quality_statuses") == null ? List.of() : List.of(rs.getString("quality_statuses").split(","))));
         return new DocumentPage(rows.size() > size ? rows.subList(0, size) : rows,
                 rows.size() > size, inventoryPrice || purchasePrice);
     }
@@ -67,5 +68,10 @@ public class WarehouseDocumentQuery {
     public record DocumentRow(String documentNumber, String documentType, String direction,
                               String warehouseName, String status, LocalDate documentDate,
                               BigDecimal quantity, String unit,
-                              @JsonInclude(JsonInclude.Include.NON_NULL) BigDecimal amount) {}
+                              @JsonInclude(JsonInclude.Include.NON_NULL) BigDecimal amount, List<String> qualityStatuses) {
+        public DocumentRow(String number, String type, String direction, String warehouse, String status,
+                           LocalDate date, BigDecimal quantity, String unit, BigDecimal amount) {
+            this(number, type, direction, warehouse, status, date, quantity, unit, amount, List.of());
+        }
+    }
 }

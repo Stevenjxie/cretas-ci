@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useFinishedGoodsDisplay } from '@/utils/finishedGoodsDisplay';
+const { stockLabel, stockHelp } = useFinishedGoodsDisplay();
 import { computed, ref, watch, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { get } from '@/api/request';
@@ -79,12 +81,13 @@ watch(() => auth.factoryId, load, { immediate: true });
     <p class="note">全工厂成品批次汇总（含未分仓批次），按物品、单位、仓库、归属与状态分别统计。账面为生产量减已发货，余量再减预留；余量不代表质量放行。查询期间库存可能变化，可刷新重查。</p>
     <UAlert v-if="error" color="error" variant="subtle" :title="error" class="m-4" />
     <UTable v-else :data="summary" :columns="columns" :loading="loading" class="cs-table" data-testid="finished-stock-summary">
+      <template #status-cell="{ row }">{{ stockLabel(row.original.status) }} {{ stockHelp(row.original.status) }}</template>
       <template #empty>暂无符合条件的成品库存</template>
       <template #warehouse-cell="{ row }">{{ row.original.warehouseId || '未分仓' }}</template>
       <template #quantity-cell="{ row }"><span class="num">{{ row.original.quantity == null ? '—' : fmtQty(row.original.quantity) }}</span></template>
       <template #available-cell="{ row }"><span class="num">{{ row.original.available == null ? '—' : fmtQty(row.original.available) }}</span></template>
       <template #unit-cell="{ row }">{{ localizedUnit(row.original.unit) || '—' }}</template>
-      <template #owner-cell="{ row }">{{ row.original.ownerCustomerId ? `客户 ${row.original.ownerCustomerId}` : row.original.ownership || '未提供' }}</template>
+      <template #owner-cell="{ row }">{{ row.original.ownerCustomerId ? `客户 ${row.original.ownerCustomerId}` : stockLabel(row.original.ownership) }}</template>
     </UTable>
   </section>
 </template>

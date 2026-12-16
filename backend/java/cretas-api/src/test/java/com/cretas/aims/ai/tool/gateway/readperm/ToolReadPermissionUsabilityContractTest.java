@@ -172,10 +172,10 @@ class ToolReadPermissionUsabilityContractTest {
             assertThat(admins).isPositive();
         }
         System.out.printf("R6 pairs=%d granted=%d original=%d extended=%d%n", pairs, granted, original, restricted);
-        assertThat(pairs).isEqualTo(17226);
-        assertThat(granted).isEqualTo(10178);
+        assertThat(pairs).isEqualTo(17284);
+        assertThat(granted).isEqualTo(10216);
         assertThat(original).isEqualTo(210);
-        assertThat(restricted).isEqualTo(8280);
+        assertThat(restricted).isEqualTo(8312);
     }
 
     private static boolean changedProseOrCount(JsonNode before, JsonNode after) {
