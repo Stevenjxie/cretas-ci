@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.service.SpellCorrectionService;
 import lombok.extern.slf4j.Slf4j;
 import net.sourceforge.pinyin4j.PinyinHelper;
@@ -182,7 +184,7 @@ public class PinyinSpellCorrectionServiceImpl implements SpellCorrectionService 
         result = correctByPinyinMatching(result);
 
         if (!result.equals(input)) {
-            log.info("拼写纠正完成: '{}' -> '{}'", truncate(input, 30), truncate(result, 30));
+            log.info("拼写纠正完成: '{}' -> '{}'", intentInputSummary(input), intentInputSummary(result));
         }
 
         return result;

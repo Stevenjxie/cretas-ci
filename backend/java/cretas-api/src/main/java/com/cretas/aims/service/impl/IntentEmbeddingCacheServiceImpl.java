@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.dto.intent.UnifiedSemanticMatch;
 import com.cretas.aims.entity.cache.SemanticCacheConfig;
 import com.cretas.aims.util.VectorUtils;
@@ -369,7 +371,7 @@ public class IntentEmbeddingCacheServiceImpl implements IntentEmbeddingCacheServ
             long latency = System.currentTimeMillis() - startTime;
             log.debug("Unified semantic match: factory={}, input='{}', " +
                       "searched {} intents + {} expressions, found {} matches in {}ms",
-                factoryId, userInput.substring(0, Math.min(30, userInput.length())),
+                factoryId, intentInputSummary(userInput),
                 combinedIntentCache.size(), combinedExprCache.size(), results.size(), latency);
 
             return results;

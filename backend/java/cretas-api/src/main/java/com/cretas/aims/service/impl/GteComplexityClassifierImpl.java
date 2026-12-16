@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.dto.ai.ProcessingMode;
 import com.cretas.aims.service.ComplexityClassifier;
 import com.cretas.aims.service.EmbeddingClient;
@@ -181,7 +183,7 @@ public class GteComplexityClassifierImpl implements ComplexityClassifier {
         ProcessingMode mode = ProcessingMode.fromLevel(level);
 
         log.debug("复杂度分类: input='{}', level={}, mode={}, probs={}",
-                userInput.length() > 30 ? userInput.substring(0, 30) + "..." : userInput,
+                intentInputSummary(userInput),
                 level, mode, formatProbs(probs));
 
         return mode;

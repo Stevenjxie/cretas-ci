@@ -104,18 +104,17 @@ class NarrowPathTelemetryTest {
     }
 
     @Test
-    @DisplayName("UT-NP-04: 问句截断到 40 字, null 打成 -")
+    @DisplayName("UT-NP-04: 问句只记录散列和长度")
     void truncationKeepsTheLogBounded() {
         String q = "这是一句很长的问题".repeat(20);
         kb.matchPhrase(q, "RESTAURANT");
         assertThat(q.length()).isGreaterThan(40);
 
-        assertThat(IntentExecutionOrchestrator.truncateForTelemetry(q))
-                .hasSize(40);
-        assertThat(IntentExecutionOrchestrator.truncateForTelemetry(null))
-                .as("null 打成 \"null\" 会在取数时被当成一个真的问句")
-                .isEqualTo("-");
-        assertThat(IntentExecutionOrchestrator.truncateForTelemetry("换行\n会把一行日志劈成两行"))
+        assertThat(com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary(q))
+                .doesNotContain(q.substring(0, 40)).matches("inputHash=[0-9a-f]{64}, inputLength=" + q.length());
+        assertThat(com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary(null))
+                .isEqualTo("inputHash=null, inputLength=0");
+        assertThat(com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary("换行\n会把一行日志劈成两行"))
                 .doesNotContain("\n");
     }
 }

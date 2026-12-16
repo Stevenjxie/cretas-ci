@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.entity.conversation.ConversationSession;
@@ -90,7 +92,7 @@ public class ConversationServiceImpl implements ConversationService {
     @Transactional
     public ConversationResponse startConversation(String factoryId, Long userId, String userInput) {
         log.info("开始多轮对话: factory={}, user={}, input={}",
-                factoryId, userId, truncate(userInput, 50));
+                factoryId, userId, intentInputSummary(userInput));
 
         // 取消之前的活跃会话
         sessionRepository.cancelActiveSessionsForUser(factoryId, userId, LocalDateTime.now());
@@ -272,7 +274,7 @@ public class ConversationServiceImpl implements ConversationService {
         session.addUserMessage(userReply);
         session.complete(code, 1.0);
         sessionRepository.save(session);
-        log.info("澄清选项已选中: session={}, reply={}, intent={}", sessionId, truncate(userReply, 30), code);
+        log.info("澄清选项已选中: session={}, reply={}, intent={}", sessionId, intentInputSummary(userReply), code);
         return Optional.of(ClarificationPick.builder()
                 .intentCode(code)
                 .originalInput(session.getOriginalInput())
@@ -384,7 +386,7 @@ public class ConversationServiceImpl implements ConversationService {
     @Transactional
     public ConversationResponse continueConversation(
             String factoryId, Long userId, String sessionId, String userReply) {
-        log.info("继续多轮对话: session={}, reply={}", sessionId, truncate(userReply, 50));
+        log.info("继续多轮对话: session={}, reply={}", sessionId, intentInputSummary(userReply));
 
         Optional<ConversationSession> optSession =
                 sessionRepository.findBySessionIdAndFactoryIdAndUserId(sessionId, factoryId, userId);
@@ -452,7 +454,7 @@ public class ConversationServiceImpl implements ConversationService {
      * 继续参数收集对话
      */
     private ConversationResponse continueParameterCollection(ConversationSession session, String userReply) {
-        log.info("继续参数收集: session={}, reply={}", session.getSessionId(), truncate(userReply, 50));
+        log.info("继续参数收集: session={}, reply={}", session.getSessionId(), intentInputSummary(userReply));
 
         // 添加用户消息
         session.addUserMessage(userReply);
@@ -1019,7 +1021,7 @@ public class ConversationServiceImpl implements ConversationService {
             );
 
             log.info("从多轮对话学习表达: session={}, intent={}, expr={}",
-                    session.getSessionId(), intentCode, truncate(originalInput, 50));
+                    session.getSessionId(), intentCode, intentInputSummary(originalInput));
 
             // 提取并学习关键词 (可选)
             // 这里可以添加更复杂的关键词提取逻辑

@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.config.ColloquialMappings;
 import com.cretas.aims.config.IntentKnowledgeBase;
@@ -353,13 +355,13 @@ public class QueryPreprocessorServiceImpl implements QueryPreprocessorService {
                     .build();
 
             log.debug("查询预处理完成: '{}' -> '{}' (score={}, time={}ms)",
-                    truncate(input, 30), truncate(result.getFinalQuery(), 30),
+                    intentInputSummary(input), intentInputSummary(result.getFinalQuery()),
                     result.getQualityScore(), result.getProcessingTimeMs());
 
             return result;
 
         } catch (Exception e) {
-            log.error("查询预处理异常: input={}, error={}", truncate(input, 50), e.getMessage(), e);
+            log.error("查询预处理异常: input={}, error={}", intentInputSummary(input), e.getMessage(), e);
             return PreprocessedQuery.passThrough(input);
         }
     }
@@ -496,7 +498,7 @@ public class QueryPreprocessorServiceImpl implements QueryPreprocessorService {
             return parseRewriteResponse(input, redacted.restoreJsonText(response), startTime);
 
         } catch (Exception e) {
-            log.error("LLM 改写失败: input={}, error={}", truncate(input, 50), e.getMessage(), e);
+            log.error("LLM 改写失败: input={}, error={}", intentInputSummary(input), e.getMessage(), e);
             return LlmRewriteResult.builder()
                     .originalInput(input)
                     .success(false)
@@ -1462,7 +1464,7 @@ public class QueryPreprocessorServiceImpl implements QueryPreprocessorService {
         // 对于明确的查询上下文，跳过动作消歧，交给其他匹配层处理
         if (isLikelyQuery) {
             log.debug("检测到查询上下文，跳过动作消歧: input={}, hasTimeContext={}, hasQueryContext={}",
-                    input, hasTimeContext, hasQueryContext);
+                    intentInputSummary(input), hasTimeContext, hasQueryContext);
             return ActionDisambiguationResult.builder()
                     .disambiguated(false)
                     .confidence(0.3)
@@ -1702,7 +1704,7 @@ public class QueryPreprocessorServiceImpl implements QueryPreprocessorService {
                     .build();
         }
 
-        log.debug("开始语用学处理: input={}", truncate(input, 50));
+        log.debug("开始语用学处理: input={}", intentInputSummary(input));
 
         // 1. 检测反问句
         PragmaticProcessingResult rhetoricalResult = convertRhetoricalQuestion(input);
@@ -1748,14 +1750,14 @@ public class QueryPreprocessorServiceImpl implements QueryPreprocessorService {
         }
 
         String text = input.trim();
-        log.debug("反问句检测开始: input={}", truncate(text, 50));
+        log.debug("反问句检测开始: input={}", intentInputSummary(text));
 
         // 检测模式1: 难道...吗/呢
         Matcher nandaoMatcher = RHETORICAL_NANDAO_PATTERN.matcher(text);
         if (nandaoMatcher.find()) {
             String content = nandaoMatcher.group(1).trim();
             String converted = convertRhetoricalContent(content, "难道");
-            log.info("反问句转换(难道): '{}' -> '{}'", text, converted);
+            log.info("反问句转换(难道): '{}' -> '{}'", intentInputSummary(text), intentInputSummary(converted));
             return PragmaticProcessingResult.builder()
                     .originalInput(input)
                     .processedText(converted)
@@ -1774,7 +1776,7 @@ public class QueryPreprocessorServiceImpl implements QueryPreprocessorService {
             String subject = zenmeMatcher.group(1).trim();
             String action = zenmeMatcher.group(2).trim();
             String converted = "查询" + subject + action + "情况";
-            log.info("反问句转换(怎么不): '{}' -> '{}'", text, converted);
+            log.info("反问句转换(怎么不): '{}' -> '{}'", intentInputSummary(text), intentInputSummary(converted));
             return PragmaticProcessingResult.builder()
                     .originalInput(input)
                     .processedText(converted)
@@ -1793,7 +1795,7 @@ public class QueryPreprocessorServiceImpl implements QueryPreprocessorService {
             String subject = weishenmeMatcher.group(1).trim();
             String action = weishenmeMatcher.group(2).trim();
             String converted = "查询" + subject + action + "状态";
-            log.info("反问句转换(为什么没): '{}' -> '{}'", text, converted);
+            log.info("反问句转换(为什么没): '{}' -> '{}'", intentInputSummary(text), intentInputSummary(converted));
             return PragmaticProcessingResult.builder()
                     .originalInput(input)
                     .processedText(converted)
@@ -1811,7 +1813,7 @@ public class QueryPreprocessorServiceImpl implements QueryPreprocessorService {
         if (bushiMatcher.find()) {
             String content = bushiMatcher.group(1).trim();
             String converted = "确认" + content + "情况";
-            log.info("反问句转换(不是吗): '{}' -> '{}'", text, converted);
+            log.info("反问句转换(不是吗): '{}' -> '{}'", intentInputSummary(text), intentInputSummary(converted));
             return PragmaticProcessingResult.builder()
                     .originalInput(input)
                     .processedText(converted)
@@ -1824,7 +1826,7 @@ public class QueryPreprocessorServiceImpl implements QueryPreprocessorService {
                     .build();
         }
 
-        log.debug("未检测到反问句模式: input={}", truncate(text, 50));
+        log.debug("未检测到反问句模式: input={}", intentInputSummary(text));
         return PragmaticProcessingResult.builder()
                 .originalInput(input)
                 .processedText(input)
@@ -1877,7 +1879,7 @@ public class QueryPreprocessorServiceImpl implements QueryPreprocessorService {
         }
 
         String text = input.trim();
-        log.debug("转折句检测开始: input={}", truncate(text, 50));
+        log.debug("转折句检测开始: input={}", intentInputSummary(text));
 
         Matcher concessionMatcher = CONCESSION_PATTERN.matcher(text);
         if (concessionMatcher.find()) {
@@ -1892,7 +1894,7 @@ public class QueryPreprocessorServiceImpl implements QueryPreprocessorService {
             // 生成查询意图
             String converted = generateConcessionQuery(mainIntent);
 
-            log.info("转折句提取: '{}' -> '{}' (让步部分: '{}')", text, converted, concessionPart);
+            log.info("转折句提取: '{}' -> '{}' (让步部分: '{}')", intentInputSummary(text), intentInputSummary(converted), intentInputSummary(concessionPart));
             return PragmaticProcessingResult.builder()
                     .originalInput(input)
                     .processedText(converted)
@@ -1905,7 +1907,7 @@ public class QueryPreprocessorServiceImpl implements QueryPreprocessorService {
                     .build();
         }
 
-        log.debug("未检测到转折句模式: input={}", truncate(text, 50));
+        log.debug("未检测到转折句模式: input={}", intentInputSummary(text));
         return PragmaticProcessingResult.builder()
                 .originalInput(input)
                 .processedText(input)
@@ -1961,7 +1963,7 @@ public class QueryPreprocessorServiceImpl implements QueryPreprocessorService {
         }
 
         String text = input.trim();
-        log.debug("双重否定检测开始: input={}", truncate(text, 50));
+        log.debug("双重否定检测开始: input={}", intentInputSummary(text));
 
         Matcher doubleNegMatcher = DOUBLE_NEGATIVE_PATTERN.matcher(text);
         if (doubleNegMatcher.find()) {
@@ -1971,7 +1973,7 @@ public class QueryPreprocessorServiceImpl implements QueryPreprocessorService {
             // 转换双重否定为肯定
             String positiveForm = convertToPositive(negPattern, content);
 
-            log.info("双重否定转换: '{}' -> '{}' (模式: {})", text, positiveForm, negPattern);
+            log.info("双重否定转换: '{}' -> '{}' (模式: {})", intentInputSummary(text), intentInputSummary(positiveForm), negPattern);
             return PragmaticProcessingResult.builder()
                     .originalInput(input)
                     .processedText(positiveForm)
@@ -1984,7 +1986,7 @@ public class QueryPreprocessorServiceImpl implements QueryPreprocessorService {
                     .build();
         }
 
-        log.debug("未检测到双重否定模式: input={}", truncate(text, 50));
+        log.debug("未检测到双重否定模式: input={}", intentInputSummary(text));
         return PragmaticProcessingResult.builder()
                 .originalInput(input)
                 .processedText(input)

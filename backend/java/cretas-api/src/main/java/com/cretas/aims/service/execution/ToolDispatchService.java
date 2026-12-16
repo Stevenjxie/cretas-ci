@@ -1,5 +1,7 @@
 package com.cretas.aims.service.execution;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.service.entity.FactoryEntityResolver;
 import com.cretas.aims.service.intent.IntentPreprocessor;
 
@@ -783,7 +785,7 @@ public class ToolDispatchService {
                 PreprocessedQuery pq = matchResult.getPreprocessedQuery();
                 if (pq.getFinalQuery() != null && !pq.getFinalQuery().isEmpty()) {
                     userInputToUse = pq.getFinalQuery();
-                    log.info("使用预处理后的查询: '{}' -> '{}'", request.getUserInput(), userInputToUse);
+                    log.info("使用预处理后的查询: '{}' -> '{}'", intentInputSummary(request.getUserInput()), intentInputSummary(userInputToUse));
                 }
             }
             if (!boundConfirmation) {
@@ -2992,7 +2994,7 @@ public class ToolDispatchService {
         } catch (RuntimeException e) {
             // 补跑失败不拦查询 (与以前「这条分支不补参数」一致), 但要留痕, 不静默
             log.warn("短语直达分支的规则预处理失败, 本次不补时间/指代参数: tool input='{}', error={}",
-                    request.getUserInput(), e.toString());
+                    intentInputSummary(request.getUserInput()), e.toString());
             return null;
         }
     }

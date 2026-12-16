@@ -1,5 +1,7 @@
 package com.cretas.aims.service;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
@@ -148,7 +150,7 @@ public class IntentDisambiguationService {
         if (cached != null && !cached.isExpired()) {
             long latency = System.currentTimeMillis() - startTime;
             log.debug("[Disambiguation] 缓存命中: input='{}', choice={}, latency={}ms",
-                    originalInput, cached.result.getChoice(), latency);
+                    intentInputSummary(originalInput), cached.result.getChoice(), latency);
             return new DisambiguationResult(
                     cached.result.getChoice(), cached.result.getReason() + " (cached)", latency, false);
         }
@@ -205,7 +207,7 @@ public class IntentDisambiguationService {
             }
 
             log.info("[Disambiguation] input='{}', matchedIntent='{}', choice={}, reason='{}', latency={}ms",
-                    originalInput, matchedIntent, result.getChoice(), result.getReason(), latency);
+                    intentInputSummary(originalInput), matchedIntent, result.getChoice(), result.getReason(), latency);
 
             return result;
         } catch (Exception e) {

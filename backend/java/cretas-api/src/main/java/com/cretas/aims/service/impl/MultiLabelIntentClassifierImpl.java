@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.dto.intent.MultiIntentResult;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.repository.config.AIIntentConfigRepository;
@@ -107,7 +109,7 @@ public class MultiLabelIntentClassifierImpl implements MultiLabelIntentClassifie
 
         // Phase 0 验证：使用 LLM Fallback
         if (shouldUseLlmFallback()) {
-            log.info("[Phase0] 使用 LLM Fallback 进行多意图分类: '{}'", userInput);
+            log.info("[Phase0] 使用 LLM Fallback 进行多意图分类: '{}'", intentInputSummary(userInput));
             try {
                 MultiIntentResult llmResult = llmFallbackClient.classifyMultiIntent(userInput, factoryId, null);
                 if (llmResult != null && !llmResult.getIntents().isEmpty()) {
@@ -132,7 +134,7 @@ public class MultiLabelIntentClassifierImpl implements MultiLabelIntentClassifie
                     .collect(Collectors.toList());
 
             if (passedIntents.isEmpty()) {
-                log.debug("多标签分类: 无意图超过阈值 {} - userInput: {}", threshold, userInput);
+                log.debug("多标签分类: 无意图超过阈值 {} - userInput: {}", threshold, intentInputSummary(userInput));
                 return buildEmptyResult("无意图超过阈值");
             }
 

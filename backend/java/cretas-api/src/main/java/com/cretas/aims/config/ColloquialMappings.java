@@ -1,5 +1,7 @@
 package com.cretas.aims.config;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -379,7 +381,7 @@ public class ColloquialMappings {
         // 1. 精确匹配
         String exactMatch = COLLOQUIAL_MAP.get(trimmedInput);
         if (exactMatch != null) {
-            log.debug("口语标准化(精确匹配): '{}' -> '{}'", input, exactMatch);
+            log.debug("口语标准化(精确匹配): '{}' -> '{}'", intentInputSummary(input), exactMatch);
             return Optional.of(exactMatch);
         }
 
@@ -387,7 +389,7 @@ public class ColloquialMappings {
         for (Map.Entry<String, String> entry : COLLOQUIAL_MAP.entrySet()) {
             if (trimmedInput.contains(entry.getKey())) {
                 log.debug("口语标准化(包含匹配): '{}' 包含 '{}' -> '{}'",
-                        input, entry.getKey(), entry.getValue());
+                        intentInputSummary(input), entry.getKey(), entry.getValue());
                 return Optional.of(entry.getValue());
             }
         }
@@ -395,7 +397,7 @@ public class ColloquialMappings {
         // 3. 正则匹配
         for (Map.Entry<Pattern, String> entry : PATTERN_MAP.entrySet()) {
             if (entry.getKey().matcher(trimmedInput).find()) {
-                log.debug("口语标准化(正则匹配): '{}' -> '{}'", input, entry.getValue());
+                log.debug("口语标准化(正则匹配): '{}' -> '{}'", intentInputSummary(input), entry.getValue());
                 return Optional.of(entry.getValue());
             }
         }

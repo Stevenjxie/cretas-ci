@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.config.IndustryKnowledgeConfig;
 import com.cretas.aims.dto.ai.*;
 import com.cretas.aims.service.*;
@@ -60,8 +62,7 @@ public class AgentOrchestratorImpl implements AgentOrchestrator {
     public AnalysisResult executeCollaborativeAnalysis(AnalysisContext context) {
         log.info("🤖 开始多 Agent 协作分析: topic={}, userInput='{}'",
                 context.getTopic(),
-                context.getUserInput().length() > 30 ?
-                        context.getUserInput().substring(0, 30) + "..." : context.getUserInput());
+                intentInputSummary(context.getUserInput()));
 
         AgentMessage message = AgentMessage.create(context);
         int round = 0;
