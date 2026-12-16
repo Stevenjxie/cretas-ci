@@ -327,10 +327,10 @@ public final class ToolInvocationEntry {
             try {
                 JsonNode body = AUDIT_JSON.readTree(result);
                 if (body != null && BooleanNode.FALSE.equals(body.get("success"))
-                        && IntNode.valueOf(403).equals(body.get("errorCode"))
                         && !body.path("needMoreInfo").asBoolean()
                         && !"NEED_MORE_INFO".equals(body.path("status").textValue())) {
-                    return AiTurnToolTrace.STATUS_REFUSED_PERMISSION;
+                    return IntNode.valueOf(403).equals(body.get("errorCode"))
+                            ? AiTurnToolTrace.STATUS_REFUSED_PERMISSION : AiTurnToolTrace.STATUS_FAILED;
                 }
             } catch (JsonProcessingException ignored) {
                 // An unstructured tool response retains its invocation status.
