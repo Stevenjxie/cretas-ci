@@ -52,7 +52,15 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.lang.reflect.Constructor;
+import java.math.BigDecimal;
 import java.time.LocalDate;
+import com.cretas.aims.security.PriceVisibility;
+import com.cretas.aims.service.workflow.ApprovalNodeAccess;
+import com.fasterxml.jackson.databind.JsonNode;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -100,6 +108,7 @@ class ApprovalCenterNodeLockPostgresContractTest {
 
     private static final String ROLE = "procurement_manager";
 
+    @Autowired com.cretas.aims.repository.config.ApprovalWorkflowRepository definitions;
     @Autowired EntityManager em;
     @Autowired PlatformTransactionManager transactions;
     @Autowired JdbcTemplate jdbc;
@@ -276,6 +285,8 @@ class ApprovalCenterNodeLockPostgresContractTest {
             po.setOrderDate(LocalDate.now());
             po.setStatus(PurchaseOrderStatus.WORKFLOW_RUNNING);
             po.setCreatedBy(initiator);
+            po.setTotalAmount(new BigDecimal("1234.00"));
+            po.setTaxAmount(new BigDecimal("123.40"));
             purchaseOrders.saveAndFlush(po);
             return engine.startWorkflowIfConfigured(factory, "PURCHASE_ORDER", orderId, new HashMap<>(), initiator)
                     .orElseThrow().getId();
@@ -320,6 +331,79 @@ class ApprovalCenterNodeLockPostgresContractTest {
                 .map(ApprovalHistory::getNodeId)
                 .sorted()
                 .toList();
+    }
+
+    private JsonNode rows(MockMvc mvc, Long actor, String view) throws Exception {
+        var response = mvc.perform(get("/api/mobile/" + factory + "/workflow/instances/" + view)
+                        .header("Authorization", "Bearer u-" + actor))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        return new ObjectMapper().readTree(response.getContentAsByteArray()).required("data").required("content");
+    }
+
+    private void checkAmount(JsonNode rows, String[] ids, boolean visible) {
+        JsonNode row = rows.findParents("instanceId").stream()
+                .filter(n -> ids[1].equals(n.path("instanceId").asText())).findFirst().orElseThrow();
+        String summary = row.required("businessSummary").asText();
+        assertThat(summary).contains("AN-" + ids[0]);
+        if (visible) {
+            assertThat(summary).contains("含税¥1357.40", "未税¥1234.00");
+            assertThat(row.required("businessAmount").decimalValue()).isEqualByComparingTo("1234");
+            assertThat(row.required("businessTaxAmount").decimalValue()).isEqualByComparingTo("123.40");
+        } else {
+            assertThat(summary).doesNotContain("¥", "1234", "1357", "123.40");
+            assertThat(row.hasNonNull("businessAmount")).isFalse();
+            assertThat(row.hasNonNull("businessTaxAmount")).isFalse();
+        }
+    }
+
+    @Test
+    void pendingAmountsFollowOnlyTheOpenAssignment() throws Exception {
+        // 超管可列出全厂，单独关闭价格权限，区分列出权和画布点名。普通账号验证真实列表过滤。
+        Long named = tx(() -> persistUser("factory_super_admin"));
+        Long priced = tx(() -> persistUser("finance_manager"));
+        initiator = tx(() -> persistUser("viewer"));
+        var json = new ObjectMapper();
+        var reader = new ApprovalWorkflowServiceImpl(definitions, json);
+        var nodes = reader.deserializeNodes(canvas.getNodesJson());
+        nodes.stream().filter(n -> "a2".equals(n.getId())).findFirst().orElseThrow()
+                .setConfig(Map.of("approverRoles", List.of("finance_manager"), "approverUserIds", List.of(named)));
+        canvas.setNodesJson(json.writeValueAsString(nodes));
+        canvas.setId(null);
+        canvas = definitions.saveAndFlush(canvas);
+        var visibility = mock(PriceVisibility.class);
+        when(visibility.canView(Mockito.any(User.class), Mockito.anyString()))
+                .thenAnswer(call -> priced.equals(call.getArgument(0, User.class).getId()));
+        ReflectionTestUtils.setField(controller, "priceVisibility", visibility);
+        ReflectionTestUtils.setField(controller, "purchaseOrderRepository", purchaseOrders);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
+
+        String[] first = runningPurchaseApproval();
+        String[] second = runningPurchaseApproval();
+        approve(approverA, first[1], "a1");
+        assertThat(decidedNodes(first[1])).containsExactly("a1");
+        JsonNode mixed = rows(mvc, named, "pending");
+        assertThat(mixed.size()).isEqualTo(2);
+        checkAmount(mixed, first, true);
+        checkAmount(mixed, second, false);
+        assertThat(mixed.toString()).contains("按权限不显示");
+        JsonNode past = rows(mvc, approverA, "pending");
+        assertThat(past.size()).isEqualTo(1);
+        checkAmount(past, second, true);
+        checkAmount(rows(mvc, approverA, "acted"), first, false);
+        assertThat(rows(mvc, initiator, "pending").size()).isZero();
+        checkAmount(rows(mvc, initiator, "my-created"), first, false);
+        checkAmount(rows(mvc, priced, "pending"), first, true);
+
+        approve(named, first[1], "a2");
+        assertThat(decidedNodes(first[1])).containsExactly("a1", "a2");
+        assertThat(rows(mvc, named, "pending").toString()).doesNotContain(first[1]);
+        checkAmount(rows(mvc, named, "acted"), first, false);
+        // 即使终态行残留 a2 也不能放行。正常 pending SQL 已排除终态，另测同一行判据。
+        var closed = instances.findById(first[1]).orElseThrow();
+        assertThat(closed.getStatus()).isEqualTo(InstanceStatus.APPROVED);
+        closed.setCurrentNodeIds(List.of("a2"));
+        assertThat(ApprovalNodeAccess.showPurchaseAmounts(closed, named, "factory_super_admin",
+                false, new HashMap<>(), reader)).isFalse();
     }
 
     @Test

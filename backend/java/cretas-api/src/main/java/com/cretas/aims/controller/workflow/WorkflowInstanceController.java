@@ -1,12 +1,12 @@
 package com.cretas.aims.controller.workflow;
 
+import com.cretas.aims.service.workflow.ApprovalNodeAccess;
 import com.cretas.aims.config.RequireRole;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.workflow.RestartWorkflowBindingRequest;
 import com.cretas.aims.dto.workflow.WorkflowInstancePendingDTO;
 import com.cretas.aims.entity.User;
-import com.cretas.aims.entity.config.ApprovalWorkflow;
 import com.cretas.aims.entity.config.ApprovalWorkflowNode;
 import com.cretas.aims.entity.inventory.PurchaseOrder;
 import com.cretas.aims.entity.inventory.SalesOrder;
@@ -56,7 +56,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -260,17 +259,24 @@ public class WorkflowInstanceController {
 
         Map<String, Map<String, Object>> corrById = correctionSummaries(factoryId, instances.getContent());
 
+        boolean canViewPrices = !poIds.isEmpty() && priceVisibility != null
+                && priceVisibility.canView(user, com.cretas.aims.security.PriceSensitive.PURCHASE_PRICE);
         // 4. 构造 final DTO list
         List<WorkflowInstancePendingDTO> dtos = new ArrayList<>();
         for (ApprovalWorkflowInstance inst : instances.getContent()) {
             WorkflowInstancePendingDTO dto = partial.get(inst.getId());
 
-            // businessSummary
-            dto.setBusinessSummary(buildBusinessSummary(inst, poById, soById, warehouseNameById, stocktakeById, true, corrById));
+            boolean purchase = "PURCHASE_ORDER".equals(inst.getModuleCode());
+            boolean show = purchase && ApprovalNodeAccess.showPurchaseAmounts(inst, user.getId(), userRole,
+                    canViewPrices, wfNodesCache, approvalWorkflowService);
+            dto.setBusinessSummary(buildBusinessSummary(inst, poById, soById, warehouseNameById, stocktakeById, show, corrById));
+            if (purchase && !show) {
+                dto.setBusinessSummary(dto.getBusinessSummary() + " 按权限不显示");
+            }
 
             // M-12: 除了那句拼好的摘要, 再把单号/金额/往来单位**分开**下发。
             // 前端要拆成三列(金额得能右对齐+排序), ⛔ 不许它从 businessSummary 正则反解。
-            fillStructuredBusinessFields(dto, inst, poById, soById, stocktakeById, warehouseNameById, true);
+            fillStructuredBusinessFields(dto, inst, poById, soById, stocktakeById, warehouseNameById, show);
             fillReportCorrectionDetails(dto, inst, factoryId, corrById);
 
             // currentNodeId + label
@@ -280,7 +286,7 @@ public class WorkflowInstanceController {
 
                 Map<String, ApprovalWorkflowNode> byId = wfNodesCache.computeIfAbsent(
                         inst.getWorkflowId(),
-                        wid -> loadNodes(factoryId, wid));
+                        wid -> ApprovalNodeAccess.loadNodes(approvalWorkflowService, factoryId, wid));
                 ApprovalWorkflowNode node = byId.get(nodeId);
                 if (node != null) {
                     dto.setCurrentNodeLabel(node.getLabel() != null
@@ -1133,7 +1139,7 @@ public class WorkflowInstanceController {
                 dto.setCurrentNodeId(nodeId);
                 Map<String, ApprovalWorkflowNode> byId = wfNodesCache.computeIfAbsent(
                         inst.getWorkflowId(),
-                        wid -> loadNodes(factoryId, wid));
+                        wid -> ApprovalNodeAccess.loadNodes(approvalWorkflowService, factoryId, wid));
                 ApprovalWorkflowNode node = byId.get(nodeId);
                 if (node != null) {
                     dto.setCurrentNodeLabel(node.getLabel() != null
@@ -1428,22 +1434,6 @@ public class WorkflowInstanceController {
             }
         }
         return soById;
-    }
-
-    private Map<String, ApprovalWorkflowNode> loadNodes(String factoryId, String workflowId) {
-        try {
-            Optional<ApprovalWorkflow> wf = approvalWorkflowService.getById(factoryId, workflowId);
-            if (wf.isEmpty()) return Map.of();
-            List<ApprovalWorkflowNode> nodes = approvalWorkflowService.deserializeNodes(
-                    wf.get().getNodesJson());
-            Map<String, ApprovalWorkflowNode> byId = new HashMap<>();
-            for (ApprovalWorkflowNode n : nodes) byId.put(n.getId(), n);
-            return byId;
-        } catch (Exception e) {
-            log.warn("loadNodes 失败 (currentNodeLabel 退化为 nodeId) — workflowId={}, error={}",
-                    workflowId, e.getMessage());
-            return Map.of();
-        }
     }
 
     private Long extractUserId(String authorization) {

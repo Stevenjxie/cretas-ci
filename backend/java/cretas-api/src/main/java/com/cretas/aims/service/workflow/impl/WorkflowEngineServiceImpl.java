@@ -1,5 +1,6 @@
 package com.cretas.aims.service.workflow.impl;
 
+import com.cretas.aims.service.workflow.ApprovalNodeAccess;
 import com.cretas.aims.dev.lineage.LineageBackfillMode;
 
 import com.cretas.aims.entity.User;
@@ -1616,11 +1617,7 @@ public class WorkflowEngineServiceImpl implements WorkflowEngineService {
                 || actorRole == null || actorRole.isBlank()) {
             return false;
         }
-        if (instance.getStatus() != InstanceStatus.RUNNING) {
-            return false;
-        }
-        List<String> currentNodes = instance.getCurrentNodeIds();
-        if (currentNodes == null || !currentNodes.contains(nodeId)) {
+        if (!ApprovalNodeAccess.open(instance, nodeId)) {
             return false;
         }
         try {
@@ -1685,17 +1682,7 @@ public class WorkflowEngineServiceImpl implements WorkflowEngineService {
                 || FactoryUserRole.factory_super_admin.name().equals(actorRole)) {
             return true;
         }
-        if (!"approval".equals(node.getType()) || node.getConfig() == null) {
-            return false;
-        }
-        Object roles = node.getConfig().get("approverRoles");
-        if (actorRole != null && roles instanceof List<?> roleList
-                && roleList.stream().anyMatch(r -> r != null && actorRole.equals(String.valueOf(r)))) {
-            return true;
-        }
-        Object users = node.getConfig().get("approverUserIds");
-        return actorId != null && users instanceof List<?> userList
-                && userList.stream().anyMatch(u -> u != null && String.valueOf(actorId).equals(String.valueOf(u)));
+        return ApprovalNodeAccess.assigned(node, actorId, actorRole);
     }
 
     /**
