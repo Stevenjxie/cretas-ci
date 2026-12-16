@@ -140,6 +140,7 @@ def _aliyun(monkeypatch, state, *, raises=None, dist=None, enabled=True):
         state["aliyun_state"] = st
         if raises is not None:
             raise raises
+        llm_router._note_served(*llm_router.ALIYUN_B_DECISION_PAIR)
         return {v: dist.get(v, 0.0) for v, _d in choices}
     monkeypatch.setattr(llm_router, "call_aliyun_decision_choice", call)
 
@@ -1205,6 +1206,7 @@ def test_b846_missing_purpose_and_action(monkeypatch, _isolate, failure, score, 
     assert result.timingMs["purposeReadOnly"] == 1
     assert "decisionClarify" not in result.timingMs
     assert any("fallbackAccepted=true provider=" in r.message and f"score={score}" in r.message
+               and f"model={llm_router.ALIYUN_B_DECISION_PAIR[1]}" in r.message
                and result.userInput not in r.message for r in caplog.records)
 
 

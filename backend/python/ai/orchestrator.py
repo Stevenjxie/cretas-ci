@@ -520,9 +520,10 @@ class Orchestrator:
                 exit_metrics.record_unavailable_action_read_promotion()
                 # Java checks its live registry before allowing this read.
                 timing["purposeReadOnly"] = 1
-            logger.info("fallbackAccepted=%s provider=%s score=%s",
+            logger.info("fallbackAccepted=%s provider=%s score=%s model=%s",
                         "true" if fallback.outcome == "EXECUTE" else "false",
-                        getattr(fallback.choice_probs, "account", None) or fallback.intent_source, score)
+                        getattr(fallback.choice_probs, "account", None) or fallback.intent_source, score,
+                        fallback.intent_model)
         if (not probs and phrase_hints and (fallback is None or fallback.reason == "no_model_signal")
                 and purpose not in (RequestPurpose.CONSULTATION, RequestPurpose.SOCIAL)):
             return None
