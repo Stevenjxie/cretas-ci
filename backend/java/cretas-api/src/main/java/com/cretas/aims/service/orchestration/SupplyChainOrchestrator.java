@@ -1021,6 +1021,12 @@ public class SupplyChainOrchestrator {
         fg.setProductTypeId(batch.getProductTypeId());
         fg.setProductName(batch.getProductName());
         fg.setProducedQuantity(producedQty);
+        // Unplanned outputs can change stock units (e.g. kg to boxes). Preserve the total value.
+        if (batch.getProductionPlanId()==null && batch.getUnitCost()!=null
+                && batch.getUnitCost().signum()>0 && producedQty.signum()>0) {
+            fg.setUnitCost(batch.getUnitCost().multiply(batch.getGoodQuantity())
+                    .divide(producedQty,4,java.math.RoundingMode.HALF_UP));
+        }
         fg.setBatchNumber(fgBatchNumber);
         fg.setProductionDate(LocalDate.now());
         fg.setExpireDate(LocalDate.now().plusDays(180));
