@@ -49,6 +49,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @DataJpaTest(showSql = false, properties = {"spring.flyway.enabled=false", "spring.jpa.hibernate.ddl-auto=create-drop",
+        "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect",
         "spring.sql.init.mode=never", "spring.datasource.hikari.data-source-properties.stringtype=unspecified"})
 @ActiveProfiles("test")
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -141,7 +142,7 @@ class FinishedGoodsStockPostgresContractTest {
             String wire = call(stream, role);
             assertThat(wire).doesNotContain("other-factory");
             if (restricted) {
-                assertThat(wire).contains("PERMISSION").doesNotContain("pending-only","overdrawn");
+                assertThat(wire).contains("NO_PERMISSION").doesNotContain("pending-only","overdrawn");
                 continue;
             }
             if (!role.equals("factory_super_admin")) assertThat(wire).doesNotContain("8765.43","4321.98");
@@ -216,6 +217,22 @@ class FinishedGoodsStockPostgresContractTest {
         try {
             h.actorOverride = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,862L,"F006",role);
             h.role = role;
+            // Check the projection before AbstractTool and SSE independently mask fields.
+            if (role.equals("warehouse_manager")) {
+                var actor = h.actor();
+                try (var identity = AuthenticatedActor.trustedAsyncScope(actor);
+                     var price = advice.toolPriceDecision(actor).bind()) {
+                    Map<String,Object> context = Map.of("factoryId","F006","userId",actor.id(),"userRole",role);
+                    Map<String,Object> raw = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                            tool,"doExecute","F006",Map.of(),context);
+                    var rawLots = json.valueToTree(raw).get("lots");
+                    assertThat(rawLots.size()).isEqualTo(5);
+                    for (var lot : rawLots) {
+                        assertThat(lot.path("unitPrice").isNull()).as("unitPrice before serialization").isTrue();
+                        assertThat(lot.path("unitCost").isNull()).as("unitCost before serialization").isTrue();
+                    }
+                }
+            }
             h.useRealDispatch();
             setField(h.toolDispatch,"toolRbacEnforcer",rbac);
             setField(h.toolDispatch,"toolPriceAdvice",advice);
