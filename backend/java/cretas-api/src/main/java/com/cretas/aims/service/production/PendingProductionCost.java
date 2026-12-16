@@ -58,7 +58,7 @@ public class PendingProductionCost {
                 AND shipped.meta ->> 'deliveryItemId' = CAST(i.id AS text)
             JOIN finished_goods_batches f ON f.factory_id = r.factory_id AND f.id = shipped.source_id
                 AND f.product_type_id = i.product_type_id AND f.deleted_at IS NULL AND f.unit_cost IS NULL
-            JOIN process_sheet_rows ps ON ps.factory_id = f.factory_id AND ps.plan_id = f.production_plan_id
+            LEFT JOIN process_sheet_rows ps ON ps.factory_id = f.factory_id AND ps.plan_id = f.production_plan_id
                 AND ps.row_payload ->> 'productTypeId' = f.product_type_id
                 AND ps.row_payload ->> 'finished' = 'true' AND ps.deleted_at IS NULL
                 AND CASE WHEN jsonb_typeof(ps.row_payload -> 'outputQuantity') = 'number'
@@ -66,20 +66,20 @@ public class PendingProductionCost {
                     THEN (ps.row_payload ->> 'outputQuantity')::numeric
                         > COALESCE((ps.row_payload ->> 'sampleRetainQuantity')::numeric, 0)
                     ELSE FALSE END
-            JOIN production_interim_settlement downstream ON downstream.factory_id = ps.factory_id
+            LEFT JOIN production_interim_settlement downstream ON downstream.factory_id = ps.factory_id
                 AND downstream.production_plan_id = ps.plan_id AND downstream.posted_at = ps.interim_settled_at
                 AND downstream.deleted_at IS NULL
                 AND jsonb_exists(downstream.summary -> 'finishedGoodsBatchNumbers', f.batch_number)
             WHERE r.factory_id = :factoryId AND r.deleted_at IS NULL
                 AND COALESCE(r.record_role, 'LEGACY') <> 'MASTER' AND r.status IN ('SHIPPED', 'DELIVERED')
                 AND i.delivered_quantity > 0 AND %s BETWEEN :startDate AND :endDate
-                AND EXISTS (
+                AND (f.production_plan_id IS NULL OR (downstream.id IS NOT NULL AND EXISTS (
                     SELECT 1 FROM jsonb_array_elements(CASE
                         WHEN jsonb_typeof(ps.row_payload -> 'upstreamSources') = 'array'
                         THEN ps.row_payload -> 'upstreamSources' ELSE '[]'::jsonb END) AS src(value)
                     JOIN pending_anchors a ON a.anchor = src.value ->> 'sourceBatchNumber'
                     WHERE src.value ->> 'semiFinished' = 'true'
-                )
+                )))
             """;
 
     private final JdbcTemplate jdbc;
@@ -119,7 +119,11 @@ public class PendingProductionCost {
 
     private List<PendingShipmentLine> findPendingShipmentLines(String factoryId, LocalDate start, LocalDate end,
                                                                String dateColumn) {
-        return new NamedParameterJdbcTemplate(jdbc).query(PENDING_SHIPMENT_LINES.formatted(dateColumn),
+        // Delivery reports already handle missing physical costs as COST_INCOMPLETE.
+        // Order reports must additionally suppress a stale sales_order_items price.
+        String sql = PENDING_SHIPMENT_LINES.formatted(dateColumn)
+                + ("r.delivery_date".equals(dateColumn) ? " AND f.production_plan_id IS NOT NULL" : "");
+        return new NamedParameterJdbcTemplate(jdbc).query(sql,
                 Map.of("factoryId", factoryId, "summaryKey", SUMMARY_KEY, "anchorsKey", ANCHORS_KEY,
                         "startDate", start, "endDate", end),
                 (rs, row) -> new PendingShipmentLine(rs.getLong("shipment_line_id"),

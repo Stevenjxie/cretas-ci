@@ -267,6 +267,11 @@ public class PendingSemiCostService {
     }
 
     private void refreshOrderItems(String factory,String entry) {
+        refreshOrderItems(jdbc, factory, entry, false);
+    }
+
+    static void refreshOrderItems(JdbcTemplate jdbc, String factory, String entry, boolean finishedInbound) {
+        String effects = finishedInbound ? "pending_finished_cost_effects" : "pending_semi_cost_effects";
         // A split delivery has one sales quantity but several physical cost movements.
         jdbc.update("""
                 WITH lines AS (
@@ -274,14 +279,14 @@ public class PendingSemiCostService {
                            bool_and(unit_cost IS NOT NULL AND quantity_used IS NOT NULL AND quantity_used>0
                                AND order_unit IS NOT NULL AND unit IS NOT NULL AND order_unit=unit) complete
                     FROM semi_cost_shipments WHERE factory_id=? AND item_id IN (
-                      SELECT m.item_id FROM semi_cost_shipments m JOIN pending_semi_cost_effects e
+                      SELECT m.item_id FROM semi_cost_shipments m JOIN %s e
                         ON e.target_id=m.batch_id AND e.kind='FINISHED' AND e.entry_id=? WHERE m.factory_id=?)
                     GROUP BY item_id,line_id,delivered_quantity
                 ), prices AS (
                     SELECT item_id,CASE WHEN bool_and(complete) THEN round(sum(amount)/sum(delivered_quantity),4) END price
                     FROM lines GROUP BY item_id
                 ), audit AS (
-                    INSERT INTO pending_semi_cost_effects
+                    INSERT INTO %s
                     SELECT ?,'ORDER_ITEM',CAST(i.id AS text),i.cost_unit_price,p.price
                     FROM prices p JOIN sales_order_items i ON i.id=p.item_id
                     JOIN sales_orders so ON so.id=i.sales_order_id AND so.factory_id=?
@@ -289,6 +294,6 @@ public class PendingSemiCostService {
                 )
                 UPDATE sales_order_items i SET cost_unit_price=a.new_price,updated_at=now()
                 FROM audit a WHERE i.id=CAST(a.target_id AS bigint)
-                """,factory,entry,factory,entry,factory);
+                """.formatted(effects,effects),factory,entry,factory,entry,factory);
     }
 }

@@ -38,7 +38,14 @@ public final class OutsourceDtos {
      * 先抵扣返工待收 (不耗料), 其余必须有耗用。
      */
     public record ReceiveRequest(String clientRequestId, LocalDate bizDate, BigDecimal goodQuantity,
-                                 BigDecimal defectQuantity, List<BatchQuantity> consumptions) {}
+                                 BigDecimal defectQuantity, List<BatchQuantity> consumptions,
+                                 BigDecimal unitCost, BigDecimal defectUnitCost, BigDecimal reworkUnitCost,
+                                 String documentRef) {
+        public ReceiveRequest(String clientRequestId, LocalDate bizDate, BigDecimal goodQuantity,
+                              BigDecimal defectQuantity, List<BatchQuantity> consumptions) {
+            this(clientRequestId,bizDate,goodQuantity,defectQuantity,consumptions,null,null,null,null);
+        }
+    }
 
     /** 退货返工: sourceBatchId = 本行收货产出的批次。 */
     public record GoodsReturnRequest(String clientRequestId, LocalDate bizDate, String sourceBatchId,
