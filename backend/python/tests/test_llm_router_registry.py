@@ -569,10 +569,12 @@ def test_aliyun_and_local_only_by_default_and_local_first_where_measured_compete
             assert chain == [local] + literal_b + literal_35b, f"{slot.value}: {chain}"
         elif slot is llm_router.SLOT.EXTRACTION:
             assert chain[-1] == local and chain[0] in llm_router._EXTRACTION_ALIYUN_ORDER
+        elif slot is llm_router.SLOT.DECISION:
+            assert chain[-1] == local and local not in chain[:-1]  # short JSON only
         elif slot not in llm_router._NO_TEXT_TAIL_SLOTS:
             assert chain[0][0].startswith("aliyun") and chain[-1] == local, f"{slot.value}: {chain}"
         else:
-            assert local not in chain, f"{slot.value}: 本地不该进识图 / 读概率槽: {chain}"
+            assert local not in chain, f"{slot.value}: 本地不该进识图槽: {chain}"
     # 2026-12-01 Steve 定: 这几个槽保持本地优先, 本地优先集合必须恰好是它们
     assert {s.value for s in llm_router._LOCAL_FIRST_SLOTS} == _MEASURED_LOCAL_COMPETENT
 

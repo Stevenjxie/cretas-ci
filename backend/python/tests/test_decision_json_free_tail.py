@@ -102,7 +102,7 @@ def test_logprob_read_never_lands_on_the_35b_tail(monkeypatch, env):
 
 def test_tail_pairs_pass_the_billing_gate_and_a_is_excluded():
     pool = llm_router.SLOT_MODELS[SLOT.DECISION]
-    assert pool[-2:] == [C35, B35] and ("aliyun_a_vl", "qwen4-35b-a3b") not in pool
+    assert pool[-3:] == [C35, B35, llm_router._LOCAL_PAIR] and ("aliyun_a_vl", "qwen4-35b-a3b") not in pool
     for pair in (C35, B35):
         assert llm_router._slot_refuse_reason(SLOT.DECISION, *pair, datetime.date(2026, 12, 11)) is None
         assert llm_router._slot_refuse_reason(SLOT.DECISION, *pair, datetime.date(2027, 3, 5)) == "expired"

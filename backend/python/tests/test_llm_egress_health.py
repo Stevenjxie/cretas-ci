@@ -45,6 +45,10 @@ def test_proxy_down_when_listener_accepts_then_closes():
     """SSH -R 的形状: 47 上 sshd 接了 TCP, mini 上 Clash 没在跑 ⇒ 立刻关。tunnel 通、proxy 断。"""
     async def main():
         async def handler(reader, writer):
+            # B816: read the client's SOCKS greeting before closing. Closing before the client's
+            # write lands raced into ECONNRESET (conn_error) under load; reading first makes the
+            # close always arrive as EOF on the reply read, which is the "accepts then closes" shape.
+            await reader.readexactly(3)
             writer.close()
         server = await asyncio.start_server(handler, "127.0.0.1", 0)
         port = server.sockets[0].getsockname()[1]

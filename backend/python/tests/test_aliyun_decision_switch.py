@@ -30,7 +30,7 @@ def test_decision_main_golden(monkeypatch):
 
     snapshot = (Path(__file__).parent / "golden/llm_router_chains.txt").read_text(encoding="utf8")
     expected = [tuple(line.split()[-1].split("/")) for line in
-                snapshot.split("== decision (len=8)\n")[1].splitlines()]
+                snapshot.split("== decision (len=9)\n")[1].splitlines()]
     assert r.ALIYUN_DECISION_PAIRS == (("aliyun_b_vl", "decision-model"),
                                       ("aliyun_c_vl", "decision-model"))
     assert r._build_chain(SLOT.DECISION) == expected
@@ -60,7 +60,9 @@ def test_base_slots(model, monkeypatch):
     spec.loader.exec_module(router)
     for slot in router.SLOT:
         if slot.value == "decision":
-            assert all(a.startswith("aliyun") for a, _ in router._build_chain(slot))
+            chain = router._build_chain(slot)
+            assert chain[-1] == router._LOCAL_PAIR
+            assert all(a.startswith("aliyun") for a, _ in chain[:-1])
             continue
         expected = [] if slot.value in ("vl", "warehouse_vl") else [("local_canada", "qwen3:8b")]
         if slot.value in ("chat", "insights"):
@@ -95,7 +97,9 @@ async def test_no_generation_exemption(monkeypatch, egress_as_factory_request):
                                  event_hooks={"response": [llm_metrics.metrics_response_hook]}) as raw:
         client = _RedactingLLMClient(raw)
         monkeypatch.setattr(r, "get_llm_http_client", lambda: client)
-        for pair in (*r.ALIYUN_DECISION_PAIRS, *r._build_chain(SLOT.DECISION)):
+        decision = r._build_chain(SLOT.DECISION)
+        assert decision[-1] == r._LOCAL_PAIR
+        for pair in (*r.ALIYUN_DECISION_PAIRS, *decision[:-1]):
             assert r._slot_refuse_reason(SLOT.CHAT, *pair) == "provider_disabled"
             with pytest.raises(r.LLMChainExhausted, match="provider_disabled"):
                 await r.call_chain(SLOT.CHAT, payload, chain=[pair[0]])

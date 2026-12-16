@@ -731,7 +731,7 @@ class DecisionMatcher:
         PURPOSE_SOURCE.set("none")
         def valid(content):
             return None if parse_request_purpose(content, write_options) is not None else "bad_request_purpose_json"
-        from common.llm_router import decision_choice_available  # type: ignore
+        from common.llm_router import REQUEST_PURPOSE_CALL, decision_choice_available  # type: ignore
         # AI-DECISION-HOTFIX3-1130: 目的先当选择题问 (取最大概率的目的); 生产上 DECISION 链生成目的 JSON 全报
         # bad_request_purpose_json。顺序: Luna (此刻能用时) → 工作空间决策模型 ①B → ②C → 下面的生成链。
         # PURPOSE-CHOICE-1214: 以前 Luna 能用时这一步直接跳过 (只问工作空间, 而工作空间又以 Luna 不能用为前提),
@@ -759,9 +759,11 @@ class DecisionMatcher:
             if remaining is not None and remaining < PURPOSE_MIN_GENERATIVE_S:
                 raise TimeoutError("purpose deadline spent before the generative chain")
             token = CALL_BUDGET.set(remaining)
+            purpose_token = REQUEST_PURPOSE_CALL.set(True)
             try:
                 body=await self._call(payload,content_validator=valid)
             finally:
+                REQUEST_PURPOSE_CALL.reset(purpose_token)
                 CALL_BUDGET.reset(token)
             content=((body.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
             parsed = parse_request_purpose(content, write_options)
