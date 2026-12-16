@@ -1,4 +1,6 @@
 {
+  "common.finishedCost.title": "Pending finished product costs",
+  "common.finishedCost.shipments": "Shipment lines",
   "common.semiCost.title": "Pending semi-finished costs",
   "common.semiCost.refresh": "Refresh",
   "common.semiCost.failure": "Unable to load or save costs. Refresh and retry.",

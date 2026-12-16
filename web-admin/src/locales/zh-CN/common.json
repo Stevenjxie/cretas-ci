@@ -1,4 +1,6 @@
 {
+  "common.finishedCost.title": "待补成品成本",
+  "common.finishedCost.shipments": "涉及发货行数",
   "common.semiCost.title": "半成品成本待补",
   "common.semiCost.refresh": "刷新",
   "common.semiCost.failure": "无法读取或保存成本，请刷新后重试。",

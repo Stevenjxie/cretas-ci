@@ -1,4 +1,6 @@
 {
+  "common.finishedCost.title": "Costi dei prodotti finiti da inserire",
+  "common.finishedCost.shipments": "Righe spedite",
   "common.semiCost.title": "Costi dei semilavorati da inserire",
   "common.semiCost.refresh": "Aggiorna",
   "common.semiCost.failure": "Impossibile leggere o salvare i costi. Aggiornare e riprovare.",
