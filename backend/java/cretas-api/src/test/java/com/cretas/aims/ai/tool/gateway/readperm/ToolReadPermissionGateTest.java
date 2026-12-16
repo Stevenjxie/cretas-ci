@@ -289,6 +289,16 @@ class ToolReadPermissionGateTest {
     }
 
     @Test
+    void purchaseStatisticsCannotRebuildPriceFromStatementAccess() throws Exception {
+        when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(true);
+        when(prices.canView(eq(viewer), any())).thenReturn(true);
+        when(prices.canViewPurchasePrices(viewer)).thenReturn(false);
+        assertRestricted("purchase_statistics",
+                "{\"monthlyPurchaseAmount\":24,\"subtotal\":24,\"tax\":3,\"quantity\":2}",
+                "{\"quantity\":2}");
+    }
+
+    @Test
     void purchaseHistoryCannotRebuildPrice() throws Exception {
         when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(true);
         when(prices.canView(eq(viewer), any())).thenReturn(true);
@@ -434,6 +444,30 @@ class ToolReadPermissionGateTest {
                 {"earnedHours":16,"usedHours":3.5,"balanceHours":12.5,"balance":12,"balanceHoursAmountBalance":4}""",
                 """
                 {"earnedHours":16,"usedHours":3.5,"balanceHours":12.5}""");
+    }
+
+    @Test
+    void shadowAggregatesCategoriesWithoutLoggingFieldPaths() throws Exception {
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(ToolReadPermissionGate.class);
+        var events = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        events.start();
+        logger.addAppender(events);
+        try {
+            String data = """
+                    {"amount":15,"rows":[{"quantity":2,"remark":"12","opaqueValue":43},{"quantity":4}]}""";
+            assertThat(run(readTool("report_finance", Set.of(), data))).isEqualTo(data);
+            assertThat(events.list.stream().map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage)
+                    .filter(s -> s.contains("decision=WOULD_STRIP"))).singleElement().satisfies(line ->
+                    assertThat(line).contains("tool=report_finance", "count=4", "QUANTITY=2", "OPAQUE=1", "UNKNOWN=1")
+                            .doesNotContain("opaqueValue", "$.rows"));
+            assertThat(ReadPermShadowLedger.recent()).singleElement().satisfies(event -> {
+                assertThat(event.count()).isEqualTo(4);
+                assertThat(event.fields()).contains("$.rows[0].opaqueValue[UNKNOWN]");
+            });
+        } finally {
+            logger.detachAppender(events);
+            events.stop();
+        }
     }
 
     @Test
