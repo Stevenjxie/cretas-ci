@@ -46,5 +46,8 @@ public interface ReturnOrderService {
 
     ReturnOrder completeReturnOrder(String factoryId, String returnOrderId);
 
+    record InboundCost(java.math.BigDecimal unitCost, String documentRef) {}
+    ReturnOrder completeReturnOrder(String factoryId, String returnOrderId, java.util.Map<Long,InboundCost> costs);
+
     Map<String, Object> getReturnOrderStatistics(String factoryId);
 }

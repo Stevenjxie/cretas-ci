@@ -580,7 +580,7 @@ WITH pending_anchors AS (
       AND s.deleted_at IS NULL AND p.deleted_at IS NULL
       AND jsonb_extract_path_text(s.summary, CAST('stopCostPending' AS text)) = 'true'
 )
-SELECT DISTINCT i.id AS shipment_line_id, COALESCE(explicit_item.id, legacy_item.id) AS sales_order_item_id
+SELECT DISTINCT i.id AS shipment_line_id, COALESCE(shipped.meta->>'costAdjustedMonth',shipped.meta->>'costOrderAdjustedMonth') adjusted_month, COALESCE(explicit_item.id, legacy_item.id) AS sales_order_item_id
 FROM sales_delivery_records r
 JOIN sales_delivery_items i ON i.delivery_record_id = r.id AND i.deleted_at IS NULL
 LEFT JOIN sales_orders so ON so.id = r.sales_order_id AND so.factory_id = r.factory_id AND so.deleted_at IS NULL
@@ -600,8 +600,8 @@ JOIN batch_lineage_edges shipped ON shipped.factory_id = r.factory_id AND shippe
     AND shipped.meta ->> 'origin' = 'SALES_DELIVERY_SHIPMENT'
     AND shipped.meta ->> 'deliveryItemId' = CAST(i.id AS text)
 JOIN finished_goods_batches f ON f.factory_id = r.factory_id AND f.id = shipped.source_id
-    AND f.product_type_id = i.product_type_id AND f.deleted_at IS NULL AND f.unit_cost IS NULL
-JOIN process_sheet_rows ps ON ps.factory_id = f.factory_id AND ps.plan_id = f.production_plan_id
+    AND f.product_type_id = i.product_type_id AND f.deleted_at IS NULL
+LEFT JOIN process_sheet_rows ps ON ps.factory_id = f.factory_id AND ps.plan_id = f.production_plan_id
     AND ps.row_payload ->> 'productTypeId' = f.product_type_id
     AND ps.row_payload ->> 'finished' = 'true' AND ps.deleted_at IS NULL
     AND CASE WHEN jsonb_typeof(ps.row_payload -> 'outputQuantity') = 'number'
@@ -609,20 +609,20 @@ JOIN process_sheet_rows ps ON ps.factory_id = f.factory_id AND ps.plan_id = f.pr
         THEN (ps.row_payload ->> 'outputQuantity')::numeric
             > COALESCE((ps.row_payload ->> 'sampleRetainQuantity')::numeric, 0)
         ELSE FALSE END
-JOIN production_interim_settlement downstream ON downstream.factory_id = ps.factory_id
+LEFT JOIN production_interim_settlement downstream ON downstream.factory_id = ps.factory_id
     AND downstream.production_plan_id = ps.plan_id AND downstream.posted_at = ps.interim_settled_at
     AND downstream.deleted_at IS NULL
     AND jsonb_exists(downstream.summary -> 'finishedGoodsBatchNumbers', f.batch_number)
 WHERE r.factory_id = $1 AND r.deleted_at IS NULL
     AND COALESCE(r.record_role, 'LEGACY') <> 'MASTER' AND r.status IN ('SHIPPED', 'DELIVERED')
     AND i.delivered_quantity > 0 AND so.order_date BETWEEN $2 AND $3
-    AND EXISTS (
+    AND (shipped.meta->>'costOrderFrozen'='true' OR (f.unit_cost IS NULL AND (f.production_plan_id IS NULL OR (downstream.id IS NOT NULL AND EXISTS (
         SELECT 1 FROM jsonb_array_elements(CASE
             WHEN jsonb_typeof(ps.row_payload -> 'upstreamSources') = 'array'
             THEN ps.row_payload -> 'upstreamSources' ELSE '[]'::jsonb END) AS src(value)
         JOIN pending_anchors a ON a.anchor = src.value ->> 'sourceBatchNumber'
         WHERE src.value ->> 'semiFinished' = 'true'
-    )
+    )))))
 """
 
 

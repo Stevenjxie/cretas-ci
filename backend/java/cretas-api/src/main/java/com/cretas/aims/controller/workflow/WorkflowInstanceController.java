@@ -86,6 +86,12 @@ public class WorkflowInstanceController {
     private com.cretas.aims.security.InsightPriceAccess salesAccess;
 
 
+    @Autowired
+    private com.cretas.aims.service.finance.PendingFinishedCostService finishedCosts;
+
+    @Autowired
+    private com.cretas.aims.service.finance.PendingSemiCostService semiCosts;
+
     private final WorkflowEngineService workflowEngine;
     private final ApprovalWorkflowService approvalWorkflowService;
     private final UserRepository userRepository;
@@ -711,17 +717,26 @@ public class WorkflowInstanceController {
             businessEntityId = transfer.getId();
             businessStatus = transfer.getStatus().name();
         } else if ("INVENTORY_ADJUSTMENT".equals(instance.getModuleCode())
+                && instance.getBusinessEntityId() != null && instance.getBusinessEntityId().startsWith("FC-")
+                && "FINISHED_COST_ADJUSTMENT".equals(instance.getContextJson().get("requestType"))) {
+            finishedCosts.decide(instance,user.getId(),action,user.getRoleCode(),notes,expectedNodeId);
+            businessEntityId = instance.getBusinessEntityId();
+            businessStatus = workflowEngine.getInstance(factoryId,instanceId).orElseThrow().getStatus().name();
+        } else if ("INVENTORY_ADJUSTMENT".equals(instance.getModuleCode())
                 && instance.getBusinessEntityId() != null && instance.getBusinessEntityId().startsWith("SC-")
                 && "SEMI_COST_ADJUSTMENT".equals(instance.getContextJson().get("requestType"))) {
             if (user.getId().equals(instance.getInitiatedBy())) {
                 throw new BusinessException(403, com.cretas.aims.i18n.ErrorMessages.text("semiCost.denied"))
                         .withCode("SEMI_COST_SELF_APPROVAL");
             }
-            // Approval records a decision only. It must never rewrite a closed ledger.
+            String entry = instance.getBusinessEntityId();
             var decision = workflowEngine.transitionNode(instanceId, user.getId(), user.getRoleCode(),
                     action, notes, expectedNodeId);
             businessEntityId = instance.getBusinessEntityId();
             businessStatus = decision.getStatus().name();
+            if ("APPROVED".equals(businessStatus)) {
+                semiCosts.approve(factoryId,entry,instanceId,instance.getInitiatedBy(),user.getId());
+            }
         } else if ("INVENTORY_ADJUSTMENT".equals(instance.getModuleCode())) {
             com.cretas.aims.entity.factory.FactoryStocktake stocktake = stocktakeService.applyWorkflowActionAtNode(
                     factoryId, instance.getBusinessEntityId(), instanceId, user.getId(), user.getRoleCode(),
@@ -1400,6 +1415,13 @@ public class WorkflowInstanceController {
             return "会计期间 " + bizId;
         }
         if ("INVENTORY_ADJUSTMENT".equals(moduleCode)) {
+            var context = inst.getContextJson();
+            if (context != null && ("FINISHED_COST_ADJUSTMENT".equals(context.get("requestType"))
+                    || "SEMI_COST_ADJUSTMENT".equals(context.get("requestType")))) {
+                return bizId + " · " + com.cretas.aims.i18n.ErrorMessages.text("fgCost.APPROVAL_SUMMARY",
+                        "batch",String.valueOf(context.get("batch")),
+                        "mode","C".equals(context.get("costMode")) ? "C" : "A");
+            }
             // 此前这里没有分支, 厂长在待办里看到的是裸串
             // 「INVENTORY_ADJUSTMENT 5a5f4e93-a8ac-461d-8e03-53f14952edae」,
             // 而这正是他要点「通过」去调整实际库存的那一单。
