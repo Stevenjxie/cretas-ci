@@ -5,6 +5,8 @@ const api = vi.hoisted(() => ({ get: vi.fn() }));
 const testRoute = reactive({ query: {} as Record<string, unknown> });
 vi.mock('vue-router', () => ({ useRoute: () => testRoute }));
 vi.mock('@/api/financeReport', () => ({ getShipmentSkuMargin: api.get }));
+import type { ShipmentSkuMargin } from '@/api/financeReport';
+import { i18n, preloadAllLocales } from '@/i18n';
 import Panel from '../ShipmentSkuMargin.vue';
 
 import { nuxtUiStubs } from '@/__tests__/helpers/nuxtUiStubs';
@@ -29,6 +31,30 @@ const payload = {
 function page() { return mount(Panel, { props: { factoryId: 'NEW', period: ['2026-10-01', '2026-10-31'], refreshKey: 0 }, global: { stubs } }); }
 beforeEach(() => { testRoute.query = {}; api.get.mockReset(); api.get.mockResolvedValue({ success: true, data: payload }); });
 describe('实际出货SKU毛利', () => {
+  it.each([
+    ['zh-CN', '2 条发货明细成本待补', '1 条发货明细成本待补'],
+    ['it-IT', 'Costo in attesa per 2 righe', 'Costo in attesa per una riga'],
+    ['en-US', 'Cost pending on 2 lines', 'Cost pending on one line'],
+  ] as const)('renders server reasons under %s', async (locale, total, reason) => {
+    const status: ShipmentSkuMargin['reconciliationStatus'] = 'COST_PENDING';
+    await preloadAllLocales();
+    const previous = i18n.global.locale.value;
+    i18n.global.locale.value = locale;
+    api.get.mockResolvedValue({ success: true, data: { ...payload, reconciliationStatus: status,
+      reconciliationMessage: '', pendingProductionCostMessage: total, financialStatement: null,
+      rows: [{ ...payload.rows[0], productName: 'A', cost: null, unavailableReason: reason }],
+    } });
+    const wrapper = page();
+    try {
+      await flushPromises();
+      expect(wrapper.get('.reconciliation').text()).toContain(total);
+      expect(wrapper.get('td .cost-reason').text()).toContain(reason);
+      if (locale !== 'zh-CN') expect(wrapper.get('.cost-reason').text()).not.toMatch(/\p{Script=Han}/u);
+    } finally {
+      wrapper.unmount();
+      i18n.global.locale.value = previous;
+    }
+  });
   it('保留出货金额，并显示独立退货事实与利润表的整月核对', async () => {
     api.get.mockResolvedValue({ success: true, data: { ...payload,
       reconciliationReturnedRevenue: 75, reconciliationReturnedCost: 38.08,

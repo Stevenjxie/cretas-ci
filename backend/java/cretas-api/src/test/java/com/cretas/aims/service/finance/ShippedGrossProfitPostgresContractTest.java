@@ -479,7 +479,7 @@ class ShippedGrossProfitPostgresContractTest extends ShipmentPostgresFixture {
         jdbc.update("UPDATE finished_goods_batches SET deleted_at=CURRENT_TIMESTAMP WHERE batch_number=? AND factory_id=?",
                 "RTN-current-1", F);
         var result = service.summarize(F, START, END);
-        assertThat(result.getStatus()).isEqualTo("COST_INCOMPLETE");
+        assertThat(result.getStatus()).isEqualTo(ShippedGrossProfitDTO.COST_INCOMPLETE);
         assertThat(result.getUnavailableReason()).contains("退货回库批次成本不完整", "缺少回库证据");
         assertThat(result.getRevenue()).isEqualByComparingTo("101");
         assertThat(result.getCost()).isNull();

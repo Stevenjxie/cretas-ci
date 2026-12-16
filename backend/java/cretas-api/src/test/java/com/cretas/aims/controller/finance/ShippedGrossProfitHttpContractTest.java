@@ -1,5 +1,6 @@
 package com.cretas.aims.controller.finance;
 
+import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.config.PriceSensitiveJacksonConfig;
@@ -32,11 +33,13 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.Optional;
 
+import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.*;
@@ -192,7 +195,7 @@ class ShippedGrossProfitHttpContractTest {
         when(repo.findShippedMovementsForLedger(F, START, END)).thenThrow(new BusinessException(409,
                 "出货批次扣库记录或单位不完整，本次未结转，请核对实际出货批次和数量"));
         call(true)
-                .andExpect(jsonPath("$.data.status").value("COST_INCOMPLETE"))
+                .andExpect(jsonPath("$.data.status").value(ShippedGrossProfitDTO.COST_INCOMPLETE))
                 .andExpect(jsonPath("$.data.revenue").value(143.10))
                 .andExpect(jsonPath("$.data.cost").value(nullValue()))
                 .andExpect(jsonPath("$.data.grossProfit").value(nullValue()))

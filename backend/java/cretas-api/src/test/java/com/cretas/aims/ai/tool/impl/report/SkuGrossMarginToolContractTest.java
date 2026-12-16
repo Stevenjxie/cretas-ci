@@ -1,5 +1,6 @@
 package com.cretas.aims.ai.tool.impl.report;
 
+import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolRbacEnforcer;
 import com.cretas.aims.ai.tool.ToolRbacGuard;
@@ -27,10 +28,12 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.*;
 
+import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -158,8 +161,10 @@ class SkuGrossMarginToolContractTest {
         salesRows.getFirst().put("pending_count", 1);
         JsonNode result = run("{}");
         JsonNode realized = item(result, "牛肉酱").get("realized");
-        assertEquals("COST_PENDING", realized.path("status").asText());
+        assertEquals(ShippedGrossProfitDTO.COST_PENDING, realized.path("status").asText());
         assertEquals(1, realized.path("pendingProductionCostCount").asInt());
+        assertEquals(com.cretas.aims.service.finance.FinanceReportText.say("shipped.unavailable.costPending", 1),
+                realized.path("reason").asText());
         assertDecimal("119", realized.get("totalRevenue"), "totalRevenue");
         assertFalse(realized.hasNonNull("marginRate"));
         assertFalse(realized.hasNonNull("grossProfit"));

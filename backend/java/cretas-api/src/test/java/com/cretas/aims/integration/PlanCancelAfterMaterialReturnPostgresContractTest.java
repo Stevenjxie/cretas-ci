@@ -1,5 +1,6 @@
 package com.cretas.aims.integration;
 
+import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import com.cretas.aims.dto.common.PageRequest;
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.MaterialConsumption;
@@ -79,6 +80,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import jakarta.persistence.EntityManager;
 
+import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -92,6 +94,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.IntStream;
 
+import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -400,7 +403,7 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
             assertThat(batchCost).containsEntry("costPending", true).containsEntry("totalCost", null);
         }
         var m67 = orderCostBreakdown.computeByBatch(F, batch.getBatchNumber(), false);
-        assertThat(m67.getCalculationStatus()).isEqualTo("COST_PENDING");
+        assertThat(m67.getCalculationStatus()).isEqualTo(ShippedGrossProfitDTO.COST_PENDING);
         assertThat(m67.getPendingProductionCostCount()).isEqualTo(1);
         assertThat(m67.getTotalCost()).isNull();
         var shipped = shipmentMargin.generate(F, day.minusDays(1), day);
@@ -467,7 +470,7 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
         assertThat(sku.getMarginRate()).isNull();
         assertThat(sku.getSources().get(0).getCost()).isEqualByComparingTo("6");
         var summary = shipmentMargin.summarize(F, day, day);
-        assertThat(summary.getStatus()).isEqualTo("COST_PENDING");
+        assertThat(summary.getStatus()).isEqualTo(ShippedGrossProfitDTO.COST_PENDING);
         assertThat(summary.getPendingProductionCostCount()).isEqualTo(1);
         assertThat(summary.getUnavailableReason()).contains("1");
         assertThat(summary.getRevenue()).isEqualByComparingTo("119");
