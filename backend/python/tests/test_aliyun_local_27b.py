@@ -1,4 +1,4 @@
-"""Operating reports share CHAT; SmartBI synthesis shares INSIGHTS."""
+"""Scheduled operating reports use non-stream INSIGHTS on local 27B."""
 import asyncio
 import datetime
 import json
@@ -109,6 +109,61 @@ def test_empty_chain(nodes, monkeypatch, path):
     assert not hits
     assert "AI 服务暂时不可用，请联系管理员。" in response.text
     assert "local_unavailable" in response.text and "local_busy" not in response.text
+
+
+@pytest.mark.parametrize("caller,automatic,expected", [
+    ("llm.report", True, 40),
+    ("llm.report", False, 15),
+    ("llm.chat", True, 15),
+    ("llm.chat", False, 15),
+])
+def test_operating_report_budget(nodes, monkeypatch, caller, automatic, expected):
+    api, hits, outcomes = nodes
+    monkeypatch.delenv("LLM_LOCAL_27B_CHAT_TIMEOUT_S", raising=False)
+    outcomes[1] = "ok"
+    payload = {"slot": "chat", "caller": caller, "messages": [{"role": "user", "content": "report"}]}
+    if automatic:
+        payload["automatic_report"] = True
+    assert api.post("/api/llm/chat", json=payload).status_code == 200
+    assert len(hits) == 1
+    assert outcomes["timeouts"][0] == pytest.approx(expected, abs=0.1)
+    assert "automatic_report" not in outcomes["bodies"][0]
+
+
+@pytest.mark.asyncio
+async def test_scheduled_report_yields_between_factories(nodes, monkeypatch):
+    api, hits, outcomes = nodes
+    waiters = {}
+    monkeypatch.setattr(r, "_LOCAL_WAITERS", waiters)
+    outcomes.update({1: "ok", 2: "ok", 3: "ok"})
+
+    def report(factory):
+        return api.post("/api/llm/chat", json={
+            "slot": "chat", "caller": "llm.report", "automatic_report": True,
+            "messages": [{"role": "user", "content": factory}],
+        })
+
+    assert report("first").status_code == 200
+    # A queued chat must keep its place even if the alternate node is free.
+    assert r._local_try_acquire(CANADA)
+    chat = asyncio.create_task(r.call_chain(r.SLOT.CHAT, {"messages": [{"role": "user", "content": "hi"}]}))
+    try:
+        for _ in range(10):
+            if waiters.get(CANADA):
+                break
+            await asyncio.sleep(0)
+        assert waiters.get(CANADA)
+        response = report("second")
+        assert response.status_code == 503
+        assert response.json()["data"]["reason"] == "local_busy"
+        assert len(hits) == 1
+    finally:
+        r._local_release(CANADA)
+        await chat
+    assert not waiters
+    assert len(hits) == 2
+    assert report("second").status_code == 200
+    assert len(hits) == 3
 
 
 def test_legacy_report_reasoning_only(nodes, monkeypatch):

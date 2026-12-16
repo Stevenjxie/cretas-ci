@@ -642,6 +642,16 @@ public class AIEnterpriseService {
         }
     }
 
+    @Transactional
+    public void retryBusyDailyReport(String factoryId, LocalDate day) {
+        if (!operatingReports.isFactory(factoryId)) return;
+        var target = operatingReports.busyDailyId(factoryId, day);
+        if (target.isEmpty()) return;
+        try (var ai = beginReportAudit(factoryId, true)) {
+            operatingReports.retryBusyDaily(factoryId, day, target.get());
+        }
+    }
+
     private void generateDailyReportUnaudited(String factoryId, LocalDate reportDate) {
         if (operatingReports.isFactory(factoryId)) {
             operatingReports.scheduled(factoryId, "daily", reportDate, reportDate);

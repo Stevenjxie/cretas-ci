@@ -66,6 +66,7 @@ class LLMRequest(BaseModel):
     # Falls back to the endpoint name so this generic proxy is never "unknown"
     # (was an 8.7M-token/30d attribution black hole — 2026-07-01 rules-gap heatmap).
     caller: Optional[str] = None
+    automatic_report: bool = False
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -223,6 +224,14 @@ async def chat(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
         raise HTTPException(status_code=400, detail="SOP vision requires the vision slot")
     if visual and not _egress_factory():
         return _missing_visual_factory()
+    # Only the scheduled operating report gets the local non-stream INSIGHTS budget.
+    if slot is SLOT.CHAT and req.caller == "llm.report" and req.automatic_report and not visual:
+        from aliyun_switch import aliyun_enabled
+        if not aliyun_enabled():
+            from common.llm_router import local_27b_has_waiters
+            if local_27b_has_waiters():
+                return _unavailable(LocalModelBusy(SLOT.INSIGHTS.value, ["scheduled report yielded"]))
+            slot = SLOT.INSIGHTS
     with llm_caller_context(req.caller or "llm_api.chat"), nullcontext() if visual else utterance_egress():
         try:
             if sop_vision:
