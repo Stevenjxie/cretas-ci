@@ -662,12 +662,27 @@ public class SseStreamingService {
                     // An unrelated new question still cancels a live choice, as before. Do not
                     // let the resolver write TIMEOUT for an expired choice before admission.
                     var existing = conversationService.getSession(factoryId, userId, request.getSessionId());
+                    if (existing != null && existing.isPresent() && existing.get().isClarificationChoice()
+                            && (existing.get().isExpired() || existing.get().getStatus()
+                                != com.cretas.aims.entity.conversation.ConversationSession.SessionStatus.ACTIVE)) {
+                        var options = existing.get().getCandidates();
+                        int index = com.cretas.aims.service.ClarificationChoiceMatcher.match(request.getUserInput(), options);
+                        if (index >= 0 && intentToolGroups != null && intentToolGroups.candidates(options.get(index).getIntentCode()) != null) {
+                            streamTerminalResponse(emitter, DynamicToolSelectionService.groupUnavailable(), startTime);
+                            return;
+                        }
+                    }
                     authorizedClarificationChoice = existing != null && existing.filter(s ->
                             s.isClarificationChoice() && !s.isExpired()).isPresent();
                 }
             }
             boolean pickedChoice = authorizedClarificationChoice
                     && ClarificationCandidateService.applyChoicePick(conversationService, request, factoryId, userId);
+            if (pickedChoice && intentToolGroups != null && intentToolGroups.candidates(request.getIntentCode()) != null
+                    && (request.getUserInput() == null || request.getUserInput().isBlank())) {
+                streamTerminalResponse(emitter, DynamicToolSelectionService.groupUnavailable(), startTime);
+                return;
+            }
             if (groupButton && (!pickedChoice || !buttonCode.equals(request.getIntentCode())
                     || !buttonQuestion.equals(request.getUserInput()))) {
                 streamTerminalResponse(emitter, DynamicToolSelectionService.groupUnavailable(), startTime);

@@ -34,7 +34,8 @@ public class ReportUploadedGrossProfitTool extends AbstractBusinessTool {
         supported.put("period", Map.of("type", "string", "description", "this_month、last_month、this_week、last_week"));
         // Generic extraction may fill dates only. Scope belongs to the structured decision.
         return ReportToolSchemas.withOptionalExtraction(Map.of(
-                "x-llm-extract-optional-only", List.of("startDate", "endDate"),
+                com.cretas.aims.service.execution.ToolDispatchService.STRUCTURED_DATES, true,
+                com.cretas.aims.service.execution.ToolDispatchService.EXTRACT_OPTIONAL_ONLY, List.of("startDate", "endDate"),
                 "type", "object",
                 "properties", UnsupportedScopeFilters.withDeclared(supported, UnsupportedScopeFilters.all()),
                 "required", List.of()));

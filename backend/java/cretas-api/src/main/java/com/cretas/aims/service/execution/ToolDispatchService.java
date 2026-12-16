@@ -779,8 +779,7 @@ public class ToolDispatchService {
                     request.getContext(), factoryId, userId, userRole);
 
             Map<String, Object> parametersSchema = tool.getParametersSchema();
-            boolean structuredDates = parametersSchema != null && List.of("startDate", "endDate")
-                    .equals(parametersSchema.get(EXTRACT_OPTIONAL_ONLY));
+            boolean structuredDates = parametersSchema != null && Boolean.TRUE.equals(parametersSchema.get(STRUCTURED_DATES));
             String userInputToUse = request.getUserInput();
             if (!structuredDates && matchResult != null && matchResult.getPreprocessedQuery() != null) {
                 PreprocessedQuery pq = matchResult.getPreprocessedQuery();
@@ -1092,6 +1091,21 @@ public class ToolDispatchService {
                 llmExtractedParams.keySet().removeIf(key -> params.get(key) != null
                         && !(params.get(key) instanceof String s && s.isBlank()));
             }
+            if (structuredDates) {
+                // Do not let an optional completion overwrite a bound model decision.
+                llmExtractedParams.keySet().removeIf(name -> params.get(name) != null);
+                Object from = llmExtractedParams.getOrDefault("startDate", params.get("startDate"));
+                Object to = llmExtractedParams.getOrDefault("endDate", params.get("endDate"));
+                if ((from != null || to != null) && !params.containsKey("channel")) {
+                    try {
+                        if (from == null || to == null || LocalDate.parse(from.toString()).isAfter(LocalDate.parse(to.toString()))) {
+                            return readTurnRefusal(intent, "NEED_MORE_INFO", com.cretas.aims.i18n.ChatReadMessages.text("period.invalid"));
+                        }
+                    } catch (java.time.format.DateTimeParseException invalid) {
+                        return readTurnRefusal(intent, "NEED_MORE_INFO", com.cretas.aims.i18n.ChatReadMessages.text("period.invalid"));
+                    }
+                }
+            }
             if (!llmExtractedParams.isEmpty()) {
                 params.putAll(llmExtractedParams);
                 log.info("合并 LLM 提取的参数: {}", llmExtractedParams.keySet());
@@ -1297,19 +1311,6 @@ public class ToolDispatchService {
                                 tool.getToolName());
                         return writeOutcomeUnknownResponse(intent, tool, extractToolFailureMessage(resultJson));
                     }
-                    if (toolSucceeded && attempt == 1 && !structuredDates && !llmExtractedParams.isEmpty()) {
-                        try {
-                            Map<String, Object> learnableParams = new HashMap<>(llmExtractedParams);
-                            if ("material_batch_query".equals(tool.getToolName())) learnableParams.remove("queryScope");
-                            if (!learnableParams.isEmpty()) {
-                                parameterExtractionLearningService.learnFromLLMExtraction(
-                                        factoryId, intent.getIntentCode(), userInputToUse, learnableParams);
-                            }
-                        } catch (Exception e) {
-                            log.warn("参数提取规则学习失败: {}", e.getMessage());
-                        }
-                    }
-
                     String toolFailureMessage = toolSucceeded ? null : extractToolFailureMessage(resultJson);
 
                     // 只有显式 Boolean true 才能审计为成功；无法确认的结果不得进入成功缓存。
@@ -1566,6 +1567,20 @@ public class ToolDispatchService {
 
             // 6. 解析 Tool 结果
             IntentExecuteResponse response = parseToolResultToResponse(resultJson, intent);
+            // A failed request or a report scope refusal must never train future requests.
+            if ("SUCCESS".equals(response.getStatus()) && retryCount == 0 && !structuredDates && !llmExtractedParams.isEmpty()) {
+                try {
+                    Map<String, Object> learnableParams = new HashMap<>(llmExtractedParams);
+                    if ("material_batch_query".equals(tool.getToolName())) learnableParams.remove("queryScope");
+                    if (!learnableParams.isEmpty()) {
+                        parameterExtractionLearningService.learnFromLLMExtraction(
+                                factoryId, intent.getIntentCode(), userInputToUse, learnableParams);
+                    }
+                } catch (Exception e) {
+                    log.warn("参数提取规则学习失败: {}", e.getMessage());
+                }
+            }
+
             // The legacy reply keeps its original field mask; pagination uses the parsed ReadPage.
             if ((access == null || access.price() == null)
                     && response.getReadPage() != null && visiblePriceKeys.contains("currentPage")) {
@@ -3121,6 +3136,8 @@ public class ToolDispatchService {
      * 12-15「哪个客户买得最多」: order_list 的 groupBy 只能靠工具里的整句子串猜, 换个说法就落回普通列表。
      */
     public static final String EXTRACT_OPTIONAL_ONLY = "x-llm-extract-optional-only";
+    /** Date-only model completion for scope-sensitive reports. */
+    public static final String STRUCTURED_DATES = "x-structured-dates-only";
 
     /** {@link #EXTRACT_OPTIONAL_ONLY} 点名且 schema 里确有的参数名; 有必填参数的工具不适用 (空)。 */
     static List<String> optionalOnlyNames(Map<String, Object> schema, Map<String, Object> properties, boolean optionalOnly) {
@@ -3291,7 +3308,11 @@ public class ToolDispatchService {
             );
 
             String systemPrompt = parameterExtractionPrompt(tool, addUnsupported);
-            if (groundRelativeDates) {
+            boolean structuredDates = Boolean.TRUE.equals(parametersSchema.get(STRUCTURED_DATES));
+            if (structuredDates) {
+                systemPrompt += "\n仅返回 startDate、endDate 两个含首尾的 yyyy-MM-dd 日期。单日两端相同，未指定期间省略。";
+            }
+            if (groundRelativeDates || structuredDates) {
                 systemPrompt += com.cretas.aims.service.FormRelativeDateResolver.calendarForPrompt(
                         LlmParameterGrounding.relativeDateToday());
             }
@@ -3325,6 +3346,10 @@ public class ToolDispatchService {
                                 }
                             }
                             if (!onlyNames.isEmpty()) raw.keySet().retainAll(onlyNames);
+                            if (structuredDates && !onlyNames.isEmpty()) {
+                                // ISO dates are validated at dispatch. Never derive dates from the utterance.
+                                return raw;
+                            }
                             // Grounding may discard a conflicting numeric id. Keep the refusal, never the id.
                             if (tool instanceof LeaveRequestWithdrawTool withdrawal
                                     && withdrawal.conflictingSubject(factoryId, raw, existingParams.get(TRUSTED_ACTOR_KEY))) {

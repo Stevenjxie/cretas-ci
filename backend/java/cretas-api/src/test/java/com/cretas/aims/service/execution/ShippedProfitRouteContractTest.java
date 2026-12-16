@@ -199,8 +199,18 @@ class ShippedProfitRouteContractTest {
     @ParameterizedTest @EnumSource(Entry.class)
     void timeout(Entry entry) throws Exception {
         setup(entry, "本月销售额", false, null, Map.of());
+        var extracted = mock(ChatCompletionResponse.class);
+        when(h.dispatchLlm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(extracted);
+        when(h.dispatchLlm.hasToolCalls(extracted)).thenReturn(true);
+        LocalDate month = LocalDate.now();
+        when(h.dispatchLlm.getFirstToolCall(extracted)).thenReturn(ToolCall.of("m","extract_parameters",
+                json.writeValueAsString(Map.of("otherFilter","本月销售额",
+                        "startDate", month.withDayOfMonth(1).toString(),
+                        "endDate", month.withDayOfMonth(month.lengthOfMonth()).toString()))));
         assertThat(send(ask("本月销售额"))).contains(SALES,"12345.67").doesNotContain("只支持全厂口径");
-        verify(sales).fetch(eq("F006"), any(), any());
+        LocalDate today = LocalDate.now();
+        verify(sales).fetch("F006", today.withDayOfMonth(1), today.withDayOfMonth(today.lengthOfMonth()));
+        verify(h.dispatchLlm).chatWithTools(anyString(), eq("本月销售额"), anyList());
         verifyNoInteractions(rules);
     }
 
@@ -238,6 +248,42 @@ class ShippedProfitRouteContractTest {
         assertThat(send(ask(q))).contains(SALES);
         verify(sales).fetchForChannel("F006",DAY,DAY,"线上");
         verifyNoInteractions(shipments);
+    }
+
+    @ParameterizedTest @EnumSource(Entry.class)
+    void expiredOrdinal(Entry entry) throws Exception {
+        setup(entry, QUESTION, true, SHIP, DATES);
+        var req = pick(false);
+        sessions.get(req.getSessionId()).setLastActiveAt(LocalDateTime.now().minusDays(1));
+        assertThat(send(req)).contains("NEED_CLARIFICATION");
+        verifyNoInteractions(shipments, sales, chooser);
+    }
+
+    @ParameterizedTest @EnumSource(Entry.class)
+    void pickTimeout(Entry entry) throws Exception {
+        setup(entry, QUESTION, true, null, Map.of());
+        assertThat(send(pick(false))).contains("NEED_CLARIFICATION","销售订单口径","发货口径");
+        verifyNoInteractions(shipments, sales);
+    }
+
+    @ParameterizedTest @EnumSource(Entry.class)
+    void refusedScopeDoesNotTeachDates(Entry entry) throws Exception {
+        String q = "2026-12-15 鸡肉发货毛利";
+        setup(entry, q, false, SHIP, Map.of("productName","鸡肉"));
+        var response = mock(ChatCompletionResponse.class);
+        when(h.dispatchLlm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(response);
+        when(h.dispatchLlm.hasToolCalls(response)).thenReturn(true);
+        when(h.dispatchLlm.getFirstToolCall(response)).thenReturn(ToolCall.of("d", "extract_parameters",
+                json.writeValueAsString(DATES)));
+        assertThat(send(ask(q))).contains("只支持全厂口径");
+        verifyNoInteractions(shipments, sales, rules);
+    }
+
+    @ParameterizedTest @EnumSource(Entry.class)
+    void unrequestedOtherFilterOnly(Entry entry) throws Exception {
+        setup(entry, "本月销售额", false, SALES, Map.of());
+        assertThat(send(ask("本月销售额"))).contains(SALES,"12345.67").doesNotContain("只支持全厂口径");
+        verifyNoInteractions(rules);
     }
 
     @Test void scopeIsNeverLearned() {

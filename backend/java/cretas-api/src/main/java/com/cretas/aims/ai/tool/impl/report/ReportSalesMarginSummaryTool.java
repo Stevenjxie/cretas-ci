@@ -61,7 +61,8 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
     public Map<String, Object> getParametersSchema() {
         // The group decision supplies channel and scope. Generic extraction may fill dates only.
         return ReportToolSchemas.withOptionalExtraction(Map.of(
-                "x-llm-extract-optional-only", List.of("startDate", "endDate"),
+                com.cretas.aims.service.execution.ToolDispatchService.STRUCTURED_DATES, true,
+                com.cretas.aims.service.execution.ToolDispatchService.EXTRACT_OPTIONAL_ONLY, List.of("startDate", "endDate"),
                 "type", "object",
                 "properties", UnsupportedScopeFilters.withDeclared(Map.of(
                         "startDate", Map.of("type", "string", "format", "date", "description", "所查销售期间的起始日期（含），yyyy-MM-dd"),

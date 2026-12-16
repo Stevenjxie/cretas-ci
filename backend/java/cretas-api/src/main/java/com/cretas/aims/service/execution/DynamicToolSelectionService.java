@@ -181,9 +181,6 @@ public class DynamicToolSelectionService {
                                 : !(value instanceof String)) return groupUnavailable();
                         context.put(entry.getKey(), value);
                     }
-                    if (arguments.containsKey("startDate") != arguments.containsKey("endDate")) return groupUnavailable();
-                    if (arguments.containsKey("startDate") && java.time.LocalDate.parse((String) arguments.get("startDate"))
-                            .isAfter(java.time.LocalDate.parse((String) arguments.get("endDate")))) return groupUnavailable();
                     request.setContext(context);
                 }
             }
