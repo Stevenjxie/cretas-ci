@@ -53,6 +53,18 @@ class VoucherAndFinanceReportRowScopeControllerContractTest {
     private VoucherController voucherController;
     private FinanceReportController reportController;
 
+    @Test
+    void scopedIncomeDoesNotQueryFactoryWideAdjustments() {
+        when(businessRowScope.creatorIds("F1")).thenReturn(List.of(7L));
+        when(statementAmountAccess.canView("F1", null)).thenReturn(true);
+        when(incomeStatementService.generate("F1",2026,11,2026,11,null))
+                .thenReturn(new com.cretas.aims.dto.finance.report.IncomeStatementDTO());
+
+        var result = reportController.incomeStatement("F1",2026,11,2026,11).getBody().getData();
+        assertThat(result.getCostAdjustmentMessage()).isNull();
+        verify(shipmentSkuMarginService, never()).costAdjustmentMessage(anyString(), any(), any());
+    }
+
     @BeforeEach
     void setUp() {
         voucherController = new VoucherController(voucherService, voucherRepository, voucherEntryRepository);

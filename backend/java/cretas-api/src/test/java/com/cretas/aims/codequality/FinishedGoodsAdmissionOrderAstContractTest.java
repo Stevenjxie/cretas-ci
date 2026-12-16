@@ -72,7 +72,8 @@ class FinishedGoodsAdmissionOrderAstContractTest {
             "ProductionPlanServiceImpl#stopProduction/2",
             "ProductionPlanServiceImpl#updateActualCosts/6",
             "ReturnOrderServiceImpl#createReturnOrder/4",
-            "ReturnOrderServiceImpl#completeReturnOrder/2",
+            // The two-argument overload delegates directly to the cost-aware admission point.
+            "ReturnOrderServiceImpl#completeReturnOrder/3",
             "SalesServiceImpl#closeShortShipment/4",
             "SalesServiceImpl#createDeliveryShipment/4",
             "SalesServiceImpl#shipDelivery/3",

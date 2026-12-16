@@ -22,6 +22,18 @@ const stubs = { ...nuxtUiStubs };
 function page() { return mount(Panel, { global: { stubs } }); }
 beforeEach(() => { auth.factoryId = 'NEW'; route.query = { ...link }; api.get.mockReset(); api.message.mockReset(); api.get.mockResolvedValue(result()); });
 describe('同厂同期间利润表', () => {
+  it('shows the adjustment note once and clears it on the next statement', async () => {
+    const message = 'Cost pending, adjusted in 2026-12';
+    api.get.mockResolvedValueOnce({ ...result(), data: { ...result().data, costAdjustmentMessage: message } });
+    const wrapper = page();
+    await flushPromises();
+    expect(wrapper.text().split(message)).toHaveLength(2);
+    expect(wrapper.text()).toContain('373.88');
+    await wrapper.get('button').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).not.toContain(message);
+    wrapper.unmount();
+  });
   it('链接直接请求10月，不扩成年度累计', async () => {
     const wrapper = page(); await flushPromises();
     expect(api.get).toHaveBeenCalledWith('NEW', 2026, 10, 2026, 10);

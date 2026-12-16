@@ -19,6 +19,7 @@ import com.cretas.aims.entity.inventory.PurchaseOrder;
 import com.cretas.aims.entity.inventory.ReturnOrder;
 import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.entity.inventory.WastageRecord;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.repository.PayrollRecordRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.VoucherRepository;
@@ -385,6 +386,7 @@ public class VoucherServiceImpl implements VoucherService {
                     .withCode("VOUCHER_ALREADY_REVERSED")
                     .withHint("如需查看冲销凭证, 请打开关联的红字冲销凭证");
         }
+        requireReversibleSource(v);
         if ("RETURN_REFUND".equals(v.getSourceBusinessType())) {
             throw new BusinessException(409, "客户退款凭证已有人工付款事实，不支持通用作废或冲销，请由财务核对")
                     .withCode("RETURN_REFUND_VOID_FORBIDDEN")
@@ -583,6 +585,7 @@ public class VoucherServiceImpl implements VoucherService {
      * original_voucher_id。冲销凭证状态直接 POSTED (冲销即生效)。
      */
     private void reversePostedVoucher(Voucher original, String reason, Long userId) {
+        requireReversibleSource(original);
         // 期间结账 gate: 原凭证日期落在 CLOSED 期间则拒绝冲销 (与 void/post 一致)。
         assertPeriodOpen(original.getFactoryId(), original.getVoucherDate());
         LocalDate reversalDate = original.getVoucherDate();
@@ -1115,6 +1118,15 @@ public class VoucherServiceImpl implements VoucherService {
         String year = String.valueOf(voucherDate != null ? voucherDate.getYear() : LocalDate.now().getYear());
         long maxSeq = voucherRepo.maxVoucherSequenceByFactoryIdAndYear(factoryId, year);
         return String.format("V-%s-%04d", year, maxSeq + 1);
+    }
+
+    // Re-closing the original month excludes these costs permanently. Their adjustment must stay posted.
+    private static void requireReversibleSource(Voucher voucher) {
+        if ("COST_ADJUSTMENT".equals(voucher.getSourceBusinessType())) {
+            throw new BusinessException(409, ErrorMessages.text("voucher.costAdjustmentLocked"))
+                    .withCode("COST_ADJUSTMENT_VOID_FORBIDDEN")
+                    .withHint(ErrorMessages.text("voucher.costAdjustmentLocked.hint"));
+        }
     }
 
     /**

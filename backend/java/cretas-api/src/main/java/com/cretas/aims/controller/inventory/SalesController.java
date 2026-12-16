@@ -186,6 +186,10 @@ public class SalesController {
                 .withHint("请前往仓储统一待入库任务，从 SALES_ORDER_CUSTOMER_SUPPLIED 来源任务收货");
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.finance.PendingFinishedCostService inboundCosts;
+
+    @org.springframework.transaction.annotation.Transactional
     @PostMapping("/finished-goods/opening")
     @Operation(summary = "E2E/期初成品入库")
     @RequirePermission("sales:read_write")
@@ -250,6 +254,9 @@ public class SalesController {
 
         // Delegate to service (which publishes FinishedGoodsCreatedEvent with sourceType)
         FinishedGoodsBatch created = salesService.createOpeningFinishedGoodsBatch(factoryId, batch, userId);
+        if (request.unitCost()!=null || request.documentRef()!=null) {
+            inboundCosts.atInbound(created,request.unitCost(),request.documentRef());
+        }
         return ApiResponse.success("期初成品入库成功", detachedFinishedGoods(created));
     }
 
@@ -1367,6 +1374,12 @@ public class SalesController {
             // producedQuantity 即实收数 (37); nominalQuantity 为标称数 (36).
             @Positive BigDecimal nominalQuantity,
             Boolean counterpartyConfirmed,
-            String inboundRemark) {
+            String inboundRemark, BigDecimal unitCost, String documentRef) {
+        public OpeningFinishedGoodsRequest(String productTypeId, String batchNumber, BigDecimal producedQuantity,
+                String unit, String packagingSpecId, LocalDate productionDate, String remark,
+                BigDecimal nominalQuantity, Boolean counterpartyConfirmed, String inboundRemark) {
+            this(productTypeId,batchNumber,producedQuantity,unit,packagingSpecId,productionDate,remark,
+                    nominalQuantity,counterpartyConfirmed,inboundRemark,null,null);
+        }
     }
 }

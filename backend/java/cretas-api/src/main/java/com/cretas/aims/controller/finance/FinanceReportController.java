@@ -163,8 +163,13 @@ public class FinanceReportController {
                     factoryId, startYear, startMonth, endYear, endMonth, null);
         }
         VoucherReportScope.applyMetadata(dto, creators != null);
-        return response.body(ApiResponse.success(statementAmountAccess.canView(factoryId, null)
-                ? dto : StatementAmountProjection.withoutAmounts(dto)));
+        boolean visible = statementAmountAccess.canView(factoryId, null);
+        // The adjustment ledger is factory-wide and has no voucher creator scope.
+        if (visible && creators == null) {
+            dto.setCostAdjustmentMessage(shipmentSkuMarginService.costAdjustmentMessage(factoryId,
+                    LocalDate.of(startYear, startMonth, 1), java.time.YearMonth.of(endYear, endMonth).atEndOfMonth()));
+        }
+        return response.body(ApiResponse.success(visible ? dto : StatementAmountProjection.withoutAmounts(dto)));
     }
 
     /**

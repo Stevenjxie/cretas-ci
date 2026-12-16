@@ -66,6 +66,9 @@ import java.util.stream.Collectors;
 
 @Service
 public class ReturnOrderServiceImpl implements ReturnOrderService {
+    @org.springframework.context.annotation.Lazy
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.finance.PendingFinishedCostService inboundCosts;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.inventory.FinishedGoodsReservationLock finishedGoodsReservationLock;
@@ -1631,6 +1634,13 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
     @Override
     @Transactional
     public ReturnOrder completeReturnOrder(String factoryId, String returnOrderId) {
+        return completeReturnOrder(factoryId,returnOrderId,java.util.Map.of());
+    }
+
+    @Override
+    @Transactional
+    public ReturnOrder completeReturnOrder(String factoryId, String returnOrderId, java.util.Map<Long,InboundCost> costs) {
+        var remaining = new java.util.HashMap<>(costs);
         if (finishedGoodsReservationLock != null) {
             finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
         }
@@ -1659,6 +1669,10 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         if (withGoods && order.getReturnType() == ReturnType.SALES_RETURN) {
             validateExistingSalesReturnShipmentEvidence(factoryId, order);
             resolvedSalesReturnLines = resolveSalesReturnSources(factoryId, order);
+            // Every validated return line references a stock batch. Its price is owned by that source.
+            if (!remaining.isEmpty()) {
+                throw com.cretas.aims.service.finance.PendingFinishedCostService.knownCost();
+            }
         }
         if (withGoods) {
             // Deferred AR/AP冲减 from approve.
@@ -1762,6 +1776,9 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
                         com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.recordVia(finishedGoodsInboundLedger, savedReturn, item.getQuantity(),
                                 com.cretas.aims.entity.inventory.FinishedGoodsInboundLedger.SourceType.SALES_RETURN_IN, "RETURN_ORDER", order.getReturnNumber(),
                                 order.getApprovedBy());
+                        if (savedReturn.getUnitCost()!=null && inboundCosts!=null) {
+                            inboundCosts.holdClosedReturn(savedReturn,order.getReturnNumber());
+                        }
                         savedCount++;
                     }
                 } catch (BusinessException e) {
@@ -1826,6 +1843,9 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
             }
         }
 
+        if (!remaining.isEmpty() || costs.values().stream().anyMatch(java.util.Objects::isNull)) {
+            throw com.cretas.aims.service.finance.PendingFinishedCostService.invalidInbound();
+        }
         order.setStatus(ReturnOrderStatus.COMPLETED);
         log.info("完成退货单: returnOrderId={}, returnNumber={}, withGoods={}", returnOrderId, order.getReturnNumber(), withGoods);
         return returnOrderRepository.save(order);

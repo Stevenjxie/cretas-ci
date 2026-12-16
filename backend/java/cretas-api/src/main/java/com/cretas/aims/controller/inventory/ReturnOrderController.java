@@ -161,8 +161,10 @@ public class ReturnOrderController {
     @Operation(summary = "完成退货单")
     public ApiResponse<ReturnOrder> completeReturnOrder(
             @PathVariable @NotBlank String factoryId,
-            @PathVariable @NotBlank String returnOrderId) {
-        ReturnOrder order = returnOrderService.completeReturnOrder(factoryId, returnOrderId);
+            @PathVariable @NotBlank String returnOrderId,
+            @RequestBody(required=false) java.util.Map<Long,ReturnOrderService.InboundCost> costs) {
+        ReturnOrder order = costs==null ? returnOrderService.completeReturnOrder(factoryId, returnOrderId)
+                : returnOrderService.completeReturnOrder(factoryId,returnOrderId,costs);
         return ApiResponse.success("退货单已完成", order);
     }
 
