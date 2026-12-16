@@ -552,6 +552,7 @@ public class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFix
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans={true,false})
     void transferWaiting(boolean planned) {
+        tenant(OTHER);
         var source = em.find(FinishedGoodsBatch.class,own.batch());
         source.setUnitCost(null);
         if (planned) source.setProductionPlanId("plan");
