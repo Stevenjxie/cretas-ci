@@ -61,6 +61,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AiTurnAuditWiringContractTest {
     private static final String EXECUTE = "/api/mobile/F-AUDIT/ai-intents/execute";
     private static final String TOOL = "production_batch_count";
+    private static final String MARKER = "918273";
+    private static final String READ_RESULT = "{\"success\":true,\"data\":{\"count\":" + MARKER + "}}";
     private static final String INTENT = "PRODUCTION_BATCH_COUNT_QUERY";
     private static final String DENIAL = "当前账号没有生产计划查看权限。";
     private static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules();
@@ -86,7 +88,7 @@ class AiTurnAuditWiringContractTest {
             if (context.containsKey("toolResult")) return JSON.writeValueAsString(context.get("toolResult"));
             return Boolean.TRUE.equals(context.get("deny"))
                     ? JSON.writeValueAsString(Map.of("success", false, "errorCode", 403, "error", DENIAL))
-                    : "{\"success\":true,\"data\":{\"count\":58}}";
+                    : READ_RESULT;
         });
         AIIntentConfig intent = AIIntentConfig.builder().intentCode(INTENT).toolName(TOOL).build();
 
@@ -118,14 +120,17 @@ class AiTurnAuditWiringContractTest {
                 var invocation = ToolInvocationEntry.Invocation.of(
                                 ToolInvocationEntry.Site.TOOL_DISPATCH_B, tool, new ToolCall(), input.getContext())
                         .readOnly(new WriteGuardService()).role(Optional::empty);
-                String result;
-                if (Boolean.TRUE.equals(input.getContext().get("cacheHit"))) {
-                    result = ToolInvocationEntry.replayRead(invocation, "{\"success\":true,\"data\":{\"count\":58}}");
-                    org.mockito.Mockito.verify(tool, org.mockito.Mockito.never()).execute(any(), any());
-                } else {
-                    result = ToolInvocationEntry.invoke(invocation);
+                boolean cacheHit = Boolean.TRUE.equals(input.getContext().get("cacheHit"));
+                try {
+                    String result = cacheHit ? ToolInvocationEntry.replayRead(invocation, READ_RESULT)
+                            : ToolInvocationEntry.invoke(invocation);
+                    answer = dispatch.parseToolResultToResponse(result, intent);
+                } catch (ToolInvocationEntry.Refused refused) {
+                    answer = ReflectionTestUtils.invokeMethod(dispatch, "invocationRefusal", tool, intent, refused);
                 }
-                answer = dispatch.parseToolResultToResponse(result, intent);
+                if (cacheHit) {
+                    org.mockito.Mockito.verify(tool, org.mockito.Mockito.never()).execute(any(), any());
+                }
                 if (Boolean.TRUE.equals(input.getContext().get("wrapped"))) {
                     answer.setStatus("SUCCESS");
                 }
@@ -251,16 +256,46 @@ class AiTurnAuditWiringContractTest {
 
     @ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({"false,false", "true,false", "false,true", "true,true"})
+    void allowedReadExposesMarker(boolean sse, boolean cacheHit) throws Exception {
+        enqueueCompletion("{\"model\":\"test\"}");
+        assertThat(execute(sse, Map.of("cacheHit", cacheHit), "SUCCESS").getIsSuccess()).isTrue();
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"false,false", "true,false", "false,true", "true,true"})
     void auditsFinalReadGateRefusal(boolean sse, boolean cacheHit) throws Exception {
+        assertReadRefusal(sse, cacheHit, false);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void refusesCachedReadBeforeReplay(boolean sse) throws Exception {
+        assertReadRefusal(sse, true, true);
+    }
+
+    private void assertReadRefusal(boolean sse, boolean cacheHit, boolean before) throws Exception {
         var previous = ToolInvocationEntry.readPermissionHook();
         var hook = mock(ToolInvocationEntry.ReadPermissionHook.class);
-        when(hook.beforeRead(any(), any(), any())).thenReturn(Optional.empty());
-        when(hook.afterRead(any(), any(), any(), any())).thenThrow(new IllegalStateException());
+        if (before) {
+            when(hook.beforeRead(any(), any(), any())).thenThrow(new IllegalStateException());
+        } else {
+            when(hook.beforeRead(any(), any(), any())).thenReturn(Optional.empty());
+            when(hook.afterRead(any(), any(), any(), any())).thenThrow(new IllegalStateException());
+        }
         when(hook.failClosed(any())).thenReturn(true);
         ToolInvocationEntry.installReadPermissionHook(hook);
         try {
             enqueueCompletion("{\"model\":\"test\"}");
             AIAuditLog row = execute(sse, Map.of("cacheHit", cacheHit), "PERMISSION_DENIED");
+            org.mockito.Mockito.verify(hook).failClosed(any());
+            if (before) {
+                org.mockito.Mockito.verify(hook, org.mockito.Mockito.never()).afterRead(any(), any(), any(), any());
+            } else {
+                org.mockito.Mockito.verify(hook).afterRead(any(), any(), any(), org.mockito.ArgumentMatchers.eq(READ_RESULT));
+            }
+            assertThat(row.getToolCalls()).doesNotContain(MARKER);
+            assertThat(row.getErrorMessage()).doesNotContain(MARKER);
+            assertThat(JSON.writeValueAsString(row)).as("all AI_TURN fields").doesNotContain(MARKER);
             assertThat(row.getToolCalls()).contains("\"tool\":\"" + TOOL + "\"");
             assertToolOutcome(row, "REFUSED_PERMISSION");
             assertThat(row.getErrorMessage()).contains("PERMISSION_DENIED");
@@ -289,11 +324,21 @@ class AiTurnAuditWiringContractTest {
         if (sse) {
             MvcResult pending = result.andExpect(request().asyncStarted()).andReturn();
             pending.getAsyncResult(10_000);
-            mvc.perform(asyncDispatch(pending)).andExpect(status().isOk())
-                    .andExpect(content().string(containsString("event:complete")))
-                    .andExpect(content().string(containsString("\"status\":\"" + expectedStatus + "\"")));
+            result = mvc.perform(asyncDispatch(pending)).andExpect(content().string(containsString("event:complete")));
+        }
+        result.andExpect(status().isOk());
+        if (context.containsKey("cacheHit")) {
+            var body = assertThat(result.andReturn().getResponse().getContentAsString()).as(sse ? "SSE stream" : "/execute body");
+            if ("SUCCESS".equals(expectedStatus)) {
+                body.contains(MARKER);
+            } else {
+                body.doesNotContain(MARKER);
+            }
+        }
+        if (sse) {
+            result.andExpect(content().string(containsString("\"status\":\"" + expectedStatus + "\"")));
         } else {
-            result.andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value(expectedStatus));
+            result.andExpect(jsonPath("$.data.status").value(expectedStatus));
         }
         AIAuditLog row = rows.poll(10, TimeUnit.SECONDS);
         assertThat(row).isNotNull();
