@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.ai.client.PythonLLMClient;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.ToolExecutor;
@@ -409,11 +411,11 @@ public class SlotFillingServiceImpl implements SlotFillingService {
 
             @SuppressWarnings("unchecked")
             Map<String, Object> parsed = SLOT_OBJECT_MAPPER.readValue(json, Map.class);
-            log.info("LLM 抽参成功: input='{}', extracted={}", userInput, parsed);
+            log.info("LLM 抽参成功: {}", intentInputSummary(userInput));
             return parsed;
         } catch (Exception e) {
             log.warn("LLM 抽参失败 (退化为 NEED_MORE_INFO): input='{}', error={}",
-                userInput, e.getMessage());
+                intentInputSummary(userInput), e.getMessage());
             return Collections.emptyMap();
         }
     }

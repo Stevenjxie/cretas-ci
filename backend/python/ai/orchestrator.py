@@ -580,7 +580,8 @@ class Orchestrator:
         线上「10月一共生产了多少批，总产量多少公斤」: 批次数与产量分属两个只读功能, 没有一个功能两样都给,
         模型就把概率压在「以上都不是」(0.46) 上, 结果出了二选一的按钮, 一个数都没给。
         模型选中的是 ≥2 项的组合、概率够且唯一最高 ⇒ 交 Java 逐项只读执行
-        (Java 再按自己的工具登记核一遍是不是只读, 逐项过权限与遮价), 否则保留原决策。
+        (Java 再按自己的工具登记核一遍是不是只读, 逐项过权限与遮价)。
+        同样门槛的单项只可纠正已有默认读，不能替代澄清或写确认。
         ⛔ 不看原话: 候选、组合、选不选都由模型给的概率定; 写意图不进组合; 「必须先问」的信号在时不问这道题。
         """
         audit = {"selected": [], "reason": "not_applicable"}
@@ -650,7 +651,9 @@ class Orchestrator:
                     "+".join(winner) or "NONE", p, readable)
         if isinstance(log, dict):
             log["multi_read"] = readable
-        if len(winner) < 2 or p < threshold or any(v >= p for k, v in dist.items() if k != winner):
+        single = len(winner) == 1
+        if (not winner or (single and not defaults) or p < threshold
+                or any(v >= p for k, v in dist.items() if k != winner)):
             timing["multiReadDeclined"] = 1
             return decline("incomplete_or_uncertain")
         # r2 (F4): 与 bestMatch 同一份规范化 (_build_result 也这样做); 退役 / 规范化后重复 / 不在可见意图里 ⇒ 不合并
@@ -660,6 +663,13 @@ class Orchestrator:
             timing["multiReadDeclined"] = 1
             return decline("invalid_set")
         winner = tuple(canonical)
+        if single:
+            original = resolved.bestMatch.intentCode
+            if (original not in by_code or _is_write_row(by_code[original])
+                    or winner[0] not in reads or _is_write_row(by_code[winner[0]])):
+                return decline("invalid_set")
+            if winner[0] == original:
+                return decline("same_read")
         cands = [CandidateIntentDto(
             intentCode=c, intentName=by_code[c].get("intent_name") or c, intentCategory=by_code[c].get("intent_category"),
             confidence=round(float(p), 4), matchMethod=MatchMethod.LLM, description=by_code[c].get("description"),
@@ -668,14 +678,22 @@ class Orchestrator:
         multi_timing = {k: v for k, v in timing.items()
                         if k not in ("decisionNoSelection", "purposeConfirmationOnly", "decisionMultiChoiceOnly",
                                      "decisionNone")}
-        multi_timing.update({"multiRead": 1, "multiReadExecute": 1, "multiReadCount": len(winner),
-                             # Java 侧按它的工具登记再核一遍: 任何一项是写 ⇒ 不执行 (MultiReadAnswerService)
-                             "purposeReadOnly": 1, "totalMs": int((time.time() - t0) * 1000)})
+        multi_timing.update({"purposeReadOnly": 1, "totalMs": int((time.time() - t0) * 1000)})
+        if not single:
+            multi_timing.update({"multiRead": 1, "multiReadExecute": 1, "multiReadCount": len(winner)})
         result = self._build_result(query=query, top_candidates=cands, method=MatchMethod.LLM,
                                     visible_intents=visible_intents, min_confidence=0.0, timing=multi_timing)
         if result.bestMatch is None or result.bestMatch.intentCode != winner[0]:
             timing["multiReadDeclined"] = 1
             return decline("invalid_primary")
+        if single:
+            result.questionType = resolved.questionType
+            result.timingMs["multiReadSingleOverride"] = 1
+            audit.update(reason="single_override", selected=list(winner))
+            if isinstance(log, dict):
+                log["gate"] = "multi_read_single"
+            logger.info("multiReadSingleOverride=1 from=%s to=%s p=%.4f", original, winner[0], p)
+            return result
         audit.update(reason="complete_set", selected=list(winner))
         # r2 (F2): Java 不合并时回到改动前的澄清按钮 —— 按钮用的就是这份候选 (改动前那次澄清的 topCandidates)
         result.topCandidates = list(resolved.topCandidates or [])

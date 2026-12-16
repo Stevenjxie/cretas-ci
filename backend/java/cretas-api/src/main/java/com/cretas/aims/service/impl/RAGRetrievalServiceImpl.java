@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.dto.rag.RAGCandidateDTO;
 import com.cretas.aims.dto.rag.RAGExampleDTO;
 import com.cretas.aims.entity.config.AIIntentConfig;
@@ -121,7 +123,7 @@ public class RAGRetrievalServiceImpl implements RAGRetrievalService {
 
             long latency = System.currentTimeMillis() - startTime;
             log.debug("RAG retrieval completed: factory={}, input='{}', found {} candidates in {}ms",
-                    factoryId, truncate(userInput, 30), candidates.size(), latency);
+                    factoryId, intentInputSummary(userInput), candidates.size(), latency);
 
             return candidates;
 
@@ -232,7 +234,7 @@ public class RAGRetrievalServiceImpl implements RAGRetrievalService {
 
             if (confValue >= minConfidence) {
                 log.debug("Direct hash match found: input='{}', intent={}, confidence={}",
-                        truncate(userInput, 30), match.getIntentCode(), confValue);
+                        intentInputSummary(userInput), match.getIntentCode(), confValue);
 
                 return Optional.of(RAGCandidateDTO.fromLearnedExpression(
                         match.getExpression(),
@@ -262,7 +264,7 @@ public class RAGRetrievalServiceImpl implements RAGRetrievalService {
                         double confValue = confidence != null ? confidence.doubleValue() : similarity;
 
                         log.debug("Direct semantic match found: input='{}', intent={}, similarity={}",
-                                truncate(userInput, 30), expr.getIntentCode(), similarity);
+                                intentInputSummary(userInput), expr.getIntentCode(), similarity);
 
                         return Optional.of(RAGCandidateDTO.fromLearnedExpression(
                                 expr.getExpression(),

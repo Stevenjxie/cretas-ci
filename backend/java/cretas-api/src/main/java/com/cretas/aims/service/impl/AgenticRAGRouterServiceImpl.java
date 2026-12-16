@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.dto.ai.ConsultationType;
 import com.cretas.aims.dto.ai.RAGRouteResult;
 import com.cretas.aims.service.AgenticRAGRouterService;
@@ -69,7 +71,7 @@ public class AgenticRAGRouterServiceImpl implements AgenticRAGRouterService {
 
         String normalizedInput = userInput.trim().toLowerCase();
         log.info("🔀 RAG路由开始: input='{}'",
-                userInput.length() > 50 ? userInput.substring(0, 50) + "..." : userInput);
+                intentInputSummary(userInput));
 
         // 计算各类型的匹配分数
         Map<ConsultationType, Integer> scores = new EnumMap<>(ConsultationType.class);
@@ -170,7 +172,7 @@ public class AgenticRAGRouterServiceImpl implements AgenticRAGRouterService {
 
     @Override
     public String executeKnowledgeSearch(String userInput, RAGRouteResult routeResult) {
-        log.info("📚 执行知识库检索: query='{}'", routeResult.getSuggestedSearchQuery());
+        log.info("📚 执行知识库检索: query='{}'", intentInputSummary(routeResult.getSuggestedSearchQuery()));
 
         // TODO: 集成向量知识库检索
         // 当前返回占位符响应，后续集成 Elasticsearch 或向量数据库
@@ -198,7 +200,7 @@ public class AgenticRAGRouterServiceImpl implements AgenticRAGRouterService {
 
     @Override
     public String executeWebSearch(String userInput, RAGRouteResult routeResult) {
-        log.info("🌐 执行网络搜索: query='{}'", routeResult.getSuggestedSearchQuery());
+        log.info("🌐 执行网络搜索: query='{}'", intentInputSummary(routeResult.getSuggestedSearchQuery()));
 
         // TODO: 集成网络搜索 API (如 SerpAPI, Google Custom Search 等)
         // 当前返回占位符响应

@@ -1,5 +1,7 @@
 package com.cretas.aims.service.calibration.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.service.calibration.ToolResultValidatorService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -63,10 +65,8 @@ public class ToolResultValidatorServiceImpl implements ToolResultValidatorServic
             Map<String, Object> params,
             String resultJson
     ) {
-        log.info("🔍 开始验证工具结果: tool={}, userInput={}", toolName, userInput);
-        log.info("原始结果 JSON (前500字符): {}",
-                resultJson != null && resultJson.length() > 500 ?
-                        resultJson.substring(0, 500) + "..." : resultJson);
+        log.info("🔍 开始验证工具结果: tool={}, {}, resultLength={}", toolName,
+                intentInputSummary(userInput), resultJson == null ? 0 : resultJson.length());
 
         try {
             // 1. 解析结果

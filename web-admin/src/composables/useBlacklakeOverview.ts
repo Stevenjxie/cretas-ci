@@ -8,7 +8,7 @@ import type { PythonServiceError } from '@/api/smartbi/common';
 import { getFactoryExternalAuthorizations, isExternalAuthorized } from '@/api/externalIntegrations';
 import { i18n } from '@/i18n';
 
-export function useBlacklakeOverview(factoryId: Ref<string>) {
+export function useBlacklakeOverview(factoryId: Ref<string>, canReadOverview: Ref<boolean> = ref(true)) {
   const native = inject(explicitNativeBiSource, ref(false));
   const { t } = i18n.global;
   const source = ref<'pending' | 'native' | 'blacklake' | 'failed'>('pending');
@@ -19,7 +19,7 @@ export function useBlacklakeOverview(factoryId: Ref<string>) {
   const costLoading = ref(false);
   const refresh = ref(0);
 
-  watch([factoryId, refresh, native], async ([factory, , useNative], _, onCleanup) => {
+  watch([factoryId, refresh, native, canReadOverview], async ([factory, , useNative, allowed], _, onCleanup) => {
     let cancelled = false;
     onCleanup(() => { cancelled = true; });
     source.value = factory && !useNative ? 'pending' : 'native';
@@ -30,6 +30,21 @@ export function useBlacklakeOverview(factoryId: Ref<string>) {
     costLoading.value = false;
     if (!factory || useNative) return;
 
+    // Lack of analytics access says nothing about which production source the factory uses.
+    async function resolveRestrictedSource() {
+      try {
+        const authorizations = await getFactoryExternalAuthorizations(factory, true);
+        if (cancelled) return;
+        const isBlacklake = isExternalAuthorized(authorizations, 'blacklake');
+        source.value = isBlacklake ? 'blacklake' : 'native';
+        if (isBlacklake) error.value = t('common.dashboard.blacklake.permissionDenied');
+      } catch {
+        if (cancelled) return;
+        source.value = 'failed';
+        error.value = t('common.dashboard.blacklake.sourceUnavailable');
+      }
+    }
+    if (!allowed) return resolveRestrictedSource();
     try {
       const result = await getExternalProductionOverview(factory);
       if (cancelled) return;
@@ -38,17 +53,7 @@ export function useBlacklakeOverview(factoryId: Ref<string>) {
     } catch (cause) {
       if (cancelled) return;
       if ((cause as PythonServiceError | undefined)?.status === 403) {
-        try {
-          const authorizations = await getFactoryExternalAuthorizations(factory, true);
-          if (cancelled) return;
-          const isBlacklake = isExternalAuthorized(authorizations, 'blacklake');
-          source.value = isBlacklake ? 'blacklake' : 'native';
-          if (isBlacklake) error.value = t('common.dashboard.blacklake.permissionDenied');
-        } catch {
-          if (cancelled) return;
-          source.value = 'failed';
-          error.value = t('common.dashboard.blacklake.sourceUnavailable');
-        }
+        return resolveRestrictedSource();
       } else {
         source.value = 'failed';
         error.value = cause instanceof Error && cause.message

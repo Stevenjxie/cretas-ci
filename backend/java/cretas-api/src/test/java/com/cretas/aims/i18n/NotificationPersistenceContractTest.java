@@ -166,23 +166,24 @@ class NotificationPersistenceContractTest {
                         factory.equals("F-LEFT") ? "en-US" : "it-IT");
             }
             var scanner = transactionalProxy(new ReminderScanService(sales, reminders, db), ReminderScanService.class);
-            var barrier = new CyclicBarrier(2);
-            long elapsed;
-            try (var workers = Executors.newFixedThreadPool(2)) {
-                long start = System.nanoTime();
-                var first = workers.submit(() -> scanWithOccupiedPool(scanner, pool, barrier, "F-LEFT", today));
-                var second = workers.submit(() -> scanWithOccupiedPool(scanner, pool, barrier, "F-RIGHT", today));
-                assertThat(first.get(8, TimeUnit.SECONDS)).isEqualTo(1);
-                assertThat(second.get(8, TimeUnit.SECONDS)).isEqualTo(1);
-                elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            // Check before either transaction can leave the rendezvous, both before and after scanning.
+            var barrier = new CyclicBarrier(2, () ->
+                    assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isEqualTo(2));
+            var workers = Executors.newFixedThreadPool(2);
+            try {
+                // Deadlock guards only. Scheduling time on a busy runner is not a latency contract.
+                var first = workers.submit(() -> scanWithOccupiedPool(scanner, barrier, "F-LEFT", today));
+                var second = workers.submit(() -> scanWithOccupiedPool(scanner, barrier, "F-RIGHT", today));
+                assertThat(first.get(15, TimeUnit.SECONDS)).isEqualTo(1);
+                assertThat(second.get(15, TimeUnit.SECONDS)).isEqualTo(1);
+            } finally {
+                workers.shutdownNow();
             }
             assertThat(sql.queryForList("select source_order from reminders", String.class))
                     .containsExactlyInAnyOrder("F-LEFT", "F-RIGHT");
-            System.out.printf("R3 reminder saturation: 2 business connections, 2 commits, elapsedMs=%d%n", elapsed);
             assertThat(sql.queryForList("select title from notifications", String.class))
                     .containsExactlyInAnyOrder("[Payment reminder] Sales order F-LEFT",
                             "[Promemoria incasso] Ordine di vendita F-RIGHT");
-            assertThat(elapsed).isLessThan(1_000);
         } finally {
             sql = null;
         }
@@ -272,17 +273,25 @@ class NotificationPersistenceContractTest {
         assertThat(sql.queryForObject("select count(*) from reminders", Long.class)).isEqualTo(9L);
     }
 
-    private int scanWithOccupiedPool(ReminderScanService scanner, HikariDataSource pool, CyclicBarrier barrier,
+    private int scanWithOccupiedPool(ReminderScanService scanner, CyclicBarrier barrier,
                                      String factory, LocalDate today) {
         return new TransactionTemplate(manager).execute(status -> {
-            try {
-                barrier.await(5, TimeUnit.SECONDS);
-                assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isEqualTo(2);
-            } catch (Exception e) {
-                throw new IllegalStateException(e);
-            }
-            return scanner.scanFactory(factory, today);
+            awaitBothScans(barrier);
+            int created = scanner.scanFactory(factory, today);
+            awaitBothScans(barrier); // Neither connection can return to the pool during the other scan.
+            return created;
         });
+    }
+
+    private static void awaitBothScans(CyclicBarrier barrier) {
+        try {
+            barrier.await(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        } catch (java.util.concurrent.BrokenBarrierException | java.util.concurrent.TimeoutException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @ParameterizedTest

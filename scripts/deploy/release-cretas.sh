@@ -80,6 +80,9 @@ BASE_SHA=
 TESTS=
 PHASE=all
 PROD_CONFIRM=
+EMERGENCY_SKIP_FRONTLINE_CLICK=false
+FRONTLINE_REASON=
+FRONTLINE_LEDGER="$HOME/agent-queue/organizer/release-requests.md"
 PARALLEL_CONFIRM=
 ORDER=backend-first
 ORDER_EXPLICIT=false
@@ -114,6 +117,7 @@ Usage:
     [--phase build|deploy|all] \
     [--order backend-first|web-first] \
     [--stage-backend YES-STAGE] \
+    [--emergency-skip-frontline-click "single-line reason"] \
     [--no-prefer-ci-artifact] \
     [--remote-build <ssh-alias>] \
     [--parallel-if-independent YES-INDEPENDENT-SERVICES]
@@ -141,6 +145,12 @@ while [ "$#" -gt 0 ]; do
         --tests) TESTS=${2:-}; shift 2 ;;
         --phase) PHASE=${2:-}; shift 2 ;;
         --confirm-prod) PROD_CONFIRM=${2:-}; shift 2 ;;
+        --emergency-skip-frontline-click)
+            if [ "$EMERGENCY_SKIP_FRONTLINE_CLICK" = true ] || [[ ${2:-} == --* || ! ${2:-} =~ [^[:space:]] || ${2:-} =~ [[:cntrl:]] ]]; then
+                echo 'ERROR: --emergency-skip-frontline-click requires one single-line reason' >&2
+                exit 2
+            fi
+            EMERGENCY_SKIP_FRONTLINE_CLICK=true; FRONTLINE_REASON=$2; shift 2 ;;
         --parallel-if-independent) PARALLEL_CONFIRM=${2:-}; shift 2 ;;
         --order) ORDER=${2:-}; ORDER_EXPLICIT=true; shift 2 ;;
         --stage-backend) STAGE_BACKEND_CONFIRM=${2:-}; shift 2 ;;
@@ -234,6 +244,9 @@ else
 fi
 
 REPORT_ROOT=${CRETAS_RELEASE_REPORT_DIR:-$HOME/.cache/cretas/release-reports}
+if [ "$EMERGENCY_SKIP_FRONTLINE_CLICK" = true ] && { [ "$PHASE" = build ] || [ "$COMPONENTS" = java ]; }; then
+    refuse_before_report "--emergency-skip-frontline-click is only valid for a web deployment"
+fi
 REPORT_PATH=${CRETAS_RELEASE_REPORT_PATH:-$REPORT_ROOT/cretas-$(date +%s)-$$.json}
 RUN_LOG_DIR=${CRETAS_RELEASE_LOG_DIR:-$REPORT_ROOT/logs-$(date +%s)-$$}
 mkdir -p "$RUN_LOG_DIR" "$(dirname "$REPORT_PATH")"
@@ -1100,6 +1113,85 @@ capture_verification() {
     WEB_HTTP=$(sed -n 's/^WEB_HTTP=//p' "$log" | tail -1)
 }
 
+frontline_cost_seconds() {
+    # Reviewed wall-clock cost, not a caller override. Unknown rebuild cost stays hard.
+    local web_only=255 full=unknown stage health
+    # No pipe: a failed curl must fail this function (pipe tails swallow rc).
+    health=$(curl --noproxy '*' -fsS --max-time 3 http://127.0.0.1:13010/_stage/health) || return 1
+    stage=$(node -pe 'const s=JSON.parse(process.argv[1]); s.status==="up"?s.sha:""' "$health") || return 1
+    [[ "$stage" =~ ^[0-9a-f]{40}$ ]] || return 1
+    if git -C "$PROJECT_ROOT" diff --quiet "$stage" "$HEAD_SHA" -- backend; then
+        echo "$web_only"
+    else
+        [ "$?" = 1 ] || return 1
+        echo "$full"
+    fi
+}
+
+frontline_deployed_tree() {
+    # Bind the previous successful deployment report to the live index, never --base-sha.
+    local hash index
+    # Hash the exact bytes from a file; check curl's own rc (no pipe tail).
+    index=$(mktemp) || return 1
+    if ! curl -fsS --max-time 10 -o "$index" https://admin.cretaceousfuture.com/; then
+        rm -f "$index"
+        return 1
+    fi
+    hash=$(sha256sum "$index") || { rm -f "$index"; return 1; }
+    rm -f "$index"
+    hash=${hash%% *}
+    node -e '
+        const fs=require("fs"), path=require("path"), [root,hash]=process.argv.slice(1);
+        const trees=new Set();
+        for(const dir of fs.readdirSync(root).filter(d=>d.startsWith("logs-"))) {
+            const file=path.join(root,dir,"web-deploy-report.json");
+            if(!fs.existsSync(file)) continue;
+            let r;
+            try { r=JSON.parse(fs.readFileSync(file)); } catch { continue; }
+            if(r.format==="cretas-web-deploy-report-v1" && r.exit_code===0 && r.result==="SUCCESS" &&
+                r.index_sha256===hash && ["local","server","gateway_http","public_https"].every(k=>r.four_way_hashes?.[k]===hash))
+                trees.add(r.web_tree);
+        }
+        if(trees.size!==1) process.exit(1);
+        console.log([...trees][0]);
+    ' "$REPORT_ROOT" "$hash"
+}
+
+frontline_warn_only() {
+    local seconds deployed
+    seconds=$(frontline_cost_seconds) || return 1
+    [[ "$seconds" =~ ^[0-9]+$ ]] && ((seconds > 900)) || return 1
+    deployed=$(frontline_deployed_tree) || return 1
+    [[ "$deployed" =~ ^[0-9a-f]{40}$ ]] || return 1
+    git -C "$PROJECT_ROOT" diff --quiet "$deployed" "$1" -- \
+        src/views/production src/views/warehouse src/views/quality src/components/compat
+}
+
+require_frontline_click() {
+    local tree who when line log="$RUN_LOG_DIR/frontline-click.log"
+    tree=$(git -C "$PROJECT_ROOT" rev-parse HEAD:web-admin) || return 1
+    [ "$tree" = "$(git -C "$PROJECT_ROOT" rev-parse "$HEAD_SHA:web-admin")" ] || return 1
+    if [ "$EMERGENCY_SKIP_FRONTLINE_CLICK" = true ]; then
+        who=$(whoami) || return 1
+        when=$(date -u +%FT%TZ) || return 1
+        line="- $when WARNING: --emergency-skip-frontline-click who=$who HEAD=$HEAD_SHA web_tree=$tree reason=$FRONTLINE_REASON"
+        if ! [ -f "$FRONTLINE_LEDGER" ] || ! printf '%s\n' "$line" >>"$FRONTLINE_LEDGER"; then
+            echo "ERROR: cannot append $FRONTLINE_LEDGER; emergency skip refused" >&2
+            return 1
+        fi
+        printf '%s\n' "$line" | tee -a "$log" >&2 || return 1
+        return 0
+    fi
+    if ! bash "$PROJECT_ROOT/scripts/e2e/frontline-click-gate.sh" --verify >>"$log" 2>&1; then
+        if frontline_warn_only "$tree" >>"$log" 2>&1; then
+            echo "WARNING: no passing frontline click receipt for $tree; cost >15 min and frontline unchanged. Run bash scripts/e2e/frontline-click-gate.sh" | tee -a "$log" >&2 || return 1
+            return 0
+        fi
+        echo "ERROR: Web release blocked for $tree. Run bash scripts/e2e/frontline-click-gate.sh on the matching local stage (docs/ops/local-stage.md). See $log" >&2
+        return 1
+    fi
+}
+
 run_deploy_phase() {
     local started selected=$COMPONENTS
     started=$(date +%s)
@@ -1111,6 +1203,10 @@ run_deploy_phase() {
         both) validate_or_build_both ;;
     esac
     ensure_exact_main_after_artifacts "artifact validation/fallback build"
+    # Check before the first deployment, including backend-first and parallel releases.
+    if [ "$selected" != java ]; then
+        require_frontline_click || return 1
+    fi
     case "$BUILD_MODE" in
         # 🔴 并行做的两边【不能】相加, 否则回执里的 build_total 会凭空翻倍 ——
         # 那正是先前 --phase deploy 的 234s(=171+63) 与 --phase all 的 ~171s 差别的来源,

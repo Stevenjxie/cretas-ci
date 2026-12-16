@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.entity.intent.IntentMatchRecord;
 import com.cretas.aims.entity.learning.*;
 import com.cretas.aims.repository.IntentMatchRecordRepository;
@@ -155,7 +157,7 @@ public class ActiveLearningServiceImpl implements ActiveLearningService {
 
         sample = sampleRepository.save(sample);
         log.info("Collected low confidence sample: factory={}, confidence={}, input={}",
-                factoryId, confidenceScore, truncate(userInput, 50));
+                factoryId, confidenceScore, intentInputSummary(userInput));
 
         return sample;
     }

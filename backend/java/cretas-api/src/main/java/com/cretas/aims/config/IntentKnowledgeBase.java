@@ -1,5 +1,7 @@
 package com.cretas.aims.config;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.ai.capability.UnsupportedCapabilityRegistry;
 import com.cretas.aims.ai.grounding.ChatBusinessFactGuard;
 import com.cretas.aims.entity.config.AIIntentConfig;
@@ -7631,11 +7633,11 @@ public class IntentKnowledgeBase {
                 // 修复：优先检查操作指示词，只有不包含操作词时才认为是闲聊
                 if (!containsOperationalIndicator(trimmedInput)) {
                     // 短输入（如"帮我"、"帮帮我"）或纯闲聊都归类为对话
-                    log.debug("检测到闲聊类型: input='{}', matched='{}'", input, indicator);
+                    log.debug("检测到闲聊类型: input='{}', matched='{}'", intentInputSummary(input), indicator);
                     return QuestionType.CONVERSATIONAL;
                 }
                 // 包含操作指示词时，跳过闲聊检测，继续后续处理
-                log.debug("输入以'{}'开头但包含操作指示词，跳过闲聊检测: input='{}'", indicator, input);
+                log.debug("输入以'{}'开头但包含操作指示词，跳过闲聊检测: input='{}'", indicator, intentInputSummary(input));
             }
         }
 
@@ -7646,7 +7648,7 @@ public class IntentKnowledgeBase {
                 // 额外检查：如果同时包含明确的操作指示词，可能是混合型
                 // 例如 "怎么查询库存" 是操作指令，而 "怎么提高效率" 是通用问题
                 if (containsStrongOperationalIndicator(trimmedInput)) {
-                    log.debug("检测到混合型问题，优先按操作指令处理: input='{}', indicator='{}'", input, indicator);
+                    log.debug("检测到混合型问题，优先按操作指令处理: input='{}', indicator='{}'", intentInputSummary(input), indicator);
                     return QuestionType.OPERATIONAL_COMMAND;
                 }
                 log.debug("检测到通用咨询问题: inputLength={}, matched='{}'", input.length(), indicator);
@@ -7656,12 +7658,12 @@ public class IntentKnowledgeBase {
 
         // 3. 检测操作指令
         if (containsOperationalIndicator(trimmedInput)) {
-            log.debug("检测到操作指令: input='{}'", input);
+            log.debug("检测到操作指令: input='{}'", intentInputSummary(input));
             return QuestionType.OPERATIONAL_COMMAND;
         }
 
         // 4. 无法判断
-        log.debug("问题类型无法判断: input='{}'", input);
+        log.debug("问题类型无法判断: input='{}'", intentInputSummary(input));
         return QuestionType.UNDETERMINED;
     }
 
@@ -7730,7 +7732,7 @@ public class IntentKnowledgeBase {
         boolean isAnalysis = hasBusinessKeyword;
 
         log.debug("isAnalysisRequest检测: input='{}', hasBusinessKeyword={}, hasQuestionIndicator={}, result={}",
-                input, hasBusinessKeyword, hasQuestionIndicator, isAnalysis);
+                intentInputSummary(input), hasBusinessKeyword, hasQuestionIndicator, isAnalysis);
 
         return isAnalysis;
     }
@@ -7805,7 +7807,7 @@ public class IntentKnowledgeBase {
         // 例如："东西发出去没有" 是查询，不是发货操作
         boolean isQuestionSentence = isQuestionPattern(lowerInput, input);
         if (isQuestionSentence) {
-            log.debug("疑问句检测: '{}' 识别为QUERY", input);
+            log.debug("疑问句检测: '{}' 识别为QUERY", intentInputSummary(input));
             return ActionType.QUERY;
         }
 
@@ -8599,7 +8601,7 @@ public class IntentKnowledgeBase {
 
             if (isNonPersonIntent) {
                 log.debug("v11.5 实体-意图冲突: input='{}' 包含人员实体，但匹配到非人员意图 '{}'",
-                        input, matchedIntentCode);
+                        intentInputSummary(input), matchedIntentCode);
                 return true;
             }
         }
@@ -8613,7 +8615,7 @@ public class IntentKnowledgeBase {
 
         if (hasAttendanceEntity && !isAttendanceIntent) {
             log.debug("v11.5 实体-意图冲突: input='{}' 包含考勤实体，但匹配到非考勤意图 '{}'",
-                    input, matchedIntentCode);
+                    intentInputSummary(input), matchedIntentCode);
             return true;
         }
 
@@ -8643,17 +8645,17 @@ public class IntentKnowledgeBase {
                             .anyMatch(normalizedInput::contains);
                     if (hasKnowledgeQuestion) {
                         log.debug("v34 食品知识问句优先: input='{}' 含数据信号但也含知识问句模式, 触发冲突走食品知识",
-                                input, matchedIntentCode);
+                                intentInputSummary(input), matchedIntentCode);
                         return true;
                     }
 
                     log.debug("v34 食品实体+操作上下文: input='{}' 含数据信号/操作指标, 保留工厂意图 '{}'",
-                            input, matchedIntentCode);
+                            intentInputSummary(input), matchedIntentCode);
                     return false;
                 }
 
                 log.debug("v13 食品-工厂意图冲突: input='{}' 包含食品实体词，但匹配到工厂数据意图 '{}'，应走食品知识库",
-                        input, matchedIntentCode);
+                        intentInputSummary(input), matchedIntentCode);
                 return true;
             }
         }
@@ -8744,10 +8746,10 @@ public class IntentKnowledgeBase {
             boolean hasKnowledgePattern = FOOD_KNOWLEDGE_QUESTION_PATTERNS.stream()
                     .anyMatch(normalizedInput::contains);
             if (hasKnowledgePattern) {
-                log.info("v19 食品知识问句覆盖: input='{}' 含数据指标但也含知识问句模式，路由到食品知识", input);
+                log.info("v19 食品知识问句覆盖: input='{}' 含数据指标但也含知识问句模式，路由到食品知识", intentInputSummary(input));
                 return true;
             }
-            log.debug("v16 食品实体兜底跳过: input='{}' 含食品实体但也含工厂数据指标", input);
+            log.debug("v16 食品实体兜底跳过: input='{}' 含食品实体但也含工厂数据指标", intentInputSummary(input));
             return false;
         }
 
@@ -9160,7 +9162,7 @@ public class IntentKnowledgeBase {
 
         if (hasTimeContext || hasQueryContext) {
             log.debug("检测到查询上下文，跳过动词+名词消歧: processed='{}', original='{}', hasTimeContext={}, hasQueryContext={}",
-                    processedInput, originalInput, hasTimeContext, hasQueryContext);
+                    intentInputSummary(processedInput), intentInputSummary(originalInput), hasTimeContext, hasQueryContext);
             return VerbNounDisambiguationResult.builder()
                     .disambiguated(false)
                     .confidence(0.3)
@@ -9202,7 +9204,7 @@ public class IntentKnowledgeBase {
 
         if (recommendedIntent != null) {
             log.debug("动词+名词消歧成功: processed='{}', verb='{}', noun='{}', intent='{}'",
-                    processedInput, detectedVerb, detectedNoun, recommendedIntent);
+                    intentInputSummary(processedInput), detectedVerb, detectedNoun, recommendedIntent);
             return VerbNounDisambiguationResult.builder()
                     .verb(detectedVerb)
                     .noun(detectedNoun)
@@ -9216,7 +9218,7 @@ public class IntentKnowledgeBase {
         String fuzzyIntent = fuzzyMatchVerbNoun(detectedVerb, detectedNoun);
         if (fuzzyIntent != null) {
             log.debug("动词+名词模糊消歧: processed='{}', verb='{}', noun='{}', intent='{}'",
-                    processedInput, detectedVerb, detectedNoun, fuzzyIntent);
+                    intentInputSummary(processedInput), detectedVerb, detectedNoun, fuzzyIntent);
             return VerbNounDisambiguationResult.builder()
                     .verb(detectedVerb)
                     .noun(detectedNoun)
@@ -9327,7 +9329,7 @@ public class IntentKnowledgeBase {
         }
 
         if (domainScores.isEmpty()) {
-            log.debug("领域检测未命中，返回 GENERAL: input='{}'", input);
+            log.debug("领域检测未命中，返回 GENERAL: input='{}'", intentInputSummary(input));
             return Domain.GENERAL;
         }
 
@@ -9338,7 +9340,7 @@ public class IntentKnowledgeBase {
                 .orElse(Domain.GENERAL);
 
         log.debug("领域检测结果: input='{}', domain={}, scores={}",
-                input, detectedDomain, domainScores);
+                intentInputSummary(input), detectedDomain, domainScores);
 
         return detectedDomain;
     }

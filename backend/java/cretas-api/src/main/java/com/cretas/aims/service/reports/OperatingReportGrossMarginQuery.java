@@ -92,9 +92,13 @@ public class OperatingReportGrossMarginQuery {
                         Map.of("factoryId", factoryId, "startDate", start, "endDate", end,
                                 "pendingOrderItems", pendingOrderItems));
         var result = new LinkedHashMap<>(payload(rows, false));
-        int pendingCount = pendingProductionCost.countStoppedPlans(factoryId, start, end) + pendingCount(result);
-        result.put("pendingProductionCostCount", pendingCount);
-        if (pendingCount > 0) result.put("pendingProductionCostMessage", PendingProductionCost.message(pendingCount));
+        int plans = pendingProductionCost.countStoppedPlans(factoryId, start, end);
+        if (plans > 0) {
+            // A stopped plan is not a shipment line. Keep both counts in their own units.
+            result.put("pendingProductionCostCount", plans + pendingCount(result));
+            result.merge("pendingProductionCostMessage", PendingProductionCost.message(plans),
+                    (shipments, stopped) -> shipments + " " + stopped);
+        }
         return result;
     }
 

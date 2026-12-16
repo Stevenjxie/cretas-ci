@@ -1,5 +1,7 @@
 package com.cretas.aims.service.intent.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.config.ArenaRLConfig;
 import com.cretas.aims.config.IntentKnowledgeBase;
 import com.cretas.aims.config.IntentKnowledgeBase.ActionType;
@@ -558,7 +560,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                     String augmented = maybeAugmentContinuation(userInput, context);
                     if (augmented != null) {
                         log.info("[X1-Continuation] inherit prior intent: lastIntent={}, '{}' -> '{}'",
-                                context.getLastIntentCode(), userInput, augmented);
+                                context.getLastIntentCode(), intentInputSummary(userInput), intentInputSummary(augmented));
                         processedInput = augmented;
                         // T129: Preserve the augmented query even when this continuation has no
                         // entity pronoun. Previously a bare time reply such as "最近30天" left
@@ -589,7 +591,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                         boolean safeToInherit = isSafeToInheritIntent(candidateInheritCode, factoryId);
                         if (safeToInherit) {
                             log.info("[T128-ContinuationInherit] force-routing to inherited intent: '{}' -> intent={}",
-                                    userInput, candidateInheritCode);
+                                    intentInputSummary(userInput), candidateInheritCode);
                             inheritedIntentCode = candidateInheritCode;
                         } else {
                             log.warn("[T128-ContinuationInherit] safety guard rejected inherit for intent={} " +
@@ -751,7 +753,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                 }
             } catch (Exception e) {
                 log.warn("[W1b] single-intent negation/twin policy failed, fail-open: input='{}': {}",
-                        userInput, e.toString());
+                        intentInputSummary(userInput), e.toString());
             }
         }
 
@@ -1061,7 +1063,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                     .build();
         } catch (Exception e) {
             log.warn("[W1b] multi-intent negation/twin policy failed, fail-open: input='{}': {}",
-                    userInput, e.toString());
+                    intentInputSummary(userInput), e.toString());
             return multi;
         }
     }
@@ -1127,7 +1129,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                             && !knowledgeBase.containsFoodKnowledgeQuestionPattern(userInput);
                     if (reverseConflict) {
                         log.info("v18.0 语义相似度反向冲突: input='{}' 匹配到 FOOD_KNOWLEDGE 但含数据查询指标，跳过语义匹配",
-                                userInput);
+                                intentInputSummary(userInput));
                         // Fall through to classifier/LLM
                     } else {
                     List<AIIntentConfig> allIntents = configService.getAllIntents(factoryId);
@@ -1141,7 +1143,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                         ActionType detectedActionType = knowledgeBase.detectActionType(userInput.toLowerCase().trim());
 
                         log.info("v14.0语义相似度匹配: input='{}', matchedPhrase='{}', intent={}, similarity={:.4f}, time={}ms",
-                                userInput, semanticResult.getMatchedPhrase(), matchedIntentCode,
+                                intentInputSummary(userInput), semanticResult.getMatchedPhrase(), matchedIntentCode,
                                 semanticResult.getSimilarity(), semanticResult.getMatchTimeMs());
 
                         IntentMatchResult result = IntentMatchResult.builder()
@@ -1196,7 +1198,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                     // v17.0: 食品实体冲突检测 + LLM 消歧
                     if (knowledgeBase.hasEntityIntentConflict(originalInput, composedIntent)) {
                         log.info("v17.0 TwoStage食品冲突: input='{}' 两阶段分类到 '{}' 但包含食品实体，启动LLM消歧",
-                                originalInput, composedIntent);
+                                intentInputSummary(originalInput), composedIntent);
                         IntentMatchResult disambiguated = tryDisambiguateConflict(
                                 originalInput, composedIntent, factoryId, null);
                         if (disambiguated != null) {
@@ -1282,11 +1284,11 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
 
         boolean isAmbiguousQuery = (questionType == IntentKnowledgeBase.QuestionType.GENERAL_QUESTION);
         if (isAmbiguousQuery) {
-            log.info("问题类型为GENERAL_QUESTION，将使用更高置信度阈值: input='{}'", userInput);
+            log.info("问题类型为GENERAL_QUESTION，将使用更高置信度阈值: input='{}'", intentInputSummary(userInput));
         }
 
         ActionType opType = knowledgeBase.detectActionType(normalizedInput);
-        log.debug("检测到操作类型: {} for input: {}", opType, normalizedInput);
+        log.debug("检测到操作类型: {} for input: {}", opType, intentInputSummary(normalizedInput));
 
         // ========== v6.0 语义优先架构 ==========
         // 核心改革: 语义匹配优先 → 精确验证 → 置信度决策
@@ -1297,14 +1299,14 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
             // 当检测到多意图触发词时，直接调用多标签分类器，不依赖语义路由结果
             // 这修复了多意图查询被语义路由阻塞的问题
             if (containsMultiIntentTrigger(originalInput) && multiLabelIntentClassifier.isAvailable()) {
-                log.info("v12.9 多意图前置检测: input='{}'", originalInput);
+                log.info("v12.9 多意图前置检测: input='{}'", intentInputSummary(originalInput));
                 try {
                     MultiIntentResult multiResult = multiLabelIntentClassifier.classifyMultiLabel(originalInput, factoryId);
 
                     if (multiResult.isMultiIntent() && multiResult.getIntents() != null
                             && multiResult.getIntents().size() > 1) {
                         log.info("v12.9 多意图检测成功: input='{}', intentCount={}, strategy={}",
-                                originalInput, multiResult.getIntents().size(), multiResult.getExecutionStrategy());
+                                intentInputSummary(originalInput), multiResult.getIntents().size(), multiResult.getExecutionStrategy());
 
                         // 获取第一个意图作为 bestMatch
                         MultiIntentResult.SingleIntentMatch firstIntent = multiResult.getIntents().get(0);
@@ -1392,7 +1394,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                         if (!hasRelevantKeyword) {
                             innerSemanticBlackHole = true;
                             log.info("v32.2 内部语义黑洞防护: input='{}', intent={}, score={:.3f} → 跳过，缺少关键词确认",
-                                    userInput, bc, confidence);
+                                    intentInputSummary(userInput), bc, confidence);
                             // 尝试使用第二候选
                             if (verifiedCandidates.size() >= 2) {
                                 SemanticCandidate secondCandidate = verifiedCandidates.get(1);
@@ -1440,7 +1442,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                             if (multiResult.isMultiIntent() && multiResult.getIntents() != null
                                     && multiResult.getIntents().size() > 1) {
                                 log.info("多意图检测成功: input='{}', intentCount={}, strategy={}",
-                                        userInput, multiResult.getIntents().size(), multiResult.getExecutionStrategy());
+                                        intentInputSummary(userInput), multiResult.getIntents().size(), multiResult.getExecutionStrategy());
 
                                 // 获取第一个意图作为 bestMatch
                                 MultiIntentResult.SingleIntentMatch firstIntent = multiResult.getIntents().get(0);
@@ -1566,10 +1568,10 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                         boolean isBusinessAnalysis = knowledgeBase.isAnalysisRequest(userInput, questionType);
                         if (isBusinessAnalysis && confidence >= 0.65) {
                             log.info("v11.13: 识别为业务分析请求，使用较低阈值: input='{}', confidence={:.3f}",
-                                    userInput, confidence);
+                                    intentInputSummary(userInput), confidence);
                             // 继续处理，不拒绝
                         } else {
-                            log.info("模糊查询置信度过低 ({:.3f} < 0.88)，拒绝匹配: input='{}'", confidence, userInput);
+                            log.info("模糊查询置信度过低 ({:.3f} < 0.88)，拒绝匹配: input='{}'", confidence, intentInputSummary(userInput));
                             // 自学习/覆盖缺口 (Jun 2 2026): 拒绝匹配时保留近失候选 (near-miss
                             // candidates) 而非丢弃。bestMatch 仍为 null、matchMethod 仍为 NONE、
                             // confidence 仍为 0.0 —— 所有"已匹配/成功"指标都以 matchedIntentCode
@@ -1608,7 +1610,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                             if (directMatch.isPresent()) {
                                 RAGRetrievalService.RAGCandidate ragCandidate = directMatch.get();
                                 log.info("[RAG] 找到高置信历史匹配: input='{}', intent={}, confidence={:.3f}, similarity={:.3f}, source={}",
-                                        userInput, ragCandidate.getIntentCode(), ragCandidate.getConfidence(),
+                                        intentInputSummary(userInput), ragCandidate.getIntentCode(), ragCandidate.getConfidence(),
                                         ragCandidate.getSimilarity(), ragCandidate.getSource());
 
                                 // 查找对应意图配置
@@ -1789,11 +1791,11 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                             || (disambResult.isDefault() && knowledgeBase.containsDataQueryIndicator(originalInput));
                     if (treatAsFactoryData) {
                         log.info("v19/v30 食品实体兜底消歧: input='{}' 判断为工厂数据({}), 跳过食品路由走LLM fallback",
-                                originalInput, disambResult.getReason());
+                                intentInputSummary(originalInput), disambResult.getReason());
                         // 不路由到食品知识，继续走LLM fallback
                     } else {
                         log.info("v19 食品实体兜底消歧: input='{}' LLM判断为食品知识({}), 路由到FOOD_KNOWLEDGE_QUERY",
-                                originalInput, disambResult.getReason());
+                                intentInputSummary(originalInput), disambResult.getReason());
                         Optional<AIIntentConfig> foodIntentOpt = allIntents.stream()
                                 .filter(i -> "FOOD_KNOWLEDGE_QUERY".equals(i.getIntentCode()))
                                 .findFirst();
@@ -1822,7 +1824,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                             .findFirst();
                     if (foodIntentOpt.isPresent()) {
                         AIIntentConfig foodIntent = foodIntentOpt.get();
-                        log.info("v16 语义路径食品实体兜底: originalInput='{}' 包含食品实体词，路由到FOOD_KNOWLEDGE_QUERY", originalInput);
+                        log.info("v16 语义路径食品实体兜底: originalInput='{}' 包含食品实体词，路由到FOOD_KNOWLEDGE_QUERY", intentInputSummary(originalInput));
                         IntentMatchResult foodResult = IntentMatchResult.builder()
                                 .bestMatch(foodIntent)
                                 .topCandidates(Collections.singletonList(CandidateIntent.fromConfig(
@@ -1893,7 +1895,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
         List<IntentScoreEntry> scoredIntents = new ArrayList<>();
 
         if (parallelResult == null || parallelResult.getConfidence() < 0.72) {
-            log.debug("No intent matched by rules or semantics for input: {}", userInput);
+            log.debug("No intent matched by rules or semantics for input: {}", intentInputSummary(userInput));
 
             // ========== Layer 3.5: 域默认意图 (关键词失败但域检测成功) ==========
             try {
@@ -1907,7 +1909,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                         if (defaultIntent.isPresent()) {
                             AIIntentConfig intentConfig = defaultIntent.get();
                             log.info("Layer 3.5 域默认意图触发: domain={}, defaultIntent={}, input='{}'",
-                                    inputDomain, intentCode, userInput);
+                                    inputDomain, intentCode, intentInputSummary(userInput));
 
                             CandidateIntent candidate = CandidateIntent.builder()
                                     .intentCode(intentCode)
@@ -1952,7 +1954,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                                 || (disambResult.isDefault() && knowledgeBase.containsDataQueryIndicator(userInput));
                         if (isFactoryData) {
                             log.info("v19/v30 最终食品兜底消歧: input='{}' 判断为工厂数据({}), 跳过食品路由",
-                                    userInput, disambResult.getReason());
+                                    intentInputSummary(userInput), disambResult.getReason());
                             shouldRouteToFood = false;
                         }
                     }
@@ -1962,7 +1964,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                                 .findFirst();
                         if (foodIntentOpt.isPresent()) {
                             AIIntentConfig foodIntent = foodIntentOpt.get();
-                            log.info("v19 食品实体兜底: input='{}' 路由到FOOD_KNOWLEDGE_QUERY", userInput);
+                            log.info("v19 食品实体兜底: input='{}' 路由到FOOD_KNOWLEDGE_QUERY", intentInputSummary(userInput));
                             IntentMatchResult foodResult = IntentMatchResult.builder()
                                     .bestMatch(foodIntent)
                                     .topCandidates(Collections.singletonList(CandidateIntent.fromConfig(
@@ -1987,7 +1989,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
             // ========== Layer 5: 多轮对话 (无匹配时自动触发) ==========
             if (userId != null) {
                 log.info("无匹配结果，自动触发多轮对话: factoryId={}, userId={}, input='{}'",
-                        factoryId, userId, userInput);
+                        factoryId, userId, intentInputSummary(userInput));
 
                 try {
                     ConversationService.ConversationResponse conversationResp =
@@ -2193,7 +2195,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
         }
 
         log.debug("Intent recognized: {} with confidence {} for input: {}",
-                bestEntry.config.getIntentCode(), bestConfidence, userInput);
+                bestEntry.config.getIntentCode(), bestConfidence, intentInputSummary(userInput));
 
         // 记录意图匹配 (规则匹配，未调用 LLM)
         saveIntentMatchRecord(result, factoryId, null, null, false);
@@ -2222,7 +2224,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                                               Long userId,
                                               String userRole) {
         log.info(">>> Entering tryLlmFallback: userInput='{}', llmFallbackEnabled={}",
-                userInput, matchingConfig.isLlmFallbackEnabled());
+                intentInputSummary(userInput), matchingConfig.isLlmFallbackEnabled());
 
         // v32.1: 业态隔离 — 过滤掉不属于当前业态的意图（工厂和餐饮均过滤）
         // 单一事实源 BusinessTypeScope.isCompatible（T1 抽取，行为等价于历史 if/else 内联过滤）
@@ -2350,7 +2352,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
             }
 
             // 如果 LLM 也没匹配，触发 clarification 机制
-            log.info("LLM fallback did not find a match, triggering clarification for: '{}'", userInput);
+            log.info("LLM fallback did not find a match, triggering clarification for: '{}'", intentInputSummary(userInput));
 
             // v4.2优化: LLM无法识别时，返回带clarification的结果而不是直接返回NONE
             String clarificationQuestion = generateLlmFailureClarification(userInput, allIntents);
@@ -2428,7 +2430,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                                                Long userId,
                                                String userRole) {
         log.info(">>> Entering tryLlmReranking: userInput='{}', candidates={}, rerankingEnabled={}",
-                userInput, candidates.size(), matchingConfig.isLlmRerankingEnabled());
+                intentInputSummary(userInput), candidates.size(), matchingConfig.isLlmRerankingEnabled());
 
         // 检查是否启用 LLM Reranking
         if (!matchingConfig.isLlmRerankingEnabled()) {
@@ -2706,7 +2708,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
 
         // 常见停用词/无意义输入需要确认
         if (isAmbiguousInput(userInput)) {
-            log.debug("模糊输入需要确认: input={}", userInput);
+            log.debug("模糊输入需要确认: input={}", intentInputSummary(userInput));
             return true;
         }
 
@@ -2816,7 +2818,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
         // 方法1: 检查是否以查询词开头
         for (String prefix : queryPrefixes) {
             if (normalized.startsWith(prefix)) {
-                log.debug("输入以查询词'{}'开头，不是写操作: {}", prefix, userInput);
+                log.debug("输入以查询词'{}'开头，不是写操作: {}", prefix, intentInputSummary(userInput));
                 return false;
             }
         }
@@ -2824,7 +2826,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
         // 方法2: 检查是否以写操作词开头，或在前5个字符内包含写操作词
         for (String keyword : writeKeywords) {
             if (normalized.startsWith(keyword)) {
-                log.info("输入以写操作词'{}'开头，是写操作: {}", keyword, userInput);
+                log.info("输入以写操作词'{}'开头，是写操作: {}", keyword, intentInputSummary(userInput));
                 return true;
             }
             // 也检查前5个字符（允许"帮我删除"这样的模式）
@@ -2839,7 +2841,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                     }
                 }
                 if (!hasQueryBefore) {
-                    log.info("输入在前5字符内包含写操作词'{}'，是写操作: {}", keyword, userInput);
+                    log.info("输入在前5字符内包含写操作词'{}'，是写操作: {}", keyword, intentInputSummary(userInput));
                     return true;
                 }
             }
@@ -2993,7 +2995,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
         };
         for (String trigger : strongMultiIntentTriggers) {
             if (normalized.contains(trigger)) {
-                log.info("v12.7 检测到强多意图触发词'{}': {}", trigger, userInput);
+                log.info("v12.7 检测到强多意图触发词'{}': {}", trigger, intentInputSummary(userInput));
                 return true;
             }
         }
@@ -3006,11 +3008,11 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                 // v12.8: 检查是否涉及多个领域
                 int domainCount = countDomainsInInput(normalized);
                 if (domainCount < 2) {
-                    log.debug("v12.8 单领域关联查询，不是多意图: {}", userInput);
+                    log.debug("v12.8 单领域关联查询，不是多意图: {}", intentInputSummary(userInput));
                     return false;
                 }
                 // v12.8: 多领域关联查询，可能是多意图或需要特殊处理
-                log.info("v12.8 多领域关联查询: domains={}, input={}", domainCount, userInput);
+                log.info("v12.8 多领域关联查询: domains={}, input={}", domainCount, intentInputSummary(userInput));
                 // 不返回，继续检查是否有其他多意图特征
             }
         }
@@ -3025,10 +3027,10 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                 // 如果有多个领域（如"考勤和效率对比"），则仍是多意图
                 int domainCount = countDomainsInInput(normalized);
                 if (domainCount < 2) {
-                    log.debug("v12.7 单领域对比模式，不是多意图: {}", userInput);
+                    log.debug("v12.7 单领域对比模式，不是多意图: {}", intentInputSummary(userInput));
                     return false;
                 }
-                log.info("v12.7 多领域对比查询，仍为多意图: domains={}, input={}", domainCount, userInput);
+                log.info("v12.7 多领域对比查询，仍为多意图: domains={}, input={}", domainCount, intentInputSummary(userInput));
                 // 不返回，继续检查
             }
         }
@@ -3045,7 +3047,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                     if (parts[1].contains(tw)) rightIsTime = true;
                 }
                 if (leftIsTime && rightIsTime) {
-                    log.debug("v11.9 检测到时间范围模式，不是多意图: {}", userInput);
+                    log.debug("v11.9 检测到时间范围模式，不是多意图: {}", intentInputSummary(userInput));
                     return false;
                 }
             }
@@ -3065,7 +3067,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                 int domainCount = countDomainsInInput(normalized);
                 // 两个部分都包含不同的领域关键词才是多意图
                 if (domainCount >= 2) {
-                    log.info("v12.7 检测到多领域关键词，可能是多意图: domains={}, input={}", domainCount, userInput);
+                    log.info("v12.7 检测到多领域关键词，可能是多意图: domains={}, input={}", domainCount, intentInputSummary(userInput));
                     return true;
                 }
             }
@@ -3134,7 +3136,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
         // v27: 纯空白/纯标点检测 — 去除所有非字母/数字后为空 → OUT_OF_DOMAIN
         String noPunct = normalized.replaceAll("[^\\p{L}\\p{N}]", "");
         if (noPunct.isEmpty()) {
-            log.info("v27 纯标点/空白输入 → 澄清: input='{}'", userInput);
+            log.info("v27 纯标点/空白输入 → 澄清: input='{}'", intentInputSummary(userInput));
             return buildVagueResult(userInput, "您的输入似乎不包含有效内容，请描述您想要执行的操作。\n例如：查看今天的订单、查询库存情况");
         }
 
@@ -3146,7 +3148,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                 if (noPunct.charAt(i) != firstChar) { allSame = false; break; }
             }
             if (allSame) {
-                log.info("v27 重复单字输入 → 澄清: input='{}', char='{}'", userInput, firstChar);
+                log.info("v27 重复单字输入 → 澄清: input='{}'", intentInputSummary(userInput));
                 return buildVagueResult(userInput, "您输入了重复的「" + firstChar + "」，请详细描述您想要做什么。\n例如：查看今天的订单、查询库存情况");
             }
         }
@@ -3158,7 +3160,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                 int repeatCount = noPunct.length() / wordLen;
                 if (noPunct.length() == wordLen * repeatCount && repeatCount >= 3
                         && noPunct.equals(word.repeat(repeatCount))) {
-                    log.info("v27 重复词输入 → 澄清: input='{}', word='{}', repeats={}", userInput, word, repeatCount);
+                    log.info("v27 重复词输入 → 澄清: input='{}', repeats={}", intentInputSummary(userInput), repeatCount);
                     return buildVagueResult(userInput, "您输入了重复的「" + word + "」，请更详细地描述。\n例如：查看" + word + "情况、" + word + "统计报表");
                 }
             }
@@ -3166,7 +3168,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
 
         // v27: 符号包裹检测 — "！！！查！！！" → 去标点后重新检查，如果<=2字符 → 太短
         if (noPunct.length() <= 2 && normalized.length() > noPunct.length() + 2) {
-            log.info("v27 符号包裹短输入 → 澄清: input='{}', core='{}'", userInput, noPunct);
+            log.info("v27 符号包裹短输入 → 澄清: input='{}', core='{}'", intentInputSummary(userInput), intentInputSummary(noPunct));
             return buildVagueResult(userInput, "您的输入「" + noPunct + "」太简短了，请详细描述您想要做什么。\n例如：查看今天的订单、查询库存情况");
         }
 
@@ -3204,7 +3206,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
         // 检查是否包含业务关键词
         for (String keyword : businessKeywords) {
             if (normalized.contains(keyword.toLowerCase())) {
-                log.debug("v12.3 输入包含业务关键词'{}', 跳过模糊检测: {}", keyword, userInput);
+                log.debug("v12.3 输入包含业务关键词'{}', 跳过模糊检测: {}", keyword, intentInputSummary(userInput));
                 return null;  // 包含业务关键词，不触发澄清
             }
         }
@@ -3229,7 +3231,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
 
         for (String vague : vagueInputBlacklist) {
             if (normalized.equals(vague)) {
-                log.info("v12.3 模糊输入强制澄清: input='{}' 匹配黑名单'{}'", userInput, vague);
+                log.info("v12.3 模糊输入强制澄清: input='{}' 匹配黑名单'{}'", intentInputSummary(userInput), vague);
 
                 String clarificationMessage = generateVagueInputClarification(userInput);
 
@@ -3248,7 +3250,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
 
         // v18: 食品实体词短输入放行（如"牛肉"、"虾"、"醋"等）
         if (knowledgeBase.containsFoodEntity(normalized)) {
-            log.debug("v18 极短输入包含食品实体词, 跳过模糊检测: {}", userInput);
+            log.debug("v18 极短输入包含食品实体词, 跳过模糊检测: {}", intentInputSummary(userInput));
             return null;
         }
 
@@ -3257,11 +3259,11 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
         if (normalized.length() <= 2) {
             Optional<String> shortPhraseMatch = knowledgeBase.matchPhrase(filterFillerWordsForPhrase(normalized));
             if (shortPhraseMatch.isPresent()) {
-                log.debug("v26h 极短输入有短语匹配, 跳过澄清: input='{}', intent='{}'", userInput, shortPhraseMatch.get());
+                log.debug("v26h 极短输入有短语匹配, 跳过澄清: input='{}', intent='{}'", intentInputSummary(userInput), shortPhraseMatch.get());
                 return null;
             }
 
-            log.info("v12.3 极短输入强制澄清: input='{}' 长度={}", userInput, normalized.length());
+            log.info("v12.3 极短输入强制澄清: input='{}' 长度={}", intentInputSummary(userInput), normalized.length());
 
             String clarificationMessage = "您的输入「" + userInput + "」太简短了，请详细描述您想要做什么。\n" +
                     "例如：\n" +
@@ -3353,7 +3355,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
             String[] shortIncomplete = {"那个", "这个", "哪个", "什么", "帮我", "查下", "看下", "再来"};
             for (String pattern : shortIncomplete) {
                 if (normalized.equals(pattern) || normalized.contains(pattern)) {
-                    log.info("v11.10 检测到短不完整输入: {}", userInput);
+                    log.info("v11.10 检测到短不完整输入: {}", intentInputSummary(userInput));
                     return true;
                 }
             }
@@ -3378,7 +3380,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
 
         for (String pattern : incompletePatterns) {
             if (normalized.contains(pattern)) {
-                log.info("v11.10 检测到不完整输入模式'{}': {}", pattern, userInput);
+                log.info("v11.10 检测到不完整输入模式'{}': {}", pattern, intentInputSummary(userInput));
                 return true;
             }
         }
@@ -3387,7 +3389,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
         String[] pureIndicators = {"继续", "好", "行", "可以", "确定", "是的", "对", "嗯", "好的", "再来", "再来一次"};
         for (String indicator : pureIndicators) {
             if (normalized.equals(indicator)) {
-                log.info("v11.10 检测到纯指示词: {}", userInput);
+                log.info("v11.10 检测到纯指示词: {}", intentInputSummary(userInput));
                 return true;
             }
         }
@@ -3402,7 +3404,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
         };
         for (String pattern : veryShortAmbiguous) {
             if (normalized.equals(pattern)) {
-                log.info("v12.0 检测到模糊短输入需要澄清: {}", userInput);
+                log.info("v12.0 检测到模糊短输入需要澄清: {}", intentInputSummary(userInput));
                 return true;
             }
         }
@@ -3417,7 +3419,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                 // 检查后面是否有业务关键词
                 String remaining = normalized.replace(pattern, "").trim();
                 if (remaining.isEmpty() || remaining.length() <= 2) {
-                    log.info("v12.0 检测到纯动词输入需要澄清: {}", userInput);
+                    log.info("v12.0 检测到纯动词输入需要澄清: {}", intentInputSummary(userInput));
                     return true;
                 }
             }
@@ -3539,7 +3541,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
         }
 
         if (!coreferenceResolutionService.hasUnresolvedReferences(userInput)) {
-            log.debug("Phase 3: 输入无需指代消解: '{}'", userInput);
+            log.debug("Phase 3: 输入无需指代消解: '{}'", intentInputSummary(userInput));
             return userInput;
         }
 
@@ -3548,7 +3550,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
 
             if (result.isResolved() && result.isModified()) {
                 log.info("Phase 3 指代消解成功: '{}' -> '{}', confidence={}, method={}",
-                        userInput, result.getResolvedText(),
+                        intentInputSummary(userInput), intentInputSummary(result.getResolvedText()),
                         result.getConfidence(), result.getResolutionMethod());
                 return result.getResolvedText();
             } else if (result.hasUnresolvedReferences()) {
@@ -4555,7 +4557,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
 
             if (learned != null) {
                 log.debug("学习新表达: factory={}, intent={}, expr={}",
-                        factoryId, intentCode, truncate(userInput, 50));
+                        factoryId, intentCode, intentInputSummary(userInput));
             }
         } catch (Exception e) {
             log.warn("学习表达失败: {}", e.getMessage());
@@ -4634,12 +4636,12 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                     disambiguationService.disambiguate(originalInput, matchedIntent, factoryId);
 
             log.info("v17.0 LLM消歧: input='{}', matchedIntent='{}', choice={}, reason='{}', latency={}ms, isDefault={}",
-                    originalInput, matchedIntent, disambResult.getChoice(), disambResult.getReason(),
+                    intentInputSummary(originalInput), matchedIntent, disambResult.getChoice(), disambResult.getReason(),
                     disambResult.getLatencyMs(), disambResult.isDefault());
 
             // LLM 判断为工厂数据 → 保留原意图
             if (disambResult.getChoice() == IntentDisambiguationService.Choice.FACTORY_DATA) {
-                log.info("v17.0 LLM消歧确认工厂数据: input='{}', 保留原意图 '{}'", originalInput, matchedIntent);
+                log.info("v17.0 LLM消歧确认工厂数据: input='{}', 保留原意图 '{}'", intentInputSummary(originalInput), matchedIntent);
                 return null;
             }
 
@@ -4647,7 +4649,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
             // 不信任默认的FOOD_KNOWLEDGE，保留原短语匹配结果
             if (disambResult.isDefault() && knowledgeBase.containsDataQueryIndicator(originalInput)) {
                 log.info("v30 LLM消歧失败但含数据指标: input='{}', 保留原意图 '{}' (reason={})",
-                        originalInput, matchedIntent, disambResult.getReason());
+                        intentInputSummary(originalInput), matchedIntent, disambResult.getReason());
                 return null;
             }
         }
@@ -4989,7 +4991,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
 
         // 无匹配结果
         if (scoredEntries.isEmpty()) {
-            log.debug("并行评分无匹配结果: input='{}'", userInput);
+            log.debug("并行评分无匹配结果: input='{}'", intentInputSummary(userInput));
             return null;
         }
 
@@ -5087,7 +5089,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                     embeddingCacheService.matchIntentsWithExpressions(factoryId, userInput, 0.50);
 
             if (semanticResults.isEmpty()) {
-                log.debug("语义路由无结果: factory={}, input='{}'", factoryId, userInput);
+                log.debug("语义路由无结果: factory={}, input='{}'", factoryId, intentInputSummary(userInput));
                 return SemanticRoutingResult.empty();
             }
 
@@ -5366,7 +5368,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                     embeddingCacheService.matchIntentsWithExpressions(factoryId, userInput, 0.60);
 
             if (semanticResults.isEmpty()) {
-                log.debug("统一语义匹配无结果: factory={}, input='{}'", factoryId, userInput);
+                log.debug("统一语义匹配无结果: factory={}, input='{}'", factoryId, intentInputSummary(userInput));
                 return null;
             }
 
@@ -5578,7 +5580,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
             return queryPreprocessorService.detectNegationVeto(userInput, knowledgeBase);
         } catch (Exception e) {
             log.warn("[W1b] detectNegationVeto failed, fail-open to NONE for input='{}': {}",
-                    userInput, e.toString());
+                    intentInputSummary(userInput), e.toString());
             return QueryPreprocessorService.NegationKind.NONE;
         }
     }

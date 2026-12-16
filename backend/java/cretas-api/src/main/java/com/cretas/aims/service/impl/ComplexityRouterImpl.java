@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.dto.ai.AnalysisContext;
 import com.cretas.aims.dto.ai.ProcessingMode;
 import com.cretas.aims.dto.ai.QueryFeatures;
@@ -146,7 +148,7 @@ public class ComplexityRouterImpl implements ComplexityRouter {
 
         log.debug("复杂度路由(规则): complexity={}, mode={}, input='{}'",
                 String.format("%.3f", ruleComplexity), mode,
-                userInput != null && userInput.length() > 30 ? userInput.substring(0, 30) + "..." : userInput);
+                intentInputSummary(userInput));
 
         return mode;
     }

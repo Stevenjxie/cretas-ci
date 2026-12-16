@@ -1,5 +1,7 @@
 package com.cretas.aims.service.execution;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.capability.FactoryCapabilityPack;
 import com.cretas.aims.ai.capability.FactoryCapabilityPackRoutingPolicy;
@@ -461,7 +463,7 @@ public class IntentExecutionOrchestrator {
             //    只打一处会得出「几乎没人走」的假读数。
             log.info("[NarrowPath] gate=factoryPack taken=true factoryId={} intentCode={} q={}",
                     factoryId, request.getIntentCode(),
-                    truncateForTelemetry(request.getUserInput()));
+                    intentInputSummary(request.getUserInput()));
             return buildFactoryPackNoMatch(factoryPackRoute, factoryPackRoute.reason());
         }
         return executeWithExplicitIntent(
@@ -1319,18 +1321,6 @@ public class IntentExecutionOrchestrator {
      * “哪个月/哪个月份” remain outside this route, as do causal/optimization
      * requests that need the tiered analysis path.
      */
-
-    /**
-     * [NarrowPath] 埋点用的问句截断。40 字 —— 够认出是哪一类问法, 又不至于把整句
-     * 用户输入抄进日志。null 打成 "-" 而不是 "null", 免得取数时把它当成一个问句。
-     */
-    static String truncateForTelemetry(String q) {
-        if (q == null || q.isEmpty()) {
-            return "-";
-        }
-        String flat = q.replace('\n', ' ').replace('\r', ' ');
-        return flat.length() <= 40 ? flat : flat.substring(0, 40);
-    }
 
     // ==================== 分析流程 ====================
 

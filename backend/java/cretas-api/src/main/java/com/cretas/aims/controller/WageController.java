@@ -9,6 +9,8 @@ import com.cretas.aims.dto.wage.PayrollPeriodRequest;
 import com.cretas.aims.entity.PayrollRecord;
 import com.cretas.aims.entity.PieceRateRule;
 import com.cretas.aims.entity.WorkerDailyEfficiency;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.repository.PayrollRecordRepository;
 import com.cretas.aims.repository.PieceRateRuleRepository;
 import com.cretas.aims.repository.WorkerDailyEfficiencyRepository;
@@ -59,6 +61,13 @@ public class WageController {
     private final PayrollRecordRepository payrollRecordRepository;
     private final MobileService mobileService;
 
+    private PieceRateRule requirePieceRateRule(String factoryId, Long ruleId) {
+        return pieceRateRuleRepository.findById(ruleId)
+                .filter(rule -> factoryId.equals(rule.getFactoryId()) && !rule.isDeleted())
+                .orElseThrow(() -> new BusinessException(404, ErrorMessages.text("wage.rule.notFound"))
+                        .withHint(ErrorMessages.text("wage.rule.refresh")));
+    }
+
     // ========== 计件规则管理 ==========
 
     /**
@@ -91,13 +100,7 @@ public class WageController {
             @PathVariable @Parameter(description = "规则ID", example = "1") Long ruleId) {
         log.info("获取计件规则详情: factoryId={}, ruleId={}", factoryId, ruleId);
 
-        PieceRateRule rule = pieceRateRuleRepository.findById(ruleId)
-                .orElseThrow(() -> new RuntimeException("计件规则不存在: " + ruleId));
-
-        // 验证工厂ID
-        if (!rule.getFactoryId().equals(factoryId)) {
-            throw new RuntimeException("规则不属于该工厂");
-        }
+        PieceRateRule rule = requirePieceRateRule(factoryId, ruleId);
 
         return ApiResponse.success(rule);
     }
@@ -136,12 +139,7 @@ public class WageController {
             @RequestBody @Valid @Parameter(description = "更新后的规则信息") PieceRateRule rule) {
         log.info("更新计件规则: factoryId={}, ruleId={}", factoryId, ruleId);
 
-        PieceRateRule existing = pieceRateRuleRepository.findById(ruleId)
-                .orElseThrow(() -> new RuntimeException("计件规则不存在: " + ruleId));
-
-        if (!existing.getFactoryId().equals(factoryId)) {
-            throw new RuntimeException("规则不属于该工厂");
-        }
+        PieceRateRule existing = requirePieceRateRule(factoryId, ruleId);
 
         // 更新字段
         existing.setName(rule.getName());
@@ -176,12 +174,7 @@ public class WageController {
             @PathVariable @Parameter(description = "规则ID", example = "1") Long ruleId) {
         log.info("删除计件规则: factoryId={}, ruleId={}", factoryId, ruleId);
 
-        PieceRateRule rule = pieceRateRuleRepository.findById(ruleId)
-                .orElseThrow(() -> new RuntimeException("计件规则不存在: " + ruleId));
-
-        if (!rule.getFactoryId().equals(factoryId)) {
-            throw new RuntimeException("规则不属于该工厂");
-        }
+        PieceRateRule rule = requirePieceRateRule(factoryId, ruleId);
 
         pieceRateRuleRepository.delete(rule);
         log.info("计件规则删除成功: id={}", ruleId);
