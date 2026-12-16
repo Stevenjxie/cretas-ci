@@ -65,6 +65,33 @@ public class AbacaQuantityLogService {
 
     // ==================== 写入 ====================
 
+    @Transactional(readOnly = true)
+    public Map<String, Object> preview(String factoryId, Long userId, CreateAbacaQuantityLogRequest request,
+                                       String batchNumber) {
+        var entry = resolveBox(factoryId, request);
+        validateMaterialTypeIsAbaca(factoryId, entry.materialTypeId());
+        var type = rawMaterialTypeRepo.findById(entry.materialTypeId())
+                .filter(t -> factoryId.equals(t.getFactoryId())).orElseThrow();
+        var before = new LinkedHashMap<String, Object>();
+        before.put("batchId", entry.batchId());
+        before.put("batchNumber", batchNumber);
+        before.put("materialName", type.getName());
+        long count = abacaRepo.countByFactoryIdAndMaterialBatchId(factoryId, entry.batchId());
+        before.put("boxCount", count);
+        before.put("boxIndex", entry.boxIndex());
+        var after = new LinkedHashMap<>(before);
+        after.put("boxCount", count + 1);
+        after.put("boxIndex", entry.boxIndex());
+        after.put("actualWeight", request.getActualWeight());
+        after.put("unit", request.getUnit());
+        after.put("weighingMethod", request.getWeighingMethod());
+        after.put("scaleDeviceId", request.getScaleDeviceId());
+        after.put("notes", request.getNotes());
+        after.put("weighedBy", userId);
+        return Map.of("status", "PREVIEW", "currentValues", before, "newValues", after,
+                "message", "请核对箱号和实重，确认后新增称重记录。");
+    }
+
     /** 单箱称重写入 + 返回新建记录 + 该批次累计汇总. */
     @Transactional
     public Map<String, Object> create(String factoryId, Long weighedBy, CreateAbacaQuantityLogRequest req) {
@@ -137,8 +164,9 @@ public class AbacaQuantityLogService {
 
     // ==================== 内部辅助 ====================
 
-    private AbacaQuantityLog toEntity(String factoryId, Long weighedBy,
-                                     CreateAbacaQuantityLogRequest req) {
+    private record Box(String batchId, String materialTypeId, int boxIndex) {}
+
+    private Box resolveBox(String factoryId, CreateAbacaQuantityLogRequest req) {
         // 解析 batchId — 支持 materialBatchId 或 batchNumber 二选一 (PDF 扫码场景 RN 端常拿 batchNumber)
         String batchId = resolveBatchId(factoryId, req);
         String materialTypeId = req.getRawMaterialTypeId();
@@ -154,12 +182,17 @@ public class AbacaQuantityLogService {
             Integer maxIdx = abacaRepo.maxBoxIndexByBatch(factoryId, batchId);
             boxIdx = (maxIdx == null ? 0 : maxIdx) + 1;
         }
+        return new Box(batchId, materialTypeId, boxIdx);
+    }
+
+    private AbacaQuantityLog toEntity(String factoryId, Long weighedBy, CreateAbacaQuantityLogRequest req) {
+        var box = resolveBox(factoryId, req);
         AbacaQuantityLog entity = new AbacaQuantityLog();
         entity.setFactoryId(factoryId);
-        entity.setMaterialBatchId(batchId);
-        entity.setRawMaterialTypeId(materialTypeId);
+        entity.setMaterialBatchId(box.batchId());
+        entity.setRawMaterialTypeId(box.materialTypeId());
         entity.setPurchaseOrderItemId(req.getPurchaseOrderItemId());
-        entity.setBoxIndex(boxIdx);
+        entity.setBoxIndex(box.boxIndex());
         entity.setActualWeight(req.getActualWeight());
         entity.setUnit(req.getUnit());
         entity.setWeighingMethod(req.getWeighingMethod());

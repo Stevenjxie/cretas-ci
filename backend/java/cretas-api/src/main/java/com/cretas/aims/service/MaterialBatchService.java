@@ -21,6 +21,11 @@ import java.util.Map;
  * @since 2025-01-09
  */
 public interface MaterialBatchService {
+
+    enum PreviewOperation { RESERVE, RELEASE, CONSUME, ADJUST, UPDATE }
+
+    Map<String, Object> previewChange(String factoryId, String batchId, PreviewOperation operation,
+            BigDecimal quantity, String planId, Long actor, String reason, UpdateMaterialBatchRequest update);
     /**
      * 创建原材料批次（入库）
      */
