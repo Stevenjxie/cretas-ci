@@ -72,10 +72,14 @@ public class IntentAskPolicyResolver {
         final double standard = 0.9;
         try {
             double value = thresholds.getDouble(factoryId, ThresholdKeys.AI_INTENT_FALLBACK_ACCEPT_THRESHOLD, standard);
-            if (value > 0 && value <= 1) {
+            if (Double.isFinite(value) && value < 0.7) {
+                log.warn("Clamped fallback accept threshold to 0.7 factoryId={} configured={}", factoryId, value);
+                return 0.7;
+            }
+            if (value >= 0.7 && value <= 1) {
                 return value;
             }
-            log.warn("Invalid fallback accept threshold for factoryId={}", factoryId);
+            log.warn("Invalid fallback accept threshold factoryId={} configured={}", factoryId, value);
         } catch (RuntimeException e) {
             log.warn("Fallback threshold unavailable for factoryId={} reason={}", factoryId, e.getClass().getSimpleName());
         }

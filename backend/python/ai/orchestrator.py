@@ -83,7 +83,9 @@ logger = logging.getLogger(__name__)
 def _accept_missing_action_read(fallback, by_code, purpose, luna_reason, ask_tier, threshold):
     """Only replace forced questions. Explicit asks and cancellations are model decisions."""
     code = fallback.intent
-    if (fallback.hop != "intent_ask" or not fallback.reason.startswith("no_act_signal_")
+    # The Aliyun slot can also serve local or GLM results. Check the actual source.
+    if (fallback.hop != "intent_ask"
+            or fallback.reason != "no_act_signal_aliyun" or fallback.intent_source != "aliyun"
             or code not in by_code or _is_write_row(by_code[code])
             or not is_unique_choice_winner(code, fallback.choice_probs)):
         return False
@@ -94,14 +96,15 @@ def _accept_missing_action_read(fallback, by_code, purpose, luna_reason, ask_tie
     if score is None or not 0 < score <= 1:
         return False
     if luna_reason not in ("timeout", "cb_open", "model_refusal"):
-        return (fallback.reason == "no_act_signal_aliyun"
-                and purpose == RequestPurpose.CURRENT and score >= legacy)
+        return purpose == RequestPurpose.CURRENT and score >= legacy
 
     # No action vote, but the intent distribution itself can still ask.
     ask_limit = 0.15 if ask_tier and ask_tier.name.lower() == "conservative" else 0.3
+    # Java IntentAskPolicyResolver owns the factory threshold. Default only for older callers.
+    minimum = 0.9 if threshold is None else max(0.7, threshold)
     return (purpose in (RequestPurpose.CURRENT, None)
             and fallback.choice_probs.get(CLARIFY_KEY, 0) < ask_limit
-            and score >= (threshold if threshold is not None else 0.9))
+            and score >= minimum)
 
 
 def decision_f2p_execute(probabilities, by_code, fallback, ask_tier, purpose, thresholds):

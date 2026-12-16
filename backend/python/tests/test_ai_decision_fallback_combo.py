@@ -1211,7 +1211,8 @@ def test_b846_missing_purpose_and_action(monkeypatch, _isolate, failure, score, 
 
 
 @pytest.mark.parametrize("score,override,ask", [(.5, None, True), (.9999, .99999, True),
-                                                (.9, None, False), (.85, .8, False)])
+                                                (.9, None, False), (.85, .8, False),
+                                                (.69, .01, True), (.7, .01, False)])
 def test_b846_threshold(monkeypatch, _isolate, score, override, ask):
     _luna(monkeypatch, raises=_boom("timeout"))
     _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": score, NONE_KEY: (1 - score) / 2,
@@ -1220,6 +1221,22 @@ def test_b846_threshold(monkeypatch, _isolate, score, override, ask):
     result = _run(ScriptedMatcher(act=_boom("quota_skip")), **kwargs)
     assert result.requiresConfirmation is ask
     assert bool(result.timingMs.get("decisionClarify")) is ask
+
+
+@pytest.mark.parametrize("account,ask", [("b", False), ("local", True), ("glm_a", True)])
+def test_b846_decision_slot_source(monkeypatch, _isolate, account, ask):
+    _luna(monkeypatch, raises=_boom("timeout"))
+    _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": .9999, NONE_KEY: .0001})
+    call = llm_router.call_aliyun_decision_choice
+
+    async def served_choice(*args, **kwargs):
+        return llm_router.DecisionChoiceDistribution(await call(*args, **kwargs), account)
+
+    monkeypatch.setattr(llm_router, "call_aliyun_decision_choice", served_choice)
+    result = _run(ScriptedMatcher(act=_boom("quota_skip")))
+    assert result.requiresConfirmation is ask
+    assert bool(result.timingMs.get("decisionClarify")) is ask
+    assert bool(result.timingMs.get("fallbackUnavailableActionRead")) is not ask
 
 
 def test_b846_primary_ask(monkeypatch, _isolate):

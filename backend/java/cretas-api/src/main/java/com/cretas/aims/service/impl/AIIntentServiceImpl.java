@@ -808,7 +808,9 @@ public class AIIntentServiceImpl implements AIIntentService {
                 || !Long.valueOf(1L).equals(result.getTimingMs().get("purposeReadOnly"))) {
             return result;
         }
-        if (accessModeFilter != null && !accessModeFilter.isWriteIntent(factoryId, result.getBestMatch().getIntentCode())) {
+        boolean confirmationOnly = accessModeFilter == null
+                || accessModeFilter.isWriteIntent(factoryId, result.getBestMatch().getIntentCode());
+        if (!confirmationOnly) {
             return result;
         }
         Map<String, Long> timing = new LinkedHashMap<>(result.getTimingMs());
