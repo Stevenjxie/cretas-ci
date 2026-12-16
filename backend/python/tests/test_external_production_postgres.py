@@ -192,7 +192,7 @@ async def nightly_stores(stores):
         );
         CREATE TABLE production_reports (
             id bigint PRIMARY KEY, factory_id varchar(50) NOT NULL, deleted_at timestamp,
-            report_type text, batch_id bigint, process_order int, process_category text,
+            report_type text, status text, approval_status text, batch_id bigint, process_order int, process_category text,
             report_date date, report_kind text, input_quantity numeric, output_quantity numeric,
             good_quantity numeric, total_work_minutes int, total_workers int, labor_cost numeric,
             material_cost numeric
@@ -221,6 +221,75 @@ async def nightly_stores(stores):
     """, DEMO_FIXTURE)
     await _snapshot(bronze, DEMO_FIXTURE, COLLECTED, PAYLOAD)
     return stores
+
+
+def test_report_status_matches_java_cost_labor_report():
+    java = (Path(__file__).parents[2] / "java/cretas-api/src/main/java/com/cretas/aims"
+            / "repository/ProductionReportRepository.java").read_text(encoding="utf-8")
+    query, = re.findall(
+        r'@Query\s*\(\s*"""([^"]*)"""\s*\)\s*List\s*<\s*CostLaborReport\s*>\s+findForLaborReview\s*\(',
+        java,
+    )
+    assert re.search(r"\bfrom\s+ProductionReport\s+r\b", query, re.I)
+    assert re.search(r"\band\s+r\s*\.\s*deletedAt\s+is\s+null\b", query, re.I)
+    statuses, = re.findall(r"\band\s+r\s*\.\s*status\s+in\s*\(([^()]*)\)", query, re.I)
+    assert {s.strip() for s in statuses.split(",")} == factory_production_etl._COST_REPORT_STATUSES
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["submitted_pending", "approved", "deleted", "empty", "failed", "excluded"])
+async def test_yield_mirror(nightly_stores, change, caplog):
+    bronze, source, target = nightly_stores
+    factory = "F871"
+    await bronze.execute("""
+        INSERT INTO production_reports (id, factory_id, report_type, report_date, status, approval_status, labor_cost)
+        VALUES (1, 'F871', 'YIELD', CURRENT_DATE, 'APPROVED', 'APPROVED', 9),
+               (2, 'F871', 'YIELD', CURRENT_DATE, 'APPROVED', 'APPROVED', 3),
+               (3, 'OTHER', 'YIELD', CURRENT_DATE, 'APPROVED', 'APPROVED', 5)
+    """)
+
+    async def facts(tenant):
+        async with _tenant(target, tenant) as conn:
+            return [tuple(row) for row in await conn.fetch(
+                "SELECT source_pk, labor_cost, updated_at FROM fact_production_report "
+                "WHERE factory_id = $1 ORDER BY source_pk", tenant)]
+
+    for tenant in (factory, "OTHER"):
+        stats = await factory_production_etl.run_factory_etl(source, target, tenant)
+        assert not stats.errors
+    before = await facts(factory)
+    other = await facts("OTHER")
+    assert [row[:2] for row in before] == [("1", 9), ("2", 3)]
+    assert [row[:2] for row in other] == [("3", 5)]
+    await bronze.execute({
+        "submitted_pending": "UPDATE production_reports SET status = 'SUBMITTED', "
+                             "approval_status = 'PENDING', labor_cost = 17 WHERE id = 1",
+        "approved": "UPDATE production_reports SET labor_cost = 17 WHERE id = 1",
+        "deleted": "DELETE FROM production_reports WHERE id = 1",
+        "empty": "DELETE FROM production_reports WHERE factory_id = 'F871'",
+        "failed": "ALTER TABLE production_reports RENAME COLUMN labor_cost TO unavailable",
+        "excluded": "UPDATE production_reports SET status = CASE WHEN id = 1 THEN 'DRAFT' ELSE 'REJECTED' END "
+                    "WHERE factory_id = 'F871'",
+    }[change])
+    caplog.clear()
+    stats = await factory_production_etl.run_factory_etl(source, target, factory)
+    after = await facts(factory)
+    assert await facts("OTHER") == other
+    if change == "failed":
+        assert after == before
+        assert any(e.startswith("silver_report:") for e in stats.errors)
+        assert "Silver report sync failed for F871" in caplog.text
+    elif change == "empty":
+        assert after == before
+        assert any(r.levelno >= 30 and "F871" in r.message and "YIELD" in r.message
+                   for r in caplog.records)
+    else:
+        assert not stats.errors
+        expected = [("1", 17), ("2", 3)] if change in ("submitted_pending", "approved") else [("2", 3)]
+        if change == "excluded":
+            expected = []
+        assert [row[:2] for row in after] == expected
+        assert stats.silver_report_upserted == len(expected)
 
 
 async def _run_nightly(stores, *args):
@@ -263,8 +332,8 @@ async def test_nightly_module_refreshes_external_and_native_factories(nightly_st
              status, end_time, actual_quantity, good_quantity, unit)
         VALUES (11, 'F006', 'B-11', 'P11', 'Local F006',
                 'COMPLETED', '2026-11-18 14:00:00', 40, 38, 'KG');
-        INSERT INTO production_reports (id, factory_id, report_type, report_date, good_quantity)
-        VALUES (21, 'F-REPORT-ONLY', 'YIELD', '2026-11-18', 16);
+        INSERT INTO production_reports (id, factory_id, report_type, report_date, good_quantity, status)
+        VALUES (21, 'F-REPORT-ONLY', 'YIELD', '2026-11-18', 16, 'APPROVED');
         INSERT INTO material_batches
             (id, factory_id, material_type_id, supplier_id, purchase_date, unit_price, receipt_quantity, quantity_unit)
         VALUES (31, 'F-SUPPLIER-ONLY', 'M31', 'S31', '2026-11-18', 8.5, 10, 'KG');

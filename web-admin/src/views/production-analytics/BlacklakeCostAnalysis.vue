@@ -257,6 +257,12 @@ onBeforeUnmount(() => {
         <el-card v-for="{ key, label, missingKey, missingLabel } in moneyFields" :key="key" shadow="never">
           <div class="metric-label">{{ label }}</div>
           <strong>{{ money(data.summary[key]) }}</strong>
+          <p v-if="key === 'totalCost' && data.summary.costUnreliableOrders"
+            class="basis cost-unreliable-note" data-testid="excluded-order-total">
+            {{ t('common.blacklakeCost.unreliable.excluded', {
+              count: data.summary.costUnreliableOrders, amount: money(data.summary.excludedTotalCost ?? null),
+            }) }}
+          </p>
           <p v-if="data.summary[missingKey]" class="basis">
             {{ missingLabel }} {{ data.summary[missingKey] }} 单，未计入合计
           </p>
@@ -471,6 +477,9 @@ onBeforeUnmount(() => {
               <span :class="{ 'cost-negative': isNegative(row[key]) }">{{ money(row[key]) }}</span>
               <div v-if="row.costUnreliable && key !== 'laborCost'" class="basis cost-negative" data-testid="blacklake-cost-raw-value">
                 {{ t('common.blacklakeCost.unreliable.raw', { value: money(key === 'totalCost' ? row.rawTotalCost : row.rawMaterialCost) }) }}
+              </div>
+              <div v-if="key === 'totalCost' && row.componentMismatch" class="basis cost-unreliable-note">
+                {{ t('common.blacklakeCost.unreliable.mismatch') }}
               </div>
             </template>
           </el-table-column>

@@ -106,6 +106,10 @@ def dataset_for(orders, collected):
             "总成本": row["total_cost"],
             "材料成本": row.get("material_cost"),
             "人工成本": row.get("labor_cost"),
+            "负单价剔除": bool(row.get("cost_unreliable")),
+            "原总成本": row.get("raw_total_cost"),
+            "原材料成本": row.get("raw_material_cost"),
+            "原人工成本": row.get("raw_labor_cost"),
             "负成本": (row["material_cost"] or 0) < 0 or (row["total_cost"] or 0) < 0,
         }
         for row in orders
@@ -126,8 +130,13 @@ def build(dataset):
         if not totals.empty:
             total = Series(key, f"黑湖{label}合计", "成本", "元", [(f"{label}合计", float(totals.sum()))],
                            dataset.source, "nonadditive")
-            candidates.append(point_candidate(total, "bar_horizontal", f"{label}合计，单一汇总值",
-                                              ["按工单成本日期筛选，计入已记录的负金额，不含制费"]))
+            notes = ["按工单成本日期筛选，计入已记录的负金额，不含制费"]
+            if "负单价剔除" in frame:
+                excluded = frame.loc[frame["负单价剔除"], f"原{column}"]
+                if not excluded.empty:
+                    amount = "未知" if excluded.isna().any() else f"{excluded.sum():,.2f} 元"
+                    notes.append(f"剔除 {len(excluded)} 张工单，领料行数量为正、单价为负，剔除金额 {amount}")
+            candidates.append(point_candidate(total, "bar_horizontal", f"{label}合计，单一汇总值", notes))
     for column, key, title, kind in (
         ("日期", "trend", "黑湖每日工单总成本趋势", "line"),
         ("产品编码", "product", "黑湖产品工单总成本对比", "bar_horizontal"),

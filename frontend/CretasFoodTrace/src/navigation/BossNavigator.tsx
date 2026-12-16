@@ -1,3 +1,5 @@
+import BatchCostStack from './batchCostTab';
+import { hasModulePermission } from '../utils/permissionHelper';
 import { useTranslation } from 'react-i18next';
 import OperatingReportStackNavigator from './OperatingReportStackNavigator';
 import { canAccessOperatingReports } from '../utils/operatingReportAccess';
@@ -176,6 +178,11 @@ export default function BossNavigator() {
           component={SmartBIStackNavigator}
           options={{ title: t('navigation.analytics'), tabBarIcon: ({ color, size }) => <Icon source="chart-line" color={color} size={size} /> }}
         />
+      )}
+      {hasModulePermission(user, 'batch_cost_analysis') && (
+        <Tab.Screen name="BatchCostTab" component={BatchCostStack}
+          options={{ title: t('batchCost.title'), tabBarButtonTestID: 'batch-cost-tab',
+            tabBarIcon: ({ color, size }) => <Icon source="calculator-outline" color={color} size={size} /> }} />
       )}
       {operatingReportsEnabled && (
         <Tab.Screen name="BossOperatingReportsTab" component={OperatingReportStackNavigator}

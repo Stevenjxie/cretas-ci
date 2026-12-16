@@ -9,6 +9,7 @@ from decimal import ROUND_HALF_UP, Decimal
 import asyncpg
 
 from smartbi import config
+from smartbi.gold.external_cost_etl import component_mismatch
 from smartbi.gold.external_production_etl import DEMO_FACTORY_PREFIX
 
 SOURCE_LABEL = "黑湖"
@@ -280,6 +281,7 @@ def mark_unreliable_costs(work_orders, issues) -> tuple[list[dict], list[dict]]:
         order = dict(row)
         lines = bad_lines.get(order["work_order_code"], [])
         order["cost_unreliable"] = bool(lines)
+        order["component_mismatch"] = component_mismatch(order)
         order["unreliable_lines"] = lines
         if lines:
             for name in _COST_FIELDS:
@@ -337,7 +339,7 @@ async def load_external_cost(
         snapshots = {row["dataset"]: row["snapshot_collected_at"] for row in states}
         work_orders = await conn.fetch(
             """SELECT work_order_code, cost_date, product_code, product_name, output_unit, output_qty,
-                      material_cost, labor_cost, total_cost, unit_cost, snapshot_collected_at
+                      material_cost, labor_cost, other_cost, total_cost, unit_cost, snapshot_collected_at
                FROM fact_external_work_order_cost
                WHERE factory_id = $1 AND source_system = 'blacklake'
                  AND ($2::date IS NULL OR cost_date >= $2)
@@ -433,6 +435,7 @@ def _cost_metrics(entries: list, issues: list, *, issue_snapshot_available: bool
             unit = unit.upper() if unit.isascii() else unit
             orders_by_unit[unit].append((qty, cost, order["material_cost"]))
     comparable = [(output, used) for _, output, used, _ in entries if used is not None]
+    excluded = [order.get("raw_total_cost") for order, *_ in entries if order.get("cost_unreliable")]
     return {
         "materialCost": _sum_present(order["material_cost"] for order, *_ in entries),
         "materialCostMissingOrders": sum(order["material_cost"] is None and not order.get("cost_unreliable") for order, *_ in entries),
@@ -442,7 +445,8 @@ def _cost_metrics(entries: list, issues: list, *, issue_snapshot_available: bool
         "costMissingOrders": sum(order["total_cost"] is None and not order.get("cost_unreliable")
                                  for order, *_ in entries),
         # Withheld by mark_unreliable_costs: Blacklake summed a negatively priced issue line.
-        "costUnreliableOrders": sum(bool(order.get("cost_unreliable")) for order, *_ in entries),
+        "costUnreliableOrders": len(excluded),
+        "excludedTotalCost": _sum_present(excluded) if None not in excluded else None,
         "unitCosts": [
             {
                 "unit": unit,
@@ -520,6 +524,7 @@ def external_cost_payload(data: ExternalCost, *, permission_message: str | None 
             "processLabor": process_by_order[code],
             "processLaborMatchesOrder": _process_labor_matches(order.get("raw_labor_cost", order["labor_cost"]), process_by_order[code]),
             "costUnreliable": bool(order.get("cost_unreliable")),
+            "componentMismatch": order.get("component_mismatch"),
             "rawMaterialCost": order.get("raw_material_cost"), "rawTotalCost": order.get("raw_total_cost"),
             "unreliableLines": [
                 {"lineId": line["line_id"], "materialCode": line["material_code"],

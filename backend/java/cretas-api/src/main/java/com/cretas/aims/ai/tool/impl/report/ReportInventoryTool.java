@@ -120,6 +120,7 @@ public class ReportInventoryTool extends AbstractBusinessTool {
         // 构建返回结果
         Map<String, Object> result = new HashMap<>();
         result.put("reportType", "INVENTORY");
+        result.put("inventoryScope", com.cretas.aims.i18n.ChatReadMessages.text("inventory.rawMaterialScope"));
         result.put("period", period);
         result.put("reportDate", reportDate.format(DateTimeFormatter.ISO_DATE));
         result.put("generatedAt", LocalDate.now().format(DateTimeFormatter.ISO_DATE));
