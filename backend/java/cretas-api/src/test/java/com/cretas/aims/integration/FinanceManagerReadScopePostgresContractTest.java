@@ -19,17 +19,24 @@ import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.user.UserDTO;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.canvas.FactoryThreshold;
+import com.cretas.aims.entity.canvas.ThresholdCategory;
+import com.cretas.aims.entity.canvas.ThresholdValueType;
 import com.cretas.aims.entity.config.FactoryModuleConfig;
 import com.cretas.aims.entity.enums.FactoryUserRole;
 import com.cretas.aims.entity.inventory.PurchaseOrder;
 import com.cretas.aims.entity.inventory.PurchaseOrderItem;
 import com.cretas.aims.exception.GlobalExceptionHandler;
 import com.cretas.aims.repository.*;
+import com.cretas.aims.repository.canvas.FactoryThresholdRepository;
 import com.cretas.aims.repository.config.FactoryModuleConfigRepository;
 import com.cretas.aims.repository.inventory.SalesOrderItemRepository.SalesRankingRow;
 import com.cretas.aims.security.*;
 import com.cretas.aims.service.MaterialBatchService;
 import com.cretas.aims.service.MobileService;
+import com.cretas.aims.service.canvas.ThresholdKeys;
+import com.cretas.aims.service.canvas.ThresholdResolverService;
+import com.cretas.aims.service.canvas.impl.ThresholdResolverServiceImpl;
 import com.cretas.aims.service.impl.PermissionServiceImpl;
 import com.cretas.aims.service.intent.catalog.ProductSalesRankingService;
 import com.cretas.aims.service.inventory.PurchaseService;
@@ -88,6 +95,7 @@ class FinanceManagerReadScopePostgresContractTest {
     private static final String SCHEMA = "fm_reads_" + UUID.randomUUID().toString().replace("-", "");
     private static final String FACTORY = "F-B411";
     private static final String ROLE = "finance_manager";
+    private static final String PURCHASE_PRICE = "procurement:purchase_price:view";
     private static final String BASE = "/api/mobile/" + FACTORY;
     private static final String ORDERS = BASE + "/purchase/orders";
     private static final String BATCHES = BASE + "/material-batches";
@@ -98,12 +106,12 @@ class FinanceManagerReadScopePostgresContractTest {
     @EnableAutoConfiguration
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories(basePackages = "com.cretas.aims.repository", includeFilters = @Filter(
-            type = FilterType.REGEX, pattern = ".*\\.(FactoryRepository|UserRepository|FactoryModuleConfigRepository|PlatformRolePermissionRepository)"))
-    @Import({PermissionServiceImpl.class, PriceVisibility.class, PriceFieldResponseAdvice.class,
+            type = FilterType.REGEX, pattern = ".*\\.(FactoryThresholdRepository|FactoryRepository|UserRepository|FactoryModuleConfigRepository|PlatformRolePermissionRepository)"))
+    @Import({ThresholdResolverServiceImpl.class, PermissionServiceImpl.class, PriceVisibility.class, PriceFieldResponseAdvice.class,
             ToolRbacGuard.class, ToolRbacEnforcer.class, PermissionInterceptor.class})
     static class Runtime {
         @Bean HibernatePropertiesCustomizer narrowSchema() {
-            return FactoryShortageConfigPostgresContractTest.Runtime.createOnly(Set.of("factories", "users", "factory_module_configs"));
+            return FactoryShortageConfigPostgresContractTest.Runtime.createOnly(Set.of("factories", "users", "factory_thresholds", "factory_module_configs"));
         }
     }
 
@@ -137,6 +145,8 @@ class FinanceManagerReadScopePostgresContractTest {
     @Autowired private UserRepository users;
     @Autowired FactoryRepository factories;
     @Autowired FactoryModuleConfigRepository configs;
+    @Autowired FactoryThresholdRepository thresholds;
+    @Autowired ThresholdResolverService resolver;
     @Autowired PermissionServiceImpl permissions;
     @Autowired PermissionInterceptor interceptor;
     @Autowired PriceFieldResponseAdvice advice;
@@ -203,7 +213,12 @@ class FinanceManagerReadScopePostgresContractTest {
             assertThat(permissions.hasPermission(user, module + ":read")).as(module).isTrue();
             assertThat(permissions.hasPermission(user, module + ":read_write")).as(module).isFalse();
         }
-        assertThat(permissions.hasAnyPermission(user, "warehouse:read", "procurement:purchase_price:view")).isFalse();
+        assertThat(permissions.hasPermission(user, "warehouse:read")).isFalse();
+        var table = (Map<?, ?>) ReflectionTestUtils.getField(PermissionServiceImpl.class, "CONFIGURABLE_PERMISSIONS");
+        String defaults = (String) ReflectionTestUtils.getField(table.get(PURCHASE_PRICE), "defaultRoles");
+        var roles = List.of(defaults.split(","));
+        assertThat(roles).as("default purchase price roles").contains(ROLE);
+        assertThat(permissions.hasPermission(user, PURCHASE_PRICE)).isEqualTo(roles.contains(ROLE));
         checkTools(actor, true);
         var mvc = mvc();
         User buyer = new User();
@@ -229,14 +244,15 @@ class FinanceManagerReadScopePostgresContractTest {
         mvc.perform(as(priced, get(ORDERS))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].totalAmount").value(873.21))
                 .andExpect(jsonPath("$.data.content[0].items[0].unitPrice").value(873.21));
-        // Read the PDF first: the JSON advice may mask the shared fixture in place.
-        var bytes = mvc.perform(as(actor, get(ORDERS + "/PO-411/pdf"))).andExpect(status().isOk())
+        var financePdf = mvc.perform(as(actor, get(ORDERS + "/PO-411/pdf"))).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsByteArray();
-        assertThat(pdfText(bytes)).contains("—").doesNotContain("873.21");
+        assertThat(pdfText(financePdf)).contains("873.21");
         mvc.perform(as(actor, get(ORDERS))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].orderNumber").value("PO-411"))
-                .andExpect(jsonPath("$.data.content[0].totalAmount").doesNotExist())
-                .andExpect(jsonPath("$.data.content[0].items[0].unitPrice").doesNotExist());
+                .andExpect(jsonPath("$.data.content[0].totalAmount").value(873.21))
+                .andExpect(jsonPath("$.data.content[0].items[0].unitPrice").value(873.21));
+        checkRestrictedPrices(user, actor, mvc);
+        assertThat(permissions.hasPermission(user, PURCHASE_PRICE)).isEqualTo(roles.contains(ROLE));
         mvc.perform(as(actor, get(BATCHES))).andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true));
         mvc.perform(as(actor, post(ORDERS))).andExpect(status().isForbidden());
         mvc.perform(as(actor, put(ORDERS + "/PO-411"))).andExpect(status().isForbidden());
@@ -271,6 +287,32 @@ class FinanceManagerReadScopePostgresContractTest {
         var custom = matrix();
         assertThat(jdbc.update(migration)).isZero();
         assertThat(matrix()).isEqualTo(custom);
+    }
+
+    private void checkRestrictedPrices(User user, AuthenticatedActor actor, MockMvc mvc) throws Exception {
+        String key = ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW;
+        var override = thresholds.saveAndFlush(FactoryThreshold.builder()
+                .factoryId(FACTORY).thresholdKey(key).category(ThresholdCategory.PROCUREMENT)
+                .valueType(ThresholdValueType.STRING).thresholdValue("procurement_manager")
+                .defaultValue("procurement_manager").build());
+        try {
+            resolver.invalidate(FACTORY, key);
+            permissions.invalidateCache();
+            assertThat(permissions.hasPermission(user, PURCHASE_PRICE)).as("factory restriction").isFalse();
+            // Read the PDF first: the JSON advice may mask the shared fixture in place.
+            var bytes = mvc.perform(as(actor, get(ORDERS + "/PO-411/pdf"))).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsByteArray();
+            assertThat(pdfText(bytes)).contains("—").doesNotContain("873.21");
+            mvc.perform(as(actor, get(ORDERS))).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.content[0].orderNumber").value("PO-411"))
+                    .andExpect(jsonPath("$.data.content[0].totalAmount").doesNotExist())
+                    .andExpect(jsonPath("$.data.content[0].items[0].unitPrice").doesNotExist());
+        } finally {
+            thresholds.delete(override);
+            thresholds.flush();
+            resolver.invalidate(FACTORY, key);
+            permissions.invalidateCache();
+        }
     }
 
     private void checkTools(AuthenticatedActor actor, boolean allowed) throws Exception {

@@ -97,8 +97,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
- * S5-12 (D-S5-02): 采购价 / 采购金额看不看得到, 只由工厂配置的 procurement 读权限决定
- * (L2 工厂覆盖 → L1; 两层都没有行时只认采购岗, 财务经由财务入口), 不由 procurement:price:view 的固定角色名单决定。
+ * 采购价由独立的 procurement:purchase_price:view 控制，工厂配置优先于代码默认值。
+ * 模块读权限只控制入口，财务和销售金额另行判定。
  *
  * <p>走真实链路: MockMvc → {@link PriceSensitiveContextFilter} → {@link PermissionInterceptor} (@RequirePermission)
  * → 真实控制器 → {@link PriceFieldResponseAdvice} → Jackson (注册了 {@link PriceSensitiveSerializerModifier},
@@ -425,12 +425,57 @@ class PurchasePriceVisibilityConfigContractTest {
                 .getResponse().getStatus()).isEqualTo(403);
     }
 
+    @FunctionalInterface
+    private interface PriceCheck {
+        void check(long id, String role, boolean visible) throws Exception;
+    }
+
+    private void checkDefaultPrices(String factory, PriceCheck check) throws Exception {
+        var table = (Map<?, ?>) ReflectionTestUtils.getField(PermissionServiceImpl.class, "CONFIGURABLE_PERMISSIONS");
+        String defaults = (String) ReflectionTestUtils.getField(
+                table.get("procurement:purchase_price:view"), "defaultRoles");
+        var roles = new java.util.LinkedHashSet<>(List.of(defaults.split(",")));
+        // Independent restoration witness. Never derive the negative controls from the list under test.
+        assertThat(roles).contains("finance_manager");
+        var denied = List.of("cashier", "viewer", "warehouse_manager");
+        roles.addAll(denied);
+        long id = 100;
+        for (String role : roles) {
+            user(++id, factory, role);
+            if (F.equals(factory)) {
+                grant(role, "procurement", "r");
+            }
+            try {
+                check.check(id, role, !denied.contains(role));
+            } catch (AssertionError error) {
+                throw new AssertionError(factory + " role=" + role, error);
+            }
+        }
+    }
+
+    private static void assertPrice(JsonNode field, boolean visible, String amount) {
+        if (visible) {
+            assertThat(field.isNumber()).as(field.toString()).isTrue();
+            assertThat(field.decimalValue()).isEqualByComparingTo(amount);
+        } else {
+            assertThat(field.isNull()).as(field.toString()).isTrue();
+        }
+    }
+
     @Test
     void changingTheRoleConfig_flipsVisibilityOnEverySurface() throws Exception {
-        assertThat(supplierPrice(SALES)).isNull();
+        assertThat(supplierPrice(SALES)).isEqualTo("20.00");
         assertThat(poListAmountOrForbidden(SALES)).isEqualTo("403");   // 不带 salesOrderId 的全厂列表要采购读 (只有销售读 = 403)
 
-        grant("sales_manager", "procurement", "r");
+        checkDefaultPrices(F, (id, role, visible) -> {
+            assertThat(supplierPrice(id)).isEqualTo(visible ? "20.00" : null);
+            assertPrice(body(id, "/api/mobile/" + F + "/purchase/orders", 200)
+                    .at("/data/content/0/totalAmount"), visible, "150.00");
+            assertThat(poDetailUnitPriceOrForbidden(id)).isEqualTo(visible ? "1.50" : null);
+        });
+        priceRoles = "procurement_manager";
+        assertThat(supplierPrice(SALES)).isNull();
+        assertThat(poDetailUnitPriceOrForbidden(SALES)).isNull();
         priceRoles = "procurement_manager,department_admin,sales_manager";
         assertThat(supplierPrice(SALES)).isEqualTo("20.00");
         assertThat(poListAmount(SALES)).isEqualTo("150.00");
@@ -448,21 +493,18 @@ class PurchasePriceVisibilityConfigContractTest {
         assertThat(poDetailUnitPrice(WAREHOUSE)).isEqualTo("1.50");
     }
 
-    // ─── 裁定 b: 没有配置行时只认采购岗 (财务经由财务入口) ───────────────────────
-
     @Test
-    void noConfigFallback_onlyProcurementSeesPurchasePrices_financeOnlyOnFinanceSurfaces() throws Exception {
+    void noConfigFallback_usesPurchasePriceDefaultsAndKeepsFinanceApproval() throws Exception {
         String base = "/api/mobile/" + NO_CFG;
-        assertThat(supplierPrice(N_PROCUREMENT, NO_CFG)).isEqualTo("20.00");
-        // 兜底矩阵给了这些角色采购读, 但 PR #415 有意不让他们看采购价
-        for (long role : new long[] {N_WAREHOUSE, N_DISPATCHER, N_PRODUCTION, N_FINANCE}) {
-            assertThat(supplierPrice(role, NO_CFG)).as("fallback role=%s", role).isNull();
-            MvcResult r = call(role, get(base + "/purchase/orders/PO-1"));
-            if (r.getResponse().getStatus() == 200) {
-                assertThat(json.readTree(r.getResponse().getContentAsString(StandardCharsets.UTF_8))
-                        .at("/data/items/0/unitPrice").isNull()).as("fallback PO detail role=%s", role).isTrue();
+        checkDefaultPrices(NO_CFG, (id, role, visible) -> {
+            assertThat(supplierPrice(id, NO_CFG)).isEqualTo(visible ? "20.00" : null);
+            var response = call(id, get(base + "/purchase/orders/PO-1")).getResponse();
+            assertThat(response.getStatus()).isIn(200, 403);
+            if (response.getStatus() == 200) {
+                assertPrice(json.readTree(response.getContentAsString(StandardCharsets.UTF_8))
+                        .at("/data/items/0/unitPrice"), visible, "1.50");
             }
-        }
+        });
         // 财务在审批速览上看得到 (兜底只认财务岗)
         assertThat(body(N_FINANCE, base + "/purchase/orders/PO-1/approval-view", 200)
                 .at("/data/totalAmount").decimalValue()).isEqualByComparingTo("150.00");
@@ -547,15 +589,19 @@ class PurchasePriceVisibilityConfigContractTest {
 
     @Test
     void listSummaryPurchaseAmountsFollowPurchasePriceGrant() throws Exception {
-        assertThat(summaryAmount(DEPT_ADMIN, "purchaseOrder")).isNull();
-        assertThat(summaryAmount(DEPT_ADMIN, "returnOrder")).isNull();
-        assertThat(summaryAmount(SALES, "purchaseOrder")).isNull();          // 名单里, 配置无采购读
-        assertThat(summaryCount(SALES, "purchaseOrder")).isEqualTo(3);       // 非金额统计照给
-        assertThat(summaryAmount(PROCUREMENT, "purchaseOrder")).isEqualByComparingTo("450.00");
-        // 退货合计不分采购 / 销售退货: 两种口径都要
-        assertThat(summaryAmount(SALES, "returnOrder")).isNull();
-        assertThat(summaryAmount(PROCUREMENT, "returnOrder")).isEqualByComparingTo("450.00");
-        grant("sales_manager", "procurement", "r");
+        assertThat(summaryAmount(SALES, "purchaseOrder")).isEqualByComparingTo("450.00");
+        checkDefaultPrices(F, (id, role, visible) -> {
+            for (String entity : List.of("purchaseOrder", "returnOrder")) {
+                assertThat(summaryCount(id, entity)).isEqualTo(3);
+                if (visible) {
+                    assertThat(summaryAmount(id, entity)).isEqualByComparingTo("450.00");
+                } else {
+                    assertThat(summaryAmount(id, entity)).isNull();
+                }
+            }
+        });
+        // Mixed returns also require the ordinary price grant.
+        priceRoles = "procurement_manager";
         assertThat(summaryAmount(SALES, "purchaseOrder")).isNull();
         assertThat(summaryAmount(SALES, "returnOrder")).isNull();
         priceRoles = "procurement_manager,sales_manager";
@@ -566,26 +612,39 @@ class PurchasePriceVisibilityConfigContractTest {
     @Test
     void purchaseStatisticsTopLevelAmountIsMasked() throws Exception {
         grant("sales_manager", "report", "r");   // 有统计入口, 没采购读
-        JsonNode stats = body(SALES, "/api/mobile/" + F + "/purchase/statistics", 200);
-        assertThat(stats.at("/data/monthlyOrderCount").asInt()).isEqualTo(3);
-        assertThat(stats.at("/data/monthlyPurchaseAmount").isNull()).isTrue();
-        // D-S5-07: 采购经理没有财务读写也要看得到 (原来 Map 被 Rule 2b 按「财务读写」剥掉)
-        assertThat(body(PROCUREMENT, "/api/mobile/" + F + "/purchase/statistics", 200)
-                .at("/data/monthlyPurchaseAmount").decimalValue()).isEqualByComparingTo("450.00");
+        String url = "/api/mobile/" + F + "/purchase/statistics";
+        assertPrice(body(SALES, url, 200).at("/data/monthlyPurchaseAmount"), true, "450.00");
+        checkDefaultPrices(F, (id, role, visible) -> {
+            JsonNode stats = body(id, url, 200);
+            assertThat(stats.at("/data/monthlyOrderCount").asInt()).isEqualTo(3);
+            assertPrice(stats.at("/data/monthlyPurchaseAmount"), visible, "450.00");
+        });
     }
 
     @Test
     void priceOnlyEndpointsReturn403InsteadOfAllNulls() throws Exception {
-        // 财务有 finance:read_write (进得了这两个入口), 但配置没给采购读
-        assertThat(call(FINANCE, get("/api/mobile/" + F + "/purchase/orders/PO-1/price-comparison"))
-                .getResponse().getStatus()).isEqualTo(403);
-        assertThat(body(PROCUREMENT, "/api/mobile/" + F + "/purchase/orders/PO-1/price-comparison", 200)
-                .at("/data/0/currentPrice").decimalValue()).isEqualByComparingTo("1.50");
+        String url = "/api/mobile/" + F + "/purchase/orders/PO-1/price-comparison";
+        assertPrice(body(FINANCE, url, 200).at("/data/0/currentPrice"), true, "1.50");
+        checkDefaultPrices(F, (id, role, visible) -> {
+            if (visible) {
+                assertPrice(body(id, url, 200).at("/data/0/currentPrice"), true, "1.50");
+            } else {
+                assertThat(call(id, get(url)).getResponse().getStatus()).isEqualTo(403);
+            }
+        });
+        priceRoles = "procurement_manager";
+        assertThat(call(FINANCE, get(url)).getResponse().getStatus()).isEqualTo(403);
     }
 
     @Test
     void purchaseReturnAmountsFollowProcurementRead_salesReturnsKeepTheirOwnRule() throws Exception {
-        // 销售在旧名单里: 销售退货照看, 采购退货 (采购金额) 看不到; 行和行上的计算金额 (Jackson getter) 一起剥
+        checkDefaultPrices(F, (id, role, visible) -> {
+            JsonNode order = body(id, "/api/mobile/" + F + "/return-orders/RO-P", 200);
+            assertPrice(order.at("/data/totalAmount"), visible, "30.00");
+            assertPrice(order.at("/data/items/0/unitPrice"), visible, "10.00");
+            assertPrice(order.at("/data/items/0/lineAmount"), visible, "30.00");
+        });
+        priceRoles = "procurement_manager";
         JsonNode purchaseReturn = body(SALES, "/api/mobile/" + F + "/return-orders/RO-P", 200);
         assertThat(purchaseReturn.at("/data/totalAmount").isNull()).isTrue();
         assertThat(purchaseReturn.at("/data/items/0/unitPrice").isNull()).isTrue();
@@ -629,10 +688,12 @@ class PurchasePriceVisibilityConfigContractTest {
     @Test
     void packagingDerivedSupplierPriceIsOnlyDerivedForPurchaseReaders() throws Exception {
         String url = "/api/mobile/" + F + "/material-packaging/by-material/MAT-A?supplierMaterialId=SM-1";
-        body(SALES, url, 200);
-        org.mockito.Mockito.verify(packagingService).getByMaterialTypeId(F, "MAT-A", null);
-        body(PROCUREMENT, url, 200);
-        org.mockito.Mockito.verify(packagingService).getByMaterialTypeId(F, "MAT-A", "SM-1");
+        checkDefaultPrices(F, (id, role, visible) -> {
+            org.mockito.Mockito.clearInvocations(packagingService);
+            body(id, url, 200);
+            org.mockito.Mockito.verify(packagingService).getByMaterialTypeId(F, "MAT-A", visible ? "SM-1" : null);
+            org.mockito.Mockito.verifyNoMoreInteractions(packagingService);
+        });
     }
 
     @Test
@@ -733,19 +794,38 @@ class PurchasePriceVisibilityConfigContractTest {
 
     @Test
     void purchasePriceRoleConfigurationIsIsolatedByFactory() throws Exception {
-        grant("finance_manager", "procurement", "r");
-        priceRoles = "procurement_manager,finance_manager";
-        assertThat(supplierPrice(FINANCE, F)).isEqualTo("20.00");
-        assertThat(supplierPrice(N_FINANCE, NO_CFG)).isNull();
+        checkDefaultPrices(F, (id, role, visible) ->
+                assertThat(supplierPrice(id)).isEqualTo(visible ? "20.00" : null));
+        priceRoles = "procurement_manager";
+        assertThat(supplierPrice(FINANCE, F)).isNull();
+        assertThat(supplierPrice(PROCUREMENT, F)).isEqualTo("20.00");
+        priceRoles = "procurement_manager,cashier";
+        assertThat(supplierPrice(CASHIER, F)).isEqualTo("20.00");
+        checkDefaultPrices(NO_CFG, (id, role, visible) ->
+                assertThat(supplierPrice(id, NO_CFG)).isEqualTo(visible ? "20.00" : null));
+        assertThat(supplierPrice(FINANCE, F)).isNull();
+        assertThat(supplierPrice(CASHIER, F)).isEqualTo("20.00");
     }
 
     @Test
     void inquiryAndPurchasePriceListFollowPurchasePriceGrant() throws Exception {
         String quote = "/api/mobile/" + F + "/purchase/inquiry-quotes/IQ1/supplier-prices";
         String list = "/api/mobile/" + F + "/price-lists/PL1";
-        assertThat(body(DEPT_ADMIN, quote, 200).at("/data/0/unitPrice").isNull()).isTrue();
-        JsonNode visibleQuote = body(PROCUREMENT, quote, 200);
-        assertThat(visibleQuote.at("/data/0/unitPrice").decimalValue()).as(visibleQuote.toString()).isEqualByComparingTo("17.00");
+        checkDefaultPrices(F, (id, role, visible) -> {
+            assertPrice(body(id, quote, 200).at("/data/0/unitPrice"), visible, "17.00");
+            if (visible) {
+                assertPrice(body(id, list, 200).at("/data/items/0/standardPrice"), true, "19.00");
+            } else {
+                var response = call(id, get(list)).getResponse();
+                assertThat(response.getStatus()).isIn(403, 200);
+                if (response.getStatus() == 200) {
+                    assertPrice(json.readTree(response.getContentAsString(StandardCharsets.UTF_8))
+                            .at("/data/items/0/standardPrice"), false, "19.00");
+                }
+            }
+        });
+        priceRoles = "procurement_manager";
+        assertPrice(body(DEPT_ADMIN, quote, 200).at("/data/0/unitPrice"), false, "17.00");
         // Price-list admission also permits configured sales read; use it to exercise a
         // caller who can enter the shared catalog but cannot view purchase prices.
         grant("department_admin", "sales", "r");
@@ -925,6 +1005,9 @@ class PurchasePriceVisibilityConfigContractTest {
         var purchasing = Map.of("purchaseAmount", "60", "totalAmount", "60",
                 "pendingReceiptAmount", "20", "pendingInvoiceAmount", "50");
         var payables = Map.of("pendingPayable", "35", "paidAmount", "15");
+        checkDefaultPrices(F, (id, role, visible) ->
+                assertTradeAmounts(body(id, url, 200).path("data"), "supplierId", "SUP-1", purchasing, visible));
+        priceRoles = "procurement_manager";
         // Finance read alone grants neither amount group. Toggle each grant independently.
         JsonNode readOnly = body(DEPT_ADMIN, url, 200).path("data");
         assertTradeAmounts(readOnly, "supplierId", "SUP-1", purchasing, false);
@@ -943,7 +1026,7 @@ class PurchasePriceVisibilityConfigContractTest {
 
         arApRoles = "department_admin";
         grant("department_admin", "procurement", "-");
-        priceRoles = null;
+        priceRoles = "procurement_manager";
         JsonNode financeOnly = body(DEPT_ADMIN, url, 200).path("data");
         assertTradeAmounts(financeOnly, "supplierId", "SUP-1", purchasing, false);
         assertTradeAmounts(financeOnly, "supplierId", "SUP-1", payables, true);

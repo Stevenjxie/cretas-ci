@@ -160,7 +160,7 @@ class ReadToolPathBatch2EntryContractTest {
     private SseStreamingService httpPipeline;
     private MockMvc mvc;
 
-    private void wire() {
+    private PermissionServiceImpl wire() {
         user.setId(USER);
         user.setFactoryId(F);
         user.setIsActive(true);
@@ -335,6 +335,7 @@ class ReadToolPathBatch2EntryContractTest {
         AIIntentConfigController controller = new AIIntentConfigController(
                 aiIntentService, executor, null, null, null, jwt, null);
         mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        return permissions;
     }
 
     @AfterEach
@@ -459,9 +460,13 @@ class ReadToolPathBatch2EntryContractTest {
     @CsvSource(delimiter = '|', value = {
             "/execute|material_history", "/execute|rise_ranking",
             "/execute/stream|material_history", "/execute/stream|rise_ranking"})
-    @DisplayName("B635-2 没有采购价查看权限 (财务经理: 有采购读, 默认看不到采购价) → 到了统一执行入口也一个价格不给, 采购单一张不查")
+    @DisplayName("B635-2 工厂仅授权采购经理看采购价，财务经理有采购读仍不得查单或看到价格")
     void callerWithoutPurchasePricePermissionGetsNoPrices(String endpoint, String mode) throws Exception {
-        wire();
+        var permissions = wire();
+        var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+        when(thresholds.getString(F, com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW, null))
+                .thenReturn("procurement_manager");
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
         modelAnswers(() -> call("price_history_query", "material_history".equals(mode) ? PRICE_ARGS
                 : "{\"queryMode\":\"rise_ranking\"}"));
         conditionCheckAnswers(() -> call("extract_parameters", "{\"unsupportedConditions\":[]}"));

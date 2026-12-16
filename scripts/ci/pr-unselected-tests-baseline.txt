@@ -25,7 +25,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/gateway/LegacyTool
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/gateway/ToolCommandDigestTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/gateway/ToolConfirmationLeaseTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/gateway/ToolDescriptorPolicyResolverTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/gateway/ToolPrincipalPolicyTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/gateway/ToolRuntimeRegistryTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/gateway/descriptor/ApprovedToolSourceMetadataTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/gateway/descriptor/LegacyToolMigrationManifestLoaderTest.java
