@@ -222,8 +222,8 @@ describe('AppSidebar.vue source — keeps WS6 reactive shape', () => {
   );
 
   it('disabled-modules fetch is driven by a watch on factoryId, not bare onMounted', () => {
-    // The race fix: watch(() => authStore.factoryId, ..., { immediate: true }).
-    expect(src).toMatch(/watch\(\s*\(\)\s*=>\s*authStore\.factoryId/);
+    // Match the disabled-module watcher itself, not an unrelated badge watcher.
+    expect(src).toMatch(/watch\(\s*\(\)\s*=>\s*\[effectiveFactoryId\.value, authStore\.user\?\.id\] as const,\s*\(\[factoryId\]\) => \{ void fetchDisabledModules\(factoryId\); \},\s*\{ immediate: true \}/);
     // onMounted must no longer be the trigger for the disabled-modules fetch.
     expect(src).not.toMatch(/onMounted\(async/);
   });

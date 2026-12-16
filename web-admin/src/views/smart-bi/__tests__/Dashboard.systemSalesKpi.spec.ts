@@ -52,6 +52,7 @@ vi.mock('@/store/modules/auth', () => ({
 // ── permission store: can view price + can upload ────────────
 vi.mock('@/store/modules/permission', () => ({
   usePermissionStore: () => ({
+    canRead: () => true,
     canWrite: () => true,
     canViewPrice: true,
   }),
