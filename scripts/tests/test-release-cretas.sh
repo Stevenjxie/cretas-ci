@@ -53,6 +53,9 @@ setup_repo() {
     CASE_OUTPUT="$CASE_ROOT/output.log"
     mkdir -p "$CASE_REPO/scripts/deploy" "$CASE_REPO/scripts/lib" "$CASE_REPO/backend/java/cretas-api" "$CASE_REPO/web-admin" "$CASE_HOME"
     cp "$SOURCE_SCRIPT" "$CASE_REPO/scripts/deploy/release-cretas.sh"
+    mkdir -p "$CASE_REPO/scripts/e2e"
+    printf '%s\n' '[[ "$*" == --verify ]] || exit 2' 'echo CLICK_VERIFY >>"$MOCK_CALL_LOG"' \
+        >"$CASE_REPO/scripts/e2e/frontline-click-gate.sh"
 
     # The orchestrator takes the release-wide mutex from the shared lib. Record
     # the acquisition instead of taking a real machine-global flock, so the
@@ -298,12 +301,31 @@ assert_contains "$CASE_OUTPUT" 'DETECTED_WEB_CHANGED=true'
 assert_contains "$CASE_OUTPUT" 'RELEASE_BUILD_MODE=web-only'
 assert_log_count 1 'WEB_BUILD build' "$CASE_LOG"
 assert_log_count 0 'JAVA_BUILD' "$CASE_LOG"
+assert_log_count 0 'CLICK_VERIFY' "$CASE_LOG"
+
+# Exercise the actual CLI, not just extracted functions. Keep the audit file in fixture HOME.
+publish_head
+if run_release --phase deploy --base-sha "$BASE_SHA" --confirm-prod YES-PROD \
+    --emergency-skip-frontline-click 'fixture incident'; then
+    fail 'emergency skip accepted without audit ledger'
+fi
+assert_contains "$CASE_OUTPUT" 'emergency skip refused'
+assert_log_count 0 'WEB_DEPLOY' "$CASE_LOG"
+ledger="$CASE_HOME/agent-queue/organizer/release-requests.md"
+mkdir -p "$(dirname "$ledger")"
+touch "$ledger"
+run_release --phase deploy --base-sha "$BASE_SHA" --confirm-prod YES-PROD \
+    --emergency-skip-frontline-click 'fixture incident'
+assert_log_count 1 'WEB_DEPLOY' "$CASE_LOG"
+assert_log_count 1 '--emergency-skip-frontline-click' "$ledger"
+assert_contains "$ledger" "who=$(whoami) HEAD=$(git -C "$CASE_REPO" rev-parse HEAD) web_tree=$(git -C "$CASE_REPO" rev-parse HEAD:web-admin) reason=fixture incident"
 
 # No changes: validate both manifests and perform verified child no-ops.
 setup_repo no_changes
 MOCK_JAVA_OUTCOME=no-op MOCK_WEB_OUTCOME=no-op \
 run_release --phase deploy --base-sha "$BASE_SHA" --confirm-prod YES-PROD \
     || { cat "$CASE_OUTPUT" >&2; fail 'no-change release failed'; }
+assert_log_count 1 'CLICK_VERIFY' "$CASE_LOG"
 assert_contains "$CASE_OUTPUT" 'RELEASE_SELECTION=none'
 assert_contains "$CASE_OUTPUT" 'RELEASE_FINAL_STATUS=no-op'
 assert_log_count 1 'JAVA_DEPLOY --env prod' "$CASE_LOG"
