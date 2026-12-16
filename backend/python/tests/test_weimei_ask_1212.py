@@ -23,7 +23,7 @@ from ai.dto import CandidateIntentDto, IntentMatchRequest, MatchMethod
 from ai.matcher.candidates import BlendRetriever
 from ai.matcher.decision import CLARIFY_KEY, NONE_KEY, READ_SET_NAME, READ_SET_NONE
 from ai.orchestrator import NONE_REPLY, Orchestrator
-from ai.replies import reply_text
+from ai.replies import REPLY_LOCALE, reply_text
 from common import llm_router
 
 from tests.test_ai_decision_fallback_combo import (  # noqa: F401  (_isolate 是 autouse 夹具, 导入即生效)
@@ -204,14 +204,56 @@ RERANK_CFG = AIConfig(decision_business_types="FACTORY", decision_auto_threshold
                       decision_candidates="rerank", rerank_pool_k=50, rerank_top_k=2)
 
 
-def _recall(locale, cfg=RERANK_CFG, scores=(0.9, 0.8, 0.1, 0.0, 0.0)):
+def _recall(locale, cfg=RERANK_CFG, scores=(0.9, 0.8, 0.1, 0.0, 0.0), *,
+            query=None, factory="FOOD_0000_001", failed=False):
     dec, rr = RecallDecision(), FakeRerank(list(scores))
+    if failed:
+        from unittest.mock import AsyncMock
+        dec.shortlist = AsyncMock(return_value=None)
     orch = Orchestrator(semantic_matcher=FakeSemantic(), classifier_matcher=FakeSemantic(), llm_matcher=FakeSemantic(),
                         decision_matcher=dec, candidate_retriever=FakeBlend(VEC), config=cfg, rerank_client=rr)
-    res = asyncio.run(orch.match(query=IT if locale else ZH, factoryId="FOOD_0000_001", businessType="FACTORY",
+    res = asyncio.run(orch.match(query=query or (IT if locale else ZH), factoryId=factory, businessType="FACTORY",
                                  userId="u", role="factory_super_admin", visible_intents=RECALL_ROWS, history=[],
                                  min_confidence=0.7, enable_llm=True, **({"locale": locale} if locale else {})))
     return res, dec, rr
+
+
+@pytest.mark.parametrize("factory,locale,query", [
+    ("FOOD_0000_001", "it-IT", "W41 计划完成了多少品项"),
+    ("F006", "zh-CN", ZH),
+    ("LSMDEMO", "zh-CN", IT),
+])
+def test_recall_uses_chinese_script_without_disabling_covered_ui(factory, locale, query):
+    res, dec, rr = _recall(locale, query=query, factory=factory, scores=(0, 0, 0, .9, .8))
+    assert rr.calls == 1 and dec.short_calls == 0
+    assert dec.seen == [REPORT, COUNT] and res.bestMatch.intentCode == REPORT
+
+
+@pytest.mark.parametrize("query,covered", [
+    ("W41 计划完成了多少品项", True),
+    (IT, False),
+    ("W41", False),
+    ("Quanti articoli del piano 甲 sono pronti?", False),
+])
+def test_it_ui_shortlist_failure_only_keeps_vectors_for_chinese_text(query, covered):
+    token = REPLY_LOCALE.set("it-IT")
+    try:
+        res, dec, rr = _recall("it-IT", query=query, scores=(), failed=True)
+    finally:
+        REPLY_LOCALE.reset(token)
+    dec.shortlist.assert_awaited_once()
+    assert rr.calls == int(covered)
+    if covered:
+        assert res.timingMs["rerankFallback"] == 1
+        assert dec.seen == VEC and res.bestMatch.intentCode == REPORT
+    else:
+        assert dec.seen is None and res.bestMatch is None
+        assert res.conversationMessage == reply_text("shortlistUnavailable", "it-IT")
+
+
+def test_chinese_text_respects_disabled_chinese_recall():
+    res, dec, rr = _recall("it-IT", cfg=replace(RERANK_CFG, recall_locales=""), query=ZH)
+    assert rr.calls == 0 and dec.short_calls == 1 and res.bestMatch.intentCode == REPORT
 
 
 def test_italian_question_reaches_the_production_tool_through_the_llm_shortlist():

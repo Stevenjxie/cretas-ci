@@ -57,6 +57,8 @@ def turn(monkeypatch, target, *, factory=WM, locale="it-IT", permissions=(), loc
     req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ai_orchestrator=orch)),
                           headers={"Accept-Language": locale})
     query = "Elimina il lotto" if target == WRITE else "W41 计划完成了多少品项"
+    if locale == "it-IT" and target != WRITE:
+        query = "Quanti articoli del piano W41 sono stati completati?"
     body = IntentMatchRequest(query="Qual è lo stato dell'ordine?" if local else query,
                               factoryId=factory, userId="7", role="department_admin", businessType="FACTORY",
                               mode="OPERATE", userPermissions=list(permissions))
