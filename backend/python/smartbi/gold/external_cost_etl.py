@@ -38,6 +38,16 @@ def _optional_quantity(value) -> Decimal | None:
     return None if value is None else _quantity(value)
 
 
+def component_mismatch(row: dict) -> bool | None:
+    """Check published amounts at read time so historical snapshots need no backfill."""
+    total, material, labor, other = (row.get(key) for key in (
+        "total_cost", "material_cost", "labor_cost", "other_cost",
+    ))
+    if None in (total, material, labor, other):
+        return None
+    return abs(total - material - labor - other) > CENT
+
+
 def _cost_values(row: dict) -> tuple:
     amounts = [_optional_quantity(row.get(field)) for field in (
         "outputQty", "materialCost", "laborCost", "otherCost", "totalCost", "unitCost",

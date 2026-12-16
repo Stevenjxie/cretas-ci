@@ -1062,7 +1062,7 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
     }
 
     private String formatInventoryReport(Map<String, Object> data, String periodLabel) {
-        StringBuilder sb = new StringBuilder("库存报告");
+        StringBuilder sb = new StringBuilder(com.cretas.aims.i18n.ChatReadMessages.text("inventory.rawMaterialScope"));
         if (!periodLabel.isEmpty()) sb.append(" (").append(periodLabel).append(")");
         sb.append("\n");
         boolean hasMetrics = false;

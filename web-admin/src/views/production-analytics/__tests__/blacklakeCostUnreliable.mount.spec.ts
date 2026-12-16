@@ -62,6 +62,20 @@ const orderCodes = (page: ReturnType<typeof mountPage>) => page.findAll('[data-t
   .map(row => row.findAll('td')[2]?.text().split(' ')[0]);
 
 describe('B531 entry alert + withheld cost', () => {
+  it('shows excluded totals only with cost access', async () => {
+    const page = mountPage();
+    const enriched = { ...data, summary: { ...metrics, excludedTotalCost: -9876.54 } };
+    await page.setProps({ data: enriched });
+    const note = '[data-testid="excluded-order-total"]';
+    expect(page.get(note).text().replace(/,/g, '')).toContain('-9876.54');
+    expect(page.get(note).text()).toContain('1');
+    await page.setProps({ canViewPrice: false });
+    expect(page.find(note).exists()).toBe(false);
+    await page.setProps({ canViewPrice: true, data: { ...enriched, permissionMessage: 'denied' } });
+    expect(page.find(note).exists()).toBe(false);
+    page.unmount();
+  });
+
   it('alert text names the work order, line, material and negative value', () => {
     const [alert] = costAlerts(data);
     const text = costAlertText(alert);

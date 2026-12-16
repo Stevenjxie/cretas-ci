@@ -118,6 +118,28 @@ def test_alert_names_work_order_line_and_value_only_for_the_entry_error():
 def test_permission_denied_payload_carries_no_alert():
     data = ExternalCost({"project_cost": SNAP}, *mark_unreliable_costs(*_case()))
     assert external_cost_payload(data, permission_message="无权")["alerts"] == []
+    assert "excludedTotalCost" not in str(external_cost_payload(data, permission_message="denied"))
+
+
+def test_excluded_amount_and_chart_disclosure():
+    orders, issues = mark_unreliable_costs(*_case())
+    payload = external_cost_payload(ExternalCost({"project_cost": SNAP}, orders, issues))
+    assert payload["summary"]["excludedTotalCost"] == Decimal("-7071.1485")
+    charts, _ = blacklake_cost.build(blacklake_cost.dataset_for(orders, SNAP))
+    for chart, amount in zip(charts[:3], ("-7,071.15", "-7,091.15", "20.00"), strict=True):
+        note = chart["findings"]["limitations"][-1]
+        assert "剔除 1 张工单" in note and "数量为正" in note and "单价为负" in note and amount in note
+
+
+@pytest.mark.parametrize("other,expected", [("1", True), ("1.99", False), ("2.02", True), (None, None)])
+def test_component_mismatch_preserves_source(other, expected):
+    row = _order("OK", "P", "500", "522")
+    row["other_cost"] = Decimal(other) if other else None
+    orders, issues = mark_unreliable_costs([row], [])
+    payload = external_cost_payload(ExternalCost({"project_cost": SNAP}, orders, issues))
+    assert payload["workOrders"][0]["componentMismatch"] is expected
+    assert payload["summary"]["totalCost"] == 522
+    assert orders[0]["other_cost"] == row["other_cost"]
 
 
 def test_chart_planner_reads_the_withheld_cost():
