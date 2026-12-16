@@ -153,6 +153,14 @@ public class SseStreamingService {
     private final DynamicToolSelectionService dynamicToolSelectionService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private IntentToolGroups intentToolGroups;
+
+    /** Only routes a claimed pick to verification. This flag never authorizes execution. */
+    boolean isConfiguredGroupButton(IntentExecuteRequest request) {
+        return intentToolGroups != null && request.getIntentCode() != null
+                    && intentToolGroups.candidates(request.getIntentCode()) != null
+                    && request.getContext() != null
+                    && Boolean.TRUE.equals(request.getContext().get("clarificationSelection"));
+    }
     private final RoutedLlmClient dashScopeClient;
 
     /** 流式闲聊 / 咨询发给模型前脱敏; 单测直接 new 本类时用默认实例。 */
@@ -615,10 +623,7 @@ public class SseStreamingService {
             }
             // A SELECT_INTENT button repeats the original question. Convert only a stored
             // option to its ordinal so the same admission and consumption as a typed pick run.
-            boolean groupButton = intentToolGroups != null && request.getIntentCode() != null
-                    && intentToolGroups.candidates(request.getIntentCode()) != null
-                    && request.getContext() != null
-                    && Boolean.TRUE.equals(request.getContext().get("clarificationSelection"));
+            boolean groupButton = isConfiguredGroupButton(request);
             String buttonCode = request.getIntentCode();
             String buttonQuestion = request.getUserInput();
             if (groupButton) {

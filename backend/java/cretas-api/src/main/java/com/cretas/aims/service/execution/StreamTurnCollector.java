@@ -79,6 +79,8 @@ public class StreamTurnCollector {
     public Route route(IntentExecuteRequest request) {
         if (request != null && request.getPageAction() == null
                 && request.getIntentCode() != null && !request.getIntentCode().isBlank()) {
+            // A group button must pass the same session checks as a typed choice.
+            if (sseStreamingService != null && sseStreamingService.isConfiguredGroupButton(request)) return Route.STREAM;
             return Route.EXPLICIT_INTENT;
         }
         return Route.STREAM;
