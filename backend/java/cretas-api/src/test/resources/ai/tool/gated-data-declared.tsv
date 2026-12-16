@@ -154,6 +154,7 @@ report_dashboard_overview	CODES	dashboard:read,dashboard:read_write,finance:read
 report_efficiency	CODES	finance:read,finance:read_write,procurement:price:view
 report_finance	CODES	finance:read,finance:read_write,procurement:price:view	ALSO:analytics:read,analytics:read_write
 report_finance_ratio	CODES	finance:read,finance:read_write,procurement:price:view	ALSO:analytics:read,analytics:read_write
+report_finished_goods_stock	CODES	inventory:read,quality:read,quality:read_write,sales:read,sales:read_write
 report_inventory	CODES	finance:read,finance:read_write,procurement:price:view
 report_kpi	CODES	finance:read,finance:read_write,procurement:price:view
 report_labor_cost_share	CODES	analytics:read_write

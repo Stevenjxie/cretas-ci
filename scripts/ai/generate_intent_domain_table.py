@@ -26,9 +26,9 @@ OUT = ROOT / "backend/java/cretas-api/src/main/resources/ai/intent-domain-table.
 # Python 决策层读的同步副本 (逐字节相同, 由 backend/python/tests/test_intent_domain_scope_contract.py 钉住)
 PY_OUT = ROOT / "backend/python/ai/data/intent-domain-table.json"
 
-CATALOG_VERSION = "2026-12-14.73"
+CATALOG_VERSION = "2026-12-16.74"
 # 本版表内容的摘要 (content_sha256)。改了规则 / 人工清单 / 业务词 / 次域 ⇒ 生成脚本 rc=1, 直到同时升 CATALOG_VERSION 并更新这里。
-CONTENT_SHA256 = "3fd16497ed365fba27b5113e7848da80f2cd687a157ad7a6935aa30f98769dd5"
+CONTENT_SHA256 = "660a0bef671fdd04898918bd6a22db8c8d8d640c8f1e8d0ad407b720c1c6a294"
 
 DOMAINS = [
     ("PRODUCTION", "生产", "生产计划/批次/工序任务/排产/产能/生产效率与出成率"),
@@ -83,6 +83,7 @@ ACTION_RULES = [
 # Manual domain overrides: code -> (domain, reason). Beats rules.
 MANUAL_DOMAIN = {
     "REPORT_QUALITY": ("QUALITY", "报表名前缀 REPORT_ 会落入经营分析，但内容是质检统计，归质检域"),
+    "REPORT_FINISHED_GOODS_STOCK": ("WAREHOUSE", "成品库存"),
     "REPORT_INVENTORY": ("WAREHOUSE", "库存统计报表，归仓储域"),
     "ATTENDANCE_STATS_BY_DEPT": ("HR", "旧分类为 REPORT，实际是考勤统计，归人事域"),
     "REPORT_ANOMALY": ("ANALYTICS", "跨域异常问题统计，不属于单一业务域"),

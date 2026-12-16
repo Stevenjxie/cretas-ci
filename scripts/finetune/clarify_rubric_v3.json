@@ -2,8 +2,8 @@
  "version": 3,
  "batch": "INTENT-DISTILL-20261111",
  "generated_by": "scripts/finetune/build_clarify_rubric.py",
- "source_head": "66d72484273fe3658f0de68e3ad4d00d3f853c1b",
- "fingerprint": "98ea2f5b4f8ced6ca76e465eafd543a5cafb80638c48aaccd3b54f14fee3b3a2",
+ "source_head": "df0e23d43eea4ad41c29ea91fa997ba2bf33c5c2",
+ "fingerprint": "8b63ef789facf8ef8853525a1c00c8e82300428e6aadc71e58fb3b4c595e3a0c",
  "purpose": "v3（Steve 口径）：只有缺了必填且无合理默认、或对象确实指不定时才 NEED_CLARIFY，其余按默认执行；老师一致仍只是银标。",
  "rules": [
   {
@@ -352,7 +352,7 @@
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostVarianceTool.java:66"
     ],
     "SKU_GROSS_MARGIN": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/SkuGrossMarginTool.java:71"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/SkuGrossMarginTool.java:72"
     ],
     "WAGE_COST_SUMMARY": [
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WageCostSummaryTool.java:53"
@@ -813,10 +813,10 @@
   }
  ],
  "stats": {
-  "read_intents": 188,
+  "read_intents": 189,
   "with_must_ask": 44,
   "with_defaults": 116,
-  "with_no_params": 23,
+  "with_no_params": 24,
   "confusions": 18
  },
  "intents": {
@@ -2288,23 +2288,23 @@
     {
      "param": "customerId",
      "description": "明确指定的客户 ID 或客户全名；指代不明确时留空",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerPurchaseHistoryTool.java:63"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerPurchaseHistoryTool.java:64"
     }
    ],
    "defaults": [
     {
      "param": "limit",
      "description": "返回记录数量限制",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerPurchaseHistoryTool.java:72",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerPurchaseHistoryTool.java:73",
      "default": "50"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerPurchaseHistoryTool.java:53"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerPurchaseHistoryTool.java:54"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerPurchaseHistoryTool.java:75"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerPurchaseHistoryTool.java:76"
    ]
   },
   "CUSTOMER_QUALITY_STANDARD": {
@@ -5334,6 +5334,22 @@
     "C_MONEY_VIEW"
    ]
   },
+  "REPORT_FINISHED_GOODS_STOCK": {
+   "name": "成品库存",
+   "family": "REPORT",
+   "tools": [
+    "report_finished_goods_stock"
+   ],
+   "must_ask": [],
+   "defaults": [],
+   "optional": [],
+   "schema_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportFinishedGoodsStockTool.java:39"
+   ],
+   "required_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportFinishedGoodsStockTool.java:42"
+   ]
+  },
   "REPORT_INVENTORY": {
    "name": "库存汇总报表",
    "family": "REPORT",
@@ -5556,34 +5572,34 @@
     {
      "param": "channel",
      "description": "用户指定的单一实际销售渠道原值。与产品和客户来源是独立维度，未明确时省略",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:68"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:69"
     },
     {
      "param": "channelRequested",
      "description": "用户要求按销售渠道查询时为 true，渠道原值缺失时也填 true；全厂合计时省略",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:69"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:70"
     },
     {
      "param": "endDate",
      "description": "所查销售期间的截止日期（含），yyyy-MM-dd",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:66"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:67"
     },
     {
      "param": "period",
      "description": "快捷周期: last_week / this_week / this_month / last_month；与日期同时给时以日期为准",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:67"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:68"
     },
     {
      "param": "startDate",
      "description": "所查销售期间的起始日期（含），yyyy-MM-dd",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:65"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:66"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:60"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:61"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:75"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:76"
    ]
   },
   "REPORT_TRENDS": {
@@ -6075,34 +6091,34 @@
     {
      "param": "endDate",
      "description": "实际销售毛利的结束日期 yyyy-MM-dd(可选，默认今天)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/SkuGrossMarginTool.java:77",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/SkuGrossMarginTool.java:78",
      "default": "见描述"
     },
     {
      "param": "productName",
      "description": "产品名称(可选，模糊匹配，不填则查全部有销售或有目录价的产品)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/SkuGrossMarginTool.java:75",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/SkuGrossMarginTool.java:76",
      "default": "见描述"
     },
     {
      "param": "sortOrder",
      "description": "排序方向(可选，默认 highest 毛利从高到低)。用户问'毛利最低/最差/末位/倒数/亏钱的产品'时填 lowest(从低到高)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/SkuGrossMarginTool.java:78",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/SkuGrossMarginTool.java:79",
      "default": "见描述"
     },
     {
      "param": "startDate",
      "description": "实际销售毛利的起始日期 yyyy-MM-dd(可选，默认最近30天)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/SkuGrossMarginTool.java:76",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/SkuGrossMarginTool.java:77",
      "default": "见描述"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/SkuGrossMarginTool.java:71"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/SkuGrossMarginTool.java:72"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/SkuGrossMarginTool.java:86"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/SkuGrossMarginTool.java:87"
    ],
    "confusions": [
     "C_COST_SCOPE"

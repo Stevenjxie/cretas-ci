@@ -361,6 +361,7 @@
   "report_equipment_status_by_name": "READ",
   "report_finance": "READ",
   "report_finance_ratio": "READ",
+  "report_finished_goods_stock": "READ",
   "report_inventory": "READ",
   "report_kpi": "READ",
   "report_labor_cost_share": "READ",

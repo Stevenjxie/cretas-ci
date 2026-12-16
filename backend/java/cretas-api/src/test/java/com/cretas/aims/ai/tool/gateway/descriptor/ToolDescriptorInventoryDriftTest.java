@@ -55,8 +55,8 @@ class ToolDescriptorInventoryDriftTest {
         // factory/common tools were added, and the existing supply-impact tool
         // was restored to the source-derived inventory. 483 + 8 + 1 = 493; 2026-11-15 +1 report_batch_yield_rank = 494; +3 (AI 问答 BI 第 2 段: report_bom_cost_rank / report_labor_cost_share / report_sales_margin_summary) = 497.
         // 2026-12-14 B728: hr_leave_withdraw adds one explicit WRITE/MEDIUM tool with preview.
-        assertThat(sourceTools).hasSize(514);
-        assertThat(inventory.expectedToolCount()).isEqualTo(514);
+        assertThat(sourceTools).hasSize(515);
+        assertThat(inventory.expectedToolCount()).isEqualTo(515);
         assertThat(inventoryByClass.keySet()).isEqualTo(sourceTools.keySet());
         assertThat(sourceTools.values())
                 .extracting(SourceTool::toolName)
@@ -165,7 +165,7 @@ class ToolDescriptorInventoryDriftTest {
                 .filter(tool -> !tool.literalToolName())
                 .toList();
 
-        assertThat(tools.stream().filter(SourceTool::literalToolName)).hasSize(511);
+        assertThat(tools.stream().filter(SourceTool::literalToolName)).hasSize(512);
         assertThat(constantNames).hasSize(3);
         assertThat(constantNames).anySatisfy(tool -> {
             assertThat(tool.implementationClass()).isEqualTo(
@@ -227,7 +227,7 @@ class ToolDescriptorInventoryDriftTest {
         // SEC-QUALITY-READS-REST-1206: eight quality-data tools declare the shared quality read pair → 206 → 214.
         // customer_search adds one override; dashboard retains its previous permission behavior.
         // PORT-R5A-TRADE-1204: report_shipped_gross_profit / report_sheet_gross_profit → 215 → 217.
-        assertThat(countOverride(tools, flags -> flags.requiredPermissions())).isEqualTo(218);
+        assertThat(countOverride(tools, flags -> flags.requiredPermissions())).isEqualTo(219);
         // 2026-11-05: canvas_product_process_workflow_config explicitly versions fixed-share preview (v1.1.0).
         // B452: hr_leave_submit versions the applicant-scoped confirmation command.
         assertThat(countOverride(tools, flags -> flags.version())).isEqualTo(28);
@@ -237,7 +237,7 @@ class ToolDescriptorInventoryDriftTest {
                 // 2026-11-18 v3 复核缺口: +2 READ (my_wage_query / employee_work_location_query), +1 WRITE·MEDIUM (ssop_schedule_plan)
                 // 2026-12-01 R2: approval_action_execute READ → UPDATE
                 // 2026-12-02 B291: +1 READ (inventory_inbound_summary)
-                ToolExecutor.ActionType.READ, 373L,
+                ToolExecutor.ActionType.READ, 374L,
                 ToolExecutor.ActionType.WRITE, 64L,
                 ToolExecutor.ActionType.UPDATE, 35L,
                 ToolExecutor.ActionType.DELETE, 11L,
@@ -245,7 +245,7 @@ class ToolDescriptorInventoryDriftTest {
                 ToolExecutor.ActionType.GENERATE, 15L,
                 ToolExecutor.ActionType.NOTIFY, 5L));
         assertThat(countRisks(tools)).containsExactlyInAnyOrderEntriesOf(Map.of(
-                ToolExecutor.RiskLevel.LOW, 432L,
+                ToolExecutor.RiskLevel.LOW, 433L,
                 ToolExecutor.RiskLevel.MEDIUM, 73L,
                 ToolExecutor.RiskLevel.HIGH, 9L,
                 ToolExecutor.RiskLevel.CRITICAL, 0L));
