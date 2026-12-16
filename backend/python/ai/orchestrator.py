@@ -560,6 +560,10 @@ class Orchestrator:
             audit["reason"] = reason
             return None
 
+        # A capped catalog can rescue a single choice, but cannot establish
+        # coverage for expanding an uncovered-language request to multiple reads.
+        if timing.get("shortlistFailedNoRecall") and timing.get("emptyCandidatesFallback"):
+            return decline("shortlist_unavailable")
         threshold = getattr(self.config, "multi_read_threshold", 0.0)
         if threshold <= 0 or resolved is None or state.get("purposeRestricted"):
             return decline("not_eligible")
