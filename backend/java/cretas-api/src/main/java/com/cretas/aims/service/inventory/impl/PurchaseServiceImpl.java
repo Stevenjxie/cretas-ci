@@ -1780,7 +1780,7 @@ public class PurchaseServiceImpl implements PurchaseService {
                         factoryId,
                         "FINANCE_MANAGER",
                         NotificationText.of("purchase.financeReview",
-                                saved.getOrderNumber(), eval.reason(), saved.getTotalAmount()));
+                                saved.getOrderNumber()));
             } catch (Exception e) {
                 // 通知失败不应阻塞审批主流程 — 状态机已 commit, 业务正确性不受影响
                 log.warn("财务复核通知发送失败 (主流程不受影响): orderId={}, error={}",
@@ -1877,8 +1877,7 @@ public class PurchaseServiceImpl implements PurchaseService {
                         notificationService.notifyRole(
                                 factoryId, role,
                                 NotificationText.of("purchase.pendingApproval",
-                                        order.getOrderNumber(), role, node.getLabel(),
-                                        order.getTotalAmount() == null ? "-" : order.getTotalAmount()));
+                                        order.getOrderNumber(), role, node.getLabel()));
                     } catch (Exception inner) {
                         log.warn("通知 role={} 失败 (主流程不受影响): orderId={}, error={}",
                                 role, order.getId(), inner.getMessage());

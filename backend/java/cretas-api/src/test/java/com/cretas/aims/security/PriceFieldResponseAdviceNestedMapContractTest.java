@@ -56,7 +56,7 @@ import static org.mockito.Mockito.lenient;
  */
 @ExtendWith(MockitoExtension.class)
 @DisplayName("PriceFieldResponseAdvice — nested Map/List recursion (P0 PR #470 root-cause)")
-class PriceFieldResponseAdviceNestedMapTest {
+class PriceFieldResponseAdviceNestedMapContractTest {
 
     @Mock private PermissionService permissionService;
     @Mock private UserRepository userRepository;

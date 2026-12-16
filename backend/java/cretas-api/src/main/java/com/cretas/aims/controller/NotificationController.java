@@ -10,6 +10,8 @@ import com.cretas.aims.exception.AuthorizationException;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.NotificationRepository;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.NotificationAmountMask;
+import com.cretas.aims.security.PriceVisibility;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -47,6 +49,13 @@ public class NotificationController {
     private final NotificationRepository notificationRepository;
 
     private final UserRepository userRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private PriceVisibility priceVisibility;
+
+    private List<Notification> forViewer(String factoryId, List<Notification> rows) {
+        return NotificationAmountMask.forViewer(factoryId, rows, userRepository, priceVisibility);
+    }
 
     public NotificationController(NotificationRepository notificationRepository,
                                   UserRepository userRepository) {
@@ -175,7 +184,7 @@ public class NotificationController {
         }
 
         PageResponse<Notification> response = PageResponse.of(
-                pageResult.getContent(),
+                forViewer(factoryId, pageResult.getContent()),
                 page,
                 size,
                 pageResult.getTotalElements()
@@ -225,7 +234,7 @@ public class NotificationController {
                         factoryId, self, roleCodeOf(factoryId, self), PageRequest.of(0, 10)).getContent()
                 : notificationRepository.findTop10ByFactoryIdOrderByCreatedAtDesc(factoryId);
 
-        return ApiResponse.success(notifications);
+        return ApiResponse.success(forViewer(factoryId, notifications));
     }
 
     /**
@@ -241,7 +250,7 @@ public class NotificationController {
 
         Notification notification = loadVisibleNotification(factoryId, id);
 
-        return ApiResponse.success(notification);
+        return ApiResponse.success(forViewer(factoryId, List.of(notification)).get(0));
     }
 
     /**
@@ -264,7 +273,7 @@ public class NotificationController {
             notification = notificationRepository.save(notification);
         }
 
-        return ApiResponse.success(notification);
+        return ApiResponse.success(forViewer(factoryId, List.of(notification)).get(0));
     }
 
     /**
@@ -343,7 +352,7 @@ public class NotificationController {
 
         Notification saved = notificationRepository.save(notification);
 
-        return ApiResponse.success(saved);
+        return ApiResponse.success(forViewer(factoryId, List.of(saved)).get(0));
     }
 
     // ===================================================================
