@@ -1415,6 +1415,13 @@ public class WorkflowInstanceController {
             return "会计期间 " + bizId;
         }
         if ("INVENTORY_ADJUSTMENT".equals(moduleCode)) {
+            var context = inst.getContextJson();
+            if (context != null && ("FINISHED_COST_ADJUSTMENT".equals(context.get("requestType"))
+                    || "SEMI_COST_ADJUSTMENT".equals(context.get("requestType")))) {
+                return bizId + " · " + com.cretas.aims.i18n.ErrorMessages.text("fgCost.APPROVAL",
+                        "batch",String.valueOf(context.get("batch")),
+                        "mode","C".equals(context.get("costMode")) ? "C" : "A");
+            }
             // 此前这里没有分支, 厂长在待办里看到的是裸串
             // 「INVENTORY_ADJUSTMENT 5a5f4e93-a8ac-461d-8e03-53f14952edae」,
             // 而这正是他要点「通过」去调整实际库存的那一单。

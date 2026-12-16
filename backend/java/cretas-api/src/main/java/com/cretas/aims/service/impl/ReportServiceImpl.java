@@ -337,7 +337,7 @@ public class ReportServiceImpl implements ReportService {
                 pending.merge(line.salesOrderItemId(), 1, Integer::sum);
                 if (line.adjustedMonth()!=null) {
                     adjusted.computeIfAbsent(line.salesOrderItemId(),ignored -> new java.util.TreeSet<>())
-                            .add(line.adjustedMonth());
+                            .add(com.cretas.aims.service.finance.ShipmentSkuMarginService.displayMonth(line.adjustedMonth()));
                 }
             }
         }

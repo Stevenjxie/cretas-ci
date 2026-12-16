@@ -6,20 +6,28 @@ CREATE TABLE IF NOT EXISTS cost_period_policy (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS cost_period_policy_history (
+    id bigserial PRIMARY KEY,
+    factory_id varchar(191) NOT NULL,
+    changed_by bigint NOT NULL,
+    changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    old_mode char(1) NOT NULL, new_mode char(1) NOT NULL,
+    old_freeze_pending boolean NOT NULL, new_freeze_pending boolean NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS cost_period_adjustments (
     factory_id varchar(191) NOT NULL,
     entry_id varchar(64) NOT NULL,
     original_month date NOT NULL,
     posting_date date NOT NULL,
-    voucher_id varchar(191) NOT NULL,
-    amount numeric(18,2) NOT NULL CHECK (amount > 0),
+    voucher_id varchar(191),
+    amount numeric(18,2) NOT NULL CHECK ((amount > 0 AND voucher_id IS NOT NULL) OR (amount = 0 AND voucher_id IS NULL)),
     PRIMARY KEY(factory_id,entry_id,original_month)
 );
 
-CREATE OR REPLACE VIEW cost_locked_months AS
+CREATE OR REPLACE VIEW cost_hard_locked_months AS
 SELECT p.factory_id,make_date(p.year,p.month,1) month_start
-FROM accounting_periods p LEFT JOIN cost_period_policy c ON c.factory_id=p.factory_id
-WHERE p.deleted_at IS NULL AND (p.status='CLOSED' OR (p.status='PENDING_CLOSE' AND c.freeze_pending))
+FROM accounting_periods p WHERE p.deleted_at IS NULL AND p.status='CLOSED'
 UNION
 SELECT factory_id,date_trunc('month',voucher_date)::date FROM vouchers
 WHERE deleted_at IS NULL AND status='POSTED' AND original_voucher_id IS NULL
@@ -30,6 +38,13 @@ SELECT x.factory_id,d::date FROM voucher_export_records x
 CROSS JOIN LATERAL generate_series(date_trunc('month',x.period_start),date_trunc('month',x.period_end),interval '1 month') d
 WHERE x.deleted_at IS NULL AND x.export_type IN ('INCOME_STATEMENT','SEQUENTIAL_LEDGER',
     'CHRONOLOGICAL_LEDGER','GENERAL_LEDGER','SUBSIDIARY_LEDGER','KINGDEE_IMPORT_TEMPLATE','VOUCHER','VOUCHERS');
+
+CREATE OR REPLACE VIEW cost_locked_months AS
+SELECT * FROM cost_hard_locked_months
+UNION
+SELECT p.factory_id,make_date(p.year,p.month,1)
+FROM accounting_periods p JOIN cost_period_policy c ON c.factory_id=p.factory_id
+WHERE p.deleted_at IS NULL AND p.status='PENDING_CLOSE' AND c.freeze_pending;
 
 -- Keep the workflow link for audit, including after the approved price becomes effective.
 CREATE OR REPLACE VIEW effective_semi_costs AS

@@ -779,6 +779,8 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
             return;
         }
         assertThat(result.workflowId()).isNotNull();
+        assertThat(costInstances.findById(result.workflowId()).orElseThrow().getContextJson()).containsEntry("costMode","A");
+        if ("A".equals(mode)) jdbc.update("insert into cost_period_policy(factory_id,mode,updated_by) values(?,'C',7)",F);
         var reviewer = new com.cretas.aims.entity.User();
         reviewer.setId(97L);
         reviewer.setUsername("reviewer");
@@ -792,26 +794,22 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
         entityManager.flush();
         assertThat(jdbc.queryForObject("SELECT unit_cost FROM semi_finished_inventory WHERE factory_id=? AND id=?",
                 BigDecimal.class,F,stock)).isEqualByComparingTo("10");
-        boolean restate = mode.equals("B");
+
         assertThat(jdbc.queryForObject("""
                 SELECT v.total_debit FROM cost_period_adjustments a JOIN vouchers v ON v.factory_id=a.factory_id
                     AND v.id=a.voucher_id AND v.voucher_date=a.posting_date AND v.status='POSTED'
                 WHERE a.factory_id=? AND a.entry_id=? AND a.original_month=?
                     AND date_trunc('month',v.voucher_date)=?
-                """,BigDecimal.class,F,result.entryId(),previous,restate ? previous : day.withDayOfMonth(1)))
+                """,BigDecimal.class,F,result.entryId(),previous,day.withDayOfMonth(1)))
                 .isEqualByComparingTo("7"); // Only the previously unpriced shipment. The other 6 was already costed.
         var margin = shipmentMargin.generate(F,previous,previous);
-        if (restate) {
-            assertThat(margin.getGrossProfit()).isEqualByComparingTo("92");
-        } else {
-            assertThat(margin.getGrossProfit()).isNull();
-            assertThat(margin.getPendingProductionCostMessage()).contains(java.time.YearMonth.from(day).toString());
-            assertThat(profitReports.getSalesOrderProductProfitDetail(F,orderId,90).getFirst()
-                    .getPendingProductionCostMessage()).contains(java.time.YearMonth.from(day).toString());
-            assertThat(jdbc.queryForObject("SELECT cost_unit_price FROM sales_order_items WHERE sales_order_id=?",
-                    BigDecimal.class,orderId)).isEqualByComparingTo("3");
-            assertThat(pythonMargin(day).get("pending_count").toString()).isEqualTo("1");
-        }
+        assertThat(margin.getGrossProfit()).isNull();
+        assertThat(margin.getPendingProductionCostMessage()).contains(day.getYear()+"年"+day.getMonthValue()+"月");
+        assertThat(profitReports.getSalesOrderProductProfitDetail(F,orderId,90).getFirst()
+                .getPendingProductionCostMessage()).contains(day.getYear()+"年"+day.getMonthValue()+"月");
+        assertThat(jdbc.queryForObject("SELECT cost_unit_price FROM sales_order_items WHERE sales_order_id=?",
+                BigDecimal.class,orderId)).isEqualByComparingTo("3");
+        assertThat(pythonMargin(day).get("pending_count").toString()).isEqualTo("1");
     }
 
     private void verifyCoFeed(PendingSemiCostService.Pool first, LocalDate day, String orderId) {

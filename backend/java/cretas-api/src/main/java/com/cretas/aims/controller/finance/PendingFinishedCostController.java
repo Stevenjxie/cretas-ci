@@ -22,6 +22,7 @@ public class PendingFinishedCostController {
     }
 
     @PostMapping("/policy")
+    @com.cretas.aims.config.RequireRole({"factory_super_admin"})
     public ApiResponse<com.cretas.aims.service.finance.CostPeriodPolicy> configure(@PathVariable String factoryId,
             @RequestBody com.cretas.aims.service.finance.CostPeriodPolicy policy) {
         return ApiResponse.success(costs.configure(factoryId,policy));

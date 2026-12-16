@@ -42,8 +42,18 @@ public class PendingFinishedCostService {
     @Transactional
     public CostPeriodPolicy configure(String factory,CostPeriodPolicy policy) {
         long author = actor(factory);
+        users.findByIdAndFactoryId(author,factory)
+                .filter(u -> "factory_super_admin".equalsIgnoreCase(u.getRoleCode()))
+                .orElseThrow(() -> error(403,"POLICY_ADMIN"));
+        if (policy.mode()==CostPeriodPolicy.Mode.B) throw error(400,"RESTATE_DISABLED");
         if (policy.mode()==null) throw error(400,"INVALID");
         ProductionCostConsistency.lockFactory(em,factory);
+        var old = CostPeriodPolicy.read(jdbc,factory);
+        if (old.equals(policy)) return old;
+        jdbc.update("""
+                INSERT INTO cost_period_policy_history(factory_id,changed_by,old_mode,new_mode,old_freeze_pending,new_freeze_pending)
+                VALUES(?,?,?,?,?,?)
+                """,factory,author,old.mode().name(),policy.mode().name(),old.freezePending(),policy.freezePending());
         jdbc.update("""
                 INSERT INTO cost_period_policy(factory_id,mode,freeze_pending,updated_by) VALUES(?,?,?,?)
                 ON CONFLICT(factory_id) DO UPDATE SET mode=excluded.mode,freeze_pending=excluded.freeze_pending,
@@ -78,7 +88,7 @@ public class PendingFinishedCostService {
                 SELECT b.id,b.batch_number,s.source_id,coalesce(src.unit_cost>0 AND src.unit=b.unit,false)
                 FROM finished_goods_batches b
                 JOIN finished_cost_sources s ON s.factory_id=b.factory_id AND s.batch_id=b.id
-                LEFT JOIN finished_goods_batches src ON src.factory_id=b.factory_id AND src.id=s.source_id
+                LEFT JOIN finished_goods_batches src ON s.can_inherit AND src.factory_id=b.factory_id AND src.id=s.source_id
                     AND src.deleted_at IS NULL AND src.product_type_id=b.product_type_id
                 WHERE b.factory_id=? AND b.unit_cost IS NULL AND b.deleted_at IS NULL AND b.production_plan_id IS NULL
                   AND NOT EXISTS (SELECT 1 FROM pending_finished_cost_entries a WHERE a.factory_id=b.factory_id
@@ -99,7 +109,7 @@ public class PendingFinishedCostService {
                        src.id,src.unit_cost
                 FROM finished_goods_batches b JOIN finished_cost_sources s
                   ON s.factory_id=b.factory_id AND s.batch_id=b.id
-                JOIN finished_goods_batches src ON src.factory_id=b.factory_id AND src.id=s.source_id
+                JOIN finished_goods_batches src ON s.can_inherit AND src.factory_id=b.factory_id AND src.id=s.source_id
                   AND src.deleted_at IS NULL AND src.product_type_id=b.product_type_id
                 WHERE b.factory_id=? AND b.id=? AND b.deleted_at IS NULL AND b.unit_cost IS NULL
                   AND b.production_plan_id IS NULL AND src.unit_cost>0 AND src.unit=b.unit
@@ -231,9 +241,11 @@ public class PendingFinishedCostService {
                 input.attachmentRef(),version,key,author,input.unit());
         var posted = PendingSemiCostService.postedShipment(jdbc,factory,id,true);
         if (posted!=null || closed(factory,id)) {
-            CostPeriodPolicy.read(jdbc,factory).requireAdjustment();
+            var policy = CostPeriodPolicy.read(jdbc,factory);
+            policy.requireAdjustment();
             var instance = workflow.startWorkflowIfConfigured(factory,"INVENTORY_ADJUSTMENT",entry,
-                    Map.of("requestType","FINISHED_COST_ADJUSTMENT","batch",row.batch(),"batchId",id,
+                    Map.of("costMode",policy.mode().name(),"freezePending",policy.freezePending(),
+                            "requestType","FINISHED_COST_ADJUSTMENT","batch",row.batch(),"batchId",id,
                             "unit",row.unit(),"quantity",row.quantity()),author)
                     .filter(w -> w.getStatus()==ApprovalWorkflowInstance.InstanceStatus.RUNNING && w.getId()!=null)
                     .orElseThrow(() -> posted==null ? error(409,"APPROVAL") : posted.unavailable());
@@ -265,6 +277,7 @@ public class PendingFinishedCostService {
         if (decision.getStatus()==ApprovalWorkflowInstance.InstanceStatus.REJECTED) {
             jdbc.update("UPDATE pending_finished_cost_entries SET rejected_at=now() WHERE factory_id=? AND id=?",factory,entry);
         } else if (decision.getStatus()==ApprovalWorkflowInstance.InstanceStatus.APPROVED) {
+            em.flush();
             var request = requests.getFirst();
             // Shipping can advance the stock version during review. Revalidate the cost basis under lock.
             var versions = jdbc.queryForList("""
@@ -285,7 +298,7 @@ public class PendingFinishedCostService {
                   AND production_plan_id IS NULL AND unit_cost IS NULL
                 """,price,factory,id,version)!=1) throw error(409,"STALE");
         jdbc.update("INSERT INTO pending_finished_cost_effects VALUES(?,'FINISHED',?,NULL,?)",entry,id,price);
-        if (reviewer!=null) CostPeriodPolicy.read(jdbc,factory).adjust(jdbc,vouchers,factory,entry,reviewer);
+        if (reviewer!=null) CostPeriodPolicy.submitted(jdbc,factory,entry).adjust(jdbc,vouchers,factory,entry,reviewer);
         PendingSemiCostService.refreshOrderItems(jdbc,factory,entry,true);
         consistency.invalidateCostIndicators(factory);
     }

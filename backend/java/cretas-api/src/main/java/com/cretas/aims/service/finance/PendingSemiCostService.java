@@ -248,13 +248,15 @@ public class PendingSemiCostService {
             jdbc.update("INSERT INTO pending_semi_cost_effects VALUES(?,'FINISHED',?,NULL,?)",entry,out.id(),cost);
             updated++;
         }
-        if (reviewer!=null) CostPeriodPolicy.read(jdbc,factory).adjust(jdbc,vouchers,factory,entry,reviewer);
+        if (reviewer!=null) CostPeriodPolicy.submitted(jdbc,factory,entry).adjust(jdbc,vouchers,factory,entry,reviewer);
         if (updated>0) refreshOrderItems(factory,entry);
         String workflowId = null;
         if (!frozen.isEmpty()) {
-            CostPeriodPolicy.read(jdbc,factory).requireAdjustment();
+            var policy = CostPeriodPolicy.read(jdbc,factory);
+            policy.requireAdjustment();
             var instance = workflow.startWorkflowIfConfigured(factory,"INVENTORY_ADJUSTMENT",entry,
-                    Map.of("requestType","SEMI_COST_ADJUSTMENT","batch",pool.batch(),"planId",pool.planId(),
+                    Map.of("costMode",policy.mode().name(),"freezePending",policy.freezePending(),
+                            "requestType","SEMI_COST_ADJUSTMENT","batch",pool.batch(),"planId",pool.planId(),
                             "frozenTargets",frozen,"unit",pool.unit(),"quantity",pool.quantity()),author)
                     .filter(w -> w.getStatus()==ApprovalWorkflowInstance.InstanceStatus.RUNNING && w.getId()!=null)
                     .orElseThrow(() -> posted==null ? conflict("APPROVAL") : posted.unavailable());

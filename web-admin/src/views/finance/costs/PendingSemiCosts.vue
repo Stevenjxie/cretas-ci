@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { get, post } from '@/api/request';
+import { useAuthStore } from '@/store/modules/auth';
 import { useT } from '@/i18n-pilot/useT';
 
 interface Pool {
@@ -26,7 +27,8 @@ interface Waiting {
   ready: boolean;
 }
 const waiting = ref<Waiting[]>([]);
-interface Policy { mode: 'A' | 'B' | 'C'; freezePending: boolean }
+const auth = useAuthStore();
+interface Policy { mode: 'A' | 'C'; freezePending: boolean }
 const policy = ref<Policy>();
 const savedPolicy = ref<Policy>();
 async function savePolicy() {
@@ -137,10 +139,9 @@ onMounted(load);
     <details v-if="policy && savedPolicy" class="policy">
       <summary>{{ t('common.costPolicy.title') }} · {{ savedPolicy.mode }}</summary>
       <form @submit.prevent="savePolicy">
-        <fieldset :disabled="busy || !!selected">
+        <fieldset :disabled="busy || !!selected || auth.currentRole !== 'factory_super_admin'">
           <legend>{{ t('common.costPolicy.scope') }}</legend>
           <label><input v-model="policy.mode" type="radio" value="A"> {{ t('common.costPolicy.current') }}</label>
-          <label><input v-model="policy.mode" type="radio" value="B"> {{ t('common.costPolicy.restate') }}</label>
           <label><input v-model="policy.mode" type="radio" value="C"> {{ t('common.costPolicy.reopen') }}</label>
           <label><input v-model="policy.freezePending" type="checkbox"> {{ t('common.costPolicy.pending') }}</label>
           <UButton type="submit" :loading="busy"
