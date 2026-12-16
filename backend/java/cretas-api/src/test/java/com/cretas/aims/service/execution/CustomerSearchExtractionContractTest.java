@@ -29,6 +29,14 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class CustomerSearchExtractionContractTest {
+    @Test void structuredTargetKeepsVariableTextAndSeparateFilters() {
+        var domain = NamedReadPhrases.Domain.CUSTOMER;
+        assertThat(NamedReadQuery.structuredTargetInput("查一下海桐的客户档案", domain)).contains("海桐");
+        String filtered = "查询客户“甲”和“乙”的档案 W50";
+        assertThat(NamedReadQuery.structuredTargetInput(filtered, domain)).contains(filtered);
+        assertThat(NamedReadQuery.structuredTargetInput("查询客户新世纪集团的档案", domain)).isEmpty();
+    }
+
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
     private final List<CustomerDTO> rows = List.of(
             CustomerDTO.builder().id("C1").name("海桐").customerCode("C-1").build(),

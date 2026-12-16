@@ -338,6 +338,11 @@ public class ReadToolPath {
     @SuppressWarnings("unchecked")
     static Map<String, Object> offeredSchema(String toolName, Map<String, Object> schema) {
         Map<String, Object> out = modelSchema(schema);
+        // The dispatcher's unsupportedPeriods check consumes this before execution.
+        // CONDITION_CHECKED already receives the field in its mandatory second pass.
+        if (!ReadToolPathCatalog.CONDITION_CHECKED.contains(toolName)) {
+            ((Map<String, Object>) out.get("properties")).putIfAbsent("week", ToolDispatchService.WEEK_FILTER);
+        }
         ReadToolPathCatalog.Discriminator discriminator = ReadToolPathCatalog.DISCRIMINATORS.get(toolName);
         if (discriminator == null) {
             return out;
@@ -419,6 +424,10 @@ public class ReadToolPath {
                     arguments.put(key, value.asText());
                 }
                 discriminated = true;
+                continue;
+            }
+            if ("week".equals(key) && !properties.containsKey(key) && value.isTextual()) {
+                arguments.put(key, value.asText().trim());
                 continue;
             }
             if (!properties.containsKey(key) || isIdentityKey(key)) {

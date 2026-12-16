@@ -5,6 +5,7 @@ import com.cretas.aims.service.entity.FactoryEntityResolver.ReadCatalog;
 import com.cretas.aims.service.entity.FactoryEntityResolver.Resolution;
 
 import java.util.List;
+import java.util.Optional;
 
 /** Selects names using the current read catalog or a syntactically delimited target. */
 public record NamedReadQuery(boolean archive, List<Resolution> targets) {
@@ -34,9 +35,17 @@ public record NamedReadQuery(boolean archive, List<Resolution> targets) {
      * 与 {@link #resolve} 同一判据; 不满足时 resolve 查不到会给空目标, 调用方不能指望它挡住「列全表」。
      */
     public static boolean reportsMissingTarget(String input, NamedReadPhrases.Domain domain) {
-        if (input == null || input.isBlank()) return false;
+        return structuredTargetInput(input, domain).isPresent();
+    }
+
+    /** A whole archive request has one variable argument. With quoted names,
+     * keep the full input because it can contain additional filters. */
+    public static Optional<String> structuredTargetInput(String input, NamedReadPhrases.Domain domain) {
+        if (input == null || input.isBlank()) return Optional.empty();
         return NamedReadPhrases.archiveTarget(input, domain)
-                        .filter(NamedReadPhrases.ArchiveTarget::canReportMissing).isPresent()
-                || !NamedReadPhrases.explicitNames(input, domain).isEmpty();
+                .filter(NamedReadPhrases.ArchiveTarget::canReportMissing)
+                .map(NamedReadPhrases.ArchiveTarget::name)
+                .or(() -> NamedReadPhrases.explicitNames(input, domain).isEmpty()
+                        ? Optional.empty() : Optional.of(input));
     }
 }
