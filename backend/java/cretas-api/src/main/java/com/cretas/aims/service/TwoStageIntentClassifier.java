@@ -1,5 +1,7 @@
 package com.cretas.aims.service;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.config.IntentCompositionConfig;
 import com.cretas.aims.dto.SemanticMatchResult;
 import com.cretas.aims.dto.intent.ExtractedSlots;
@@ -447,7 +449,7 @@ public class TwoStageIntentClassifier {
         }
 
         String normalizedInput = input.trim();
-        log.debug("Starting multi-stage classification for input: {}", normalizedInput);
+        log.debug("Starting multi-stage classification for input: {}", intentInputSummary(normalizedInput));
 
         // Stage 0: Slot Extraction (v14.0)
         ExtractedSlots extractedSlots = null;
@@ -466,7 +468,7 @@ public class TwoStageIntentClassifier {
             SemanticMatchResult semanticResult = semanticMatcher.matchBySimilarity(normalizedInput, null);
             if (semanticResult != null && semanticResult.isMatched() && semanticResult.getSimilarity() >= 0.80) {
                 log.info("Stage 0.5 - Semantic match found: '{}' -> {} (similarity: {:.3f})",
-                        normalizedInput, semanticResult.getIntentCode(), semanticResult.getSimilarity());
+                        intentInputSummary(normalizedInput), semanticResult.getIntentCode(), semanticResult.getSimilarity());
 
                 // Return early with semantic match result
                 return TwoStageResult.builder()

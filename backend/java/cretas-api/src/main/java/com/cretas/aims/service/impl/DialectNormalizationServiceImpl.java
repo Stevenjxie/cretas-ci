@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.entity.DialectMapping;
 import com.cretas.aims.entity.DialectMapping.MappingSource;
 import com.cretas.aims.entity.DialectMapping.MappingType;
@@ -264,7 +266,7 @@ public class DialectNormalizationServiceImpl implements DialectNormalizationServ
 
         if (!replacements.isEmpty()) {
             log.debug("方言标准化完成: '{}' -> '{}', 替换 {} 处, 耗时 {}ms",
-                    truncate(input, 30), truncate(result, 30),
+                    intentInputSummary(input), intentInputSummary(result),
                     replacements.size(), processingTime);
         }
 

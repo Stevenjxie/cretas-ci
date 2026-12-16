@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.dto.clarification.ReferenceResult;
 import com.cretas.aims.dto.clarification.ReferenceResult.ResolvedItem;
@@ -214,7 +216,7 @@ public class CoreferenceResolutionServiceImpl implements CoreferenceResolutionSe
                     .build();
 
             log.info("指代消解完成: {} -> {}, resolved={}, unresolved={}, time={}ms",
-                    userInput, resolvedText, resolvedItems.size(),
+                    intentInputSummary(userInput), intentInputSummary(resolvedText), resolvedItems.size(),
                     unresolvedList.size(), processingTime);
 
             return result;

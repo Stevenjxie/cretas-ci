@@ -1,5 +1,7 @@
 package com.cretas.aims.service.intent;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.ai.tool.BusinessTypeScope;
 import com.cretas.aims.ai.tool.ToolRbacEnforcer;
 import com.cretas.aims.ai.tool.ToolRegistry;
@@ -152,7 +154,7 @@ public class RoleAwareIntentRepicker {
             }
             log.info("[RoleRepick] role={} 不能用 {} → 改选 {} (证据: {}), input='{}'",
                     userRole, best.getIntentCode(), code, entry.getValue(),
-                    userInput.length() <= 40 ? userInput : userInput.substring(0, 40));
+                    intentInputSummary(userInput));
             return markRepicked(result.toBuilder().bestMatch(candidate).build());
         }
         log.info("[RoleRepick] role={} 不能用 {}, 也没有它能用的读意图可选 (候选 {} 个), 交给执行门拒绝",

@@ -1,5 +1,7 @@
 package com.cretas.aims.service.skill.impl;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.dto.skill.SkillContext;
 import com.cretas.aims.dto.skill.SkillDefinition;
@@ -83,7 +85,7 @@ public class SkillRouterServiceImpl implements SkillRouterService {
         String factoryId = context.getFactoryId();
 
         log.info("Processing query: factoryId={}, query='{}'",
-                factoryId, truncate(userQuery, 50));
+                factoryId, intentInputSummary(userQuery));
 
         // 检查Skills是否启用
         if (!skillsEnabled) {
@@ -103,7 +105,7 @@ public class SkillRouterServiceImpl implements SkillRouterService {
 
             log.info("Found matching skill: name={}, score={}, query='{}'",
                     bestMatch.getName(), String.format("%.2f", matchScore),
-                    truncate(userQuery, 50));
+                    intentInputSummary(userQuery));
 
             // 检查匹配置信度
             if (matchScore < minSkillConfidence) {
@@ -130,7 +132,7 @@ public class SkillRouterServiceImpl implements SkillRouterService {
             log.warn("Skill execution failed: name={}, message={}. Falling back to ToolRouter",
                     result.getSkillName(), result.getMessage());
         } else {
-            log.debug("No matching skill found for query: '{}'", truncate(userQuery, 50));
+            log.debug("No matching skill found for query: '{}'", intentInputSummary(userQuery));
         }
 
         // 5. 没有匹配的Skill或执行失败，fallback到ToolRouter
@@ -213,7 +215,7 @@ public class SkillRouterServiceImpl implements SkillRouterService {
     private Object fallbackToToolRouter(String userQuery, String factoryId) {
         toolRouterFallbacks.incrementAndGet();
 
-        log.debug("Falling back to ToolRouter for query: '{}'", truncate(userQuery, 50));
+        log.debug("Falling back to ToolRouter for query: '{}'", intentInputSummary(userQuery));
 
         try {
             // 1. 使用意图服务识别意图
@@ -230,7 +232,7 @@ public class SkillRouterServiceImpl implements SkillRouterService {
 
             // 2. 检查是否需要动态工具选择
             if (toolRouter.requiresDynamicSelection(intentResult)) {
-                log.debug("Using dynamic tool selection for query: '{}'", truncate(userQuery, 50));
+                log.debug("Using dynamic tool selection for query: '{}'", intentInputSummary(userQuery));
 
                 // 3. 检索候选工具
                 List<ToolRouterService.ToolCandidate> candidates =

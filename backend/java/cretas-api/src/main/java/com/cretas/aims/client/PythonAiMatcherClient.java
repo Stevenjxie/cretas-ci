@@ -1,5 +1,7 @@
 package com.cretas.aims.client;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.dto.intent.PythonIntentMatchRequest;
@@ -154,7 +156,7 @@ public class PythonAiMatcherClient {
         String url = baseUrl + "/api/ai/intent/match";
 
         log.debug("Calling Python AI matcher: query={} factoryId={}",
-                truncate(request.getQuery(), 80), request.getFactoryId());
+                intentInputSummary(request.getQuery()), request.getFactoryId());
 
         ResponseEntity<PythonIntentMatchResponse> response = restTemplate.exchange(
                 url, HttpMethod.POST, entity, PythonIntentMatchResponse.class
@@ -216,7 +218,7 @@ public class PythonAiMatcherClient {
      */
     public IntentMatchResult matchFallback(PythonIntentMatchRequest request, Throwable t) {
         log.warn("Python AI matcher fallback triggered: {} (query={})",
-                t.getMessage(), truncate(request.getQuery(), 80));
+                t.getMessage(), intentInputSummary(request.getQuery()));
         recordCall(RESULT_FALLBACK);
         return IntentMatchResult.empty(request.getQuery());
     }

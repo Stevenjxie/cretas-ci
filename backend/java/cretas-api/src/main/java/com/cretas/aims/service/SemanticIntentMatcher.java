@@ -1,5 +1,7 @@
 package com.cretas.aims.service;
 
+import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
+
 import com.cretas.aims.config.IntentKnowledgeBase;
 import com.cretas.aims.dto.SemanticMatchResult;
 import com.github.benmanes.caffeine.cache.Cache;
@@ -208,7 +210,7 @@ public class SemanticIntentMatcher {
             // 获取或计算用户输入的向量
             float[] inputVector = getInputVector(userInput);
             if (inputVector == null) {
-                log.warn("Failed to get vector for input: {}", userInput);
+                log.warn("Failed to get vector for input: {}", intentInputSummary(userInput));
                 return SemanticMatchResult.noMatch();
             }
 
@@ -231,14 +233,14 @@ public class SemanticIntentMatcher {
             if (bestSimilarity >= actualThreshold && bestPhrase != null) {
                 String intentCode = snapshot.mappings().get(bestPhrase);
                 log.info("Semantic match found: '{}' -> '{}' (similarity: {:.4f}, intent: {}, time: {}ms)",
-                        userInput, bestPhrase, bestSimilarity, intentCode, matchTimeMs);
+                        intentInputSummary(userInput), bestPhrase, bestSimilarity, intentCode, matchTimeMs);
 
                 return SemanticMatchResult.semanticMatch(
                         intentCode, bestSimilarity, bestPhrase, matchTimeMs);
             }
 
             log.debug("No semantic match found for '{}'. Best: '{}' (similarity: {:.4f}, threshold: {})",
-                    userInput, bestPhrase, bestSimilarity, actualThreshold);
+                    intentInputSummary(userInput), bestPhrase, bestSimilarity, actualThreshold);
             return SemanticMatchResult.noMatch();
 
         } catch (EmbeddingClient.EmbeddingException e) {
@@ -352,7 +354,7 @@ public class SemanticIntentMatcher {
             inputVectorCache.put(input, vector);
             return vector;
         } catch (EmbeddingClient.EmbeddingException e) {
-            log.warn("Failed to encode input '{}': {}", input, e.getMessage());
+            log.warn("Failed to encode input '{}': {}", intentInputSummary(input), e.getMessage());
             return null;
         }
     }
