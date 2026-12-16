@@ -191,7 +191,7 @@ async function openConfirmDialog(row: TableRow) {
       }
       return {
         id,
-        productName: String(it.productName || `产品-${it.productTypeId || ''}`),
+        productName: String(it.productName || '').trim() || '—',
         plannedQty: Number(it.deliveredQuantity || 0),
         actualQty: Number(it.deliveredQuantity || 0),
         unit: String(it.unit || 'kg'),

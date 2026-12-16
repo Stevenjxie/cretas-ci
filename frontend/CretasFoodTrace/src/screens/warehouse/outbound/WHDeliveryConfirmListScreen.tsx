@@ -106,7 +106,7 @@ function orderText(row: WarehouseDeliveryRecord): string {
 export function deliveryItemLines(row: WarehouseDeliveryRecord) {
   return (row.items || []).map((item) => ({
     id: item.id,
-    name: item.productName || `产品-${item.productTypeId || ''}`,
+    name: item.productName?.trim() || '未提供产品名称',
     quantityText: `计划发 ${item.deliveredQuantity ?? 0} ${displayUnit(item.unit) || '单位未标注'}`,
   }));
 }
