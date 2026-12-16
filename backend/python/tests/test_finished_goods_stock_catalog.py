@@ -3,6 +3,7 @@ from pathlib import Path
 
 from ai.db import _is_write_row, _load_tool_access_modes
 from ai.factory_catalog import filter_runtime_rows
+from ai.intent_embedding_backfill import build_text
 
 
 def test_finished_goods_stock_is_an_active_read_candidate():
@@ -16,6 +17,7 @@ def test_finished_goods_stock_is_an_active_read_candidate():
     assert row["tool_name"] == "report_finished_goods_stock"
     assert _load_tool_access_modes()[row["tool_name"]] == "READ"
     assert not _is_write_row(row)
+    assert build_text(row) is not None
     table = json.loads((data / "intent-domain-table.json").read_text(encoding="utf-8"))
     assert [(r["domain"], r["tool_name"]) for r in table["intents"]
             if r["intent_code"] == code] == [("WAREHOUSE", row["tool_name"])]
