@@ -13,7 +13,7 @@ from smartbi.services.factory_charts.finance_auth import java_base_url
 
 logger = logging.getLogger(__name__)
 _CURRENCY = (
-    r"[¥$€£]|元|块|人民币|美元|港元|日元|欧元|"
+    r"[¥$€£]|元|人民币|美元|港元|日元|欧元|"
     r"(?:CNY|RMB|USD|EUR|HKD|JPY|GBP|yuan|renminbi|euros?|dollars?|dollari|pounds?|sterling|sterline)(?![a-z])"
 )
 _DIGITS = r"[0-9]+(?:[,.][0-9]+|[ '’][0-9]{3}(?![0-9]))*"
@@ -27,9 +27,11 @@ _PRICE_LABEL = (
 _PRICE_LABEL_RE = re.compile(_PRICE_LABEL, re.IGNORECASE)
 _MONEY = re.compile(
     rf"(?:{_CURRENCY})\s*[-+−]?\s*(?:{_NUMBER})(?:{_SCALE}(?:\s*[元块])?)?"
+    # Keep the shared upload vocabulary unchanged: 块 can also count objects.
+    rf"|(?:{_NUMBER}){_SCALE}\s*块"
     rf"|(?:{_NUMBER})(?:{_SCALE})?\s*(?:{_CURRENCY})"
     rf"|(?:{_PRICE_LABEL})[^0-9\n。！？;；]{{0,14}}?[-+]?\s*(?:{_NUMBER})"
-    rf"(?:{_SCALE}(?:\s*(?:{_CURRENCY}))?)?"
+    rf"(?:{_SCALE}(?:\s*(?:{_CURRENCY}|块))?)?"
     r"(?![0-9]|[,.][0-9]|[ '’][0-9]{3})(?!\s*(?:%|个百分点|年|月|日))",
     re.IGNORECASE,
 )
