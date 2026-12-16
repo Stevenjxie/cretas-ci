@@ -56,6 +56,9 @@ import static org.mockito.Mockito.*;
 public class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFixture {
     @Autowired UnitContractService units;
     @Autowired com.cretas.aims.repository.VoucherRepository voucherRepo;
+    @Autowired SalesDeliveryItemRepository deliveryItems;
+    @Autowired SalesReturnCostService returnCosts;
+    private com.cretas.aims.service.voucher.VoucherService voucherService;
     @Autowired FinishedGoodsBatchRepository batches;
     @Autowired FinishedGoodsInboundLedgerRepository ledger;
     @Autowired ProductTypeRepository products;
@@ -138,6 +141,7 @@ public class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFix
         controller = approval.controller();
         var workflow = approval.workflow();
         var vouchers = approval.vouchers();
+        voucherService = vouchers;
         costs = new PendingFinishedCostService(units,jdbc,em,users,permissions,workflow,
                 new ProductionCostConsistency(em,null));
         ReflectionTestUtils.setField(costs,"vouchers",vouchers);
@@ -248,6 +252,50 @@ public class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFix
         flush();
     }
 
+    private void configure(String mode, boolean freeze) {
+        var user = users.findByIdAndFactoryId(actor.id(),F).orElseThrow();
+        user.setRoleCode("factory_super_admin");
+        em.flush();
+        try {
+            costs.configure(F,new CostPeriodPolicy(CostPeriodPolicy.Mode.valueOf(mode),freeze));
+        } finally {
+            user.setRoleCode("finance_manager");
+            em.flush();
+        }
+    }
+
+    @Test void policyAdminAndHistory() {
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            reject(() -> costs.configure(F,new CostPeriodPolicy(CostPeriodPolicy.Mode.C,false)),"FG_COST_POLICY_ADMIN");
+            reject(() -> configure("B",false),"FG_COST_RESTATE_DISABLED");
+            assertThat(jdbc.queryForObject("select count(*) from cost_period_policy_history where factory_id=?",Long.class,F)).isZero();
+            configure("C",true);
+            configure("C",true);
+            configure("A",false);
+            assertThat(jdbc.queryForList("""
+                    select old_mode||new_mode from cost_period_policy_history where factory_id=? and changed_by=?
+                    and changed_at is not null and old_freeze_pending<>new_freeze_pending order by id
+                    """,String.class,F,actor.id())).containsExactly("AC","CA");
+        }
+    }
+
+    private void reverseAndReclose(long reviewer) {
+        var closing = new com.cretas.aims.service.finance.impl.CostCarryoverServiceImpl(
+                deliveryItems,voucherService,voucherRepo,returnCosts);
+        ReflectionTestUtils.setField(closing,"entityManager",em);
+        jdbc.update("update accounting_periods set status='OPEN' where factory_id=?",F);
+        closing.reverseCostCarryover(F,2026,11,reviewer);
+        flush();
+        assertThat(jdbc.queryForObject("select status from vouchers where id='voucher858' and factory_id=?",String.class,F))
+                .isEqualTo("REVERSED");
+        var result = closing.carryCost(F,2026,11,reviewer);
+        assertThat(result.totalCogs()).isZero();
+        assertThat(result.missingItemCount()).isZero();
+        assertThat(result.costedItemCount()).isOne();
+        assertThat(jdbc.queryForObject("select sum(total_debit) from vouchers where factory_id=? and source_business_type='COST_ADJUSTMENT' and status='POSTED'",
+                BigDecimal.class,F)).isEqualByComparingTo("12");
+    }
+
     private void decide(String workflowId,long user,String action) {
         controller.executeAction(F,workflowId,"Bearer "+user,new WorkflowInstanceController.WorkflowActionRequest(
                 action,"审核",UUID.randomUUID().toString(),"check"));
@@ -255,7 +303,7 @@ public class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFix
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings={"APPROVE","REJECT","SELF","B","C","POSTED","PENDING_CLOSE","FREEZE_PENDING"})
+    @org.junit.jupiter.params.provider.ValueSource(strings={"APPROVE","REJECT","SELF","B","C","ZERO","ORDER_ONLY","POSTED","PENDING_CLOSE","FREEZE_PENDING"})
     void closedShipmentOnlyRequestsApproval(String action) throws Exception {
         opening(null,null);
         ship();
@@ -266,7 +314,12 @@ public class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFix
         reviewer.setIsActive(true);
         reviewer.setPasswordHash("unused");
         em.persist(reviewer);
-        close(START);
+        close("ORDER_ONLY".equals(action) ? START.minusMonths(1) : START);
+        if ("APPROVE".equals(action)) {
+            costDocument("POSTED",F,START);
+            jdbc.update("update vouchers set source_business_id=? where id='voucher858' and factory_id=?",
+                    "cost-"+F+"-2026-11-cogs-r0",F);
+        }
         if ("APPROVE".equals(action)) {
             var open = order(own,"open","30","0");
             open.setOrderDate(START.plusMonths(1));
@@ -276,18 +329,20 @@ public class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFix
         // Only delivery_date is in November.
         jdbc.update("update batch_lineage_edges set event_time='2026-10-20' where factory_id=?",F);
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
-            var input = entry(costs.list(F).getFirst().version(),"6","盒");
-            if (List.of("B","C").contains(action)) {
-                costs.configure(F,new CostPeriodPolicy(CostPeriodPolicy.Mode.valueOf(action),false));
+            var input = entry(costs.list(F).getFirst().version(),"ZERO".equals(action) ? "0.0001" : "6","盒");
+            if ("B".equals(action)) {
+                jdbc.update("insert into cost_period_policy(factory_id,mode,updated_by) values(?,'B',7)",F);
+                assertThat(costs.policy(F).mode()).isEqualTo(CostPeriodPolicy.Mode.A);
             }
             if ("C".equals(action)) {
+                configure("C",false);
                 reject(() -> costs.enter(F,own.batch(),input),"COST_REOPEN");
                 return;
             }
             if (List.of("PENDING_CLOSE","POSTED","FREEZE_PENDING").contains(action)) {
                 jdbc.update("update accounting_periods set status='PENDING_CLOSE' where factory_id=?",F);
                 if ("POSTED".equals(action)) costDocument("POSTED",F,START);
-                if ("FREEZE_PENDING".equals(action)) costs.configure(F,new CostPeriodPolicy(CostPeriodPolicy.Mode.A,true));
+                if ("FREEZE_PENDING".equals(action)) configure("A",true);
             }
             var result = costs.enter(F,own.batch(),input);
             if ("PENDING_CLOSE".equals(action)) {
@@ -306,37 +361,49 @@ public class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFix
                 assertThat(instances.findById(result.workflowId()).orElseThrow().getStatus().name()).isEqualTo("RUNNING");
                 return;
             }
+            assertThat(instances.findById(result.workflowId()).orElseThrow().getContextJson())
+                    .containsEntry("costMode","A").containsEntry("freezePending","FREEZE_PENDING".equals(action));
+            if (List.of("APPROVE","FREEZE_PENDING").contains(action)) configure("C",false);
+            String summary = ReflectionTestUtils.invokeMethod(controller,"buildBusinessSummary",
+                    instances.findById(result.workflowId()).orElseThrow(),Map.of(),Map.of(),Map.of(),Map.of(),false,Map.of());
+            assertThat(summary).contains(result.entryId(),"策略 A","当月补差");
             decide(result.workflowId(),reviewer.getId(),"REJECT".equals(action) ? "REJECT" : "APPROVE");
             var price = em.find(FinishedGoodsBatch.class,own.batch()).getUnitCost();
             if (!"REJECT".equals(action)) {
-                boolean restate = "B".equals(action);
-                var month = restate ? java.time.YearMonth.from(START) : java.time.YearMonth.now(java.time.ZoneId.of("Asia/Shanghai"));
+                var month = java.time.YearMonth.now(java.time.ZoneId.of("Asia/Shanghai"));
+                if ("ZERO".equals(action)) {
+                    assertThat(price).isEqualByComparingTo("0.0001");
+                    assertThat(jdbc.queryForObject("select amount from cost_period_adjustments where factory_id=? and entry_id=? and voucher_id is null",
+                            BigDecimal.class,F,result.entryId())).isZero();
+                    assertThat(jdbc.queryForObject("select count(*) from vouchers where factory_id=?",Long.class,F)).isZero();
+                    return;
+                }
+                if ("ORDER_ONLY".equals(action)) {
+                    assertThat(pending.findPendingShipmentLinesByOrderDate(F,START.minusDays(7),END).getFirst().adjustedMonth())
+                            .isEqualTo(month.toString());
+                    assertThat(service.summarize(F,START,END).getCost()).isEqualByComparingTo("12");
+                    return;
+                }
                 assertThat(jdbc.queryForObject("""
                         SELECT v.total_debit FROM cost_period_adjustments a JOIN vouchers v ON v.factory_id=a.factory_id
                           AND v.id=a.voucher_id AND v.voucher_date=a.posting_date
                         WHERE a.factory_id=? AND a.entry_id=? AND a.original_month=? AND v.status='POSTED'
                           AND v.total_credit=v.total_debit AND to_char(v.voucher_date,'YYYY-MM')=?
                         """,BigDecimal.class,F,result.entryId(),START,month.toString())).isEqualByComparingTo("12");
-                if (!restate) {
-                    assertThat(price).isEqualByComparingTo("6");
-                    assertThat(service.summarize(F,START,END).getCost()).isNull();
-                    if ("APPROVE".equals(action)) {
-                        assertThat(service.summarize(F,START.plusMonths(1),END.plusMonths(1)).getCost())
-                                .isEqualByComparingTo("18");
-                        assertThat(jdbc.queryForObject("select cost_unit_price from sales_order_items where sales_order_id=?",
-                                BigDecimal.class,F+"-open")).isEqualByComparingTo("6");
-                    }
-                    assertThat(service.generate(F,START,END).getRows().getFirst().getSources().getFirst()
-                            .getUnavailableReason()).contains(month.toString());
-                    assertThat(smartBi().get("pending_count").toString()).isEqualTo("1");
-                    assertThat(jdbc.queryForObject("select cost_unit_price from sales_order_items where sales_order_id=?",
-                            BigDecimal.class,F+"-opening")).isEqualByComparingTo("99");
-                    return;
-                }
                 assertThat(price).isEqualByComparingTo("6");
-                assertThat(service.summarize(F,START,END).getCost()).isEqualByComparingTo("12");
+                assertThat(service.summarize(F,START,END).getCost()).isNull();
+                if ("APPROVE".equals(action)) {
+                    assertThat(service.summarize(F,START.plusMonths(1),END.plusMonths(1)).getCost())
+                            .isEqualByComparingTo("18");
+                    assertThat(jdbc.queryForObject("select cost_unit_price from sales_order_items where sales_order_id=?",
+                            BigDecimal.class,F+"-open")).isEqualByComparingTo("6");
+                }
+                assertThat(service.generate(F,START,END).getRows().getFirst().getSources().getFirst()
+                        .getUnavailableReason()).contains(month.getYear()+"年"+month.getMonthValue()+"月");
+                assertThat(smartBi().get("pending_count").toString()).isEqualTo("1");
                 assertThat(jdbc.queryForObject("select cost_unit_price from sales_order_items where sales_order_id=?",
-                        BigDecimal.class,F+"-opening")).isEqualByComparingTo("6");
+                        BigDecimal.class,F+"-opening")).isEqualByComparingTo("99");
+                if ("APPROVE".equals(action)) reverseAndReclose(reviewer.getId());
             } else {
                 assertThat(price).isNull();
                 assertThat(costs.list(F)).hasSize(1);
@@ -512,6 +579,11 @@ public class FinishedInboundCostPostgresContractTest extends ShipmentPostgresFix
             assertThat(costs.list(F)).hasSize(planned ? 0 : 1);
             reject(() -> costs.inherit(F,target.getId()),"FG_COST_STALE");
             jdbc.update("update finished_goods_batches set unit_cost=8 where factory_id=? and id=?",F,source.getId());
+            // A transfer from another factory must never resolve to a local batch, even with a matching ID.
+            jdbc.update("update internal_transfers set source_factory_id=? where id='T' and target_factory_id=?",OTHER,F);
+            assertThat(costs.waiting(F).getFirst().ready()).isFalse();
+            reject(() -> costs.inherit(F,target.getId()),"FG_COST_STALE");
+            jdbc.update("update internal_transfers set source_factory_id=? where id='T' and target_factory_id=?",F,F);
             assertThat(costs.waiting(F).getFirst().ready()).isTrue();
             assertThat(costs.inherit(F,target.getId()).updatedBatches()).isOne();
             assertThat(costs.waiting(F)).isEmpty();

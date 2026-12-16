@@ -31,8 +31,15 @@ public class ShipmentSkuMarginService {
     private final ShipmentNetRevenueService netRevenue;
     private final PendingProductionCost pendingProductionCost;
 
+    public static String displayMonth(String month) {
+        if ("zh-CN".equals(com.cretas.aims.i18n.RequestLocaleContext.currentLanguage())) {
+            return java.time.YearMonth.parse(month).format(java.time.format.DateTimeFormatter.ofPattern("yyyy年M月"));
+        }
+        return month;
+    }
+
     private static String adjustedMessage(String month) {
-        return com.cretas.aims.i18n.ErrorMessages.text("fgCost.ADJUSTED","month",month);
+        return com.cretas.aims.i18n.ErrorMessages.text("fgCost.ADJUSTED","month",displayMonth(month));
     }
 
     static final String CONFIRMED_LINE_FILTER = """

@@ -64,7 +64,8 @@ public interface SalesDeliveryItemRepository extends JpaRepository<SalesDelivery
                i.packaging_unit,i.packaging_base_unit,i.packaging_factor,
                b.packaging_unit,b.packaging_base_unit,b.packaging_factor,e.id,
                (SELECT COUNT(*) FROM sales_delivery_item_batch_allocations a
-                WHERE a.factory_id=r.factory_id AND a.delivery_item_id=CAST(i.id AS varchar) AND a.deleted_at IS NULL),e.unit
+                WHERE a.factory_id=r.factory_id AND a.delivery_item_id=CAST(i.id AS varchar) AND a.deleted_at IS NULL),e.unit,
+               CASE WHEN b.unit_cost IS NOT NULL THEN jsonb_extract_path_text(e.meta,'costAdjustedMonth') END
         FROM sales_delivery_items i JOIN sales_delivery_records r ON r.id=i.delivery_record_id
         LEFT JOIN batch_lineage_edges e ON e.factory_id=r.factory_id AND e.target_id=r.id
             AND e.target_type='SHIPMENT_RECORD' AND e.source_type='FINISHED_BATCH'
@@ -126,10 +127,10 @@ public interface SalesDeliveryItemRepository extends JpaRepository<SalesDelivery
     }
 
     default Object[] aggregateShippedCogs(String factoryId, LocalDate startDate, LocalDate endDate) {
-        return ShipmentCostRows.aggregate(findShippedMovementsForLedger(factoryId, startDate, endDate), false);
+        return ShipmentCostRows.aggregate(ShipmentCostRows.forCarryover(findShippedCostSources(factoryId, startDate, endDate)), false);
     }
 
     default Object[] aggregateMissingCost(String factoryId, LocalDate startDate, LocalDate endDate) {
-        return ShipmentCostRows.aggregate(findShippedMovementsForLedger(factoryId, startDate, endDate), true);
+        return ShipmentCostRows.aggregate(ShipmentCostRows.forCarryover(findShippedCostSources(factoryId, startDate, endDate)), true);
     }
 }

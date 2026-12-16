@@ -37,7 +37,7 @@ public class PendingProductionCost {
                   AND s.deleted_at IS NULL AND p.deleted_at IS NULL
                   AND jsonb_extract_path_text(s.summary, CAST(:summaryKey AS text)) = 'true'
             )
-            SELECT DISTINCT i.id AS shipment_line_id, shipped.meta->>'costAdjustedMonth' adjusted_month, COALESCE(explicit_item.id, legacy_item.id) AS sales_order_item_id
+            SELECT DISTINCT i.id AS shipment_line_id, COALESCE(shipped.meta->>'costAdjustedMonth',shipped.meta->>'costOrderAdjustedMonth') adjusted_month, COALESCE(explicit_item.id, legacy_item.id) AS sales_order_item_id
             FROM sales_delivery_records r
             JOIN sales_delivery_items i ON i.delivery_record_id = r.id AND i.deleted_at IS NULL
             LEFT JOIN sales_orders so ON so.id = r.sales_order_id AND so.factory_id = r.factory_id AND so.deleted_at IS NULL
