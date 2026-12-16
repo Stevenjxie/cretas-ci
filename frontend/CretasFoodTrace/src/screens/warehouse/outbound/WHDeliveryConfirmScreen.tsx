@@ -40,6 +40,7 @@ interface EditableItem {
   actualQtyText: string;
   /** 产品名回落显示 + 查取货批次。 */
   productTypeId: string;
+  sourceWarehouseCode?: string;
   /**
    * 本次系统会从哪几个批次取货(按先进先出算出来的)。
    * ⚠️ 这是**信息不是决定** —— 仓管不需要选, 但需要知道该搬哪一批。
@@ -54,6 +55,7 @@ interface EditableItem {
    * 变成「进门就知道」，出路仍然是同一个「去调拨」。
    */
   shortfallQty?: number;
+  stockHint?: string;
 }
 
 function itemDisplayName(it: WarehouseDeliveryItem): string {
@@ -99,6 +101,7 @@ export function WHDeliveryConfirmScreen() {
           unit: it.unit || 'kg',
           actualQtyText: String(planned), // 默认实发 = 计划
           productTypeId: it.productTypeId || '',
+          sourceWarehouseCode: it.sourceWarehouseCode,
         };
       });
       setItems(mapped);
@@ -130,6 +133,7 @@ export function WHDeliveryConfirmScreen() {
               productTypeId: row.productTypeId, requiredQty: need, unit: row.unit,
               // 确认发货时系统不会自动换算规格不一致的货, 这里显示的必须是它真正会扣的那几批。
               skipPackagingMismatch: true,
+              sourceWarehouseCode: row.sourceWarehouseCode,
             });
             const picks = (rec?.data ?? [])
               .map((c) => ({
@@ -145,7 +149,7 @@ export function WHDeliveryConfirmScreen() {
             // ⇒ 事实在手里就该事先说 (防呆 Rule 1: 预先显示边界, 不要事后报错)。
             // ⛔ 判断本身放在 logic 文件里(纯函数)而不是写在这儿 —— 实测扫源码的闸
             //    量不到它(见 shortfallOf 的说明), 判据必须落在可测的行为上。
-            return { ...row, pickBatches: picks, shortfallQty: shortfallOf(need, picks) };
+            return { ...row, pickBatches: picks, shortfallQty: shortfallOf(need, picks), stockHint: rec.actionHint };
           }));
           setItems(withPicks);
         } catch {
@@ -416,7 +420,7 @@ export function WHDeliveryConfirmScreen() {
                         </Text>
                       </View>
                       <Text style={styles.shortHint}>
-                        可以先去调拨补货；也可以直接确认，以仓库实际扣减为准。
+                        {it.stockHint || '可以先去调拨补货；也可以直接确认，以仓库实际扣减为准。'}
                       </Text>
                       <Button
                         mode="text"
@@ -476,7 +480,7 @@ export function WHDeliveryConfirmScreen() {
           <Dialog.Title>库存不够，发不了</Dialog.Title>
           <Dialog.Content>
             <Text style={{ color: '#606266', lineHeight: 20 }}>
-              仓库里这个产品的可用数量不够本次发货。可以先从其它库区调拨补货，回来再确认发货。
+              {snackbar.message}
             </Text>
           </Dialog.Content>
           <Dialog.Actions>

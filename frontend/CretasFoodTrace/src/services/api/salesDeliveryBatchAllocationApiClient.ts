@@ -16,6 +16,7 @@ import { getCurrentFactoryId } from '../../utils/factoryIdHelper';
 interface ApiResponse<T> {
   success: boolean;
   message?: string;
+  actionHint?: string;
   data?: T;
 }
 

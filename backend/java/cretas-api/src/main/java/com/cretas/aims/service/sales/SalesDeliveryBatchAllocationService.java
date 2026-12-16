@@ -84,6 +84,9 @@ public interface SalesDeliveryBatchAllocationService {
     boolean autoAllocateFifo(String factoryId, String deliveryItemId, String productTypeId,
                              java.math.BigDecimal requiredQty, String unit, String sourceWarehouseCode);
 
+    /** Display only, when recommendations cannot cover the requested quantity. */
+    String heldStockReason(String factoryId, String deliveryItemId, String productTypeId, String sourceWarehouseCode);
+
     /** Diagnose an unsuccessful automatic allocation while the shipment transaction holds its locks. */
     BusinessException fifoShipmentShortfall(String factoryId, SalesDeliveryRecord delivery, SalesDeliveryItem item);
 

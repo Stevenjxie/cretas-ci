@@ -19,7 +19,8 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 
-it('shows names from the delivery and SKU catalog, with each date under the date header', async () => {
+const heldReason = 'LOT-QC 100 box — awaiting inspection. Request QC release.';
+it.each(['available', 'held', 'empty'])('allocation drawer shows the actual stock state (%s)', async (state) => {
   await loadLocaleModule('sales');
   vi.mocked(get).mockImplementation(async (path: string) => {
     let data: unknown = [];
@@ -33,6 +34,9 @@ it('shows names from the delivery and SKU catalog, with each date under the date
       { finishedGoodsBatchId: 'B2', batchNumber: 'LOT-OLD', productionDate: '2026-11-24', allocatedQty: 3, unit: 'kg', eligible: true },
       { finishedGoodsBatchId: 'B3', batchNumber: 'LOT-UNDATED', allocatedQty: 1, unit: 'kg', eligible: true },
     ];
+    if (path.includes('/I1/batch-allocations/recommend-fifo?') && state !== 'available') {
+      return { success: true, data: [], message: '', actionHint: state === 'held' ? heldReason : undefined };
+    }
     if (path.includes('/I1/batch-allocations/recommend-fifo?')) data = [
       { batchId: 'B1', batchNumber: 'LOT-NEW', productionDate: '2026-11-26', availableQuantity: 7, recommendedQuantity: 2, unit: '盒' },
     ];
@@ -57,6 +61,12 @@ it('shows names from the delivery and SKU catalog, with each date under the date
     expect(dialog).toBeDefined();
     expect(dialog!.text()).toContain('Catalog SKU');
     expect(dialog!.text()).toContain('Stored SKU');
+    if (state !== 'available') {
+      expect(dialog!.findAll('table')).toHaveLength(1);
+      expect(dialog!.text().includes(heldReason)).toBe(state === 'held');
+      expect(dialog!.text().includes('请先完成生产入库')).toBe(state === 'empty');
+      return;
+    }
     const [recommended, stored] = dialog!.findAll('table');
     expect(recommended!.findAll('thead th').map(cell => cell.text()))
       .toEqual(['批次号', '生产日期', '可用数量', '分配数量']);
