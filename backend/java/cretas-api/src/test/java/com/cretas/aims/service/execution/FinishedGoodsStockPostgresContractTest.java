@@ -137,8 +137,7 @@ class FinishedGoodsStockPostgresContractTest {
             modules.deleteAll();
             if (restricted) modules.saveAndFlush(FactoryModuleConfig.builder().factoryId("F006").moduleCode("inventory")
                     .roleModuleOverride(Map.of("viewer", Map.of("inventory","none","sales","none","quality","none"))).build());
-            jdbc.update("delete from users where id=862");
-            jdbc.update("insert into users(id,factory_id,username,password_hash,is_active,role_code,created_at,updated_at) values (862,'F006','stock-test',?,true,?,now(),now())", UUID.randomUUID().toString(), role);
+            setRole(role);
             String wire = call(stream, role);
             assertThat(wire).doesNotContain("other-factory");
             if (role.equals("quality_manager")) assertThat(wire).doesNotContain("Owner862","ownerCustomerId");
@@ -152,24 +151,24 @@ class FinishedGoodsStockPostgresContractTest {
                     .findFirst().orElseThrow(() -> new AssertionError(wire)).substring(5) : wire;
             JsonNode root = json.readTree(frame);
             var lots = root.findValue("lots");
-            assertThat(lots.size()).isEqualTo(5);
+            assertThat(lots.size()).isEqualTo(3);
+            assertThat(wire).doesNotContain("zero-lot", "void-lot", "lotsTruncated", "lotsCount");
             var screen = sales.getFinishedGoodsBatches("F006",1,200).getContent();
             for (FinishedGoodsBatch batch : screen) {
+                if (Set.of("zero-lot", "void-lot").contains(batch.getBatchNumber())) continue;
                 JsonNode row = find(lots,"batchNumber",batch.getBatchNumber());
-                if (!batch.getStatus().equals("REVERSED"))
-                    assertThat(row.get("availableQuantity").decimalValue()).isEqualByComparingTo(batch.getAvailableQuantity());
+                assertThat(row.get("availableQuantity").decimalValue()).isEqualByComparingTo(batch.getAvailableQuantity());
                 if (!role.equals("factory_super_admin")) {
                     assertThat(row.path("unitPrice").isNull()).isTrue();
                     assertThat(row.path("unitCost").isNull()).isTrue();
                 }
             }
             assertThat(find(lots,"batchNumber","overdrawn").get("negative").asBoolean()).isTrue();
-            assertThat(find(lots,"batchNumber","zero-lot").get("zero").asBoolean()).isTrue();
-            assertThat(find(lots,"batchNumber","void-lot").get("availableQuantity").asInt()).isZero();
             var products = root.findValue("products");
             assertThat(products.toString()).doesNotContain("unitCost","unitPrice");
             var a = find(products,"productTypeId","F006A");
             assertThat(a.path("availableQuantity").asInt()).isEqualTo(5);
+            assertThat(a.get("availableBatchCount").asInt()).isEqualTo(3);
             assertThat(a.at("/byOwnership/CUSTOMER_OWNED/availableQuantity").asInt()).isEqualTo(-3);
             assertThat(a.at("/byOwnership/COMPANY_OWNED/availableQuantity").asInt()).isEqualTo(8);
             var b = find(products,"productTypeId","F006B");
@@ -179,6 +178,48 @@ class FinishedGoodsStockPostgresContractTest {
             assertThat(b.get("heldBatchCount").asInt()).isOne();
             assertThat(root.findPath("formattedText").asText()).contains("可用 0 kg","待检或冻结 100 kg","质量管理");
         }
+    }
+
+    private void setRole(String role) {
+        jdbc.update("delete from users where id=862");
+        jdbc.update("insert into users(id,factory_id,username,password_hash,is_active,role_code,created_at,updated_at) values (862,'F006','stock-test',?,true,?,now(),now())", UUID.randomUUID().toString(), role);
+    }
+
+    @Test
+    @Transactional
+    void latestLotsOnlyButSummariesIncludeEveryPage() throws Exception {
+        modules.deleteAll();
+        setRole("viewer");
+        for (int i = 1; i <= 201; i++) {
+            lot("F006A", "bulk-" + i, "AVAILABLE", 2, 0, "COMPANY_OWNED");
+            jdbc.update("update finished_goods_batches set created_at = now() + ? * interval '1 second' where id = ?",
+                    i, "bulk-" + i);
+            if (i == 47) {
+                var exact = json.readTree(call(false, "viewer"));
+                assertThat(exact.findValue("lots").size()).isEqualTo(50);
+                assertThat(exact.findValue("lotsTruncated")).isNull();
+                assertThat(exact.findValue("lotsCount")).isNull();
+            }
+        }
+        lot("F006B", "empty-held", "FROZEN", 4, 4, "COMPANY_OWNED");
+        jdbc.update("update finished_goods_batches set created_at = now() + interval '1 day' where id = 'empty-held'");
+        var root = json.readTree(call(false, "viewer"));
+        var lots = root.findValue("lots");
+        assertThat(lots.size()).isEqualTo(50);
+        for (int i = 0; i < 50; i++) {
+            assertThat(lots.get(i).get("batchNumber").asText()).isEqualTo("bulk-" + (201 - i));
+        }
+        assertThat(root.findValue("lotsTruncated").asBoolean()).isTrue();
+        assertThat(root.findValue("lotsCount").asInt()).isEqualTo(204);
+        assertThat(root.findPath("formattedText").asText()).contains("仅列出最近", "50", "204");
+        var products = root.findValue("products");
+        var a = find(products, "productTypeId", "F006A");
+        assertThat(a.get("availableQuantity").asInt()).isEqualTo(407);
+        assertThat(a.get("availableBatchCount").asInt()).isEqualTo(204);
+        assertThat(a.at("/byOwnership/CUSTOMER_OWNED/availableQuantity").asInt()).isEqualTo(-3);
+        var b = find(products, "productTypeId", "F006B");
+        assertThat(b.get("heldQuantity").asInt()).isEqualTo(100);
+        assertThat(b.get("heldBatchCount").asInt()).isEqualTo(2);
     }
 
     private JsonNode find(JsonNode rows, String key, String id) {
@@ -227,7 +268,7 @@ class FinishedGoodsStockPostgresContractTest {
                     Map<String,Object> raw = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
                             tool,"doExecute","F006",Map.of(),context);
                     var rawLots = json.valueToTree(raw).get("lots");
-                    assertThat(rawLots.size()).isEqualTo(5);
+                    assertThat(rawLots.size()).isEqualTo(3);
                     for (var lot : rawLots) {
                         assertThat(lot.path("unitPrice").isNull()).as("unitPrice before serialization").isTrue();
                         assertThat(lot.path("unitCost").isNull()).as("unitCost before serialization").isTrue();
