@@ -439,6 +439,58 @@ class ToolReadPermissionGateTest {
     }
 
     @Test
+    void reviewedMeasurementsAreScopedAndNeverOverrideMoney() throws Exception {
+        assertThat(ToolReadPermissionGate.MEASURES).containsExactlyInAnyOrder(
+                "actualQuantity", "plannedQuantity", "weight", "netWeight", "grossWeight", "count", "sampleSize");
+        assertThat(ToolReadPermissionGate.RATIOS).containsExactlyInAnyOrder("passRate", "averagePassRate",
+                "inspectionPassRatePct", "yield", "yieldRate", "yieldPercent", "yieldRatio", "defectRate",
+                "completionPercent", "passRatio");
+        assertThat(ToolReadPermissionGate.DAILY).containsExactlyInAnyOrder("dailyOutput", "dailyQuantity", "dailyWeight");
+        String input = """
+                {"batchId":41,"actualQuantity":42.5,"weight":3,"count":2,"passRate":98,"yieldRatio":0.8,
+                 "dailyOutput":{"2026-12-16":350,"other":25},"other":{"2026-12-16":350},"priceId":9,
+                 "actualQuantityText":"¥12","badId":4.5,"unknownRate":9}""";
+        assertRestricted("processing_batch_list", Set.of("production:read"), input, """
+                {"batchId":41,"actualQuantity":42.5,"weight":3,"count":2,"passRate":98,"yieldRatio":0.8,"dailyOutput":{"2026-12-16":350},"other":{}}""");
+        ReadPermShadowLedger.reset();
+        assertRestricted("report_finance", input, """
+                {"dailyOutput":{},"other":{}}""");
+    }
+
+    @Test
+    void disguisedMoneyAndVisibleSiblingsStayRestricted() throws Exception {
+        assertRestricted("report_finance", """
+                {"actualQuantity":1250.75,"plannedQuantity":"¥1250","quantity":"¥500","batchId":1250}""", "{}");
+        ReadPermShadowLedger.reset();
+        assertRestricted("processing_batch_list", Set.of("production:read"), """
+                {"actualQuantity":2,"passRate":99,"batchId":8,"rows":[{"amount":12}]}""",
+                "{\"rows\":[{\"amount\":12}]}");
+    }
+
+    @Test
+    void leaveNotesAreWholeTemplates() throws Exception {
+        assertRestricted("leave_balance_query", Set.of("hr:read"), """
+                {"message":"年假剩余12小时","note":"请假2天","remark":"剩余8小时 ¥80","data":{"note":"请假2天补贴100元"}}""",
+                """
+                {"message":"年假剩余12小时","note":"请假2天","data":{}}""");
+    }
+
+    @Test
+    void onlyVisibleExactEchoesSurvive() throws Exception {
+        String input = "{\"data\":{\"totalRevenue\":15000},\"message\":\"本月收入15000元\"}";
+        assertRestricted("report_finance", input, "{\"data\":{\"totalRevenue\":15000}}");
+        when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(true);
+        when(prices.canView(eq(viewer), any())).thenReturn(true);
+        for (String text : List.of("本月收入15001元", "本月收入15000元，单价80")) {
+            ReadPermShadowLedger.reset();
+            assertRestricted("report_finance", input.replace("本月收入15000元", text), "{\"data\":{\"totalRevenue\":15000}}");
+        }
+        ReadPermShadowLedger.reset();
+        assertRestricted("order_list", "{\"orders\":[],\"total\":1,\"message\":\"查询到 1 个销售订单\"}",
+                "{\"orders\":[],\"total\":1}");
+    }
+
+    @Test
     void leaveBalanceIsEarnedMinusUsedHours() throws Exception {
         assertRestricted("leave_balance_query", Set.of("hr:read", "hr:read_write"), """
                 {"earnedHours":16,"usedHours":3.5,"balanceHours":12.5,"balance":12,"balanceHoursAmountBalance":4}""",
