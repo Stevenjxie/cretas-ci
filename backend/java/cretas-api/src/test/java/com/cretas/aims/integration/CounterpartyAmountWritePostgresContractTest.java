@@ -63,6 +63,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
@@ -214,6 +216,7 @@ class CounterpartyAmountWritePostgresContractTest {
     @Autowired private SupplierRepository suppliers;
     @Autowired private FactoryModuleConfigRepository configs;
     @Autowired private PermissionServiceImpl permissions;
+    private com.cretas.aims.service.canvas.ThresholdResolverService thresholds;
     @Autowired private PermissionInterceptor permissionInterceptor;
     @Autowired private PriceFieldResponseAdvice advice;
     @Autowired private ArApAmountAccess amountAccess;
@@ -248,7 +251,7 @@ class CounterpartyAmountWritePostgresContractTest {
                         "finance_manager", Map.of("finance", "rw", "sales", "rw", "procurement", "rw")))
                 .build());
         permissions.invalidateCache();
-        var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+        thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
         when(thresholds.getString(FACTORY, com.cretas.aims.service.canvas.ThresholdKeys.FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW,
                 null)).thenReturn("");
         ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
@@ -274,8 +277,15 @@ class CounterpartyAmountWritePostgresContractTest {
                 .build();
     }
 
-    @Test
-    void readGateFollowsSalesOverridesIndependentlyOfStatements() throws Exception {
+    private void salesAmountRoles(String roles) {
+        when(thresholds.getString(FACTORY, com.cretas.aims.service.canvas.ThresholdKeys.SALES_PERMISSION_AMOUNT_VIEW,
+                null)).thenReturn(roles);
+        permissions.invalidateCache();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"-", "r"})
+    void readGateFollowsSalesAmountOverridesIndependentlyOfStatements(String salesRead) throws Exception {
         seedOrders();
         var env = new org.springframework.mock.env.MockEnvironment().withProperty(ReadPermModeResolver.PROPERTY, "enforce");
         var statements = new StatementAmountAccess(permissions, users);
@@ -285,9 +295,9 @@ class CounterpartyAmountWritePostgresContractTest {
         var site = ToolInvocationEntry.Site.GOVERNED_GATEWAY;
         for (String level : List.of("-", "r", "-")) {
             config.setRoleModuleOverride(Map.of(sales.role(), Map.of("sales", "r", "finance", "-"),
-                    finance.role(), Map.of("finance", "r", "sales", level)));
+                    finance.role(), Map.of("finance", "r", "sales", salesRead)));
             config = configs.saveAndFlush(config);
-            permissions.invalidateCache();
+            salesAmountRoles("r".equals(level) ? "sales_manager,finance_manager" : "sales_manager");
             assertThat(statements.canView(FACTORY, sales.id())).isFalse();
             assertThat(permissions.hasPermission(users.findById(finance.id()).orElseThrow(), "finance:read")).isTrue();
             String raw = history(sales, "C1");
@@ -306,15 +316,16 @@ class CounterpartyAmountWritePostgresContractTest {
         }
     }
 
-    @Test
-    void purchaseHistoryUsesSalesReadEvenWhenFinanceReadIsGranted() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"-", "r"})
+    void purchaseHistoryUsesSalesAmountEvenWhenFinanceReadIsGranted(String salesRead) throws Exception {
         seedOrders();
         var config = configs.findByFactoryIdAndConfigVersion(FACTORY, 1).get(0);
         for (String level : List.of("-", "r", "-")) {
             config.setRoleModuleOverride(Map.of(sales.role(), Map.of("sales", "r", "finance", "-"),
-                    finance.role(), Map.of("finance", "r", "sales", level)));
+                    finance.role(), Map.of("finance", "r", "sales", salesRead)));
             config = configs.saveAndFlush(config);
-            permissions.invalidateCache();
+            salesAmountRoles("r".equals(level) ? "sales_manager,finance_manager" : "sales_manager");
             assertThat(permissions.hasPermission(users.findById(finance.id()).orElseThrow(), "finance:read")).isTrue();
             assertHistory(finance, "r".equals(level));
             assertHistory(sales, true);
@@ -341,12 +352,13 @@ class CounterpartyAmountWritePostgresContractTest {
     }
 
     @Test
-    void fallbackOnlySalesReadMasksOrderListSummaryAndBothCustomerToolsUntilB765() throws Exception {
+    void fallbackSalesReadWithoutSalesAmountMasksOrderListSummaryAndBothCustomerTools() throws Exception {
         seedOrders();
         configs.deleteAll();
-        permissions.invalidateCache();
+        salesAmountRoles("");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM platform_role_permissions", Long.class)).isZero();
         assertThat(permissions.hasPermission(users.findById(sales.id()).orElseThrow(), "sales:read")).isTrue();
+        assertThat(permissions.hasPermission(users.findById(sales.id()).orElseThrow(), "sales_amount:view")).isFalse();
         var service = mock(SalesService.class);
         var order = new SalesOrder();
         order.setCustomerName("C1");
