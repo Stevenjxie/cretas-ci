@@ -1,5 +1,9 @@
 package com.cretas.aims.service.reports;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
+import com.cretas.aims.service.production.PendingProductionCost;
+import org.springframework.jdbc.core.JdbcTemplate;
+import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
@@ -47,6 +51,50 @@ class OperatingReportNumericSafetyContractTest {
         assertEquals(normalize(canonical),normalize(expected));
         assertFalse(OperatingReportGrossMarginQuery.SQL.toLowerCase().contains("limit"));
     }
+    @Test void pendingCostMessagesRemainLocalizedThroughFetchAndRendering() {
+        var day = java.time.LocalDate.of(2026,12,15);
+        var jdbc = mock(JdbcTemplate.class);
+        var costs = mock(PendingProductionCost.class);
+        var query = new OperatingReportGrossMarginQuery(jdbc, costs);
+        var item = row("mixed", "119", "6");
+        when(jdbc.queryForList(OperatingReportGrossMarginQuery.SQL, "F006", java.sql.Date.valueOf(day),
+                java.sql.Date.valueOf(day))).thenReturn(List.of(item));
+        for (String language : List.of("en-US", "it-IT", "zh-CN")) {
+            try (var ignored = RequestLocaleContext.bind(language)) {
+                String full = switch (language) {
+                    case "en-US" -> "Production cost pending on 2 shipment line(s). Gross profit and gross margin percentage are unavailable.";
+                    case "it-IT" -> "Costo di produzione in attesa per 2 righe di spedizione. Margine lordo e margine lordo percentuale non disponibili.";
+                    default -> "2 条发货明细成本待补，暂无法计算完整毛利和毛利率。";
+                };
+                for (int lines : List.of(2, 0)) {
+                    item.put("pending_count", lines);
+                    for (int plans : List.of(0, 3)) {
+                        when(costs.countStoppedPlans("F006", day, day)).thenReturn(plans);
+                        var result = query.fetch("F006", day, day);
+                        assertEquals(lines + plans, result.get("pendingProductionCostCount"));
+                        String message = (String) result.get("pendingProductionCostMessage");
+                        if (lines > 0) assertTrue(message.startsWith(full), message);
+                        if (plans > 0) assertTrue(message.endsWith(PendingProductionCost.message(plans)), message);
+                        if (lines + plans == 0) assertNull(message);
+                        var snapshot = new OperatingReportAssembler().assemble(new OperatingReportAssembler.Input(
+                                "daily",day,day,day.toString(),List.of(),Map.of(),Map.of(),Map.of(),Map.of(),
+                                result,result,List.of(),Map.of(),List.of(),Map.of()));
+                        var margin = snapshot.sections().stream().filter(s -> s.id().equals("margin")).findFirst().orElseThrow();
+                        if (!language.equals("zh-CN")) assertFalse(margin.basis().matches(".*[一-龥。].*"), margin.basis());
+                        if (lines > 0) {
+                            assertEquals(message, margin.basis());
+                            assertTrue(new OperatingReportCodec(new ObjectMapper()).render(snapshot, true).contains(full));
+                            for (String id : List.of("margin.profit", "margin.rate", "marginHigh.mixed.rate")) {
+                                assertEquals(full, snapshot.sections().stream().flatMap(s -> s.metrics().stream())
+                                        .filter(m -> m.id().equals(id)).findFirst().orElseThrow().missingReason());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @Test void pendingCostsSurviveVisibleScopeRecalculationAndSignalMissingCost() {
         var mixed = row("mixed", "119", "6");
         mixed.put("pending_count", 2);

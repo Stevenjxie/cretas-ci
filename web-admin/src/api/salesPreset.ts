@@ -131,7 +131,12 @@ export interface GrowthReport {
   months: GrowthMonth[];
 }
 
-export interface GrossMarginRow {
+interface GrossMarginCostStatus {
+  costStatus?: 'COST_PENDING' | null;
+  pendingProductionCostCount?: number | null;
+}
+
+export interface GrossMarginRow extends GrossMarginCostStatus {
   rank: number;
   productTypeId: string;
   productName: string | null;
@@ -154,7 +159,7 @@ export interface GrossMarginReport {
   endDate: string;
   order: 'desc' | 'asc';
   rank: GrossMarginRow[];
-  summary: {
+  summary: GrossMarginCostStatus & {
     productCount: number;
     costedProductCount: number;
     revenue: number | null;
