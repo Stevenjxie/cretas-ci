@@ -476,6 +476,39 @@ class ToolReadPermissionGateTest {
     }
 
     @Test
+    void financeEchoRequiresCostVisibilityEvenWhenRevenueAndReceivablesAreVisible() throws Exception {
+        when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(true);
+        assertRestricted("report_finance", """
+                {"data":{"totalRevenue":15000,"accountsReceivable":2300,"totalCost":11000},"message":"本月收入15000元"}""",
+                """
+                {"data":{"totalRevenue":15000,"accountsReceivable":2300}}""");
+    }
+
+    @Test
+    void visibleAmountDisablesLeaveTextExemption() throws Exception {
+        assertRestricted("leave_balance_query", Set.of("hr:read"), """
+                {"amount":12,"note":"请假2天"}""", "{\"amount\":12}");
+    }
+
+    @Test
+    void visibleAmountDisablesQualityTextExemptions() throws Exception {
+        assertRestricted("quality_stats_query", """
+                {"amount":12,"averagePassRate":"98.00%","message":"今日完成10次检验","summary":"共完成 10 次检验，合格率98%"}""",
+                "{\"amount\":12}");
+    }
+
+    @Test
+    void qualityStatsKeepOnlyWholeTemplatesAndIntegralInspectionCounts() throws Exception {
+        assertRestricted("quality_stats_query", """
+                {"totalSampleSize":100,"totalPassCount":98,"totalFailCount":2,"averagePassRate":"98.00%",
+                 "message":"今日完成10次检验","summary":"共完成 10 次检验，合格率98%",
+                 "invalid":{"totalSampleSize":100.5,"totalPassCount":98.5,"totalFailCount":1.5,
+                            "averagePassRate":"101%","message":"今日完成10次检验 88","summary":"共完成 10 次检验，合格率98% ¥80"}}""",
+                """
+                {"totalSampleSize":100,"totalPassCount":98,"totalFailCount":2,"averagePassRate":"98.00%","message":"今日完成10次检验","summary":"共完成 10 次检验，合格率98%","invalid":{}}""");
+    }
+
+    @Test
     void onlyVisibleExactEchoesSurvive() throws Exception {
         String input = "{\"data\":{\"totalRevenue\":15000},\"message\":\"本月收入15000元\"}";
         assertRestricted("report_finance", input, "{\"data\":{\"totalRevenue\":15000}}");
