@@ -469,7 +469,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/scheduler/FinishedGoodsExp
 backend/java/cretas-api/src/test/java/com/cretas/aims/scheduler/ModelTrainingSchedulerTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/scheduler/SalesOrderInvoiceTodoSchedulerTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/scheduler/SupplierQualificationExpirySchedulerTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/security/AttachmentPermissionResolverTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/security/BomDomainPriceFieldAdviceTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/security/DataScopeFilterTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/security/DataScopeResolverTest.java
@@ -908,7 +907,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/Tra
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/TransferInheritsSourceUnitPriceTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/TransferMaterialLineageTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/TransferOaApprovalIntegrationTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/TransferReceiveActualQuantityTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/TransferSameFactoryLifecycleTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/TransferSuperAdminSelfApprovalTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/impl/TransferUnitCanonicalizationTest.java
@@ -957,7 +955,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/processentry/Bypro
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/processentry/ByproductNrvAllocationTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/processentry/ClerkChainLineageConnectivityTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/processentry/ClerkProcessEntryCustomFieldValidationTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/processentry/ClerkProcessEntryIntegrationTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/processentry/ClerkProcessEntryPlanStatusSyncTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/processentry/ClerkProcessEntrySeasoningPerProcessTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/processentry/ClerkProcessEntryServiceImplTest.java

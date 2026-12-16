@@ -33,7 +33,7 @@ class BudgetBusinessSummaryTest {
         inst.setContextJson(context);
         // The sixth argument controls purchase amounts; BUDGET has no purchase amounts.
         return (String) ReflectionTestUtils.invokeMethod(
-                controller, "buildBusinessSummary", inst, Map.of(), Map.of(), Map.of(), Map.of(), false);
+                controller, "buildBusinessSummary", inst, Map.of(), Map.of(), Map.of(), Map.of(), false, Map.of());
     }
 
     @Test
@@ -59,12 +59,12 @@ class BudgetBusinessSummaryTest {
         context.put("entityType", "ACCOUNTING_PERIOD");
 
         String summary = summaryOf(context, "b67922a2-e4b9-4143-bd6e-33d42ed98ae0");
-        assertThat(summary).isNotBlank();
+        assertThat(summary).contains("会计期间", "b67922a2").doesNotContain("null");
     }
 
     @Test
     @DisplayName("context 为 null 时不抛异常")
     void nullContextDoesNotThrow() {
-        assertThat(summaryOf(null, "some-id")).isNotBlank();
+        assertThat(summaryOf(null, "some-id")).contains("会计期间", "some-id").doesNotContain("null");
     }
 }

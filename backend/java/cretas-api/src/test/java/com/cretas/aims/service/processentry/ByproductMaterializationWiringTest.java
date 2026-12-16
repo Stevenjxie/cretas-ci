@@ -43,6 +43,11 @@ class ByproductMaterializationWiringTest {
     @Mock private ProductionReportRepository reportRepo;
     @Mock private ByproductBatchMaterializer materializer;
 
+    private com.cretas.aims.dto.processentry.MaterializeContext context() {
+        return new com.cretas.aims.dto.processentry.MaterializeContext(
+                "F006", null, "PT-JI", "RECIPE", null, false, BigDecimal.ZERO, "WH", null, 7L);
+    }
+
     private ClerkProcessEntryServiceImpl service() {
         // 15 个 final 依赖(@RequiredArgsConstructor); 本测试只用得到 reportRepo 与 objectMapper,
         // 其余传 null —— 走的是 writeYieldAuxReport 这一条不碰它们的路径。
@@ -73,7 +78,7 @@ class ByproductMaterializationWiringTest {
         st.setByproducts(byproducts);
 
         ReflectionTestUtils.invokeMethod(service(), "writeYieldAuxReport",
-                "F006", 501L, st, 7L, "PT-JI");
+                context(), 501L, st, false, false);
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<Map<String, Object>>> captor = ArgumentCaptor.forClass(List.class);
@@ -92,8 +97,9 @@ class ByproductMaterializationWiringTest {
         st.setSampleRetainQuantity(1);
 
         ReflectionTestUtils.invokeMethod(service(), "writeYieldAuxReport",
-                "F006", 501L, st, 7L, "PT-JI");
+                context(), 501L, st, false, false);
 
+        verify(reportRepo).save(any(ProductionReport.class));
         verify(materializer, org.mockito.Mockito.never())
                 .materialize(anyString(), any(), any(), any());
     }

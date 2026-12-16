@@ -106,3 +106,7 @@ LeaveRequestSubmitToolTest
 FrontlineAiWriteGrantServiceTest
 # B701: 抽参落地与报工任务候选校验。
 ToolDispatchServiceParameterGroundingTest
+# B824: 报损附件权限、工序成本与调拨单位成本。
+AttachmentPermissionResolverTest
+ClerkProcessEntryIntegrationTest
+TransferReceiveActualQuantityTest

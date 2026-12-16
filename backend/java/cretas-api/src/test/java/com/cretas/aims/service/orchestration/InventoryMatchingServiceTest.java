@@ -110,6 +110,7 @@ class InventoryMatchingServiceTest {
         batch.setId(id);
         batch.setProductTypeId(PRODUCT_TYPE_ID);
         batch.setWarehouseId(warehouseId);
+        batch.setUnit("kg");
         batch.setProducedQuantity(new BigDecimal(quantity));
         batch.setShippedQuantity(BigDecimal.ZERO);
         batch.setReservedQuantity(BigDecimal.ZERO);
@@ -122,6 +123,7 @@ class InventoryMatchingServiceTest {
         SalesOrderItem item = new SalesOrderItem();
         item.setProductTypeId(PRODUCT_TYPE_ID);
         item.setProductName("产品A");
+        item.setUnit("kg");
         item.setQuantity(new BigDecimal("100"));
         item.setDeliveredQuantity(BigDecimal.ZERO);
 
@@ -156,6 +158,7 @@ class InventoryMatchingServiceTest {
         SalesOrderItem item = new SalesOrderItem();
         item.setProductTypeId(PRODUCT_TYPE_ID);
         item.setProductName("产品A");
+        item.setUnit("kg");
         item.setQuantity(new BigDecimal("100"));
         item.setDeliveredQuantity(BigDecimal.ZERO);
 
@@ -170,7 +173,14 @@ class InventoryMatchingServiceTest {
                 WarehouseCodes.WH_LOG, "COMPANY", null, "SO-002"))
                 .thenReturn(List.of(available("GROUP", "any", "200")));
 
-        assertTrue(service.checkAvailability(FACTORY_ID, "SO-002").isAllSatisfied());
+        StockCheckResult result = service.checkAvailability(FACTORY_ID, "SO-002");
+        assertTrue(result.isAllSatisfied());
+        assertEquals(0, new BigDecimal("200").compareTo(result.getLineItems().get(0).getAvailableQuantity()));
+        item.setUnit(null);
+        assertFalse(service.checkAvailability(FACTORY_ID, "SO-002").isAllSatisfied(), "单位未知时不可直接累加");
+        item.setUnit("kg");
+        item.setQuantity(new BigDecimal("201"));
+        assertFalse(service.checkAvailability(FACTORY_ID, "SO-002").isAllSatisfied());
     }
 
     @Test
