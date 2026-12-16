@@ -29,10 +29,33 @@ class MoneyDeclarationContractTest {
             "haccp_status_query", "ingredient_nutrition_fact_query", "nutrition_label_lookup",
             "ssop_execution_today", "ssop_production_gate_check", "supplier_delivery_eta",
             "supplier_qualification_lookup", "supplier_qualification_query_expiring", "system_go_back");
-        assertThat(ToolReadPermissionRegistry.VERIFIED_MONEY).containsExactlyInAnyOrder(
-                "order_list", "report_shipped_gross_profit", "supplier_price_alert");
+        assertThat(ToolReadPermissionRegistry.PURCHASE_DOMAIN).doesNotContain("customer_purchase_history");
         assertThat(ToolReadPermissionRegistry.FIELD_DECLARATIONS.get("customer_purchase_history"))
-                .containsExactlyInAnyOrder(SensitiveField.AMOUNT, SensitiveField.UNIT_PRICE);
+                .containsExactly(SensitiveField.SALES);
+        assertThat(ToolReadPermissionRegistry.FIELD_DECLARATIONS.get("customer_stats"))
+                .containsExactlyInAnyOrder(SensitiveField.SALES, SensitiveField.RECEIVABLE);
+        for (String name : List.of("order_list", "order_today", "order_query", "product_sales_ranking",
+                "shipment_query", "shipment_by_customer", "shipment_by_date", "shipment_pending_today",
+                "shipment_stats_query", "customer_revenue_trend", "report_sales", "sales_report")) {
+            assertThat(ToolReadPermissionRegistry.salesDomain(name)).as(name).isTrue();
+        }
+    }
+
+    @Test
+    void currencyPrefixesMatchSmartBiPlusHistoricalCodesAndAliases() {
+        // SmartBIUploadController.CURRENCIES is also pinned by Python's test_insight_price_permission_r2.
+        var upload = org.springframework.test.util.ReflectionTestUtils.getField(
+                com.cretas.aims.controller.SmartBIUploadController.class, "CURRENCIES");
+        Set<String> shared = new HashSet<>(CurrencyPrefixes.CODES);
+        // Extra withdrawn SIX codes and local aliases must never become ID prefixes.
+        shared.removeAll(Set.of("""
+                ALK AOK AON AOR ARA ARP ARY BAD BEC BEL BGJ BGK BOP BRB BRC BRE BRN BRR
+                BUK CHC CSJ CSK DDM ECS ECV ESA ESB GEK GHP GNE GNS GQE GWE HRD ILP ILR
+                ISJ LAJ LSM LTT LUC LUL LVR MLF MTP MVQ MXP MZE NIC PEH PEI PES PLZ RHD
+                RMB ROK SDP SUR TJR UAK UGS UGW UYN UYP VNC XEU XRE Y YDD YEN YUAN YUD
+                YUN ZAL ZRN ZRZ ZWC 元
+                """.trim().split("\\s+")));
+        assertThat(shared).isEqualTo(upload);
     }
 
     @Test
@@ -47,8 +70,7 @@ class MoneyDeclarationContractTest {
             tools.put(file.toAbsolutePath(), tool.getToolName());
         }
         assertThat(tools).hasSizeGreaterThanOrEqualTo(294);
-        assertThat(tools.values()).containsAll(ToolReadPermissionRegistry.NON_MONEY_REVIEWED)
-                .containsAll(ToolReadPermissionRegistry.VERIFIED_MONEY);
+        assertThat(tools.values()).containsAll(ToolReadPermissionRegistry.NON_MONEY_REVIEWED);
         List<String> missing = new ArrayList<>();
         var compiler = ToolProvider.getSystemJavaCompiler();
         try (var files = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
@@ -73,7 +95,7 @@ class MoneyDeclarationContractTest {
                 for (String key : keys.found) {
                     if (ToolReadPermissionGate.COUNT_KEYS.contains(key)) continue;
                     for (SensitiveField type : SensitiveField.values()) {
-                        if (SensitiveField.classify(key, purchase, type::equals).isPresent() && !declared.contains(type)) {
+                        if (SensitiveField.classify(key, purchase, ToolReadPermissionRegistry.salesDomain(name), type::equals).isPresent() && !declared.contains(type)) {
                             missing.add(name + " " + type + " " + key);
                         }
                     }

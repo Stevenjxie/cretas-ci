@@ -9,6 +9,7 @@ import com.cretas.aims.entity.User;
 import com.cretas.aims.repository.FactoryFeatureConfigRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.security.PriceVisibility;
+import com.cretas.aims.security.PriceSensitive;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.finance.StatementAmountAccess;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -118,9 +119,9 @@ class ToolReadPermissionGateTest {
                  "referencePrice":13,"lineAmountWithTax":14,"quantity":2}]}""";
         for (String name : List.of("purchase_order_list", "purchase_order_detail")) {
             when(prices.canViewPurchasePrices(viewer)).thenReturn(true);
-            when(statements.canView(FACTORY, 7L)).thenReturn(false);
-            assertThat(run(readTool(name, Set.of(), data))).isEqualTo(
-                    data.replace(",\"quantity\":2", "").replaceAll("\\s+", ""));
+            when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(true);
+            when(prices.canView(eq(viewer), any())).thenReturn(true);
+            assertThat(run(readTool(name, Set.of(), data))).isEqualTo(data);
             when(prices.canViewPurchasePrices(viewer)).thenReturn(false);
             when(statements.canView(FACTORY, 7L)).thenReturn(true);
             assertThat(run(readTool(name, Set.of(), data))).isEqualTo("{\"items\":[{\"quantity\":2}]}");
@@ -180,6 +181,7 @@ class ToolReadPermissionGateTest {
                 {"summary":"正常","notes":["安全"],"description":"待查看"}""");
         when(prices.canViewPurchasePrices(viewer)).thenReturn(true);
         when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(true);
+        when(prices.canView(eq(viewer), any())).thenReturn(true);
         assertThat(run(tool)).isEqualTo(data);
     }
 
@@ -254,15 +256,19 @@ class ToolReadPermissionGateTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"RECEIVABLE", "UNIT_PRICE"})
-    void onlyDeclaredRestrictionsScanVerifiedText(String hidden) throws Exception {
+    void onlyReviewedNonMoneySkipsText(String hidden) throws Exception {
         when(prices.canViewPurchasePrices(viewer)).thenReturn(!hidden.equals("UNIT_PRICE"));
         when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(!hidden.equals("RECEIVABLE"));
         String data = "{\"message\":\"共 12 条\"}";
         env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");
         assertThat(run(readTool("system_go_back", Set.of(), data))).isEqualTo(data);
         assertThat(ReadPermShadowLedger.recent()).isEmpty();
-        assertThat(run(readTool("order_list", Set.of(), data))).isEqualTo(data);
-        assertRestricted("processing_batch_list", data, "{}");
+        when(prices.canView(eq(viewer), any())).thenReturn(true);
+        for (String name : List.of("order_list", "report_shipped_gross_profit", "supplier_price_alert",
+                "processing_batch_list")) {
+            ReadPermShadowLedger.reset();
+            assertRestricted(name, data, "{}");
+        }
     }
 
     @Test
@@ -278,6 +284,7 @@ class ToolReadPermissionGateTest {
     void delegatedOutputScansEvenWhenOnlyCostIsHidden() throws Exception {
         when(prices.canViewPurchasePrices(viewer)).thenReturn(true);
         when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(true);
+        when(prices.canView(viewer, PriceSensitive.SALES)).thenReturn(true);
         assertRestricted("customer_list", "{\"cost\":2,\"message\":\"12\"}", "{}");
     }
 
@@ -285,9 +292,57 @@ class ToolReadPermissionGateTest {
     void purchaseHistoryCannotRebuildPrice() throws Exception {
         when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(true);
         when(prices.canView(eq(viewer), any())).thenReturn(true);
+        when(prices.canViewPurchasePrices(viewer)).thenReturn(true);
+        when(prices.canView(viewer, PriceSensitive.SALES)).thenReturn(false);
         assertRestricted("customer_purchase_history",
                 "{\"rows\":[{\"amount\":24,\"unitPrice\":12,\"quantity\":2}],\"tax\":3,\"total\":24}",
                 "{\"rows\":[{\"quantity\":2}]}");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"shipment_query", "product_sales_ranking", "report_bom_cost",
+            "report_cost_query", "purchase_order_list"})
+    void quantityRequiresBothHiddenAndVisibleMoney(String name) throws Exception {
+        String key = name.startsWith("report_") ? "cost" : "amount";
+        String data = "{\"rows\":[{\"productName\":\"三文鱼\",\"quantity\":2.5,\"" + key + "\":35}]}";
+        when(prices.canViewPurchasePrices(viewer)).thenReturn(true);
+        when(prices.canView(eq(viewer), any())).thenReturn(true);
+        when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(true);
+        env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");
+        assertThat(run(readTool(name, Set.of(), data))).isEqualTo(data);
+        when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(false);
+        assertRestricted(name, data, data.replace("\"quantity\":2.5,", ""));
+    }
+
+    @Test
+    void salesDoesNotGrantPurchaseCostOrReceivable() throws Exception {
+        when(statements.canView(FACTORY, 7L)).thenReturn(false);
+        when(prices.canView(viewer, PriceSensitive.SALES)).thenReturn(true);
+        assertRestricted("customer_stats", """
+                {"totalSales":23,"averageOrderValue":23,"unitPrice":23,"amount":23,"purchasePrice":2,
+                 "cost":4,"creditLimit":5,"currentBalance":6,"pendingCollection":7,"receivedAmount":8}""",
+                """
+                {"totalSales":23,"averageOrderValue":23,"unitPrice":23,"amount":23}""");
+    }
+
+    @Test
+    void opaqueNumbersAreMaskedEvenWhenStatementAmountsAreVisible() throws Exception {
+        assertRestricted("recall_loss_estimate", """
+                {"frozenInventoryValue":33,"brandLoss":2.5,"rows":[{"futureKey":32},11],"totalCount":3}""",
+                """
+                {"rows":[{}],"totalCount":3}""");
+    }
+
+    @Test
+    void exactNamesKeepChineseNumeralsButNeverPrices() throws Exception {
+        assertThat(ToolReadPermissionGate.NAME_KEYS).containsExactly("customerName", "supplierName", "productName",
+                "materialName", "batchName", "factoryName", "workshopName", "productTypeName");
+        assertRestricted("order_list", """
+                {"productName":"三文鱼","customerName":"三江食品","factoryName":"六膳门","remark":"三江食品",
+                 "ProductName":"三文鱼","supplierName":"三元","workshopName":"价十二","batchName":"三USD",
+                 "materialName":"￥三","productTypeName":"三１２","message":"六膳门"}""",
+                """
+                {"productName":"三文鱼","customerName":"三江食品","factoryName":"六膳门"}""");
     }
 
     @Test

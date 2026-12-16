@@ -152,9 +152,9 @@ public final class ToolReadPermissionRegistry {
             Map.entry("camera_list", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("camera_status", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("commission_pending_total", EnumSet.of(SensitiveField.AMOUNT)),
-            Map.entry("customer_price_memory_query", EnumSet.of(SensitiveField.UNIT_PRICE)),
-            Map.entry(CUSTOMER_HISTORY, EnumSet.of(SensitiveField.UNIT_PRICE, SensitiveField.AMOUNT)),
-            Map.entry("customer_revenue_trend", EnumSet.of(SensitiveField.AMOUNT)),
+            Map.entry("customer_price_memory_query", EnumSet.of(SensitiveField.SALES)),
+            Map.entry(CUSTOMER_HISTORY, EnumSet.of(SensitiveField.SALES)),
+            Map.entry("customer_revenue_trend", EnumSet.of(SensitiveField.SALES)),
             Map.entry("dictionary_list", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("efficiency_comparison", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("employee_work_location_query", EnumSet.of(SensitiveField.AMOUNT)),
@@ -187,11 +187,11 @@ public final class ToolReadPermissionRegistry {
             Map.entry("material_today_receiving_query", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("notify_log_query", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("operation_log_query", EnumSet.of(SensitiveField.AMOUNT)),
-            Map.entry("opportunity_funnel_stats", EnumSet.of(SensitiveField.AMOUNT)),
-            Map.entry("opportunity_stage_alert", EnumSet.of(SensitiveField.AMOUNT)),
-            Map.entry("order_list", EnumSet.of(SensitiveField.AMOUNT)),
-            Map.entry("order_query", EnumSet.of(SensitiveField.AMOUNT)),
-            Map.entry("order_today", EnumSet.of(SensitiveField.AMOUNT)),
+            Map.entry("opportunity_funnel_stats", EnumSet.of(SensitiveField.SALES)),
+            Map.entry("opportunity_stage_alert", EnumSet.of(SensitiveField.SALES)),
+            Map.entry("order_list", EnumSet.of(SensitiveField.SALES)),
+            Map.entry("order_query", EnumSet.of(SensitiveField.SALES)),
+            Map.entry("order_today", EnumSet.of(SensitiveField.SALES)),
             Map.entry("overtime_request_query", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("pricing_strategy_list", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("pricing_test_calculate", EnumSet.of(SensitiveField.AMOUNT, SensitiveField.UNIT_PRICE)),
@@ -225,13 +225,13 @@ public final class ToolReadPermissionRegistry {
             Map.entry("report_scheduling_list", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("return_order_list", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("reusable_container_query", EnumSet.of(SensitiveField.AMOUNT, SensitiveField.RECEIVABLE)),
-            Map.entry("sales_forecast_7day", EnumSet.of(SensitiveField.AMOUNT)),
+            Map.entry("sales_forecast_7day", EnumSet.of(SensitiveField.SALES)),
             Map.entry("sample_to_bom", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("scale_list_protocols", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("scheduling_list", EnumSet.of(SensitiveField.AMOUNT)),
-            Map.entry("shipment_by_customer", EnumSet.of(SensitiveField.AMOUNT, SensitiveField.UNIT_PRICE)),
-            Map.entry("shipment_query", EnumSet.of(SensitiveField.AMOUNT, SensitiveField.UNIT_PRICE)),
-            Map.entry("shipment_stats_query", EnumSet.of(SensitiveField.AMOUNT)),
+            Map.entry("shipment_by_customer", EnumSet.of(SensitiveField.SALES)),
+            Map.entry("shipment_query", EnumSet.of(SensitiveField.SALES)),
+            Map.entry("shipment_stats_query", EnumSet.of(SensitiveField.SALES)),
             Map.entry("shortage_analyze", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("sop_parse_document", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("source_individual_query", EnumSet.of(SensitiveField.AMOUNT)),
@@ -248,8 +248,11 @@ public final class ToolReadPermissionRegistry {
             Map.entry("payment_status", EnumSet.of(SensitiveField.RECEIVABLE, SensitiveField.AMOUNT, SensitiveField.COST)),
             Map.entry("report_payment_status", EnumSet.of(SensitiveField.RECEIVABLE, SensitiveField.AMOUNT, SensitiveField.COST)),
             Map.entry("report_sheet_gross_profit", EnumSet.of(SensitiveField.AMOUNT, SensitiveField.COST)),
-            Map.entry("report_sales", EnumSet.of(SensitiveField.AMOUNT)),
-            Map.entry("sales_report", EnumSet.of(SensitiveField.AMOUNT)),
+            Map.entry("report_sales", EnumSet.of(SensitiveField.SALES)),
+            Map.entry("product_sales_ranking", EnumSet.of(SensitiveField.SALES)),
+            Map.entry("shipment_by_date", EnumSet.of(SensitiveField.SALES)),
+            Map.entry("shipment_pending_today", EnumSet.of(SensitiveField.SALES)),
+            Map.entry("sales_report", EnumSet.of(SensitiveField.SALES)),
             Map.entry("report_dashboard_overview", EnumSet.of(SensitiveField.AMOUNT, SensitiveField.COST)),
             Map.entry("my_wage_query", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("wage_policy_query", EnumSet.of(SensitiveField.AMOUNT)),
@@ -258,13 +261,13 @@ public final class ToolReadPermissionRegistry {
             Map.entry("return_order_statistics", EnumSet.of(SensitiveField.AMOUNT)),
             Map.entry("smartbi_factory_analysis", EnumSet.of(SensitiveField.AMOUNT, SensitiveField.COST)),
             Map.entry("report_inventory", EnumSet.of(SensitiveField.AMOUNT, SensitiveField.COST)),
-            Map.entry("customer_stats", EnumSet.of(SensitiveField.AMOUNT, SensitiveField.RECEIVABLE)),
+            Map.entry("customer_stats", EnumSet.of(SensitiveField.SALES, SensitiveField.RECEIVABLE)),
             Map.entry("supplier_price_comparison", EnumSet.of(SensitiveField.UNIT_PRICE)));
 
     // All impl.purchase reads, plus explicit cross-package purchase projections.
     static final Set<String> PURCHASE_DOMAIN = Set.of(
             "purchase_order_list", "purchase_order_detail", "purchase_order_period_summary",
-            "purchase_statistics", "supplier_price_alert", CUSTOMER_HISTORY,
+            "purchase_statistics", "supplier_price_alert",
             "supplier_price_comparison", "price_history_query");
 
     // Output policy is independent of admission. Only locally assembled, reviewed outputs qualify.
@@ -278,18 +281,13 @@ public final class ToolReadPermissionRegistry {
         return NON_MONEY_REVIEWED.contains(name);
     }
 
-    // Only narrow the text scan for checked projections. A partial literal-key declaration
-    // cannot describe a forwarded map, page or DTO. Shipped profit has a dedicated PG contract.
-    static final Set<String> VERIFIED_MONEY = Set.of(
-            "order_list", "report_shipped_gross_profit", "supplier_price_alert");
+    static boolean salesDomain(String name) {
+        return FIELD_DECLARATIONS.getOrDefault(name, Set.of()).contains(SensitiveField.SALES);
+    }
 
     static Set<SensitiveField> scanFields(String name, Optional<ToolReadPermission> declaration) {
-        if (declaration.isPresent()) {
-            if (registeredNonMoney(name)) return Set.of();
-            if (VERIFIED_MONEY.contains(name) && !declaration.get().fields().isEmpty()) {
-                return declaration.get().fields();
-            }
-        }
+        if (declaration.isPresent() && registeredNonMoney(name)) return Set.of();
+        // Service projections and forwarded DTOs can add fields outside the literal declaration.
         return EnumSet.allOf(SensitiveField.class);
     }
 
