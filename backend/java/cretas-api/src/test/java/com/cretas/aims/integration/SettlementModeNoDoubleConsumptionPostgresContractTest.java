@@ -128,7 +128,8 @@ class SettlementModeNoDoubleConsumptionPostgresContractTest {
     @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({FinishedGoodsRecallGuard.class,
+    @Import({com.cretas.aims.service.material.MaterialPreviewPrices.class,
+            com.cretas.aims.security.PriceVisibility.class, FinishedGoodsRecallGuard.class,
             ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class, SecondaryPlanFeedService.class,
             SettlementSemiStockingService.class, FinishedGoodsFeedServiceImpl.class,
             CustomerSuppliedSettlementCoverageGuard.class, UnitContractServiceImpl.class,

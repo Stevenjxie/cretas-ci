@@ -169,8 +169,8 @@ public class MaterialUpdateTool extends AbstractBusinessTool {
         var update = new UpdateMaterialBatchRequest();
         update.setStorageLocation(getString(params, "storageLocation"));
         update.setNotes(getString(params, "notes"));
-        return materialBatchService.previewChange(factoryId, getString(params, "batchId"),
+        return MaterialWritePreview.checked(materialBatchService.previewChange(factoryId, getString(params, "batchId"),
                 MaterialBatchService.PreviewOperation.UPDATE, null, null,
-                actor, null, update);
+                actor, null, update));
     }
 }

@@ -162,7 +162,8 @@ class QcSampleConsumptionPostgresContractTest {
     @ImportAutoConfiguration(HibernateJpaAutoConfiguration.class)
     @org.springframework.transaction.annotation.EnableTransactionManagement(proxyTargetClass = true)
     @ComponentScan("com.cretas.aims.service.quality.sample")
-    @Import({FinishedGoodsRecallGuard.class,
+    @Import({com.cretas.aims.service.material.MaterialPreviewPrices.class,
+            com.cretas.aims.security.PriceVisibility.class, FinishedGoodsRecallGuard.class,
             PrimaryDataSourceConfig.class, QcSampleConsumptionController.class, GlobalExceptionHandler.class,
             UnitContractServiceImpl.class, DisposalRecordService.class, DisposalCostAccountingService.class,
             QcReleaseService.class, SemiQcHoldLots.class,

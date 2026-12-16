@@ -1,5 +1,6 @@
 package com.cretas.aims.service.impl;
 
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.dto.orchestration.MaterialAllocation;
 import com.cretas.aims.dto.orchestration.MaterialCheckResult;
 import com.cretas.aims.dto.orchestration.MaterialRequirement;
@@ -87,7 +88,8 @@ public class BatchConsumptionServiceImpl implements BatchConsumptionService {
                 costDelta = costDelta.add(addAdjustment(rows, stock, take, price, prices));
                 remaining = remaining.subtract(take);
             }
-            if (remaining.signum() > 0) throw new BusinessException(409, "车间可用库存不足，无法完整调整消耗量");
+            if (remaining.signum() > 0) throw new BusinessException(409, "车间可用库存不足，无法完整调整消耗量")
+                    .withHint(ErrorMessages.text("material.previewStockHint"));
         } else if (delta.signum() < 0) {
             // A reversal appends a negative consumption only. It does not put stock back.
             var stock = materialBatchRepository.findByIdAndFactoryId(existing.get(0).getBatchId(), factoryId)

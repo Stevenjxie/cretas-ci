@@ -93,7 +93,7 @@ public class BatchConsumptionAdjustTool extends AbstractBusinessTool {
                 .orElseThrow(() -> new IllegalArgumentException("找不到物料: " + materialName));
 
         if (preview) {
-            return batchConsumptionService.previewAdjustment(factoryId, batchId, materialTypeId, actualQuantity, reason, previewActor);
+            return MaterialWritePreview.checked(batchConsumptionService.previewAdjustment(factoryId, batchId, materialTypeId, actualQuantity, reason, previewActor));
         }
         batchConsumptionService.adjustConsumption(factoryId, batchId, materialTypeId, actualQuantity, reason);
 

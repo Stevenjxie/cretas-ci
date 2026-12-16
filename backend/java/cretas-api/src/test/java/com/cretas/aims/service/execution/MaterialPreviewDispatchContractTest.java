@@ -220,9 +220,14 @@ class MaterialPreviewDispatchContractTest {
         usage.setReservedQuantity(BigDecimal.valueOf(3));
         usage.setUsedQuantity(BigDecimal.ZERO);
         when(usages.findByProductionPlanIdAndMaterialBatchId("P", "B")).thenReturn(Optional.of(usage));
-        var service = new MaterialBatchServiceImpl(stocks, adjustments, types, new MaterialBatchMapper(),
+        var batchMapper = new MaterialBatchMapper();
+        var locations = mock(com.cretas.aims.service.warehouse.WarehouseLocationCatalog.class);
+        when(locations.requireConfiguredLocation(FACTORY, "A1")).thenReturn("Zone A1");
+        ReflectionTestUtils.setField(batchMapper, "locationCatalog", locations);
+        var service = new MaterialBatchServiceImpl(stocks, adjustments, types, batchMapper,
                 consumptions, usages, null, null);
         if (tool instanceof MaterialUpdateTool) {
+            ReflectionTestUtils.setField(service, "locationCatalog", locations);
             ReflectionTestUtils.setField(service, "validationRuleEvaluator",
                     new com.cretas.aims.engine.ValidationRuleEvaluator(rules, mock(com.cretas.aims.engine.SpelConditionEvaluator.class)));
         }
@@ -292,13 +297,17 @@ class MaterialPreviewDispatchContractTest {
     }
 
     private void unchanged() {
+        unchanged("10");
+    }
+
+    private void unchanged(String expectedReceipt) {
         for (Object repo : List.of(stocks, adjustments, usages, consumptions, logs, production, types, rules)) {
             assertThat(org.mockito.Mockito.mockingDetails(repo).getInvocations())
                     .noneMatch(i -> i.getMethod().getName().matches("(save|delete|update|insert|remove|flush).*"));
         }
         assertThat(stock.getReservedQuantity()).isEqualByComparingTo("3");
         assertThat(stock.getUsedQuantity()).isEqualByComparingTo("1");
-        assertThat(stock.getReceiptQuantity()).isEqualByComparingTo("10");
+        assertThat(stock.getReceiptQuantity()).isEqualByComparingTo(expectedReceipt);
         assertThat(stock.getNotes()).isNull();
         assertThat(stock.getStatus()).isEqualTo(MaterialBatchStatus.AVAILABLE);
         assertThat(usage.getReservedQuantity()).isEqualByComparingTo("3");
@@ -316,6 +325,7 @@ class MaterialPreviewDispatchContractTest {
         }
         var action = response.getConfirmableAction();
         assertThat(action).isNotNull();
+        assertThat(action.getCurrentValues()).containsEntry("materialName", "牛肉");
         var after = action.getNewValues();
         assertThat(after).containsEntry("materialName", "牛肉");
         switch (tool.getToolName()) {
@@ -370,15 +380,55 @@ class MaterialPreviewDispatchContractTest {
 
     @ParameterizedTest
     @MethodSource("tools")
-    void previewCancelExpireAndConfirmOnce(ToolExecutor tool) {
+    void changedPriorValuesRefuseConfirmation(ToolExecutor tool) {
         wire(tool);
-        Map<String, Object> params = switch (tool.getToolName()) {
+        var proof = preview(tool, parameters(tool));
+        switch (tool.getToolName()) {
+            case "abaca_weight_log" -> when(logs.countByFactoryIdAndMaterialBatchId(FACTORY, "B")).thenReturn(1L);
+            case "batch_consumption_adjust" -> batch.setBatchNumber("PROD-8");
+            case "material_update" -> stock.setStorageLocation("B2");
+            default -> stock.setReceiptQuantity(BigDecimal.valueOf(11));
+        }
+        assertThat(confirm(proof).getStatus()).isEqualTo("PREVIEW_STALE");
+        unchanged(switch (tool.getToolName()) {
+            case "abaca_weight_log", "batch_consumption_adjust", "material_update" -> "10";
+            default -> "11";
+        });
+    }
+
+    @org.junit.jupiter.api.Test
+    void updateShowsTheSameNormalizedLocationAndNotesAsSaved() {
+        var tool = new MaterialUpdateTool();
+        wire(tool);
+        stock.setStorageLocation("A0");
+        var response = call(tool, true, Map.of("batchId", "B", "storageLocation", "A1", "notes", "QA"));
+        unchanged();
+        assertThat(stock.getStorageLocation()).isEqualTo("A0");
+        var action = response.getConfirmableAction();
+        assertThat(action.getCurrentValues()).containsEntry("storageLocation", "A0");
+        var after = action.getNewValues();
+        assertThat(after).containsEntry("storageLocation", "Zone A1").containsEntry("notes", "QA");
+        var proof = new ConfirmationProof(action.getConfirmToken(), action.getCommandDigest(), action.getExpiresAt());
+        assertThat(confirm(proof).getStatus()).isEqualTo("SUCCESS");
+        verify(stocks).save(stock);
+        assertThat(after).containsEntry("storageLocation", stock.getStorageLocation()).containsEntry("notes", stock.getNotes());
+    }
+
+    private Map<String, Object> parameters(ToolExecutor tool) {
+        return switch (tool.getToolName()) {
             case "abaca_weight_log" -> Map.of("batchNumber", "LOT-798", "actualWeight", 2);
             case "batch_consumption_adjust" -> Map.of("batchId", 7, "materialName", "牛肉", "actualQuantity", 2);
             case "material_update" -> Map.of("batchId", "B", "notes", "QA");
             case "material_adjust_quantity" -> Map.of("batchId", "B", "quantity", 2, "reason", "QA");
             default -> Map.of("batchId", "B", "quantity", 2, "productionPlanId", "P");
         };
+    }
+
+    @ParameterizedTest
+    @MethodSource("tools")
+    void previewCancelExpireAndConfirmOnce(ToolExecutor tool) {
+        wire(tool);
+        var params = parameters(tool);
         assertThat(call(tool, false, params).getStatus()).isEqualTo("WRITE_CONFIRM_REQUIRED");
         var cancelled = preview(tool, params);
         assertThat(previewTokenService.cancelToken(cancelled.proofToken(), FACTORY, USER, "取消")).isTrue();

@@ -1,5 +1,6 @@
 package com.cretas.aims.service.impl;
 
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.dto.common.PageRequest;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.material.ConvertToFrozenRequest;
@@ -179,18 +180,14 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
                 runConfiguredValidation(factoryId, "UPDATE", Map.of("batchId", batchId,
                         "quantity", BigDecimal.ZERO, "materialTypeId", ""));
                 if (batch.getStatus() != MaterialBatchStatus.AVAILABLE) {
-                    throw new BusinessException(409, "只能修改可用状态的批次");
+                    throw new BusinessException(409, "只能修改可用状态的批次")
+                            .withHint(ErrorMessages.text("illegalState.hint"));
                 }
-                // The mapper validates and normalizes configured locations. Use a detached projection.
-                MaterialBatch target = new MaterialBatch();
-                target.setFactoryId(factoryId);
-                target.setStorageLocation(batch.getStorageLocation());
-                target.setNotes(batch.getNotes());
-                materialBatchMapper.updateEntity(target, update);
                 before.put("storageLocation", batch.getStorageLocation());
                 before.put("notes", batch.getNotes());
-                after.put("storageLocation", target.getStorageLocation());
-                after.put("notes", target.getNotes());
+                after.put("storageLocation", update.getStorageLocation() == null ? batch.getStorageLocation()
+                        : locationCatalog.requireConfiguredLocation(factoryId, update.getStorageLocation()));
+                after.put("notes", update.getNotes() == null ? batch.getNotes() : update.getNotes());
             }
             case ADJUST -> {
                 com.cretas.aims.service.quality.release.MaterialBatchHoldService.assertNotOutsourceQuantityEdit(batch);
@@ -229,7 +226,8 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
                 after.put("productionPlanId", planId);
                 after.put("quantity", quantity);
                 if (operation == PreviewOperation.RESERVE) {
-                    if (available.compareTo(quantity) < 0) throw new BusinessException(409, "批次剩余数量不足以预留");
+                    if (available.compareTo(quantity) < 0) throw new BusinessException(409, "批次剩余数量不足以预留")
+                            .withHint(ErrorMessages.text("material.previewStockHint"));
                     after.put("reservedQuantity", reserved.add(quantity));
                     after.put("availableQuantity", available.subtract(quantity));
                     after.put("status", reservationStatus(batch.getStatus(), available.subtract(quantity), BigDecimal.ZERO));
@@ -238,7 +236,8 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
                 } else {
                     boolean consume = operation == PreviewOperation.CONSUME;
                     if (consume) runConfiguredValidation(factoryId, "CONSUME", Map.of("batchId", batchId, "quantity", quantity));
-                    if (reserved.compareTo(quantity) < 0) throw new BusinessException(409, "预留数量不足以" + verb);
+                    if (reserved.compareTo(quantity) < 0) throw new BusinessException(409, "预留数量不足以" + verb)
+                            .withHint(ErrorMessages.text("material.previewStockHint"));
                     after.put("reservedQuantity", reserved.subtract(quantity));
                     if (consume) {
                         batch.assertConsumptionInvariant();

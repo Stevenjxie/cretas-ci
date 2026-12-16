@@ -259,6 +259,8 @@ class ProcessSecretDataLayerContractTest {
 
     /** Map 里拼出来的响应字段 (DTO 扫描看不见): 与配方无关的键。 */
     static final Set<String> NOT_RECIPE_MAP_KEYS = Set.of(
+            // Single stock movement: requested reservation and actual reserved/used units, no BOM or yield ratio.
+            "planUsage", "newPlanUsage",
             // 质量处置 V1 的固定合格率/缺陷率判定阈值与空值动作，不是物料配比或标准出成。
             "releasePassRateMin", "conditionalPassRateMin", "reworkPassRateMin",
             "scrapDefectRateMin", "nullPassRateAction",
