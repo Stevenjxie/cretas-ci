@@ -3,7 +3,7 @@
 # This inventory is an independent source-audit truth and is never sufficient by itself to execute.
 schemaVersion: 1
 expectedToolCount: 515
-expectedLegacyCount: 462
+expectedLegacyCount: 461
 descriptors:
   - toolName: "production_batch_count"
     implementationClass: "com.cretas.aims.ai.tool.impl.production.ProductionBatchCountTool"
@@ -537,7 +537,7 @@ descriptors:
     governanceStatus: REVIEW_REQUIRED
   - toolName: "report_finished_goods_stock"
     implementationClass: "com.cretas.aims.ai.tool.impl.report.ReportFinishedGoodsStockTool"
-    provenance: LEGACY_INFERRED
+    provenance: EXPLICIT
     actionType: READ
     riskLevel: LOW
     supportsPreview: false

@@ -131,7 +131,7 @@ class FinishedGoodsStockPostgresContractTest {
     @ParameterizedTest
     @ValueSource(booleans = {false,true})
     void stockThroughMobileEntry(boolean stream) throws Exception {
-        for (String scenario : List.of("warehouse_manager", "viewer", "factory_super_admin", "restricted")) {
+        for (String scenario : List.of("warehouse_manager", "viewer", "quality_manager", "factory_super_admin", "restricted")) {
             boolean restricted = scenario.equals("restricted");
             String role = restricted ? "viewer" : scenario;
             modules.deleteAll();
@@ -141,6 +141,7 @@ class FinishedGoodsStockPostgresContractTest {
             jdbc.update("insert into users(id,factory_id,username,password_hash,is_active,role_code,created_at,updated_at) values (862,'F006','stock-test',?,true,?,now(),now())", UUID.randomUUID().toString(), role);
             String wire = call(stream, role);
             assertThat(wire).doesNotContain("other-factory");
+            if (role.equals("quality_manager")) assertThat(wire).doesNotContain("Owner862","ownerCustomerId");
             if (restricted) {
                 assertThat(wire).contains("NO_PERMISSION").doesNotContain("pending-only","overdrawn");
                 continue;
