@@ -10,6 +10,7 @@ import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.Tool;
 import com.cretas.aims.ai.dto.ToolCall;
+import com.cretas.aims.ai.tool.gateway.ToolInvocationEntry;
 import com.cretas.aims.ai.tool.ToolParameterGroups;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.controller.finance.PaymentWritePermission;
@@ -1219,6 +1220,12 @@ public class ToolDispatchService {
                 String cachedPayload = cachedResult
                         .map(entry -> rescrubCachedToolResult(entry, factoryId, tool.getToolName())).orElse(null);
                 if (cachedPayload != null) {
+                    try (var readAccess = access.bind()) {
+                        cachedPayload = ToolInvocationEntry.replayRead(
+                                dispatchInvocation(tool, toolCall, context, wgCtx, intent), cachedPayload);
+                    } catch (ToolInvocationEntry.Refused refused) {
+                        return invocationRefusal(tool, intent, refused);
+                    }
                     log.info("检测到冗余调用，跳过执行: tool={}, session={}", tool.getToolName(), sessionId);
                     // Sprint 12: parse cached JSON to extract message + data, don't leak raw JSON as message text.
                     var cached = cachedResult.get();
@@ -1284,14 +1291,8 @@ public class ToolDispatchService {
                         try {
                             // 统一工具入口 (AI-LLM-TOOLS-P01 ①): 上面的一线门 / W0 / 旧角色 / RBAC 是给用户的卡片式
                             // 早返回; 真正执行前入口按同样口径再判一次 (wgCtx 是剥标记前的那份证据)。
-                            resultJson = com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.invoke(
-                                    com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Invocation.of(
-                                                    com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Site.TOOL_DISPATCH_B,
-                                                    tool, toolCall, context)
-                                            .confirmRequired(writeGuardService, wgCtx)
-                                            .writeIntent(intent != null && writeGuardService.isWriteIntent(intent))
-                                            .role(com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.RoleGate.rbacDecision(
-                                                    toolRbacEnforcer, tool, wgCtx)));
+                            resultJson = ToolInvocationEntry.invoke(
+                                    dispatchInvocation(tool, toolCall, context, wgCtx, intent));
                         } finally {
                             visiblePriceKeys = com.cretas.aims.security.PriceSensitiveContext.stopRecordingVisible();
                             toolSecretReads = secretReadScope == null ? null
@@ -1428,22 +1429,8 @@ public class ToolDispatchService {
 
                     break;
 
-                } catch (com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Refused refused) {
-                    // 入口拒绝 = 没执行, 不重试、不进纠错 (早返回已按同口径放行, 到这里说明前后判定不一致, 按拒绝收口)。
-                    log.warn("ToolInvocationEntry refused at SITE B: tool={}, reason={}",
-                            tool.getToolName(), refused.getReason());
-                    boolean writeRefused = refused.getReason()
-                            == com.cretas.aims.ai.tool.gateway.ToolInvocationEntry.Reason.WRITE_UNCONFIRMED;
-                    return IntentExecuteResponse.builder()
-                            .intentRecognized(true)
-                            .intentCode(intent != null ? intent.getIntentCode() : null)
-                            .status(writeRefused ? "WRITE_CONFIRM_REQUIRED" : "PERMISSION_DENIED")
-                            .message(refused.getMessage())
-                            .formattedText(refused.getMessage())
-                            .requiresApproval(writeRefused ? Boolean.TRUE : null)
-                            .aiMode(writeRefused ? "WRITE" : null)
-                            .executedAt(LocalDateTime.now())
-                            .build();
+                } catch (ToolInvocationEntry.Refused refused) {
+                    return invocationRefusal(tool, intent, refused);
                 } catch (Exception e) {
                     lastException = e;
                     retryCount = attempt;
@@ -3062,6 +3049,33 @@ public class ToolDispatchService {
             log.warn("[process-secret] cached tool result could not be re-scrubbed, re-executing: tool={}", toolName, e);
             return null;
         }
+    }
+
+    private ToolInvocationEntry.Invocation dispatchInvocation(ToolExecutor tool, ToolCall call,
+            Map<String, Object> context, Map<String, Object> wgCtx, AIIntentConfig intent) {
+        return ToolInvocationEntry.Invocation.of(ToolInvocationEntry.Site.TOOL_DISPATCH_B, tool, call, context)
+                .confirmRequired(writeGuardService, wgCtx)
+                .writeIntent(intent != null && writeGuardService.isWriteIntent(intent))
+                .role(ToolInvocationEntry.RoleGate.rbacDecision(toolRbacEnforcer, tool, wgCtx));
+    }
+
+    private IntentExecuteResponse invocationRefusal(ToolExecutor tool, AIIntentConfig intent,
+            ToolInvocationEntry.Refused refused) {
+        // 入口拒绝 = 没执行, 不重试、不进纠错 (早返回已按同口径放行, 到这里说明前后判定不一致, 按拒绝收口)。
+        log.warn("ToolInvocationEntry refused at SITE B: tool={}, reason={}",
+                tool.getToolName(), refused.getReason());
+        boolean writeRefused = refused.getReason()
+                == ToolInvocationEntry.Reason.WRITE_UNCONFIRMED;
+        return IntentExecuteResponse.builder()
+                .intentRecognized(true)
+                .intentCode(intent != null ? intent.getIntentCode() : null)
+                .status(writeRefused ? "WRITE_CONFIRM_REQUIRED" : "PERMISSION_DENIED")
+                .message(refused.getMessage())
+                .formattedText(refused.getMessage())
+                .requiresApproval(writeRefused ? Boolean.TRUE : null)
+                .aiMode(writeRefused ? "WRITE" : null)
+                .executedAt(LocalDateTime.now())
+                .build();
     }
 
     private ToolReadAccess toolReadAccess(String factoryId, Long userId, String userRole, boolean refreshLedger) {
