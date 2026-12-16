@@ -12,7 +12,6 @@
 #
 # 2026-09-07 首批 6 条, 全部实测确认是词义碰撞:
 
-AttachmentPermissionResolverTest	测的是附件权限解析器这个组件本身的单测行为(解析规则/边界值), 不是一道拦 PR 的权限闸; "Permission" 是被测类的名字
 PermissionRegistryServiceImplTest	权限注册表 Service 的常规单测(增删查), "Permission" 是业务域名词, 不是闸
 PurchaseServiceImplContractNumberRoundtripTest	"Contract" 在这里是**采购合同号**这个业务字段, 与契约测试(ContractTest)无关
 SecurityUtilsCurrentUserIdTest	SecurityUtils 这个工具类取当前用户 id 的单测, "Security" 是被测类名而非安全闸
