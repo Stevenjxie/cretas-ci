@@ -9,7 +9,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** 缺口 16: 归属判不出时列表照常返回, 原因走 message + severity=WARNING (web 时限面板据此提示)。 */
-class ProcessTimeLimitControllerViewTest {
+class ProcessTimeLimitControllerViewContractTest {
 
     @Test
     void noticeTravelsAsWarningMessageWithTheList() {
