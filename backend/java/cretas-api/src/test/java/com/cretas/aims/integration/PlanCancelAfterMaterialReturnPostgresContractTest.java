@@ -661,6 +661,10 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
                 assertThat(pythonMargin(day).get("pending_count").toString()).isEqualTo("1");
                 status.setRollbackOnly();
             });
+            tx.executeWithoutResult(status -> {
+                verifyCoFeed(pool, day, orderId);
+                status.setRollbackOnly();
+            });
             var posted = controller.enter(F,stock,entry).getData();
             assertThat(posted.workflowId()).isNull();
             assertThat(posted.updatedBatches()).isOne();
@@ -681,6 +685,63 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
             assertThat((BigDecimal) smart.get("cost")).isEqualByComparingTo(margin.getTotalCost());
             assertThat((BigDecimal) smart.get("revenue")).isEqualByComparingTo(margin.getTotalRevenue());
         }
+    }
+
+    private void verifyCoFeed(PendingSemiCostService.Pool first, LocalDate day, String orderId) {
+        String plan = jdbc.queryForObject("""
+                SELECT production_plan_id FROM pending_semi_outputs WHERE factory_id=? AND anchor=?
+                """, String.class, F, first.batch());
+        String anchor = WipInventoryService.clerkSemiAnchor(plan, "SFI-1");
+        pendingCostPool(F, anchor);
+        var output = processRows.findByFactoryIdAndPlanId(F, plan).getFirst();
+        var producer = new ProcessSheetRow();
+        producer.setFactoryId(F);
+        producer.setPlanId(plan);
+        producer.setProcessCode("SEASON");
+        producer.setClientRowId("season-345");
+        producer.setBatchNumber(anchor);
+        producer.setRowStatus(ProcessSheetRow.STATUS_SAVED_SFI);
+        producer.setSubmissionStatus(ProcessSheetRow.SUBMISSION_SUBMITTED);
+        producer.setInterimSettledAt(output.getInterimSettledAt());
+        producer.setRowPayload("""
+                {"productTypeId":"SFI-1","outputQuantity":1,"finished":false,"seasoningStep":true,
+                 "upstreamSources":[{"semiFinished":true,"sourceBatchNumber":"priced","feedQuantityKg":1,
+                 "semiFeedDeduction":{"quantity":1,"unitCost":2}}]}
+                """);
+        processRows.save(producer);
+        output.setBatchNumber("PB-" + plan);
+        output.setRowStatus("SAVED");
+        output.setRowPayload("""
+                {"productTypeId":"FG-1","finished":true,"outputQuantity":2,"upstreamSources":[
+                 {"semiFinished":true,"sourceBatchNumber":"%s","feedQuantityKg":1,"semiFeedDeduction":{"quantity":1}},
+                 {"semiFinished":true,"sourceBatchNumber":"%s","feedQuantityKg":1,"semiFeedDeduction":{"quantity":1}}]}
+                """.formatted(first.batch(), anchor));
+        entityManager.flush();
+        jdbc.update("UPDATE production_plans SET status='COMPLETED' WHERE factory_id=? AND id=?", F, plan);
+        jdbc.update("UPDATE finished_goods_batches SET produced_quantity=2 WHERE factory_id=? AND production_plan_id=? AND unit_cost IS NULL", F, plan);
+        var before = costEntry.list(F);
+        var partial = costEntry.enter(F, first.stockId(), new PendingSemiCostService.Entry(
+                new BigDecimal("3"), "first", null, first.version(), "first", "kg"));
+        assertThat(partial.updatedBatches()).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM effective_semi_costs WHERE factory_id=? AND id=?",
+                Integer.class, F, partial.entryId())).isOne();
+        var second = before.stream().filter(p -> anchor.equals(p.batch())).findFirst().orElseThrow();
+        assertThat(second.planId()).isEqualTo(plan);
+        assertThat(costEntry.list(F)).contains(second).doesNotContain(first);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM finished_goods_batches WHERE factory_id=? AND production_plan_id=? AND unit_cost IS NULL",
+                Integer.class, F, plan)).isOne();
+        assertThat(shipmentMargin.summarize(F,day,day).getGrossProfit()).isNull();
+        assertThat(pythonMargin(day).get("pending_count").toString()).isEqualTo("1");
+        var last = costEntry.enter(F, second.stockId(), new PendingSemiCostService.Entry(
+                new BigDecimal("5"), "second", null, second.version(), "second", "kg"));
+        assertThat(last.updatedBatches()).isOne();
+        // Base 2 + 3 + 5 over two units. One shipped, plus a separate known cost of 6.
+        assertThat(shipmentMargin.generate(F,day,day).getTotalCost()).isEqualByComparingTo("11");
+        assertThat(shipmentMargin.summarize(F,day,day).getGrossProfit()).isEqualByComparingTo("108");
+        var line = profitReports.getSalesOrderProductProfitDetail(F,orderId,90).getFirst();
+        assertThat(line.getCostUnitPrice()).isEqualByComparingTo("5");
+        assertThat(line.getGrossProfit()).isEqualByComparingTo("94");
+        assertThat((BigDecimal) pythonMargin(day).get("cost")).isEqualByComparingTo("11");
     }
 
     private void setFeedUnit(String anchor, String unit) {
