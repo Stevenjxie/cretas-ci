@@ -34,7 +34,7 @@ from .statistical import generate_statistical_insights
 from .direction import CheckedStream, Directions
 
 logger = logging.getLogger(__name__)
-INSIGHT_PROMPT_VERSION = "smartbi-insight-v3-detail-rows"
+INSIGHT_PROMPT_VERSION = "smartbi-insight-v2-direction"
 INSIGHT_MODEL_VERSION = "insights-routing-v1"
 
 
@@ -114,9 +114,13 @@ class InsightGenerator:
 
     def _result_key(self, scope, surface, data, metrics, context, types, limit, info, upload, sheet):
         columns = list(dict.fromkeys(key for row in data for key in row)) if scope is not None else None
+        # Keep the original upload fingerprint and reuse v2 unless the conclusion lost rows.
+        prompt_version = INSIGHT_PROMPT_VERSION
+        if scope is not None and len(_conclusion_frame(data)) < len(data):
+            prompt_version += ":detail-rows-v1"
         return result_key(scope, surface, (data, columns, metrics, types, limit, upload, sheet,
                                           info.to_prompt_text() if info else None, self._active_model),
-                          prompt_version=INSIGHT_PROMPT_VERSION, model_version=INSIGHT_MODEL_VERSION,
+                          prompt_version=prompt_version, model_version=INSIGHT_MODEL_VERSION,
                           question=context or "")
 
     async def _generate_insights(self, data, metrics, analysis_context, insight_types, max_insights, context_info,
