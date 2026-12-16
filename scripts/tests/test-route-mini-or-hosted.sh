@@ -12,6 +12,9 @@ set -uo pipefail
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 SCRIPT="${ROUTE_SCRIPT:-$ROOT_DIR/scripts/ci/route-mini-or-hosted.sh}"
 command -v jq >/dev/null 2>&1 || { echo "SKIPPED:jq 不在 PATH"; exit 77; }
+# B820: a CI re-run exports GITHUB_RUN_ATTEMPT>1, which makes the router answer retry-hosted for every
+# scenario. Pin attempt 1 for the whole test; the retry scenario sets 2 explicitly.
+export GITHUB_RUN_ATTEMPT=1
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
