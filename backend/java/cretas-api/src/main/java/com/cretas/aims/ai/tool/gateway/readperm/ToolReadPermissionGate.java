@@ -169,8 +169,8 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
         Stripped stripped = new Stripped();
         boolean anyHidden = declared.stream().anyMatch(hidden);
         var policy = new ScanPolicy(declared, purchase, ToolReadPermissionRegistry.salesDomain(name),
-                "leave_balance_query".equals(name), hidden, anyHidden);
-        collect(root, "$", policy, stripped);
+                name, declaration.isPresent() && declaration.get().fields().isEmpty(), hidden, anyHidden);
+        collect(root, "$", "", policy, stripped);
         if (anyHidden) {
             if (root == null || !root.isContainerNode()) {
                 String text = root == null ? result : root.asText();
@@ -178,11 +178,11 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                 stripped.add("$[OPAQUE]");
                 root = objectMapper.createObjectNode();
             } else {
-                stripOpaque(root, "$", stripped);
+                stripOpaque(root, "$", policy, stripped);
             }
         }
         // Decide after both passes, so removed parents and opaque strings cannot hide safe quantities.
-        if (anyHidden && hasVisibleMoney(root, policy)) stripQuantities(root, "$", stripped);
+        if (anyHidden && hasVisibleMoney(root, policy)) stripQuantities(root, "$", "", policy, stripped);
         if (stripped.isEmpty()) {
             return result;
         }
@@ -260,11 +260,34 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
             "totalNetWeight", "totalGrossWeight", "totalActualQuantity", "totalPlannedQuantity",
             "totalGoodQuantity", "totalDefectQuantity");
 
-    private record ScanPolicy(Set<SensitiveField> declared, boolean purchase, boolean sales, boolean leave,
+    private record ScanPolicy(Set<SensitiveField> declared, boolean purchase, boolean sales,
+                              String tool, boolean noMoneyDeclared,
                               Predicate<SensitiveField> hidden, boolean anyHidden) {
         Optional<SensitiveField> classify(String key, Predicate<SensitiveField> applies) {
             return SensitiveField.classify(key, purchase, sales, applies);
         }
+    }
+
+    // Classification only. Never reduce scanFields: a monetary sibling still vetoes these numbers.
+    static final Set<String> MEASURES = Set.of("actualQuantity", "plannedQuantity", "weight", "netWeight",
+            "grossWeight", "count", "sampleSize");
+    static final Set<String> RATIOS = Set.of("passRate", "averagePassRate", "inspectionPassRatePct",
+            "yield", "yieldRate", "yieldPercent", "yieldRatio", "defectRate", "completionPercent", "passRatio");
+    static final Set<String> DAILY = Set.of("dailyOutput", "dailyQuantity", "dailyWeight");
+    private static final Set<String> INSPECTION_COUNTS = Set.of("totalSampleSize", "totalPassCount", "totalFailCount");
+    private static final Pattern IDENTIFIER = Pattern.compile("(?:id|[a-z][a-zA-Z0-9]*Id)");
+
+    private static boolean inspectionCount(ScanPolicy policy, String key, JsonNode value) {
+        return policy.tool.equals("quality_stats_query") && INSPECTION_COUNTS.contains(key) && value.isIntegralNumber();
+    }
+
+    private static boolean measure(ScanPolicy policy, String parent, String key, JsonNode value) {
+        if (!value.isNumber()) return false;
+        if ((policy.noMoneyDeclared || policy.tool.equals("report_production"))
+                && DAILY.contains(parent) && DATE.matcher(key).matches()) return true;
+        if ((policy.noMoneyDeclared || policy.tool.equals("quality_stats_query")) && RATIOS.contains(key)) return true;
+        return policy.noMoneyDeclared && (MEASURES.contains(key)
+                || value.isIntegralNumber() && IDENTIFIER.matcher(key).matches());
     }
 
     private static boolean hasVisibleMoney(JsonNode node, ScanPolicy policy) {
@@ -274,7 +297,7 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                 var entry = fields.next();
                 String key = entry.getKey();
                 JsonNode value = entry.getValue();
-                if (value.isNull() || QUANTITY_KEYS.contains(key)
+                if (value.isNull() || QUANTITY_KEYS.contains(key) || inspectionCount(policy, key, value)
                         || value.isIntegralNumber() && COUNT_KEYS.contains(key)) continue;
                 if (policy.classify(key, f -> true).isPresent()
                         || hasVisibleMoney(value, policy)) return true;
@@ -285,21 +308,22 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
         return false;
     }
 
-    private static void stripQuantities(JsonNode node, String path, Stripped stripped) {
+    private static void stripQuantities(JsonNode node, String path, String parent, ScanPolicy policy, Stripped stripped) {
         if (node instanceof ObjectNode object) {
             var fields = object.fields();
             while (fields.hasNext()) {
                 var entry = fields.next();
                 String child = path + "." + entry.getKey();
-                if (QUANTITY_KEYS.contains(entry.getKey())) {
+                if (QUANTITY_KEYS.contains(entry.getKey()) || inspectionCount(policy, entry.getKey(), entry.getValue())
+                        || measure(policy, parent, entry.getKey(), entry.getValue())) {
                     fields.remove();
                     stripped.add(child + "[QUANTITY]");
                 } else {
-                    stripQuantities(entry.getValue(), child, stripped);
+                    stripQuantities(entry.getValue(), child, entry.getKey(), policy, stripped);
                 }
             }
         } else if (node instanceof ArrayNode array) {
-            for (int i = 0; i < array.size(); i++) stripQuantities(array.get(i), path + "[" + i + "]", stripped);
+            for (int i = 0; i < array.size(); i++) stripQuantities(array.get(i), path + "[" + i + "]", "", policy, stripped);
         }
     }
 
@@ -321,7 +345,7 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
 
     private static final Set<String> LEAVE_HOURS = Set.of("earnedHours", "usedHours", "balanceHours");
 
-    private void collect(JsonNode node, String path, ScanPolicy policy, Stripped stripped) {
+    private void collect(JsonNode node, String path, String parent, ScanPolicy policy, Stripped stripped) {
         if (node instanceof ObjectNode object) {
             var fields = object.fields();
             while (fields.hasNext()) {
@@ -329,7 +353,8 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                 String key = entry.getKey();
                 String child = path + "." + key;
                 JsonNode value = entry.getValue();
-                if (value.isNull() || value.isIntegralNumber() && COUNT_KEYS.contains(key)) continue;
+                if (value.isNull() || value.isIntegralNumber() && COUNT_KEYS.contains(key)
+                        || inspectionCount(policy, key, value)) continue;
                 if (QUANTITY_KEYS.contains(key)) {
                     if (!value.isNumber()) {
                         fields.remove();
@@ -347,12 +372,13 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                     stripped.add(child + "[" + field + "]");
                     fields.remove();
                 } else {
-                    if (policy.anyHidden && value.isNumber() && !(policy.leave && LEAVE_HOURS.contains(key))
+                    if (policy.anyHidden && value.isNumber() && !(policy.tool.equals("leave_balance_query") && LEAVE_HOURS.contains(key))
+                            && !measure(policy, parent, key, value)
                             && policy.classify(key, f -> true).isEmpty()) {
                         fields.remove();
                         stripped.add(child + "[UNKNOWN]");
                     } else {
-                        collect(value, child, policy, stripped);
+                        collect(value, child, key, policy, stripped);
                     }
                 }
             }
@@ -363,7 +389,7 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                     array.remove(i);
                     stripped.add(child + "[UNKNOWN]");
                 } else {
-                    collect(array.get(i), child, policy, stripped);
+                    collect(array.get(i), child, "", policy, stripped);
                 }
             }
         }
@@ -416,7 +442,35 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
         return key.replace("_", "").replace("-", "").toLowerCase(java.util.Locale.ROOT);
     }
 
-    private void stripOpaque(JsonNode node, String path, Stripped stripped) {
+    private static final Pattern LEAVE_NOTE = Pattern.compile(
+            "(?:[0-9]{4}年(?:1[0-2]|0?[1-9])月 )?(?:年假|事假|病假|调休)?(?:剩余|已用|请假)[0-9]+(?:\\.5)?(?:小时|天)");
+    private static final Pattern PERCENT = Pattern.compile("(?:100(?:\\.0+)?|[0-9]{1,2}(?:\\.[0-9]+)?)%");
+    private static final Pattern INSPECTIONS = Pattern.compile("今日完成[0-9]+次检验");
+    private static final Pattern SUMMARY = Pattern.compile("共完成 [0-9]+ 次检验，合格率" + PERCENT.pattern());
+
+    private static boolean reviewedText(ScanPolicy policy, JsonNode node, String path, String key, String text) {
+        if (policy.tool.equals("leave_balance_query") && Set.of("message", "note", "remark").contains(key))
+            return LEAVE_NOTE.matcher(text).matches();
+        if (policy.tool.equals("quality_stats_query")) {
+            if (key.equals("averagePassRate")) return PERCENT.matcher(text).matches();
+            if (key.equals("message")) return INSPECTIONS.matcher(text).matches();
+            if (key.equals("summary")) return SUMMARY.matcher(text).matches();
+        }
+        // Only exact echoes of already visible structured values. No free-form financial prose.
+        if (!path.equals("$") || !key.equals("message")) return false;
+        if (policy.tool.equals("order_list") && !policy.hidden.test(SensitiveField.SALES)
+                && node.path("orders").isArray() && node.path("total").isIntegralNumber()
+                && node.path("total").asText().equals(Integer.toString(node.path("orders").size())))
+            return text.equals("查询到 " + node.path("total").asText() + " 个销售订单");
+        if (policy.tool.equals("report_finance") && !policy.hidden.test(SensitiveField.AMOUNT)
+                && !policy.hidden.test(SensitiveField.COST) && !policy.hidden.test(SensitiveField.RECEIVABLE)) {
+            JsonNode revenue = node.path("data").path("totalRevenue");
+            return revenue.isIntegralNumber() && text.equals("本月收入" + revenue.asText() + "元");
+        }
+        return false;
+    }
+
+    private void stripOpaque(JsonNode node, String path, ScanPolicy policy, Stripped stripped) {
         if (node instanceof ObjectNode object) {
             var fields = object.fields();
             while (fields.hasNext()) {
@@ -429,11 +483,12 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                         || TEXT_KEYS.contains(key) && !value.isTextual() && !value.isArray()
                         || value.isTextual() && stripText(value.textValue())
                         && !safeName(entry.getKey(), value.textValue())
+                        && !reviewedText(policy, node, path, entry.getKey(), value.textValue())
                         && (TEXT_KEYS.contains(key) || NAME_KEYS.contains(entry.getKey()) || !token(value.textValue()))) {
                     fields.remove();
                     stripped.add(child + "[OPAQUE]");
                 } else {
-                    stripOpaque(value, child, stripped);
+                    stripOpaque(value, child, policy, stripped);
                 }
             }
         } else if (node instanceof ArrayNode array) {
@@ -442,7 +497,7 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                     array.remove(i);
                     stripped.add(path + "[" + i + "][OPAQUE]");
                 } else {
-                    stripOpaque(array.get(i), path + "[" + i + "]", stripped);
+                    stripOpaque(array.get(i), path + "[" + i + "]", policy, stripped);
                 }
             }
         }
