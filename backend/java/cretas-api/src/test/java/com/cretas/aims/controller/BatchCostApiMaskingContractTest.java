@@ -150,14 +150,16 @@ class BatchCostApiMaskingContractTest {
     @ValueSource(longs = {101L, 102L})
     void plainCostGetHidesEveryAmountForCashierAndViewer(long userId) throws Exception {
         JsonNode body = call(userId, F006, "/api/mobile/F006/processing/batches/77/cost-analysis");
-        assertRefusedOrMasked(userId, "plain GET", body);
+        assertRefusedOrMasked(userId, "plain GET", body, "$.data.totalCost");
     }
 
     @ParameterizedTest(name = "userId={0} GET enhanced")
     @ValueSource(longs = {101L, 102L})
     void enhancedCostGetHidesEveryAmountForCashierAndViewer(long userId) throws Exception {
         JsonNode body = call(userId, F006, "/api/mobile/F006/processing/batches/77/cost-analysis/enhanced");
-        assertRefusedOrMasked(userId, "enhanced GET", body);
+        assertRefusedOrMasked(userId, "enhanced GET", body, "$.data.costSummary.totalCost");
+        assertThat(moneyKeyCount(body)).as("enhanced GET must expose the seeded nested amount keys (masked)")
+                .isGreaterThanOrEqualTo(10);
     }
 
     @ParameterizedTest(name = "userId={0} AI POST")
@@ -190,7 +192,9 @@ class BatchCostApiMaskingContractTest {
         assertThat(plain.at("/data/laborCost").decimalValue()).isEqualByComparingTo("345.67");
 
         JsonNode enhanced = call(103L, F006, "/api/mobile/F006/processing/batches/77/cost-analysis/enhanced");
-        assertThat(enhanced.at("/data/totalCost").decimalValue()).isEqualByComparingTo("1680.44");
+        assertThat(enhanced.path("success").asBoolean()).as("enhanced GET: %s", enhanced).isTrue();
+        assertThat(enhanced.at("/data/costSummary/totalCost").decimalValue()).isEqualByComparingTo("1680.44");
+        assertThat(enhanced.at("/data/costBreakdown/totalCost").decimalValue()).isEqualByComparingTo("1680.44");
         assertThat(enhanced.at("/data/materialConsumptions/0/unitPrice").decimalValue()).isEqualByComparingTo("12.34");
         assertThat(enhanced.at("/data/materialConsumptions/0/cost").decimalValue()).isEqualByComparingTo("1234.56");
     }
@@ -205,7 +209,10 @@ class BatchCostApiMaskingContractTest {
     @Test
     void factorySuperAdminSeesTheAmounts() throws Exception {
         JsonNode enhanced = call(104L, F006, "/api/mobile/F006/processing/batches/77/cost-analysis/enhanced");
-        assertThat(enhanced.at("/data/totalCost").decimalValue()).isEqualByComparingTo("1680.44");
+        assertThat(enhanced.path("success").asBoolean()).as("enhanced GET: %s", enhanced).isTrue();
+        assertThat(enhanced.at("/data/costSummary/totalCost").decimalValue()).isEqualByComparingTo("1680.44");
+        JsonNode plain = call(104L, F006, "/api/mobile/F006/processing/batches/77/cost-analysis");
+        assertThat(plain.at("/data/totalCost").decimalValue()).isEqualByComparingTo("1680.44");
         assertThat(enhanced.at("/data/materialConsumptions/0/unitPrice").decimalValue()).isEqualByComparingTo("12.34");
     }
 
@@ -216,6 +223,8 @@ class BatchCostApiMaskingContractTest {
         assertThat(permissionService.hasPermission(users.get(103L), "procurement:purchase_price:view"))
                 .as("control: default finance keeps purchase price").isTrue();
         JsonNode enhanced = call(105L, F_REVOKED, "/api/mobile/F008/processing/batches/77/cost-analysis/enhanced");
+        assertThat(enhanced.path("success").asBoolean()).as("enhanced GET: %s", enhanced).isTrue();
+        assertThat(enhanced.at("/data/materialConsumptions").size()).as("seeded consumption row present").isEqualTo(1);
         JsonNode unitPrice = enhanced.at("/data/materialConsumptions/0/unitPrice");
         assertThat(unitPrice.isMissingNode() || unitPrice.isNull())
                 .as("purchase unit price for revoked finance: %s", unitPrice).isTrue();
@@ -244,9 +253,11 @@ class BatchCostApiMaskingContractTest {
 
     // ───────────────────────── helpers ─────────────────────────
 
-    private void assertRefusedOrMasked(long userId, String call, JsonNode body) {
+    private void assertRefusedOrMasked(long userId, String call, JsonNode body, String instrumentKey) {
         System.out.println("[B793] " + call + " userId=" + userId + " body=" + body);
         if (!body.path("success").asBoolean(false)) {
+            // 只有权限 / 不存在类拒绝算「被拒」; 500 之类的异常不是拒绝, 是仪器坏了。
+            assertThat(body.path("code").asInt()).as("%s refusal code, body=%s", call, body).isIn(401, 403, 404);
             assertThat(body.path("message").asText()).as("refusal message").isNotBlank();
             return;
         }
@@ -255,8 +266,14 @@ class BatchCostApiMaskingContractTest {
         List<String> leaks = new ArrayList<>();
         collectMoney(data, "$.data", moneyKeys, leaks);
         assertThat(moneyKeys).as("instrument: the seeded payload must carry amount keys for %s", call)
-                .contains("$.data.totalCost");
+                .contains(instrumentKey);
         assertThat(leaks).as("%s userId=%s leaked amounts", call, userId).isEmpty();
+    }
+
+    private static int moneyKeyCount(JsonNode body) {
+        List<String> keys = new ArrayList<>();
+        collectMoney(body.path("data"), "$.data", keys, new ArrayList<>());
+        return keys.size();
     }
 
     /** 走遍整棵树: 金额键的值必须为 null (或非数字的标签), 数字 (含 0) 一律算泄漏。 */
@@ -328,8 +345,17 @@ class BatchCostApiMaskingContractTest {
         return service;
     }
 
+    /** 空替身: Page / Slice 返回空页 (仓库分页查询), 其余按 Mockito 默认 (空集合 / Optional.empty)。 */
+    private static final org.mockito.stubbing.Answer<Object> EMPTY_ANSWER = inv -> {
+        Class<?> rt = inv.getMethod().getReturnType();
+        if (org.springframework.data.domain.Slice.class.isAssignableFrom(rt)) {
+            return new org.springframework.data.domain.PageImpl<>(List.of());
+        }
+        return org.mockito.Answers.RETURNS_DEFAULTS.answer(inv);
+    };
+
     private static Object dummy(Class<?> type) {
-        if (!type.isPrimitive()) return mock(type);
+        if (!type.isPrimitive()) return mock(type, EMPTY_ANSWER);
         if (type == boolean.class) return false;
         if (type == int.class) return 0;
         if (type == long.class) return 0L;
