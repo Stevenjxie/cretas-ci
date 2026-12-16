@@ -140,17 +140,18 @@ def _aliyun(monkeypatch, state, *, raises=None, dist=None, enabled=True):
         state["aliyun_state"] = st
         if raises is not None:
             raise raises
+        llm_router._note_served(*llm_router.ALIYUN_B_DECISION_PAIR)
         return {v: dist.get(v, 0.0) for v, _d in choices}
     monkeypatch.setattr(llm_router, "call_aliyun_decision_choice", call)
 
 
-def _run(matcher, query="已完成的订单", cfg=CFG, rows=ROWS, hints=None):
+def _run(matcher, query="已完成的订单", cfg=CFG, rows=ROWS, hints=None, **kwargs):
     orch = Orchestrator(semantic_matcher=FakeSemantic(), classifier_matcher=FakeSemantic(),
                         llm_matcher=LegacyMustNotRun(), decision_matcher=matcher,
                         candidate_retriever=FakeSemantic(), config=cfg)
     return asyncio.run(orch.match(query=query, factoryId=FACTORY, businessType="FACTORY", userId="u", role="operator",
                                   visible_intents=rows, history=[], min_confidence=0.7, enable_llm=True,
-                                  phrase_candidate_codes=hints))
+                                  phrase_candidate_codes=hints, **kwargs))
 
 
 def test_abstention_keeps_ranked_candidates_for_explicit_choice(monkeypatch, _isolate):
@@ -1184,3 +1185,88 @@ def test_action_logprob_missing_probabilities_tries_next_pair(monkeypatch, _isol
     result = asyncio.run(fc.qwen_act(DecisionMatcher(), '查订单', 'operator', []))
     assert sent == [('aliyun_a_vl', 'qwen4-35b-a3b'), ('aliyun_c_vl', 'qwen4-35b-a3b')]
     assert result['NEW_TASK'] == pytest.approx(.9)
+
+@pytest.mark.parametrize("failure,score", [("timeout", .9999), ("cb_open", .995), ("model_refusal", .9998)])
+def test_b846_missing_purpose_and_action(monkeypatch, _isolate, failure, score, caplog):
+    _luna(monkeypatch, raises=_boom(failure))
+    code = "QUALITY_CHECK_QUERY" if score == .995 else "SHIPMENT_QUERY"
+    monkeypatch.setitem(ROWS[0], "intent_code", code)
+    monkeypatch.setitem(globals(), "CODES", [code, *CODES[1:]])
+    _aliyun(monkeypatch, _isolate, dist={code: score, NONE_KEY: 1 - score})
+    matcher = ScriptedMatcher(act=_boom("quota_skip"))
+
+    async def unavailable(*args, **kwargs):
+        return None
+
+    matcher.request_purpose = unavailable
+    with caplog.at_level("INFO", logger="ai.orchestrator"):
+        result = _run(matcher)
+    assert not result.requiresConfirmation
+    assert result.bestMatch.intentCode == code
+    assert result.timingMs["purposeReadOnly"] == 1
+    assert "decisionClarify" not in result.timingMs
+    assert any("fallbackAccepted=true provider=" in r.message and f"score={score}" in r.message
+               and f"model={llm_router.ALIYUN_B_DECISION_PAIR[1]}" in r.message
+               and result.userInput not in r.message for r in caplog.records)
+
+
+@pytest.mark.parametrize("score,override,ask", [(.5, None, True), (.9999, .99999, True),
+                                                (.9, None, False), (.85, .8, False),
+                                                (.69, .01, True), (.7, .01, False)])
+def test_b846_threshold(monkeypatch, _isolate, score, override, ask):
+    _luna(monkeypatch, raises=_boom("timeout"))
+    _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": score, NONE_KEY: (1 - score) / 2,
+                                         "ORDER_STATUS": (1 - score) / 2})
+    kwargs = {} if override is None else {"fallback_accept_threshold": override}
+    result = _run(ScriptedMatcher(act=_boom("quota_skip")), **kwargs)
+    assert result.requiresConfirmation is ask
+    assert bool(result.timingMs.get("decisionClarify")) is ask
+
+
+@pytest.mark.parametrize("account,ask", [("b", False), ("local", True), ("glm_a", True)])
+def test_b846_decision_slot_source(monkeypatch, _isolate, account, ask):
+    _luna(monkeypatch, raises=_boom("timeout"))
+    _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": .9999, NONE_KEY: .0001})
+    call = llm_router.call_aliyun_decision_choice
+
+    async def served_choice(*args, **kwargs):
+        return llm_router.DecisionChoiceDistribution(await call(*args, **kwargs), account)
+
+    monkeypatch.setattr(llm_router, "call_aliyun_decision_choice", served_choice)
+    result = _run(ScriptedMatcher(act=_boom("quota_skip")))
+    assert result.requiresConfirmation is ask
+    assert bool(result.timingMs.get("decisionClarify")) is ask
+    assert bool(result.timingMs.get("fallbackUnavailableActionRead")) is not ask
+
+
+def test_b846_primary_ask(monkeypatch, _isolate):
+    _luna(monkeypatch, dist={CLARIFY_KEY: .9999, "ORDER_LIST": .0001})
+    _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": .9999})
+    assert _run(ScriptedMatcher()).requiresConfirmation
+    assert not _isolate["aliyun_calls"]
+
+
+def test_b846_explicit_fallback_ask(monkeypatch, _isolate):
+    _luna(monkeypatch, raises=_boom("timeout"))
+    _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": .9999, NONE_KEY: .0001})
+    result = _run(ScriptedMatcher(act={"NEED_CLARIFY": .99, "NEW_TASK": .01}))
+    assert result.requiresConfirmation
+
+
+def test_b846_write_to_java_confirm(monkeypatch, _isolate):
+    _luna(monkeypatch, raises=_boom("timeout"))
+    _aliyun(monkeypatch, _isolate, dist={"RETURN_ORDER_CREATE": .9999, NONE_KEY: .0001})
+    result = _run(ScriptedMatcher(act=NEW))
+    assert result.bestMatch.intentCode == "RETURN_ORDER_CREATE"
+    assert result.timingMs["fallbackWriteToJava"] == 1
+    assert _run(ScriptedMatcher(act=_boom("quota_skip"))).requiresConfirmation
+
+
+def test_b846_no_candidate(monkeypatch, _isolate, caplog):
+    _luna(monkeypatch, raises=_boom("timeout"))
+    _aliyun(monkeypatch, _isolate, raises=_boom("timeout"))
+    with caplog.at_level("INFO", logger="ai.orchestrator"):
+        result = _run(ScriptedMatcher(act=_boom("quota_skip"), qwen_intent=_boom("quota_skip")))
+    assert result.requiresConfirmation
+    assert result.bestMatch is None
+    assert "fallbackAccepted=false provider=None score=None" in caplog.text
