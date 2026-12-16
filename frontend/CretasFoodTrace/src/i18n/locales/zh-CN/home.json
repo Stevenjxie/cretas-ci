@@ -282,6 +282,13 @@
     "yieldOperator": "报工员",
     "warehouseWorker": "仓库员"
   },
+  "batchCost": {
+    "title": "批次成本",
+    "select": "选择批次进行 AI 成本分析",
+    "empty": "暂无批次",
+    "retry": "加载失败，点此重试",
+    "more": "加载更多"
+  },
   "navigation": {
     "clockIn": "考勤打卡",
     "workHoursStats": "工时统计",

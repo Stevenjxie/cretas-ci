@@ -78,6 +78,7 @@ class PermissionModuleCatalogContractTest {
             "approval_price_adjustment", "approval_price_adjustment",
             "approval_refund", "approval_refund",
             // D-S5-09 (2026-11-11): BOM 调价审批码, 新建, 此前不存在
+            "batch_cost_analysis", "batch_cost_analysis",
             "approval_bom_price_adjustment", "approval_bom_price_adjustment");
 
     @Test

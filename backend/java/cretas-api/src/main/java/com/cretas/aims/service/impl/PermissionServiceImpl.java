@@ -103,7 +103,7 @@ public class PermissionServiceImpl implements PermissionService {
             "dashboard", "production", "warehouse", "quality",
             "procurement", "sales", "hr", "equipment", "finance", "system", "analytics",
             "scheduling", "work_report", "inventory", "report",
-            "rd", "operations"
+            "rd", "operations", "batch_cost_analysis"
     );
 
     /**
@@ -404,6 +404,7 @@ public class PermissionServiceImpl implements PermissionService {
         Map<String, String> financePerms = new HashMap<>();
         financePerms.put("dashboard", "read");
         financePerms.put("finance", "read_write");
+        financePerms.put("batch_cost_analysis", "read");
         financePerms.put("production", "read");
         financePerms.put("procurement", "read");
         financePerms.put("sales", "read");
@@ -418,7 +419,7 @@ public class PermissionServiceImpl implements PermissionService {
         // viewer: 所有模块只读
         Map<String, String> viewerPerms = new HashMap<>();
         ALL_MODULES.stream()
-                .filter(m -> !m.equals("system"))
+                .filter(m -> !m.equals("system") && !m.equals("batch_cost_analysis"))
                 .forEach(m -> viewerPerms.put(m, "read"));
         PERMISSION_MATRIX.put(FactoryUserRole.viewer, viewerPerms);
 
