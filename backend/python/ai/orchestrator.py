@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+import unicodedata
 from typing import Any, Dict, List, Optional
 
 from ai import legacy_exit_metrics as exit_metrics
@@ -54,6 +55,20 @@ from common.locale import DEFAULT_LANGUAGE
 # 判「以上都不是」时给用户的话: 不执行, 并告诉他怎么继续 (说「帮助」走 SYSTEM_HELP)。
 # 话术按请求语言取 (ai/replies.py, 资源在 common/ai_output_<locale>.json); 这两个常量是默认语言那一份, 供比较与旧测试用。
 NONE_REPLY = reply_text("none", DEFAULT_LANGUAGE)
+
+
+def _mostly_han(query: str) -> bool:
+    """Count letters only. A tie or no letters leaves the UI locale in control."""
+    han = other = 0
+    for char in query:
+        if char.isalpha():
+            if unicodedata.name(char, "").startswith("CJK UNIFIED IDEOGRAPH-"):
+                han += 1
+            else:
+                other += 1
+    return han > other
+
+
 # WEIMEI-ASK-1212 r2 (F3): Java MultiReadAnswerService.MAX_READS = 3; 配置再大也不超过它 (选项数按 2^n 涨)
 JAVA_MULTI_READ_MAX = 3
 
@@ -405,12 +420,17 @@ class Orchestrator:
 
         # ===== ② 候选 (重排路): 向量 Top-N → 微调重排 → 前 K, 0 token =====
         # 带对话历史的轮次不走这条: 重排只看这一句, LLM 粗选能看到前文。
+        # B859: keep covered UI locales unchanged. Only extend Chinese retrieval
+        # to Han-dominant queries, without changing the request's reply locale.
+        recall_covered = self.config.recall_covers(locale) or (
+            self.config.recall_covers("zh-CN") and _mostly_han(query)
+        )
         codes = None
         if (getattr(self.config, "decision_candidates", "shortlist") == "rerank" and self.rerank_client is not None
                 and isinstance(retriever, BlendRetriever)):
             if turns:
                 timing["rerankSkippedHistory"] = 1
-            elif not self.config.recall_covers(locale):
+            elif not recall_covered:
                 # WEIMEI-ASK-1212: 向量 (gte-base-zh) 与微调重排只覆盖中文; 别的语言只靠它们会把对的功能挤出候选
                 # (线上意大利语原话 10 个候选里没有生产类)。改走 LLM 粗选 (看全目录) + 向量补足, 与带对话历史的轮次同一条路。
                 timing["rerankSkippedLocale"] = 1
@@ -435,10 +455,10 @@ class Orchestrator:
                                         if isinstance(short, Exception) else "no_valid_shortlist")
                 short = None
             timing["shortlistOk"] = 0 if short is None else 1
-            if short is None and not self.config.recall_covers(locale):
+            if short is None and not recall_covered:
                 # SHORTLIST-LUNA-1215: 粗选没成 + 这门语言向量不覆盖 ⇒ 剩下的候选只是中文向量按字面凑的, 对的功能多半不在里面
                 # (12-15 线上意大利语 5 条全中)。不拿它们去选, 如实说这句没认出来。中文仍用向量候选 (向量懂中文)。
-                # 按请求语言判断。组合决策仍可看可见目录，不能按中文向量筛选或排序。
+                # 组合决策仍可看可见目录，不能按中文向量筛选或排序。
                 timing["shortlistFailedNoRecall"] = 1
                 if not llm_visible or getattr(self.config, "decision_fallback", "legacy") != "combo":
                     exit_metrics.note_trace("readCoverage", {"selected": [], "reason": "shortlist_unavailable"})
