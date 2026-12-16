@@ -135,7 +135,7 @@ class ReworkClockStartChainPostgresContractTest {
         // 跨厂隔离由起点链查询自己的 factory_id 条件保证, 不依赖外键。
         jdbc.execute("DO $$ DECLARE r record; BEGIN "
                 + "FOR r IN SELECT conrelid::regclass AS t, conname FROM pg_constraint "
-                + "WHERE contype = 'f' AND connamespace = 'public'::regnamespace LOOP "
+                + "WHERE contype = 'f' AND connamespace = current_schema()::regnamespace LOOP "
                 + "EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.t, r.conname); END LOOP; END $$");
         factory = "CHAIN-" + UUID.randomUUID().toString().substring(0, 8);
         plan = UUID.randomUUID().toString();

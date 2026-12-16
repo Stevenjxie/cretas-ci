@@ -24,17 +24,19 @@ def read_patterns(path):
 
 def all_classes(root):
     names = set()
-    for _, _, files in os.walk(root):
+    for directory, _, files in os.walk(root):
         for f in files:
             if f.endswith(".java"):
-                names.add(f[:-5])
+                names.add(os.path.relpath(os.path.join(directory, f[:-5]), root).replace(os.sep, "."))
     return names
 
 
 def matched(patterns, classes):
     out, empty = set(), []
+    short = {name.rsplit(".", 1)[-1] for name in classes}
     for p in patterns:
-        hit = {c for c in classes if fnmatch.fnmatchcase(c, p)}
+        candidates = classes if "." in p else short
+        hit = {c for c in candidates if fnmatch.fnmatchcase(c, p)}
         if not hit:
             empty.append(p)
         out |= hit
@@ -99,7 +101,9 @@ def main():
         if weights is None:
             names = [n for n in names if shard_of(n, a.shards) == a.shard]
         else:
-            owner = assign_balanced(names, a.shards, weights)
+            owner = assign_balanced(names, a.shards, {
+                n: weights.get(n.rsplit(".", 1)[-1], DEFAULT_WEIGHT) for n in names
+            })
             names = [n for n in names if owner[n] == a.shard]
         if not names:
             sys.exit("ERROR: shard %d/%d is empty" % (a.shard, a.shards))

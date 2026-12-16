@@ -102,7 +102,7 @@ class PurchaseRequisitionResubmitConcurrencyPostgresContractTest {
     void setUp() {
         jdbc.execute("DO $$ DECLARE r record; BEGIN "
                 + "FOR r IN SELECT conrelid::regclass AS t, conname FROM pg_constraint "
-                + "WHERE contype = 'f' AND connamespace = 'public'::regnamespace LOOP "
+                + "WHERE contype = 'f' AND connamespace = current_schema()::regnamespace LOOP "
                 + "EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.t, r.conname); END LOOP; END $$");
         jdbc.update("DELETE FROM purchase_requisition_approval_records WHERE factory_id = ?", F);
         jdbc.update("DELETE FROM purchase_requisitions WHERE factory_id = ?", F);
