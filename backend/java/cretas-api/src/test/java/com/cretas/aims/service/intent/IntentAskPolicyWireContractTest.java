@@ -119,18 +119,22 @@ class IntentAskPolicyWireContractTest {
     }
 
     @Test
-    void fallbackThresholdUsesFactoryThenGlobalThenDefault() {
+    void missingFallbackThresholdUsesDefault() {
+        sentPolicy("F_DEFAULT");
+        assertEquals(.9, pythonBodies.get(0).path("fallbackAcceptThreshold").asDouble());
+    }
+
+    @Test
+    void fallbackThresholdUsesFactoryThenGlobal() {
         String key = "ai.intent.fallback_accept_threshold";
         rows.put("F_HIGH|" + key, FactoryThreshold.builder().factoryId("F_HIGH").thresholdKey(key)
                 .category(ThresholdCategory.AI).valueType(ThresholdValueType.DOUBLE).thresholdValue("0.99999").build());
-        sentPolicy("F_DEFAULT");
-        assertEquals(.9, pythonBodies.get(0).path("fallbackAcceptThreshold").asDouble());
         rows.put("*|" + key, FactoryThreshold.builder().factoryId("*").thresholdKey(key)
                 .category(ThresholdCategory.AI).valueType(ThresholdValueType.DOUBLE).thresholdValue("0.95").build());
         sentPolicy("F_HIGH");
         sentPolicy("F_GLOBAL");
-        assertEquals(.99999, pythonBodies.get(1).path("fallbackAcceptThreshold").asDouble());
-        assertEquals(.95, pythonBodies.get(2).path("fallbackAcceptThreshold").asDouble());
+        assertEquals(.99999, pythonBodies.get(0).path("fallbackAcceptThreshold").asDouble());
+        assertEquals(.95, pythonBodies.get(1).path("fallbackAcceptThreshold").asDouble());
     }
 
     @Test
