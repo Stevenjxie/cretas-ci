@@ -118,7 +118,8 @@ class MaterialIssueIdempotencyPostgresContractTest {
         when(permissions.hasAnyPermission(any(User.class), eq("production:read_write"))).thenReturn(allowed);
         MobileService mobile = mock(MobileService.class);
         when(mobile.getUserFromToken(anyString())).thenAnswer(call -> {
-            UserDTO user = mock(UserDTO.class); when(user.getId()).thenReturn(Long.valueOf(call.getArgument(0))); return user;
+            String token = call.getArgument(0);
+            UserDTO user = mock(UserDTO.class); when(user.getId()).thenReturn(Long.valueOf(token)); return user;
         });
         ProcessingController controller = new ProcessingController(processing, mobile, null, null, null, null, null, null);
         return MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler())
