@@ -19,6 +19,13 @@ import static org.mockito.Mockito.*;
 
 class CompletionInspectionGuardContractTest {
     @Test
+    void completionGuardIsRequiredForSpringInjection() throws Exception {
+        var field = com.cretas.aims.service.impl.ProductionPlanServiceImpl.class.getDeclaredField("completionInspectionGuard");
+        var annotation = field.getAnnotation(org.springframework.beans.factory.annotation.Autowired.class);
+        assertNotNull(annotation);
+        assertTrue(annotation.required());
+    }
+    @Test
     void defaultRemindAndFactoryScopedBlock() {
         var products = mock(ProductTypeRepository.class);
         var batches = mock(ProductionBatchRepository.class);
@@ -97,6 +104,14 @@ class CompletionInspectionGuardContractTest {
             else for (var status : List.of(QualityStatus.INSPECTING, QualityStatus.NEEDS_REVIEW, QualityStatus.REWORK_REQUIRED, QualityStatus.REWORKING)) {
                 batch.setQualityStatus(status);
                 assertTrue(assertThrows(BusinessException.class, () -> guard.check("F", plan, false)).getMessage().contains("质检还没完成"));
+            }
+        }
+        for (var localeAndText : java.util.Map.of("en-US", "not yet complete", "it-IT", "non è ancora completo", "zh-CN", "质检还没完成").entrySet()) {
+            try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind(localeAndText.getKey())) {
+                for (var mode : List.of("REMIND", "BLOCK")) {
+                    when(thresholds.getString(anyString(), anyString(), anyString())).thenReturn(mode);
+                    assertTrue(assertThrows(BusinessException.class, () -> guard.check("F", plan, false)).getMessage().contains(localeAndText.getValue()));
+                }
             }
         }
     }
