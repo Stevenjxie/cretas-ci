@@ -127,8 +127,8 @@ ok "import 时崩 ⇒ rc=2 INSTRUMENT DEAD: unhandled (首跑那条 KeyError 现
 run_probe FAKE_MODELS="aistore/m1" LLM_AISTORE_API_KEY=k FAKE_STATUS=500
 [ "$RC" = 1 ] || fail "[5] 期望 rc=1 实得 $RC"; assert_out "HTTP 500" "[5]"
 run_probe FAKE_MODELS="aistore/m1" LLM_AISTORE_API_KEY=k FAKE_RAISE=1
-[ "$RC" = 1 ] || fail "[5b] 期望 rc=1 实得 $RC"; assert_out "ERR ConnectionError (x2)" "[5b] 要重试一次再标"
-ok "HTTP 500 / 网络两次失败 ⇒ FLAGGED rc=1"
+[ "$RC" = 1 ] || fail "[5b] 期望 rc=1 实得 $RC"; assert_out "ERR ConnectionError (x1)" "[5b] 不重试"
+ok "HTTP 500 / 网络失败 ⇒ FLAGGED rc=1"
 
 # ── 6. 403 FreeTierOnly / 402 exhausted 算 billing-safe ───────────────────
 run_probe FAKE_MODELS="aistore/m1" LLM_AISTORE_API_KEY=k FAKE_STATUS=403 FAKE_BODY="FreeTierOnly"

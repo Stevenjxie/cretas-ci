@@ -3,11 +3,11 @@
 # scripts/deploy/deploy-smartbi-python.sh (Python) 在「部署成功之后」source 并调用。
 #
 # 开关 (环境变量 AI_LIVE_PROBE):
-#   report  (默认) 跑一遍 scripts/ai-live-probe/ai_live_probe.py, 打印结果与结果文件路径,
+#   report         跑一遍 scripts/ai-live-probe/ai_live_probe.py, 打印结果与结果文件路径,
 #           ⛔ 不改变发布脚本的退出码 —— 先攒读数, 不阻断。
 #   enforce        同上; 实测 rc≠0 时打印报警 + 回滚提示, 函数返回非 0,
 #           调用方据此以退出码 3 结束 (部署已发生, 但线上实测没过 —— 需要回滚或修)。
-#   off            不跑 (打印一行 AI_LIVE_PROBE_GATE=skipped 留痕)。
+#   off (默认)     由发布后独立 --no-write 卡执行一次，避免发布脚本重复跑。
 # 透传给套件的变量: AI_PROBE_BASE / AI_PROBE_SERVER / AI_PROBE_ENV_FILE / AI_PROBE_OUT_DIR
 #   以及凭证 AI_PROBE_READ_* / AI_PROBE_WRITE_* (见 ai_live_probe.py 顶部说明; ⛔ 不打印)。
 #   AI_LIVE_PROBE_ARGS: 追加给套件的参数 (例如 "--no-write")。
@@ -37,7 +37,7 @@ _ai_live_probe_python() {
 # 用法: ai_live_probe_after_deploy <component: java|python> [expected_python_release_commit]
 ai_live_probe_after_deploy() {
     local component="${1:-unknown}" expect_commit="${2:-}"
-    local mode="${AI_LIVE_PROBE:-report}"
+    local mode="${AI_LIVE_PROBE:-off}"
     case "$mode" in
         off|0|false|no)
             printf 'AI_LIVE_PROBE_GATE=skipped (AI_LIVE_PROBE=%s)\n' "$mode"
@@ -45,8 +45,8 @@ ai_live_probe_after_deploy() {
             ;;
         report|enforce) ;;
         *)
-            printf 'AI_LIVE_PROBE=%s 不认识 (off|report|enforce), 按 report 跑\n' "$mode" >&2
-            mode=report
+            printf 'AI_LIVE_PROBE_GATE=skipped (invalid mode, expected off|report|enforce)\n' >&2
+            return 0
             ;;
     esac
 

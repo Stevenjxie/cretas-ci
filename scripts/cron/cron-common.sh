@@ -26,6 +26,41 @@
 # reason= 是分派键(与 soft-delete-orphans-watch.sh / refresh-testenv-backend.sh 同一约定):
 # 将来告警通道接上时按它分派, ⛔ 不从中文散文里猜。
 
+# Check once before credentials and again under the ledger lock before each POST.
+cron_shared_probe_limit() {
+    local alerts=$1 prefix=$2 hm
+    hm=$(TZ=Asia/Shanghai date +%H%M) || cron_dead "$alerts" "$prefix" clock-unavailable
+    if [[ ! "$hm" =~ ^[0-9]{4}$ || "$hm" < 0630 || "$hm" > 0929 ]]; then
+        cron_dead "$alerts" "$prefix" outside-window "NOT-MEASURED rc=2 (06:30–09:30 Asia/Shanghai)"
+    fi
+    export PROBE_ALERT_FILE="$alerts" PROBE_PREFIX="$prefix"
+    export -f cron_dead cron_shared_probe_limit cron_probe_reserve
+}
+
+# One ledger per job and Beijing day. Charge attempts, including failed HTTP.
+cron_probe_reserve() (
+    local job=$1 cap=$2 pair=$3 day ledger count
+    local alerts=$PROBE_ALERT_FILE prefix=$PROBE_PREFIX
+    case "$job" in
+        billing) cap=5 ;;
+        registry) [[ "$cap" =~ ^[1-9][0-9]*$ ]] || exit 2 ;;
+        *) exit 2 ;;
+    esac
+    umask 077
+    day=$(TZ=Asia/Shanghai date +%F) || exit 2
+    ledger="${PROBE_STATE_DIR:-/www/wwwroot/cretas/logs}/$job-$day.calls"
+    exec 9>>"$ledger" || exit 2
+    flock -x 9 || exit 2
+    cron_shared_probe_limit "$alerts" "$prefix"
+    count=$(wc -l < "$ledger") || exit 2
+    if (( count >= cap )) || grep -Fxq -- "$pair" "$ledger"; then
+        cron_dead "$alerts" "$prefix" daily-cap "NOT-MEASURED rc=2 $job requests=$count daily_cap=$cap pair=$pair"
+    elif [[ $? != 1 ]]; then
+        exit 2
+    fi
+    printf '%s\n' "$pair" >&9 || exit 2
+)
+
 # 生产 PATH。测试用 CRON_BIN_PATH 指到一个自己控制的目录来构造「缺命令」——
 # PATH 里加不回来的东西才是真的没有。
 cron_pin_path() {

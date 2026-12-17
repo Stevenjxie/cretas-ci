@@ -4,14 +4,14 @@ set -euo pipefail
 umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-PYDIR="${FACTORY_AI_EVAL_PYDIR:-/www/wwwroot/cretas/code/backend/python}"
-ENV_PROD="${FACTORY_AI_EVAL_ENV_PROD:-/www/wwwroot/cretas/.env.prod}"
+PYDIR="${FACTORY_AI_EVAL_PYDIR:-$ROOT/backend/python}"
+ENV_STAGE="${FACTORY_AI_EVAL_ENV_STAGE:-$HOME/.cretas/factory-stage.env}"
 ENV_TEST="${FACTORY_AI_EVAL_ENV_TEST:-}"
 RECALL_DIR="${FACTORY_AI_EVAL_RECALL_DIR:-}"
-LOG="${FACTORY_AI_EVAL_LOG:-/www/wwwroot/cretas/logs/factory-ai-eval.log}"
-ALERTS="${FACTORY_AI_EVAL_ALERTS:-/www/wwwroot/cretas/logs/factory-ai-eval-alerts.log}"
-BASE="${FACTORY_AI_EVAL_BASE:-https://admin.cretaceousfuture.com}"
-PYTHON="${FACTORY_AI_EVAL_PYTHON:-$PYDIR/venv-current/bin/python}"
+LOG="${FACTORY_AI_EVAL_LOG:-$HOME/.cretas/factory-ai-eval.log}"
+ALERTS="${FACTORY_AI_EVAL_ALERTS:-$HOME/.cretas/factory-ai-eval-alerts.log}"
+readonly BASE=http://127.0.0.1:11010
+PYTHON="${FACTORY_AI_EVAL_PYTHON:-python}"
 
 not_measured() {
     local message="FACTORY EVAL NOT-MEASURED rc=2: $1"
@@ -20,9 +20,11 @@ not_measured() {
     exit 2
 }
 
+mkdir -p "$(dirname "$LOG")" "$(dirname "$ALERTS")" || not_measured 'log directory unavailable'
+[ "${FACTORY_AI_EVAL_BASE:-$BASE}" = "$BASE" ] || not_measured 'only local stage is permitted'
 [ -d "$PYDIR" ] || not_measured 'Python service directory is unavailable'
-[ -x "$PYTHON" ] || not_measured 'service venv-current interpreter is unavailable'
-[ -r "$ENV_PROD" ] || not_measured 'production evaluation environment is unavailable'
+command -v "$PYTHON" >/dev/null || not_measured 'Python interpreter is unavailable'
+[ -r "$ENV_STAGE" ] || not_measured 'private stage environment is unavailable'
 if [ -n "$ENV_TEST" ]; then
     [ -r "$ENV_TEST" ] || not_measured 'private evaluation .env.test is unavailable'
 fi
@@ -31,11 +33,23 @@ cd "$PYDIR" || not_measured 'cannot enter Python service directory'
 
 # Credentials stay in the existing private environment, never in cron arguments/logs.
 set -a
-source "$ENV_PROD" >/dev/null 2>&1 || not_measured 'cannot load production evaluation environment'
+source "$ENV_STAGE" >/dev/null 2>&1 || not_measured 'cannot load private stage environment'
 if [ -n "$ENV_TEST" ]; then
     source "$ENV_TEST" >/dev/null 2>&1 || not_measured 'cannot load private evaluation .env.test'
 fi
 set +a
+
+# A ready stage can still point to shared production capacity. Require an
+# isolated provider confirmed by the stage owner. Never retry against prod.
+[ "${FACTORY_STAGE_ISOLATED_MODEL:-}" = 1 ] || not_measured 'no isolated stage provider confirmed'
+export NO_PROXY=127.0.0.1 no_proxy=127.0.0.1
+"$PYTHON" -I -c '
+import http.client, json
+conn = http.client.HTTPConnection("127.0.0.1", 18083, timeout=5)
+conn.request("GET", "/health")
+r = conn.getresponse()
+raise SystemExit(0 if r.status == 200 and json.load(r).get("llmProvidersReady") is True else 2)
+' || not_measured 'stage model is not ready'
 
 {
     overall=0
@@ -51,6 +65,12 @@ set +a
 from importlib import import_module
 import sys
 
+# Refuse redirects from the local stage (including login redirects).
+import urllib.request
+class StageOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+urllib.request.install_opener(urllib.request.build_opener(urllib.request.ProxyHandler({}), StageOnly()))
 module = sys.argv.pop(1)
 result = import_module(module).main()
 sys.exit({0: 0, 1: 10, 2: 2}[result] if type(result) is int and result in (0, 1, 2) else 2)
