@@ -328,6 +328,7 @@ jobs:
     # 6 -> 7 片 (2026-12-16): r503/r505 第 2 片在最后一个类 ProductionReceiptCost 加载时 10g OOM。
     env:
       CRETAS_JAVA_FORK_XMX: 10g
+      CRETAS_CI_PG_MAJOR: '13'
     steps:
       - uses: actions/checkout@v4
         with:

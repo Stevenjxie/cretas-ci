@@ -3,9 +3,11 @@
 set -euo pipefail
 [ "$#" -gt 0 ] || { echo 'Usage: run-with-test-postgres.sh command [args...]' >&2; exit 2; }
 [ "$(id -u)" -ne 0 ] || { echo 'Refusing to run the test database as root' >&2; exit 2; }
-# GitHub-hosted ubuntu-latest ships PostgreSQL 16 only; install 17 (prod major) from PGDG.
+# Install the requested major from PGDG on GitHub-hosted runners; default remains 17.
 # The package auto-starts a 5432 cluster; this helper uses its own cluster on a free port.
-if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ ! -x /usr/lib/postgresql/17/bin/initdb ]; then
+pg_major=${CRETAS_CI_PG_MAJOR:-17}
+case "$pg_major" in 13|17) ;; *) echo "Unsupported PostgreSQL major: $pg_major" >&2; exit 2 ;; esac
+if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ ! -x "/usr/lib/postgresql/$pg_major/bin/initdb" ]; then
     # 2026-12-14 r347 PG 分片 4/6 (job 151382354484): 下面的 PGDG 脚本会 apt-get update 全部源, 托管机镜像自带的
     # packages.microsoft.com 源返回 403 "no longer signed" ⇒ exit 100, 分片在装库这步就红 (同日 r358 也因此重跑)。
     # 本脚本只需要 PGDG 和 Ubuntu 官方源; 一次性托管机上先摘掉微软源, 再给 PGDG 脚本一次重试。摘了几个打读数。
@@ -23,21 +25,28 @@ if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ ! -x /usr/lib/postgresql/1
         sleep 20
         sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
     fi
-    if ! sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q postgresql-17 postgresql-17-pgvector >/dev/null; then
+    if ! sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q "postgresql-$pg_major" "postgresql-$pg_major-pgvector" >/dev/null; then
         # 2026-11-12 实测: PGDG 先发了要求 postgresql-17 (> 17.12) 的 pgvector, 服务端包还没跟上,
         # apt 依赖无解 (exit 100), 全部 PG 闸在装库这步就红。服务端照装, pgvector 改从官方源码按已装版本编译。
-        echo "::warning::PGDG 的 postgresql-17-pgvector 与 postgresql-17 暂时不匹配, 改为源码编译 pgvector"
-        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q postgresql-17 postgresql-server-dev-17 build-essential >/dev/null
+        echo "::warning::PGDG 的 postgresql-$pg_major-pgvector 暂时不可用, 改为源码编译 pgvector"
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q "postgresql-$pg_major" "postgresql-server-dev-$pg_major" build-essential >/dev/null
         pgv_src=$(mktemp -d "${RUNNER_TEMP:-/tmp}/pgvector.XXXXXX")
         git clone -q --depth 1 --branch v0.8.0 https://github.com/pgvector/pgvector.git "$pgv_src"
-        make -s -C "$pgv_src" PG_CONFIG=/usr/lib/postgresql/17/bin/pg_config >/dev/null
-        sudo make -s -C "$pgv_src" PG_CONFIG=/usr/lib/postgresql/17/bin/pg_config install >/dev/null
+        make -s -C "$pgv_src" PG_CONFIG="/usr/lib/postgresql/$pg_major/bin/pg_config" >/dev/null
+        sudo make -s -C "$pgv_src" PG_CONFIG="/usr/lib/postgresql/$pg_major/bin/pg_config" install >/dev/null
         rm -rf -- "$pgv_src"
     fi
 fi
-for candidate in "${CRETAS_CI_PG_BIN:-}" /usr/lib/postgresql/17/bin /opt/homebrew/opt/postgresql@17/bin; do
+shared_pg_bin=""
+[ "$pg_major" != 13 ] || shared_pg_bin=/Users/Shared/cretas-pg13/bin
+for candidate in "${CRETAS_CI_PG_BIN:-}" "/usr/lib/postgresql/$pg_major/bin" "$shared_pg_bin" "/opt/homebrew/opt/postgresql@$pg_major/bin"; do
     if [ -n "$candidate" ] && [ -x "$candidate/initdb" ]; then export PATH="$candidate:$PATH"; break; fi
 done
+if [ -n "${CRETAS_CI_PG_MAJOR:-}" ]; then
+    postgres_version=$(postgres --version)
+    echo "CI_POSTGRES_VERSION=$postgres_version"
+    [[ "$postgres_version" =~ ^postgres\ \(PostgreSQL\)\ ${pg_major}\. ]] || { echo "Wrong PostgreSQL major" >&2; exit 2; }
+fi
 # Restore verifies the cluster's ownership and SCRAM policy in addition to connecting.
 if [ "$#" -eq 1 ] && [ "$1" = --factory-restore-cli ]; then
     initdb_bin=$(command -v initdb)
