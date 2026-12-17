@@ -16,7 +16,7 @@
     "empty": "No materials found. Check the recipe on the production plan and refresh.",
     "none": "No stock in this unit. Check with the warehouse and retry.",
     "error": "Could not load data. Check your connection and retry.",
-    "failed": "Issue unconfirmed. Refresh and check issued quantities before retrying.",
+    "failed": "Issue unconfirmed. Retry this request, or check issued quantities before editing.",
     "done": "Materials issued",
     "refresh": "Refresh",
     "back": "Back",

@@ -226,8 +226,11 @@ class ProcessingApiClient {
   }
 
   // 7. 记录材料消耗
-  async recordMaterialConsumption(batchId: string, consumption: MaterialConsumptionRecord, factoryId?: string): Promise<ApiResponse<void>> {
-    return await apiClient.post(`${this.getPath(factoryId)}/batches/${batchId}/material-consumption`, [consumption]);
+  async recordMaterialConsumption(batchId: string, consumption: MaterialConsumptionRecord, factoryId?: string, idempotencyKey?: string): Promise<ApiResponse<void>> {
+    const path = `${this.getPath(factoryId)}/batches/${batchId}/material-consumption`;
+    return idempotencyKey
+      ? await apiClient.post(path, [consumption], { headers: { 'Idempotency-Key': idempotencyKey } })
+      : await apiClient.post(path, [consumption]);
   }
 
   // ===== 仪表盘API已移除 =====
