@@ -10,7 +10,7 @@ fi
 # The router only calls `已开启`(ON) models, which 403 on exhaustion and never bill.
 # But the ON toggle lives in the Aliyun console and can be flipped OFF by anyone, or a
 # model can be retired (404 NOSKU) — the static allowlist can't see either.
-# This canary probes the active Aliyun free-quota pairs with a synthetic one-token
+# This canary probes the active Aliyun free-quota pairs with a synthetic 16-token
 # request. It also warns when the registry snapshot is stale (>21d → re-audit console).
 #
 # Runs ON server 47 (has the keys + venv + deployed module). Exit 1 on any flag so a
@@ -35,9 +35,7 @@ ALERTS="${LLM_ROUTER_ALERTS:-/www/wwwroot/cretas/logs/llm-canary-alerts.log}"
     echo "LLM CANARY INSTRUMENT DEAD $(date '+%F %T') reason=cron-common-missing — scripts/cron/cron-common.sh 没装 (装序: 先 cron/ 再本脚本), 本次读数作废" >> "$ALERTS"
     echo "LLM CANARY INSTRUMENT DEAD reason=cron-common-missing" >&2; exit 2; }
 cron_pin_path
-if [[ "${1:-}" == --scheduled || "$PYDIR" == /www/wwwroot/cretas/code/backend/python && $# == 0 ]]; then
-    cron_shared_probe_limit "$ALERTS" "LLM CANARY" || exit 2
-fi
+cron_shared_probe_limit "$ALERTS" "LLM CANARY" || exit 2
 cron_require_cmds "$ALERTS" "LLM CANARY" systemctl grep date
 cd "$PYDIR" || cron_dead "$ALERTS" "LLM CANARY" "pydir-missing" "no $PYDIR"
 cron_activate_venv "$PYDIR/venv-current/bin/activate" "$ALERTS" "LLM CANARY"
@@ -56,6 +54,8 @@ done
 [ "$n_keys" -gt 0 ] || cron_dead "$ALERTS" "LLM CANARY" "no-llm-keys-in-service-environ" \
     "cretas-python 没有配置非空的阿里云 API key，探针无法读数"
 
+# Choice-only GLM grant for this isolated audit process.
+export AI_DECISION_GLM_ENABLED=1
 out=$(python - <<'PY'
 import sys, os, datetime, traceback
 # 🔴 未捕获异常 ⇒ INSTRUMENT DEAD + exit 2, ⛔ 不是 python 默认的 rc=1 —— 2026-09-06 首跑
@@ -71,11 +71,14 @@ import httpx
 # EgressRedactionError and prevents the instrument from starting.
 import common.llm_router as r
 
-from common.llm_probe import decision_pairs
+from common.llm_probe import decision_pairs, audit_pairs, reserve, log_response
 from aliyun_switch import aliyun_enabled
 
-pairs = ([pair for pair in r._ALIYUN_FREE_QUOTA if r._refuse_reason(*pair) is None]
-         if aliyun_enabled() else decision_pairs(r._ALIYUN_FREE_QUOTA))
+if "PROBE_ALERT_FILE" in os.environ:
+    pairs = audit_pairs(billing=True)
+else:
+    pairs = ([pair for pair in r._ALIYUN_FREE_QUOTA if r._refuse_reason(*pair) is None]
+             if aliyun_enabled() else decision_pairs(r._ALIYUN_FREE_QUOTA))
 # 🔴 端点/密钥**只**从 router 自己的 _provider_config 取 (形态 D): 原来这里抄了一份 5 账号的
 #    CFG 表, 注册表换成 aistore/deepseek/zhipu 之后 `CFG[account]` 当场 KeyError。
 #    _provider_config 对未知账号返回 ("", "") —— base 空 = UNKNOWN-PROVIDER, key 空 = NO-KEY,
@@ -98,19 +101,16 @@ with httpx.Client(timeout=30.0) as cli:
         if not key:
             flags.append(f"{account}/{model}: NO-KEY(LLM_{account.upper()}_API_KEY)"); continue
         payload = {"model": model, "messages": [{"role": "user", "content": "hi"}],
-                   "max_tokens": 1, "enable_thinking": False}
+                   "max_tokens": 16}
         hdr = {"Authorization": f"Bearer {key}"}
-        result = "ERR unknown"
-        # Retry once on transient timeout/network error so a blip doesn't cry wolf —
-        # only a PERSISTENT bad status (real toggle flip / retired model) should flag.
-        for attempt in (1, 2):
-            try:
-                resp = cli.post(f"{base}/chat/completions", headers=hdr, json=payload)
-                result = _classify(resp.status_code, resp.text)
-                break                                      # got a real HTTP status → trust it
-            except Exception as e:
-                result = f"ERR {type(e).__name__} (x{attempt})"
-                # transient (timeout/connection) → retry once; a 2nd failure flags
+        if "PROBE_ALERT_FILE" in os.environ:
+            reserve("billing", 5, account, model)
+        try:
+            resp = cli.post(f"{base}/chat/completions", headers=hdr, json=payload)
+            log_response(account, model, resp)
+            result = _classify(resp.status_code, resp.text)
+        except Exception as e:
+            result = f"ERR {type(e).__name__} (x1)"
         if result is None:
             safe += 1
         else:
@@ -150,6 +150,7 @@ printf '%s\n' "$out"
 #    ⛔ 不许按 rc 落进 FLAGGED —— 2026-09-06 首跑 `KeyError: 'aistore'` 就是这么被记成
 #    「FLAGGED rc=1」的。python 侧 excepthook 已把未捕获异常改成 exit 2, 这里是第二道。
 case "$out" in
+    *"NOT-MEASURED rc=2 reservation failed"*) cron_dead "$ALERTS" "LLM CANARY" reservation-failed "NOT-MEASURED rc=2" ;;
     *"[canary "*) ;;
     *) cron_dead "$ALERTS" "LLM CANARY" "probe-crashed" \
            "python 探针没打出 [canary …] 抬头 (rc=$rc) —— 崩在判定之前, 见 crontab 指向的日志" ;;
@@ -163,8 +164,8 @@ if [ "$rc" -ne 0 ]; then
     echo "LLM CANARY FLAGGED rc=$rc $(date '+%F %T') — $([ "$rc" -eq 3 ] && echo '注册表快照过期(>21d), 重扫控制台' || echo '有条目非 billing-safe, 看日志逐条核对')" >> "$ALERTS"
 fi
 exit "$rc"
-# ── crontab (install on server 47, weekly Mon 09:00) ──
-#   0 9 * * 1 bash /www/wwwroot/cretas/code/scripts/deploy/llm-router-billing-canary.sh \
+# ── crontab (install on server 47, weekly Mon 08:00) ──
+#   0 8 * * 1 bash /www/wwwroot/cretas/code/scripts/deploy/llm-router-billing-canary.sh --scheduled \
 #     >> /www/wwwroot/cretas/logs/llm-canary.log 2>&1
 #   ⛔ 不要再接 `|| echo "LLM canary FLAGGED"`: 那会把 rc=2(崩了/venv 不在)和 rc=1(真 FLAGGED)
 #      写成同一句话 —— 2026-08-03 ~ 08-31 就是这么把 5 次崩溃记成 5 次账单告警的。
