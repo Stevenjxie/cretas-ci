@@ -90,15 +90,25 @@ public class AiTurnAuditRowWriter {
         String text = response == null ? null : response.getFormattedText();
         if (text == null || text.isBlank()) text = response == null ? null : response.getMessage();
         int length = text == null ? 0 : text.codePointCount(0, text.length());
+        ReplyType type = replyType(response, intentCode, terminalStatus);
+        if (type != ReplyType.EMPTY && Boolean.TRUE.equals(response == null ? null : response.getDegraded())) type = ReplyType.DEGRADED;
+        return record(factoryId, userId, intentCode, sessionId, success, reason, responseTimeMs, type, length);
+    }
+
+    public static ReplyType replyType(IntentExecuteResponse response, String intentCode, String terminalStatus) {
+        String status = response == null ? null : response.getStatus();
+        String text = response == null ? null : response.getFormattedText();
+        if (text == null || text.isBlank()) text = response == null ? null : response.getMessage();
         ReplyType type;
         if (response == null) type = ReplyType.ERROR;
         else if (text == null || text.isBlank()) type = ReplyType.EMPTY;
-        else if (Boolean.TRUE.equals(response.getDegraded())) type = ReplyType.DEGRADED;
-        else if (!success) type = ReplyType.ERROR;
+        else if (failed(status) || failed(terminalStatus) || isPermissionDenial(status) || isPermissionDenial(terminalStatus)
+                || AiTurnToolTrace.snapshot().stream().anyMatch(entry -> AiTurnToolTrace.STATUS_REFUSED_PERMISSION.equals(entry.status())
+                || AiTurnToolTrace.STATUS_REFUSED_WRITE.equals(entry.status()))) type = ReplyType.ERROR;
         else if ("NEED_CLARIFICATION".equals(status) || "NEED_MORE_INFO".equals(status)) type = ReplyType.CLARIFY;
         else if (Boolean.TRUE.equals(response.getIntentRecognized()) || intentCode != null) type = ReplyType.EXECUTED;
         else type = ReplyType.GENERIC;
-        return record(factoryId, userId, intentCode, sessionId, success, reason, responseTimeMs, type, length);
+        return type;
     }
 
     private static boolean failed(String status) {
@@ -113,9 +123,11 @@ public class AiTurnAuditRowWriter {
         }
         try {
             String corrId = AiDecisionTrace.current().corrId();
-            log.info("[ai-turn] corr={} replyType={} replyLength={}", corrId, type, length);
+            String diagnosticReason = AiDecisionTrace.current().reason();
+            log.info("[ai-turn] corr={} replyType={} replyLength={} degradedReason={}", corrId, type, length, diagnosticReason);
             AIAuditLog row = AIAuditLog.builder()
                     .corrId(corrId)
+                    .degradedReason(diagnosticReason)
                     .replyType(type)
                     .replyLength(length)
                     .factoryId(factoryId)

@@ -11,6 +11,8 @@ import java.util.Map;
 public final class AiDecisionTrace {
     private volatile String corrId;
     private volatile String reason;
+    private volatile Boolean finalDegraded;
+    private volatile String resolvedIntent;
 
     public static AiDecisionTrace current() {
         AiTurnLlmUsage.State state = AiTurnLlmUsage.currentTurn();
@@ -18,6 +20,8 @@ public final class AiDecisionTrace {
     }
 
     public String corrId() { return corrId; }
+    public String reason() { return reason; }
+    public String resolvedIntent() { return resolvedIntent; }
 
     public void received(String id, Boolean degraded, String code) {
         // Keep the failing hop even if a subsequent decision succeeds.
@@ -39,20 +43,38 @@ public final class AiDecisionTrace {
                 timeout();
                 return;
             }
+            if (cause instanceof io.github.resilience4j.circuitbreaker.CallNotPermittedException) {
+                reason = "BREAKER_OPEN";
+                return;
+            }
         }
     }
 
     public void label(IntentExecuteResponse reply) {
-        if (reason == null || reply == null) return;
+        label(reply, reply == null ? null : reply.getIntentCode());
+    }
+
+    public void label(IntentExecuteResponse reply, String resolvedIntent) {
+        if (reply == null) return;
+        String intent = reply.getIntentCode() != null ? reply.getIntentCode() : resolvedIntent;
+        finalDegraded = reason != null && AiTurnAuditRowWriter.replyType(reply, intent, null)
+                != com.cretas.aims.entity.AIAuditLog.ReplyType.EXECUTED;
+        if (!finalDegraded) {
+            reply.setDegraded(null);
+            reply.setDegradedReason(null);
+            reply.setDegradedNotice(null);
+            return;
+        }
         reply.setDegraded(true);
         reply.setDegradedReason(reason);
         reply.setDegradedNotice(AiOutputLanguage.degradedNotice(RequestLocaleContext.currentLanguage()));
     }
 
-    public Object event(String name, Object data) {
+    public Object event(String name, Object data, String resolvedIntent) {
+        if (resolvedIntent != null) this.resolvedIntent = resolvedIntent;
         if (reason == null) return data;
-        if ("result".equals(name) && data instanceof IntentExecuteResponse reply) label(reply);
-        if (("complete".equals(name) || "error".equals(name)) && data instanceof Map<?, ?> fields) {
+        if ("result".equals(name) && data instanceof IntentExecuteResponse reply) label(reply, resolvedIntent);
+        if (("error".equals(name) || ("complete".equals(name) && !Boolean.FALSE.equals(finalDegraded))) && data instanceof Map<?, ?> fields) {
             var copy = new LinkedHashMap<Object, Object>(fields);
             copy.put("degraded", true);
             copy.put("degradedReason", reason);

@@ -120,7 +120,15 @@ class AiTurnAuditWiringContractTest {
                         new org.springframework.web.client.RestTemplate(), pythonUrl, "fixture");
                 matcher.match(com.cretas.aims.dto.intent.PythonIntentMatchRequest.builder()
                         .factoryId("F-AUDIT").query(input.getUserInput()).build());
-                answer = IntentExecuteResponse.builder().intentCode(INTENT).status("COMPLETED")
+                if (Boolean.TRUE.equals(input.getContext().get("fixtureTool"))) {
+                    var invocation = ToolInvocationEntry.Invocation.of(
+                                    ToolInvocationEntry.Site.TOOL_DISPATCH_B, tool, new ToolCall(), input.getContext())
+                            .readOnly(new WriteGuardService()).role(Optional::empty);
+                    ToolInvocationEntry.invoke(invocation);
+                }
+                boolean resolvedOnly = Boolean.TRUE.equals(input.getContext().get("fixtureResolvedOnly"));
+                if (resolvedOnly) stream.noteStreamedIntent(emitter, INTENT);
+                answer = IntentExecuteResponse.builder().intentCode(resolvedOnly ? null : INTENT).status((String) input.getContext().getOrDefault("fixtureStatus", "COMPLETED"))
                         .message((String) input.getContext().get("fixtureReply")).build();
             } else if (earlyDenial) {
                 answer = IntentExecuteResponse.builder().status("NO_PERMISSION").intentCode(INTENT).message(DENIAL).build();
@@ -356,19 +364,64 @@ class AiTurnAuditWiringContractTest {
         try {
             logger.setLevel(ch.qos.logback.classic.Level.INFO);
             String reply = "privateB879📦";
-            AIAuditLog row = execute(sse, Map.of("fixtureReply", reply), "COMPLETED");
+            AIAuditLog row = execute(sse, Map.of("fixtureReply", reply, "fixtureStatus", "NEED_CLARIFICATION", "expectDegraded", true), "NEED_CLARIFICATION");
             assertThat(row.getCorrId()).isEqualTo("b879-123");
+            assertThat(row.getDegradedReason()).isEqualTo("ROUTES_EXHAUSTED");
             assertThat(row.getReplyType()).isEqualTo(AIAuditLog.ReplyType.DEGRADED);
             assertThat(row.getReplyLength()).isEqualTo(reply.codePointCount(0, reply.length()));
             assertThat(JSON.writeValueAsString(row)).doesNotContain("privateB879");
             assertThat(appender.list).extracting(e -> e.getFormattedMessage())
-                    .anySatisfy(line -> assertThat(line).contains("corr=b879-123", "replyType=DEGRADED"))
+                    .anySatisfy(line -> assertThat(line).contains("corr=b879-123", "replyType=DEGRADED", "degradedReason=ROUTES_EXHAUSTED"))
                     .allSatisfy(line -> assertThat(line).doesNotContain("privateB879"));
         } finally {
             logger.detachAppender(appender);
             logger.setLevel(original);
             appender.stop();
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void recoveredExecutionSuppressesNoticeButKeepsDiagnostic(boolean sse) throws Exception {
+        enqueueCompletion("""
+                {"success":true,"data":{},"corrId":"b879-recovered","degraded":true,"degradedReason":"ROUTES_EXHAUSTED"}
+                """);
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(AiTurnAuditRowWriter.class);
+        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            AIAuditLog row = execute(sse, Map.of("fixtureReply", "recovered", "fixtureTool", true), "COMPLETED");
+            assertThat(row.getReplyType()).isEqualTo(AIAuditLog.ReplyType.EXECUTED);
+            assertThat(row.getDegradedReason()).isEqualTo("ROUTES_EXHAUSTED");
+            assertThat(row.getToolCalls()).contains("\"status\":\"OK\"");
+            assertThat(appender.list).extracting(e -> e.getFormattedMessage())
+                    .anySatisfy(line -> assertThat(line).contains("replyType=EXECUTED", "degradedReason=ROUTES_EXHAUSTED"));
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void normalExecutionHasNoNoticeOrDiagnostic(boolean sse) throws Exception {
+        enqueueCompletion("{\"success\":true,\"data\":{},\"corrId\":\"b879-normal\"}");
+        AIAuditLog row = execute(sse, Map.of("fixtureReply", "normal"), "COMPLETED");
+        assertThat(row.getReplyType()).isEqualTo(AIAuditLog.ReplyType.EXECUTED);
+        assertThat(row.getDegradedReason()).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void recoveredResolvedIntentWithoutReplyCodeIsExecuted(boolean sse) throws Exception {
+        enqueueCompletion("""
+                {"success":true,"data":{},"corrId":"b879-resolved","degraded":true,"degradedReason":"ROUTES_EXHAUSTED"}
+                """);
+        AIAuditLog row = execute(sse, Map.of("fixtureReply", "recovered", "fixtureTool", true,
+                "fixtureResolvedOnly", true), "COMPLETED");
+        assertThat(row.getReplyType()).isEqualTo(AIAuditLog.ReplyType.EXECUTED);
+        assertThat(row.getDegradedReason()).isEqualTo("ROUTES_EXHAUSTED");
     }
 
     @ParameterizedTest
@@ -402,6 +455,16 @@ class AiTurnAuditWiringContractTest {
         });
     }
 
+    @org.junit.jupiter.api.Test
+    void breakerOpenIsRecordedAsDecisionFailure() {
+        var trace = new com.cretas.aims.ai.audit.AiDecisionTrace();
+        var breaker = io.github.resilience4j.circuitbreaker.CircuitBreaker.ofDefaults("test");
+        trace.checkTimeout(io.github.resilience4j.circuitbreaker.CallNotPermittedException.createCallNotPermittedException(breaker));
+        var reply = IntentExecuteResponse.builder().status("NEED_CLARIFICATION").message("clarify").build();
+        trace.label(reply);
+        assertThat(reply.getDegradedReason()).isEqualTo("BREAKER_OPEN");
+    }
+
     private void enqueueCompletion(String body) {
         python.enqueue(new MockResponse().setHeader("Content-Type", "application/json")
                 .setHeader("X-LLM-Provider", "deepseek").setBody(body));
@@ -420,7 +483,7 @@ class AiTurnAuditWiringContractTest {
         result.andExpect(status().isOk());
         if (context.get("fixtureReply") instanceof String reply) {
             String wire = result.andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
-            if (reply.isEmpty()) assertThat(wire).doesNotContain("\"degraded\"", "degradedNotice");
+            if (!Boolean.TRUE.equals(context.get("expectDegraded"))) assertThat(wire).doesNotContain("\"degraded\":true", "degradedNotice");
             else assertThat(wire).contains("\"degraded\":true", "ROUTES_EXHAUSTED", "degradedNotice", "AI 服务降级");
         }
         if (context.containsKey("cacheHit")) {

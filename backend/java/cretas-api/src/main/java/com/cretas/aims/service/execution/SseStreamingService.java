@@ -3152,7 +3152,7 @@ public class SseStreamingService {
 
     private void writeWireEvent(SseEmitter emitter, String eventName, Object data,
                                 F006BossQuestionClient.Cancellation cancellation) throws IOException {
-        data = AiDecisionTrace.current().event(eventName, data);
+        data = AiDecisionTrace.current().event(eventName, data, streamedIntentCode.get(emitter));
         String json;
         try {
             json = objectMapper.writeValueAsString(priceMaskedWire(eventName, data));

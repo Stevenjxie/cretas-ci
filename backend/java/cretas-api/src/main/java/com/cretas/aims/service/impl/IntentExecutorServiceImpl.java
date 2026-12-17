@@ -82,7 +82,9 @@ public class IntentExecutorServiceImpl implements IntentExecutorService {
             }
             // Measure the same sanitized answer the controller sends.
             com.cretas.aims.service.execution.CustomerTextSanitizer.sanitize(response);
-            AiDecisionTrace.current().label(response);
+            String resolvedIntent = request != null && request.getIntentCode() != null ? request.getIntentCode()
+                    : AiDecisionTrace.current().resolvedIntent();
+            AiDecisionTrace.current().label(response, resolvedIntent);
             populateConversationRound(factoryId, userId, request, response);
             recordFactoryTrace(factoryId, userId, userRole, response, startedNanos);
             return response;
@@ -102,7 +104,8 @@ public class IntentExecutorServiceImpl implements IntentExecutorService {
         }
         try {
             String intentCode = response != null && response.getIntentCode() != null
-                    ? response.getIntentCode() : (request == null ? null : request.getIntentCode());
+                    ? response.getIntentCode() : (request != null && request.getIntentCode() != null
+                    ? request.getIntentCode() : AiDecisionTrace.current().resolvedIntent());
             String sessionId = response != null && response.getSessionId() != null
                     ? response.getSessionId() : (request == null ? null : request.getSessionId());
             turnAuditRowWriter.recordOutcome(factoryId, userId, intentCode, sessionId, response, null,

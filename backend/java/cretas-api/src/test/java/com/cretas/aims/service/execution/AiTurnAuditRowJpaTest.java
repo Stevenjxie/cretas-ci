@@ -171,7 +171,8 @@ class AiTurnAuditRowJpaTest {
         assertThat(rows).hasSize(1);
         AIAuditLog row = rows.get(0);
         assertThat(row.getCorrId()).isEqualTo("b879-pg");
-        assertThat(row.getReplyType()).isEqualTo(AIAuditLog.ReplyType.DEGRADED);
+        assertThat(row.getReplyType()).isEqualTo(AIAuditLog.ReplyType.EXECUTED);
+        assertThat(row.getDegradedReason()).isEqualTo("FALLBACK_TIMEOUT");
         assertThat(row.getReplyLength()).isEqualTo(5);
         assertThat(row.getIntentCode()).isEqualTo("MATERIAL_BATCH_QUERY");
         assertThat(row.getFactoryId()).isEqualTo(factoryId);

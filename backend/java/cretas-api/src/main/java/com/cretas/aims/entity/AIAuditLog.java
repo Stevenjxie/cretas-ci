@@ -183,6 +183,9 @@ public class AIAuditLog extends BaseEntity {
     @Column(name = "corr_id", length = 100)
     private String corrId;
 
+    @Column(name = "degraded_reason", length = 32)
+    private String degradedReason;
+
     public enum ReplyType { EXECUTED, CLARIFY, GENERIC, DEGRADED, EMPTY, ERROR }
 
     @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)
