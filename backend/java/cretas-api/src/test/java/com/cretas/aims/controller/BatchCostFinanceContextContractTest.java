@@ -8,6 +8,9 @@ import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.security.PriceMaskResolver;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.PriceFieldResponseAdvice;
+import com.cretas.aims.dto.yield.BatchYieldDTO;
+import com.cretas.aims.dto.yield.StepYieldDTO;
 import com.cretas.aims.service.MobileService;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.production.FormalFinishedOutputScope;
@@ -26,6 +29,7 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
 import java.math.BigDecimal;
 import java.util.Optional;
+import java.util.List;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -42,16 +46,21 @@ class BatchCostFinanceContextContractTest {
         @Bean PriceMaskResolver resolver(MobileService m, UserRepository u, PermissionService p) { return new PriceMaskResolver(m, u, p); }
         @Bean OrderCostBreakdownService costs() { return mock(OrderCostBreakdownService.class); }
         @Bean YieldReportService yield() { return mock(YieldReportService.class); }
+        @Bean YieldReportController yieldController(YieldReportService service) { return new YieldReportController(service); }
+        @Bean PriceFieldResponseAdvice priceAdvice() { return new PriceFieldResponseAdvice(); }
         @Bean ProductionBatchRepository batches() { return mock(ProductionBatchRepository.class); }
         @Bean ProductionBatchCostController controller(YieldReportService y, OrderCostBreakdownService c,
                 PriceMaskResolver r, ProductionBatchRepository b) { return new ProductionBatchCostController(y, c, r, b); }
     }
     @Autowired WebApplicationContext context;
     @MockBean FormalFinishedOutputScope scope;
+    @MockBean com.cretas.aims.service.quality.QualityDefectItemService defectItems;
+    @MockBean com.cretas.aims.service.OssEvidencePreview evidencePreview;
     @Autowired MobileService mobile;
     @Autowired UserRepository users;
     @Autowired PermissionService permissions;
     @Autowired OrderCostBreakdownService costs;
+    @Autowired YieldReportService yieldService;
 
     @Test void controllerUsesFinancePermissionForBatchAmounts() throws Exception {
         MockMvc mvc = MockMvcBuilders.webAppContextSetup(context).build();
@@ -95,5 +104,29 @@ class BatchCostFinanceContextContractTest {
         assertNull(dto.getPerBoxCost()); assertNull(dto.getKnownCostSubtotal()); assertNull(dto.getKnownPerBoxCost());
         assertNull(dto.getByproductCredit()); assertNull(dto.getNetTotalCost()); assertNull(dto.getNetPerBoxCost());
         assertNull(dto.getSellablePerBoxCost());
+    }
+
+    @Test void yieldEndpointMasksStepAmountsForPriceOnlyAndViewer() throws Exception {
+        var user = new User(); user.setId(8L); user.setFactoryId("F006");
+        when(users.findByIdAndFactoryId(8L, "F006")).thenReturn(Optional.of(user));
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 8L, "F006", "production_manager");
+        when(yieldService.getYield("F006", 15L)).thenAnswer(inv -> BatchYieldDTO.builder()
+                .totalLaborCost(new BigDecimal("52"))
+                .steps(List.of(StepYieldDTO.builder().laborCost(new BigDecimal("52"))
+                        .stepCost(new BigDecimal("52")).totalWorkers(2).build())).build());
+        var mvc = MockMvcBuilders.webAppContextSetup(context).build();
+        for (boolean price : List.of(true, false)) {
+            when(permissions.hasPermission(user, "procurement:price:view")).thenReturn(price);
+            when(permissions.hasPermission(user, "finance:read_write")).thenReturn(false);
+            mvc.perform(get("/api/mobile/F006/production/batches/15/yield")
+                            .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.steps[0].laborCost").doesNotExist())
+                    .andExpect(jsonPath("$.data.steps[0].stepCost").doesNotExist())
+                    .andExpect(jsonPath("$.data.steps[0].totalWorkers").value(2));
+        }
+        when(permissions.hasPermission(user, "finance:read_write")).thenReturn(true);
+        mvc.perform(get("/api/mobile/F006/production/batches/15/yield")
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.steps[0].laborCost").value(52));
     }
 }
