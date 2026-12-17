@@ -3,9 +3,7 @@ package com.cretas.aims.service.outsource;
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.enums.MaterialBatchStatus;
 import com.cretas.aims.repository.MaterialBatchRepository;
-import com.cretas.aims.service.gate.MaterialBatchStateGate;
 import org.junit.jupiter.api.Test;
-import org.mockito.MockedStatic;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
@@ -24,12 +22,9 @@ class OutsourceExhaustionContractTest {
         assertEquals(MaterialBatchStatus.DEPLETED, normal.getStatus());
         verify(repo).save(normal);
 
-        // Simulate a status transition after admission to exercise the defensive exhaustion rule.
+        // Return can exhaust a held batch; the hold must survive.
         MaterialBatch held = batch(MaterialBatchStatus.INSPECTING);
-        try (MockedStatic<MaterialBatchStateGate> gate = mockStatic(MaterialBatchStateGate.class)) {
-            ReflectionTestUtils.invokeMethod(service, "consumeOutsourceBatch", held, BigDecimal.ONE);
-            gate.verify(() -> MaterialBatchStateGate.assertUsable(held));
-        }
+        ReflectionTestUtils.invokeMethod(service, "consumeOutsourceBatch", held, BigDecimal.ONE);
         assertEquals(MaterialBatchStatus.INSPECTING, held.getStatus());
         verify(repo).save(held);
     }

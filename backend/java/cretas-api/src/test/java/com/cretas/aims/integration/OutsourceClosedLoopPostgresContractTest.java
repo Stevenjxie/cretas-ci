@@ -265,9 +265,9 @@ class OutsourceClosedLoopPostgresContractTest {
         assertThat(holds.freeze(F, osRawNo, "PG 扣留", USER).held()).isTrue();
         assertThat(status(osRaw)).isEqualTo(MaterialBatchStatus.INSPECTING.name());
         BigDecimal heldQuantity = current(osRaw);
-        assertThatThrownBy(() -> outsource.returnMaterial(F, orderId, lineId,
-                new MaterialReturnRequest("HELD-RETURN", null, List.of(new BatchQuantity(osRaw, BigDecimal.ONE))), USER))
-                .isInstanceOf(BusinessException.class).hasFieldOrPropertyWithValue("errorCode", "MATERIAL_BATCH_INSPECTING");
+        int heldOutputs = count("select count(*) from finished_goods_batches where factory_id = ?");
+        int heldMoves = count("select count(*) from outsource_movements where factory_id = ?");
+        int heldConsumptions = count("select count(*) from material_consumptions where factory_id = ?");
         assertThatThrownBy(() -> outsource.registerLoss(F, orderId, lineId,
                 new LossRequest("HELD-LOSS", null, List.of(new BatchQuantity(osRaw, BigDecimal.ONE)), "损耗"), USER))
                 .isInstanceOf(BusinessException.class).hasFieldOrPropertyWithValue("errorCode", "MATERIAL_BATCH_INSPECTING");
@@ -277,6 +277,9 @@ class OutsourceClosedLoopPostgresContractTest {
                 .isInstanceOf(BusinessException.class).hasFieldOrPropertyWithValue("errorCode", "MATERIAL_BATCH_INSPECTING");
         assertThat(current(osRaw)).isEqualByComparingTo(heldQuantity);
         assertThat(status(osRaw)).isEqualTo(MaterialBatchStatus.INSPECTING.name());
+        assertThat(count("select count(*) from finished_goods_batches where factory_id = ?")).isEqualTo(heldOutputs);
+        assertThat(count("select count(*) from outsource_movements where factory_id = ?")).isEqualTo(heldMoves);
+        assertThat(count("select count(*) from material_consumptions where factory_id = ?")).isEqualTo(heldConsumptions);
         MaterialBatch held = batches.findById(osRaw).orElseThrow();
         held.setStatus(MaterialBatchHoldService.releaseTarget(held, MaterialBatchStatus.AVAILABLE));
         batches.saveAndFlush(held);
@@ -1267,6 +1270,60 @@ class OutsourceClosedLoopPostgresContractTest {
                     || (fee.getCellType() == org.apache.poi.ss.usermodel.CellType.STRING && fee.getStringCellValue().isEmpty()))
                     .as("masked fee cell must be empty").isTrue();
         }
+    }
+
+    @Test
+    @Order(99)
+    void expiredAvailableBookkeepingSucceedsAndBlockedReceiveAndLossRollBack() {
+        batch("OS-GATE-R2", "MT-RAW", "10", "kg", "2.00");
+        OrderDetail d = outsource.create(F, new CreateOrderRequest("OS-SUP", LocalDate.now().plusDays(7), "gate-r2",
+                List.of(new CreateLineRequest("WHOLE", null, null, "FINISHED", "OS-FIN", "包",
+                        new BigDecimal("10"), new BigDecimal("0.60"), null))), USER);
+        String orderId = d.id();
+        String lineId = d.lines().get(0).id();
+        outsource.release(F, orderId, USER);
+        outsource.issue(F, orderId, lineId, new IssueRequest("R2-ISSUE", null,
+                List.of(new BatchQuantity("OS-GATE-R2", new BigDecimal("10")))), USER);
+        String os = jdbc.queryForObject("select id from material_batches where factory_id = ? and source_doc_type = 'OUTSOURCE_ISSUE' and source_doc_id = ?", String.class, F, lineId);
+        jdbc.update("update material_batches set status = 'AVAILABLE', expire_date = ? where id = ?", LocalDate.now().minusDays(2), os);
+        int outputs = count("select count(*) from finished_goods_batches where factory_id = ?");
+        int moves = count("select count(*) from outsource_movements where factory_id = ?");
+        int consumptions = count("select count(*) from material_consumptions where factory_id = ?");
+        for (String blocked : List.of("SCRAPPED", "INSPECTING")) {
+            jdbc.update("update material_batches set status = ? where id = ?", blocked, os);
+            assertThatThrownBy(() -> outsource.receive(F, orderId, lineId,
+                    new ReceiveRequest("R2-BLOCK-R-" + blocked, null, BigDecimal.ONE, BigDecimal.ZERO,
+                            List.of(new BatchQuantity(os, BigDecimal.ONE))), USER))
+                    .isInstanceOf(BusinessException.class).hasFieldOrPropertyWithValue("errorCode", "MATERIAL_BATCH_" + blocked);
+            assertThatThrownBy(() -> outsource.registerLoss(F, orderId, lineId,
+                    new LossRequest("R2-BLOCK-L-" + blocked, null, List.of(new BatchQuantity(os, BigDecimal.ONE)), "损耗"), USER))
+                    .isInstanceOf(BusinessException.class).hasFieldOrPropertyWithValue("errorCode", "MATERIAL_BATCH_" + blocked);
+            assertThat(current(os)).isEqualByComparingTo("10");
+            assertThat(status(os)).isEqualTo(blocked);
+            assertThat(count("select count(*) from finished_goods_batches where factory_id = ?")).isEqualTo(outputs);
+            assertThat(count("select count(*) from outsource_movements where factory_id = ?")).isEqualTo(moves);
+            assertThat(count("select count(*) from material_consumptions where factory_id = ?")).isEqualTo(consumptions);
+        }
+        jdbc.update("update material_batches set status = 'AVAILABLE' where id = ?", os);
+        outsource.receive(F, orderId, lineId, new ReceiveRequest("R2-RECEIVE", null, BigDecimal.ONE, BigDecimal.ZERO,
+                List.of(new BatchQuantity(os, new BigDecimal("2")))), USER);
+        assertThat(current(os)).isEqualByComparingTo("8");
+        assertThat(sumConsumption(os, "OUTSOURCE_RECEIVE")).isEqualByComparingTo("2");
+        assertThat(count("select count(*) from finished_goods_batches where factory_id = ?")).isEqualTo(outputs + 1);
+        outsource.registerLoss(F, orderId, lineId, new LossRequest("R2-LOSS", null,
+                List.of(new BatchQuantity(os, new BigDecimal("3"))), "损耗"), USER);
+        assertThat(current(os)).isEqualByComparingTo("5");
+        assertThat(sumConsumption(os, "OUTSOURCE_LOSS")).isEqualByComparingTo("3");
+        outsource.returnMaterial(F, orderId, lineId, new MaterialReturnRequest("R2-RETURN", null,
+                List.of(new BatchQuantity(os, new BigDecimal("4")))), USER);
+        assertThat(current(os)).isEqualByComparingTo("1");
+        assertThat(used("OS-GATE-R2")).isEqualByComparingTo("6");
+        assertThat(jdbc.queryForObject("select count(*) from outsource_movements where line_id = ? and movement_type in ('RECEIVE','CONSUME','LOSS','MATERIAL_RETURN')", Integer.class, lineId)).isEqualTo(4);
+        jdbc.update("update material_batches set status = 'INSPECTING' where id = ?", os);
+        outsource.returnMaterial(F, orderId, lineId, new MaterialReturnRequest("R2-HELD-RETURN", null,
+                List.of(new BatchQuantity(os, BigDecimal.ONE))), USER);
+        assertThat(current(os)).isEqualByComparingTo("0");
+        assertThat(status(os)).isEqualTo("INSPECTING");
     }
 
     private void seed() {

@@ -605,6 +605,7 @@ public class OutsourceService {
                             "OUTSOURCE_CONSUMPTION_DUPLICATED", c.batchId());
                 }
                 MaterialBatch os = lockOutsourceBatch(factoryId, line, c.batchId());
+                com.cretas.aims.service.gate.MaterialBatchStateGate.assertReportable(os);
                 assertWithinBalance(os, c.quantity(), "耗用");
                 consumedBatches.add(os);
                 consumedQty.add(c.quantity());
@@ -1353,6 +1354,7 @@ public class OutsourceService {
         String requestId = trimToNull(req.clientRequestId());
         for (BatchQuantity it : items) {
             MaterialBatch os = lockOutsourceBatch(factoryId, line, it.batchId());
+            com.cretas.aims.service.gate.MaterialBatchStateGate.assertReportable(os);
             assertWithinBalance(os, it.quantity(), "损耗");
             consumeOutsourceBatch(os, it.quantity());
             writeConsumption(factoryId, os, it.quantity(), SOURCE_LOSS, "委外损耗 " + order.getOrderNo() + ": " + reason, userId);
@@ -1912,7 +1914,6 @@ public class OutsourceService {
     }
 
     private void consumeOutsourceBatch(MaterialBatch os, BigDecimal q) {
-        com.cretas.aims.service.gate.MaterialBatchStateGate.assertUsable(os);
         os.setUsedQuantity(nz(os.getUsedQuantity()).add(q));
         if (os.getCurrentQuantity().signum() <= 0) {
             os.setStatus(MaterialBatchStatus.whenExhausted(os.getStatus(), MaterialBatchStatus.DEPLETED));

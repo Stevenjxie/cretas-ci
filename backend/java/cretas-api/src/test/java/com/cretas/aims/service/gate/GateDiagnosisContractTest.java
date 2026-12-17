@@ -134,6 +134,22 @@ class GateDiagnosisContractTest {
         assertTrue(d.howToResolve().contains("过期"));
     }
 
+    @Test
+    void availableBatchDiagnosisMatchesDateExpiryWriteGate() {
+        MaterialBatch batch = new MaterialBatch();
+        batch.setBatchNumber("RM-DATE");
+        batch.setStatus(MaterialBatchStatus.AVAILABLE);
+        batch.setExpireDate(com.cretas.aims.util.InventoryExpiry.today());
+        assertTrue(MaterialBatchStateGate.diagnose(batch).isEmpty());
+        batch.setExpireDate(com.cretas.aims.util.InventoryExpiry.today().minusDays(1));
+        GateDiagnosis preview = MaterialBatchStateGate.diagnose(batch).orElseThrow();
+        GateDiagnosis write = only(assertThrows(BusinessException.class, () -> MaterialBatchStateGate.assertUsable(batch)));
+        assertEquals("MATERIAL_BATCH_EXPIRED", preview.code());
+        assertEquals(write, preview);
+        batch.setStatus(MaterialBatchStatus.INSPECTING);
+        assertEquals("MATERIAL_BATCH_INSPECTING", MaterialBatchStateGate.diagnose(batch).orElseThrow().code());
+    }
+
     // ---------- 其余闸: 每个拒绝点 (withCode) 都必须带诊断, 且用的是本闸的 GateId ----------
 
     private record Wiring(String file, GateId gate, int sites) {}

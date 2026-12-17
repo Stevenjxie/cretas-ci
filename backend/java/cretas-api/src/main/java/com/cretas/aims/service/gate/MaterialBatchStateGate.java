@@ -69,10 +69,13 @@ public final class MaterialBatchStateGate {
 
     public static Optional<GateDiagnosis> diagnose(MaterialBatch batch) {
         MaterialBatchStatus st = batch == null ? null : batch.getStatus();
-        if (st == null || !st.blocksProduction()) {
-            return Optional.empty();
+        if (st != null && st.blocksProduction()) {
+            return Optional.of(diagnoseStatus(batch, st));
         }
-        return Optional.of(diagnoseStatus(batch, st));
+        if (batch != null && InventoryExpiry.isExpired(batch.getExpireDate(), InventoryExpiry.today())) {
+            return Optional.of(diagnoseStatus(batch, MaterialBatchStatus.EXPIRED));
+        }
+        return Optional.empty();
     }
 
     private static GateDiagnosis diagnoseStatus(MaterialBatch batch, MaterialBatchStatus st) {
