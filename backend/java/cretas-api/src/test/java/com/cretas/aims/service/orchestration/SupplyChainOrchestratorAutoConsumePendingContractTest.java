@@ -57,6 +57,7 @@ class SupplyChainOrchestratorAutoConsumePendingContractTest {
     @Mock private WarehouseResolver warehouseResolver;
     @Mock private FactorySettingsRepository factorySettingsRepository;
 
+    @Mock private com.cretas.aims.service.production.CompletionInspectionGuard completionInspectionGuard;
     @InjectMocks
     private SupplyChainOrchestrator orchestrator;
 
@@ -64,6 +65,7 @@ class SupplyChainOrchestratorAutoConsumePendingContractTest {
 
     @BeforeEach
     void setUp() {
+        ReflectionTestUtils.setField(orchestrator, "completionInspectionGuard", completionInspectionGuard);
         ReflectionTestUtils.setField(orchestrator, "warehouseResolver", warehouseResolver);
         // 不要求先结单的工厂才会走到批次完工自动扣料
         ReflectionTestUtils.setField(orchestrator, "disciplinePolicy",

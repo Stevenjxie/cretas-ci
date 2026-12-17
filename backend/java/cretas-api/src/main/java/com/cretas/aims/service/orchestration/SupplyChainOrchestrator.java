@@ -1220,7 +1220,7 @@ public class SupplyChainOrchestrator {
         if (incompleteBatches == 0 && (settlementMode || completionInspectionGuard.blocksAutomaticCompletion(batch.getFactoryId(), plan))) {
             // 纪律排查 A7: 本厂要求完工先结单 —— 批次全部完工也不替结单把计划改成完工, 计划保持原状态等「核对结单」
             // (结单会把计划改成完工、入成品库并发完工事件)。⛔ 不在这里自己改 COMPLETED。
-            log.info("批次全部完工, 本厂要求先结单, 计划不自动完工: PP={}, actualQty={}",
+            log.info("批次全部完工, 因结单要求或质检未完成，计划不自动完工: PP={}, actualQty={}",
                     plan.getPlanNumber(), plan.getActualQuantity());
         } else if (incompleteBatches == 0) {
             // 批次完工直接把计划结束, 不走结单: 返工计划没用掉的来源半成品占用在这里还回去
