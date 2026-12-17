@@ -1145,4 +1145,18 @@ class PriceFieldResponseAdviceTest {
         run(ApiResponse.success(com.cretas.aims.dto.yield.BatchYieldDTO.builder().steps(List.of(step)).build()));
         assertEquals(new BigDecimal("52"), step.getLaborCost());
     }
+
+    @Test
+    void batchDetailScopeHidesProductionCostFromPriceOnlyUser() throws Exception {
+        asUser(93L, true, false);
+        var batch = new com.cretas.aims.entity.ProductionBatch();
+        batch.setLaborCost(new BigDecimal("52"));
+        batch.setTotalCost(new BigDecimal("104"));
+        var method = com.cretas.aims.controller.ProcessingController.class
+                .getMethod("getBatchById", String.class, String.class);
+        advice.beforeBodyWrite(ApiResponse.success(batch), new org.springframework.core.MethodParameter(method, -1),
+                MediaType.APPLICATION_JSON, null, serverRequest, null);
+        assertNull(batch.getLaborCost());
+        assertNull(batch.getTotalCost());
+    }
 }
