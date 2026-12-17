@@ -125,7 +125,7 @@ class ArPostingConcurrentCustomerContractTest {
         if (onPostgres()) {
             jdbc.execute("DO $$ DECLARE r record; BEGIN "
                     + "FOR r IN SELECT conrelid::regclass AS t, conname FROM pg_constraint "
-                    + "WHERE contype = 'f' AND connamespace = 'public'::regnamespace LOOP "
+                    + "WHERE contype = 'f' AND connamespace = current_schema()::regnamespace LOOP "
                     + "EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.t, r.conname); END LOOP; END $$");
         } else {
             jdbc.execute("SET REFERENTIAL_INTEGRITY FALSE");

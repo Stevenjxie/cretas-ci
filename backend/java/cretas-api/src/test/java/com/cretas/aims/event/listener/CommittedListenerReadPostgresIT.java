@@ -116,13 +116,15 @@ class CommittedListenerReadPostgresIT {
         private final ThreadPoolTaskExecutor worker = new ThreadPoolTaskExecutor();
         private final JdbcTemplate jdbc;
         private final TransactionTemplate publisher;
+        private final com.cretas.aims.integration.PostgresTestScope scope =
+                new com.cretas.aims.integration.PostgresTestScope(false);
         private final String table = "listener_read_" + UUID.randomUUID().toString().replace("-", "");
         private final Thread publisherThread = Thread.currentThread();
         private final ConcurrentLinkedQueue<String> listenerReads = new ConcurrentLinkedQueue<>();
 
         Fixture() {
             var dataSource = new DriverManagerDataSource(
-                    System.getenv("CRETAS_WORKFLOW_PG_URL"),
+                    scope.url(),
                     System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_USER", "cretas_ci"),
                     System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", ""));
             jdbc = new JdbcTemplate(dataSource);
@@ -189,7 +191,7 @@ class CommittedListenerReadPostgresIT {
             try {
                 context.close();
             } finally {
-                jdbc.execute("DROP TABLE " + table);
+                scope.close();
             }
         }
     }

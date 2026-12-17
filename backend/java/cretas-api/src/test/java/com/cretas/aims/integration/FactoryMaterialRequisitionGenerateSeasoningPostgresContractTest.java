@@ -107,7 +107,7 @@ class FactoryMaterialRequisitionGenerateSeasoningPostgresContractTest {
         // This disposable target intentionally uses entity-generated DDL without production FK fixtures.
         jdbc.execute("DO $$ DECLARE r record; BEGIN "
                 + "FOR r IN SELECT conrelid::regclass AS t, conname FROM pg_constraint "
-                + "WHERE contype = 'f' AND connamespace = 'public'::regnamespace LOOP "
+                + "WHERE contype = 'f' AND connamespace = current_schema()::regnamespace LOOP "
                 + "EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.t, r.conname); END LOOP; END $$");
         // requisition_no 全局唯一, 单号按厂按天递增 —— 每条测试从干净的本厂开始
         jdbc.update("DELETE FROM factory_material_requisition_items WHERE requisition_id IN "

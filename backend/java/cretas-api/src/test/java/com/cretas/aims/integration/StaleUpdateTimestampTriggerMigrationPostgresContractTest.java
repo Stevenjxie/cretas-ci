@@ -70,6 +70,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         "spring.datasource.hikari.maximum-pool-size=8"
 })
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+@PostgresTestScope.RequiresPublic // V20261120_99 inspects triggers in public.
 class StaleUpdateTimestampTriggerMigrationPostgresContractTest {
 
     private static final String MIGRATION = "db/flyway/V20261120_99__drop_stale_update_timestamp_triggers.sql";

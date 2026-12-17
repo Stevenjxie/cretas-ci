@@ -1,0 +1,2 @@
+org.springframework.test.context.ContextCustomizerFactory=com.cretas.aims.integration.PostgresTestScope$Factory
+org.springframework.test.context.TestExecutionListener=com.cretas.aims.integration.PostgresTestScope$AuditingCleanup

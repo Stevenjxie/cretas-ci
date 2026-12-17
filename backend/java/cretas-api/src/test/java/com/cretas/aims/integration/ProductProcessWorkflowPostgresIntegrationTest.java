@@ -76,6 +76,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@PostgresTestScope.RequiresPublic
 class ProductProcessWorkflowPostgresIntegrationTest {
 
     private static final String FACTORY_ID = "WF-PG-F001";

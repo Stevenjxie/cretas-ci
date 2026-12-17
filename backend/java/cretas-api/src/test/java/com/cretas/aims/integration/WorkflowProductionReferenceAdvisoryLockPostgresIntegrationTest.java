@@ -33,8 +33,11 @@ class WorkflowProductionReferenceAdvisoryLockPostgresIntegrationTest {
     private static final String JAVA_LOCK_SQL =
             "SELECT pg_advisory_xact_lock(hashtextextended(CAST(? AS text), 0))";
 
+    private PostgresTestScope scope;
+
     @BeforeEach
     void applyProductionMigrations() throws Exception {
+        scope = new PostgresTestScope(true);
         try (Connection connection = openConnection();
              Statement statement = connection.createStatement()) {
             connection.setAutoCommit(true);
@@ -98,11 +101,9 @@ class WorkflowProductionReferenceAdvisoryLockPostgresIntegrationTest {
     }
 
     @AfterEach
-    void removeProductionMigrations() throws Exception {
-        try (Connection connection = openConnection();
-             Statement statement = connection.createStatement()) {
-            connection.setAutoCommit(true);
-            dropObjects(statement);
+    void removeProductionMigrations() {
+        if (scope != null) {
+            scope.close();
         }
     }
 
@@ -235,9 +236,9 @@ class WorkflowProductionReferenceAdvisoryLockPostgresIntegrationTest {
         statement.execute(sql);
     }
 
-    private static Connection openConnection() throws Exception {
+    private Connection openConnection() throws Exception {
         return DriverManager.getConnection(
-                DisposablePostgresTargetGuard.requireSafeUrl(requiredEnv("CRETAS_WORKFLOW_PG_URL")),
+                scope.url(),
                 requiredEnv("CRETAS_WORKFLOW_PG_USER"),
                 System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", ""));
     }

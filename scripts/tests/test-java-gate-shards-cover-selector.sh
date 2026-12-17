@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GUARDS=.github/workflows/java-gate-pr.yml,scripts/ci/shard-tests.py,scripts/ci/java-gate-fast-patterns.txt,scripts/ci/java-gate-pg-tests.txt,scripts/ci/java-gate-pg-tests-floor.txt,backend/java/cretas-api/src/test/java/**
+# GUARDS=.github/workflows/java-gate-pr.yml,scripts/ci/shard-tests.py,scripts/ci/java-gate-fast-patterns.txt,scripts/ci/java-gate-pg-tests.txt,scripts/ci/java-gate-pg-tests-floor.txt,backend/java/cretas-api/src/test/java/**,backend/java/cretas-api/src/test/resources/META-INF/spring.factories
 # 分片覆盖闸 (2026-11-10): fast-contracts / postgres-reversal-concurrency 拆成 4 片并行后,
 # 所有分片的并集必须 == 原选择器匹配到的集合, 分片之间不重叠。丢类或丢片必须变红。
 #
@@ -11,6 +11,7 @@ set -euo pipefail
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 exec python3 -I - "$ROOT_DIR" <<'PY'
 import fnmatch, os, re, subprocess, sys
+from pathlib import Path
 
 root = sys.argv[1]
 wf = open(os.path.join(root, ".github/workflows/java-gate-pr.yml"), encoding="utf-8").read()
@@ -31,8 +32,8 @@ def job_block(name):
 
 
 classes = set()
-for _, _, files in os.walk(test_root):
-    classes |= {f[:-5] for f in files if f.endswith(".java")}
+for directory, _, files in os.walk(test_root):
+    classes |= {os.path.relpath(os.path.join(directory, f[:-5]), test_root).replace(os.sep, ".") for f in files if f.endswith(".java")}
 if len(classes) < 500:
     sys.exit("FAIL: 只扫到 %d 个测试类, 仪器坏了" % len(classes))
 
@@ -42,7 +43,8 @@ def independent_full(listfile):
             if l.strip() and not l.lstrip().startswith("#")]
     full = set()
     for p in pats:
-        hit = {c for c in classes if fnmatch.fnmatchcase(c, p)}
+        candidates = classes if "." in p else {c.split(".")[-1] for c in classes}
+        hit = {c for c in candidates if fnmatch.fnmatchcase(c, p)}
         if not hit:
             sys.exit("FAIL: 清单模式 %s 没有匹配任何测试类" % p)
         full |= hit
@@ -66,6 +68,15 @@ def verdict(full, shards):
 
 
 problems = []
+# Every new Spring PG context inherits the factory, including classes outside the PG list.
+registration = Path(test_root).parent / "resources/META-INF/spring.factories"
+factory = "org.springframework.test.context.ContextCustomizerFactory=com.cretas.aims.integration.PostgresTestScope$Factory"
+if factory not in registration.read_text(encoding="utf-8").splitlines():
+    problems.append("missing PostgreSQL context isolation factory")
+for source in Path(test_root).rglob("*.java"):
+    if re.search(r"connamespace\s*=\s*'public'", source.read_text(encoding="utf-8")):
+        problems.append("FK cleanup must use the context schema: %s" % source)
+
 for job, listfile in JOBS.items():
     blk = job_block(job)
     m = re.search(r"shard:\s*\[([^\]]*)\]", blk)

@@ -110,7 +110,7 @@ class PlanCostVarianceReworkPostgresContractTest {
         tx = new TransactionTemplate(transactionManager);
         jdbc.execute("DO $$ DECLARE r record; BEGIN "
                 + "FOR r IN SELECT conrelid::regclass AS t, conname FROM pg_constraint "
-                + "WHERE contype = 'f' AND connamespace = 'public'::regnamespace LOOP "
+                + "WHERE contype = 'f' AND connamespace = current_schema()::regnamespace LOOP "
                 + "EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.t, r.conname); END LOOP; END $$");
         factory = "RW-" + UUID.randomUUID().toString().substring(0, 8);
         OrderCostBreakdownDTO breakdown = new OrderCostBreakdownDTO();

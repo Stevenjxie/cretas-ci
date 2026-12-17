@@ -80,7 +80,7 @@ class DisciplineBatchPostgresContractTest {
         jdbc.execute("""
                 DO $$ DECLARE r record; BEGIN
                   FOR r IN SELECT conrelid::regclass AS t, conname FROM pg_constraint
-                    WHERE contype = 'f' AND connamespace = 'public'::regnamespace
+                    WHERE contype = 'f' AND connamespace = current_schema()::regnamespace
                     AND conrelid::regclass::text IN ('material_batches','customers','sales_orders',
                         'sales_order_items','sales_delivery_items','sales_delivery_records','factory_thresholds')
                   LOOP EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.t, r.conname); END LOOP;

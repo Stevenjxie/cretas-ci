@@ -19,7 +19,6 @@ import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.Statement;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -102,6 +101,7 @@ class AutonomousGrantIssuePostgresContractTest {
 
     @MockBean ToolRegistry toolRegistry;
 
+    @Autowired javax.sql.DataSource dataSource;
     @Autowired AutonomousGrantController controller;
     @Autowired AutonomousGrantService grants;
     @Autowired AutonomousGrantIssuer issuer;
@@ -218,7 +218,7 @@ class AutonomousGrantIssuePostgresContractTest {
 
     @Test void aRoleChangeCommittedWhileIssuingWaitsOrIsSeen() throws Exception {
         // Order 1: the demotion holds the grantor's row; issuing waits for it and then sees it.
-        try (Connection demote = DriverManager.getConnection(url(), user(), password())) {
+        try (Connection demote = dataSource.getConnection()) {
             demote.setAutoCommit(false);
             try (Statement statement = demote.createStatement()) {
                 statement.executeUpdate("UPDATE users SET role_code = 'warehouse_manager' WHERE id = " + admin);
@@ -239,7 +239,7 @@ class AutonomousGrantIssuePostgresContractTest {
         Object issued = tx.execute(status -> {
             Object result = issueOnThisThread();
             CompletableFuture.runAsync(() -> {
-                try (Connection demote = DriverManager.getConnection(url(), user(), password());
+                try (Connection demote = dataSource.getConnection();
                      Statement statement = demote.createStatement()) {
                     statement.executeUpdate("UPDATE users SET role_code = 'warehouse_manager' WHERE id = " + admin);
                     demotion.complete(null);

@@ -561,7 +561,7 @@ class ProductProcessWorkflowRuntimePostgresIntegrationTest {
              Statement statement = connection.createStatement()) {
             connection.setAutoCommit(true);
             statement.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
-            statement.execute("SET search_path TO public");
+            statement.execute("RESET search_path");
         }
     }
 

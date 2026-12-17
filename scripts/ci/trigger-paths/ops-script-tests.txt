@@ -72,6 +72,7 @@ backend/java/*/src/test/java/**
 .github/workflows/jpa-gate-main.yml
 .github/workflows/tool-inventory-gate.yml
 backend/java/cretas-api/pom.xml
+backend/java/cretas-api/src/test/resources/META-INF/spring.factories
 .github/workflows/rn-gate.yml
 .github/workflows/web-admin-gate.yml
 .github/workflows/python-gate.yml
