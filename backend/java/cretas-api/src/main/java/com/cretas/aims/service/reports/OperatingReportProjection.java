@@ -84,8 +84,9 @@ public class OperatingReportProjection {
     // reveal profit order even with null amounts. Free text can also restate a hidden fact.
     private static final Set<String> NON_COST_SECTIONS = Set.of(
             "orders", "sales", "salespeople", "provinces", "aging", "inventory");
+    // totalExpense can include wages and cost of sales, even when no separate COST entry exists.
     private static final Set<String> NON_COST_INCOME = Set.of(
-            "income.totalRevenue", "income.totalExpense", "income.incomeTax", "income.pendingDraftVoucherCount");
+            "income.totalRevenue", "income.incomeTax", "income.pendingDraftVoucherCount");
 
     static OperatingReportSnapshot withoutCosts(OperatingReportSnapshot snapshot) {
         if (snapshot.sections() == null || snapshot.sections().stream()

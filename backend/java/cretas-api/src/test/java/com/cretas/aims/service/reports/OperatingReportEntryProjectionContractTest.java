@@ -167,6 +167,7 @@ class OperatingReportEntryProjectionContractTest {
                                 amount("profitHigh.P1.profit","榜首产品 毛利",15300))),
                         new OperatingReportSnapshot.Section("income","利润表",true,"月度",List.of(
                                 amount("income.totalRevenue","营业收入",94100), amount("income.totalCost","营业成本",71000),
+                                amount("income.totalExpense","期间费用",4200), amount("income.incomeTax","所得税",980),
                                 amount("income.netProfit","净利润",18900))),
                         new OperatingReportSnapshot.Section("labor","人工",true,"人工",List.of(
                                 amount("labor.amount","人工金额",7210)))),
@@ -176,7 +177,7 @@ class OperatingReportEntryProjectionContractTest {
                 .collect(java.util.stream.Collectors.toMap(OperatingReportSnapshot.Metric::id, metric -> metric));
         assertNull(metrics.get("margin.revenue").coverage());
         for (String id : List.of("margin.costedRevenue", "margin.cost", "margin.profit", "margin.rate",
-                "income.totalCost", "income.netProfit", "labor.amount")) {
+                "income.totalCost", "income.totalExpense", "income.netProfit", "labor.amount")) {
             var hidden = metrics.get(id);
             assertNull(hidden.value(), id);
             assertNull(hidden.previousValue(), id);
@@ -229,9 +230,9 @@ class OperatingReportEntryProjectionContractTest {
             String exported=new String(mvc.perform(get("/api/mobile/SYNTH-A/ai/reports/42/export").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, identity)
                     .header("Authorization","Bearer SYNTHETIC_TOKEN")).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray(), StandardCharsets.UTF_8);
             for (String text : List.of(detail, exported)) {
-                for (String value : List.of("91375元", "1234元", "90000元", "94100元"))
+                for (String value : List.of("91375元", "1234元", "90000元", "94100元", "980元"))
                     assertEquals(prices, text.contains(value), role + " sales " + value);
-                for (String value : List.of("89000元", "62000元", "27000元", "30%", "榜首产品", "7210元", "71000元", "18900元"))
+                for (String value : List.of("89000元", "62000元", "27000元", "30%", "榜首产品", "7210元", "71000元", "4200元", "18900元"))
                     assertEquals(allowed, text.contains(value), role + " cost " + value);
                 assertEquals(prices && !allowed, text.contains(OperatingReportCodec.COST_HIDDEN));
             }

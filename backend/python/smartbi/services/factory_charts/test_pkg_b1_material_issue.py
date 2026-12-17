@@ -69,7 +69,15 @@ async def test_finance_denial_reaches_both_blacklake_dashboard_gaps(monkeypatch)
     assert datasets == [] and errors == []
     assert {gap["id"] for gap in gaps if gap["missing"] == ["成本金额需财务权限，已隐藏"]} == {
         "blacklake-material-issue.cost-authorization", "blacklake-cost.cost-authorization"}
-    load.assert_awaited_once()
+    expected = next(gap for gap in gaps if gap["id"] == "blacklake-cost.cost-authorization")
+    monkeypatch.setattr(configured_source.snapshots, "has_configured_blacklake", AsyncMock(return_value=True))
+    for day, orders in [(1, [{"total_cost": 6789}]), (2, [])]:
+        load.return_value = SimpleNamespace(work_orders=orders)
+        period = date(2026, 11, day)
+        assert await blacklake_cost.load("factory", period, period, object()) == (None, expected)
+    monkeypatch.setattr(configured_source.snapshots, "has_configured_blacklake", AsyncMock(return_value=False))
+    assert await blacklake_cost.load("factory", None, None, object()) == (None, None)
+    load.assert_not_awaited()
 
 
 def test_incomplete_issue_amount_is_disclosed():
