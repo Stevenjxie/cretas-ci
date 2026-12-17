@@ -2586,7 +2586,6 @@
   "production.reversals_list.display_64d021080a5f": "Approval",
   "production.reversals_list.display_90303e81410e": "Reversal target: batch #{batch}",
   "production.reversals_list.display_098ba1b8002a": "Optional: add a description (selected: {reason})",
-  "production.batches_detail.recordedRate": "Recorded batch unit cost",
   "production.batches_detail.optionalMissing": "Optional items not recorded",
   "production.batches_detail.action_05963ba6f90b": "Withdraw whole order",
   "production.batches_detail.action_0d967347e999": "Confirm withdrawal request",

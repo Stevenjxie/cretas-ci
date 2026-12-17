@@ -31,9 +31,7 @@ jest.mock('@react-navigation/native-stack', () => ({ createNativeStackNavigator:
 jest.mock('../../../hooks/useMyTodos', () => ({ useMyTodoEntry: () => ({ visible: false, count: 0 }) }));
 jest.mock('../../../services/api/apiClient', () => ({ apiClient: { get: jest.fn() } }));
 jest.mock('../../../services/api/processingApiClient', () => ({
-  processingApiClient: { getBatchById: async () => ({ success: true, data: {
-    id: 87, factoryId: 'F006', batchNumber: 'LOT-87', unit: 'kg', costIncomplete: false, unitCost: 18.0775, totalCost: 144.62,
-  } }), getBatches: async () => ({
+  processingApiClient: { getBatches: async () => ({
     success: true, data: { content: [{ id: 87, batchNumber: 'LOT-87' }], totalPages: 1 },
   }) },
 }));
@@ -76,11 +74,11 @@ jest.mock('../../../navigation/workshop-supervisor/WSEquipmentStackNavigator', (
 jest.mock('../../../navigation/workshop-supervisor/WSProfileStackNavigator', () => () => null);
 jest.mock('../../../screens/traceability', () => ({ TraceabilityScreen: () => null, TraceabilityDetailScreen: () => null }));
 
-function mount(Navigator: React.ComponentType, role: FactoryUser['factoryUser']['role'], level?: 'r' | 'rw' | '-') {
+function mount(Navigator: React.ComponentType, role: FactoryUser['factoryUser']['role'], level?: 'r' | 'rw' | '-', finance: '-' | 'r' = '-') {
   const user: FactoryUser = {
     id: 5, userType: 'factory', username: 'example', email: '', fullName: '', createdAt: '', updatedAt: '', isActive: true,
     factoryUser: { factoryId: 'F006', permissions: [], role,
-      modulePermissions: level ? { batch_cost_analysis: level, procurement: role === 'quality_inspector' ? '-' : 'r', finance: '-' } : {} },
+      modulePermissions: level ? { batch_cost_analysis: level, procurement: role === 'quality_inspector' ? '-' : 'r', finance } : {} },
   };
   useAuthStore.setState({ user, isAuthenticated: true });
   return render(<NavigationContainer><Navigator /></NavigationContainer>);
@@ -100,9 +98,11 @@ const optional = { finishedBatchNumber: 'LOT-87', priceMasked: false, hasData: t
   costComplete: true, totalCost: 144.66, perBoxCost: 18.08, costDenominatorUnit: 'kg',
   missingCostItems: ['EQUIPMENT_COST:LOT-87', 'OTHER_COST:LOT-87'] };
 
-it.each(['quality_inspector', 'production_manager'] as const)('denies detail to %s even with a tab grant', async role => {
+it.each([
+  ['quality_inspector', '-'], ['production_manager', '-'], ['production_manager', 'r'],
+] as const)('denies detail to %s with finance %s even with a tab grant', async (role, finance) => {
   (apiClient.get as jest.Mock).mockClear().mockResolvedValue({ success: true, data: optional });
-  const view = mount(FinanceNavigator, role, 'r');
+  const view = mount(FinanceNavigator, role, 'r', finance);
   fireEvent.press(view.getByTestId('batch-cost-tab'));
   fireEvent.press(await view.findByText('LOT-87'));
   expect(await view.findByText('—')).toBeTruthy();
@@ -115,14 +115,15 @@ it('opens the cost breakdown without AI', async () => {
   const view = mount(FinanceNavigator, 'finance_manager', 'r');
   fireEvent.press(view.getByTestId('batch-cost-tab'));
   fireEvent.press(await view.findByText('LOT-87'));
-  expect(await view.findByText('18.0775 CNY/kg')).toBeTruthy();
-  expect(view.getByText('18.08 CNY/kg')).toBeTruthy();
+  expect(await view.findByText('18.08 CNY/kg')).toBeTruthy();
+  expect(view.getAllByText(/CNY/)).toHaveLength(1);
   expect(apiClient.get).toHaveBeenCalledWith('/api/mobile/F006/production/batches/LOT-87/cost-breakdown');
   expect(view.queryByText('analysis-87')).toBeNull();
 });
 
 it.each<[Record<string, unknown>, string]>([
   [{ priceMasked: true }, 'masked'], [{ processSecret: { hiddenFields: ['totalCost'] } }, 'secret'],
+  [{ processSecret: { hiddenFields: ['perBoxCost'] } }, 'secret'],
   [{ hasData: false }, 'noData'], [{ totalCost: -1 }, 'unverified'], [{ perBoxCost: NaN }, 'unverified'],
   [{ missingCostItems: ['RAW_MATERIAL_PRICE'] }, 'unverified'], [{ finishedBatchNumber: 'wrong' }, 'unverified'],
 ])('withholds the rate for %p', (patch, state) => {

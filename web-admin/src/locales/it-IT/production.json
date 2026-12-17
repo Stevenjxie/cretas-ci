@@ -2586,7 +2586,6 @@
   "production.reversals_list.display_64d021080a5f": "Approvazione",
   "production.reversals_list.display_90303e81410e": "Oggetto dell'annullamento: lotto #{batch}",
   "production.reversals_list.display_098ba1b8002a": "Facoltativo: aggiungere una descrizione (selezionato: {reason})",
-  "production.batches_detail.recordedRate": "Costo unitario registrato del lotto",
   "production.batches_detail.optionalMissing": "Voci facoltative non registrate",
   "production.batches_detail.action_05963ba6f90b": "Ritira l'intero ordine",
   "production.batches_detail.action_0d967347e999": "Conferma la richiesta di ritiro",

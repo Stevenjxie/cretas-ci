@@ -36,7 +36,7 @@ import {
   plannedBasisOf, plannedLabel, plannedQuantityOrNull, completionRatioPercent, completionRatioLabel, completionRatioHint,
 } from './plannedQuantityBasis';
 import { batchCostState, missingBatchCostLabels, readBatchCostEvidence, type BatchCostEvidence } from './batchCostEvidence';
-import { PROCESS_SECRET_LABEL, secretAwareCell, isAnyProcessSecretHidden } from '@/utils/processSecretField';
+import { PROCESS_SECRET_LABEL, secretAwareCell } from '@/utils/processSecretField';
 
 const route = useRoute();
 const router = useRouter();
@@ -863,14 +863,6 @@ const costEvidenceState = computed(() => batchCostState(
   authStore, permissionStore,
 ));
 const optionalMissing = computed(() => costEvidenceState.value === 'OPTIONAL_MISSING');
-const recordedRate = computed(() => {
-  const row = batch.value;
-  if (!optionalMissing.value || !row || row.costIncomplete !== false || row.priceMasked
-    || isAnyProcessSecretHidden(row, ['unitCost', 'totalCost']) || row.unit !== displayCostUnit.value
-    || !Number.isFinite(row.totalCost) || row.totalCost < 0
-    || !Number.isFinite(row.unitCost) || row.unitCost < 0) return null;
-  return `${row.unitCost.toFixed(4)} CNY/${row.unit}`;
-});
 const costAmountsVisible = computed(() => optionalMissing.value || costEvidenceState.value === 'COMPLETE' || costEvidenceState.value === 'PARTIAL');
 // 补录入口的资格与“完整金额可展示”是两件事：PARTIAL/UNVERIFIED 且服务明确缺少
 // 设备/其他成本时，允许有价格权限的本批次生产负责人打开原生 dialog 补齐；金额展示仍由
@@ -1136,7 +1128,6 @@ function goToReversalList() {
         <div v-if="canViewPrice" class="kpi-card">
           <div class="kpi-label">{{ unitCostLabel }}</div>
           <div class="kpi-value">{{ unitCostDisplay }}</div>
-          <div v-if="recordedRate">{{ t('production.batches_detail.recordedRate') }} {{ recordedRate }}</div>
           <div v-if="optionalMissing" class="cost-partial-note">{{ t('production.batches_detail.optionalMissing') }} {{ missingCostLabels.join(', ') }}</div>
         </div>
       </div>
@@ -1254,9 +1245,9 @@ function goToReversalList() {
               <CompatDescriptionsItem :label="t('production.batches_detail.label_d91321cafd0f')">{{ formatCost(displayOtherCost) }}</CompatDescriptionsItem>
               <CompatDescriptionsItem v-if="closedLoopCost?.semiFeedCost != null" :label="t('production.batches_detail.label_753c885972a7')">{{ formatCost(closedLoopCost.semiFeedCost) }}</CompatDescriptionsItem>
               <CompatDescriptionsItem :label="totalCostLabel"><span class="cost-total">{{ formatCost(displayTotalCost) }}</span></CompatDescriptionsItem>
-              <CompatDescriptionsItem :label="unitCostLabel">{{ formatCost(displayUnitCost) }}/{{ displayCostUnit }}</CompatDescriptionsItem>
+              <CompatDescriptionsItem v-if="!optionalMissing" :label="unitCostLabel">{{ formatCost(displayUnitCost) }}/{{ displayCostUnit }}</CompatDescriptionsItem>
               <CompatDescriptionsItem :label="t('production.batches_detail.label_619011e8557a')">{{ formatCost(closedLoopCost?.byproductCredit) }}</CompatDescriptionsItem>
-              <CompatDescriptionsItem :label="sellableUnitCostLabel">{{ formatCost(closedLoopCost?.sellablePerBoxCost) }}/{{ displayCostUnit }}</CompatDescriptionsItem>
+              <CompatDescriptionsItem v-if="!optionalMissing" :label="sellableUnitCostLabel">{{ formatCost(closedLoopCost?.sellablePerBoxCost) }}/{{ displayCostUnit }}</CompatDescriptionsItem>
             </CompatDescriptions>
             <div v-if="optionalMissing" class="cost-partial-note">
               {{ t('production.batches_detail.optionalMissing') }} {{ missingCostLabels.join(', ') }}

@@ -180,7 +180,6 @@
   "production.approval_list.zoomOutEvidence": "缩小",
   "production.balanceprocesslabel.text_07e59f0a014c": "第 {step} 道",
   "production.balanceprocesslabel.text_962c47202512": "未命名工序",
-  "production.batches_detail.recordedRate": "批次记录单价",
   "production.batches_detail.optionalMissing": "可选项未录入",
   "production.batches_detail.action_05963ba6f90b": "撤回整单",
   "production.batches_detail.action_0d967347e999": "确认提交撤回申请",

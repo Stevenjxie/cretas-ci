@@ -116,18 +116,19 @@ it('keeps a partial known subtotal separate and translates missing evidence into
   expect(text).not.toContain('SOME_NEW_CODE'); expect(wrapper.text()).not.toContain('666,666');
 });
 
-const optional = { ...complete(), calculationStatus: 'PARTIAL', totalCost: 144.66, perBoxCost: 18.08,
+const optional = { ...complete(), calculationStatus: 'PARTIAL', totalCost: 144.66, perBoxCost: 18.08, sellablePerBoxCost: 19.99,
   costDenominatorUnit: 'kg', missingCostItems: ['EQUIPMENT_COST:BOX-17', 'OTHER_COST:BOX-17'] };
 
-it('shows the collected breakdown and identifies the separately recorded batch rate', async () => {
+it('shows only the breakdown rate even when the batch has a different rate', async () => {
   costResult = optional;
   const original = { ...legacy };
   try {
     Object.assign(legacy, { unit: 'kg', unitCost: 18.0775, totalCost: 144.62, costIncomplete: false });
     const wrapper = await openPage();
-    expect(card(wrapper).text()).toContain('18.08/kg');
+    expect(wrapper.text().match(/18\.08\/kg/g)).toHaveLength(1);
+    expect(wrapper.text()).not.toContain('19.99/kg');
     expect(card(wrapper).text()).toContain('可选项未录入');
-    expect(wrapper.text()).toContain('18.0775 CNY/kg');
+    expect(wrapper.text()).not.toContain('18.0775');
   } finally {
     Object.assign(legacy, original);
     Reflect.deleteProperty(legacy, 'costIncomplete');
@@ -141,6 +142,13 @@ it.each(['quality_inspector', 'production_manager'])('hides unmasked optional am
   const wrapper = await openPage();
   expect(card(wrapper).text()).not.toMatch(/\d/);
   expect(wrapper.text()).not.toMatch(/18\.08|666,?666|可选项未录入|¥0\.00/);
+});
+
+it('hides optional costs when only perBoxCost is secret', async () => {
+  costResult = { ...optional, processSecret: { hiddenFields: ['perBoxCost'] } };
+  const wrapper = await openPage();
+  expect(card(wrapper).text()).toContain('该产品工艺已设为保密，成本合计已隐藏');
+  expect(wrapper.text()).not.toMatch(/18\.08|144\.66|可选项未录入/);
 });
 
 it('never renders optional costs or a zero placeholder for masked users', async () => {

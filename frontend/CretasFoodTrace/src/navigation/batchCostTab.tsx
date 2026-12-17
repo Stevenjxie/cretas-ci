@@ -85,7 +85,7 @@ function validAmount(value: unknown): value is number {
 
 export function costDetail(data: Breakdown | null, number: string) {
   if (data?.priceMasked) return { state: 'masked' };
-  if (data && ['totalCost', 'knownCostSubtotal'].some(key => isProcessSecretHidden(data, key))) return { state: 'secret' };
+  if (data && ['totalCost', 'knownCostSubtotal', 'perBoxCost'].some(key => isProcessSecretHidden(data, key))) return { state: 'secret' };
   if (!data || data.hasData === false || data.calculationStatus === 'NO_DATA') return { state: 'noData' };
   if (data.hasData !== true || data.finishedBatchNumber !== number || data.priceMasked !== false) return { state: 'unverified' };
   if (data.calculationStatus === 'PARTIAL' && data.costComplete === false) {
@@ -112,9 +112,9 @@ export function BatchCostDetail({ route }: NativeStackScreenProps<Routes, 'Batch
   return <CostAmounts key={`${user?.id}-${requireFactoryId()}-${route.params.batchId}`} {...route.params} />;
 }
 
-function CostAmounts({ batchNumber, batchId }: Routes['BatchCostDetail']) {
+function CostAmounts({ batchNumber }: Routes['BatchCostDetail']) {
   const { t } = useTranslation('home');
-  const [result, setResult] = useState<{ detail: ReturnType<typeof costDetail>; unit?: string; recorded?: number }>();
+  const [result, setResult] = useState<{ detail: ReturnType<typeof costDetail>; unit?: string }>();
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
@@ -129,30 +129,20 @@ function CostAmounts({ batchNumber, batchId }: Routes['BatchCostDetail']) {
       const data = response.data;
       const detail = costDetail(data, batchNumber);
       const unit = data?.costDenominatorUnit || data?.outputUnit;
-      let recorded: number | undefined;
-      if (active && detail.state === 'optional') {
-        const snapshot = await processingApiClient.getBatchById(batchId, factory).catch(() => null);
-        const row = snapshot?.data;
-        if (snapshot?.success && row && String(row.id) === batchId && row.batchNumber === batchNumber
-          && row.factoryId === factory && row.costIncomplete === false && !row.priceMasked && unit && row.unit === unit
-          && !isProcessSecretHidden(row, 'unitCost') && !isProcessSecretHidden(row, 'totalCost')
-          && validAmount(row.unitCost) && validAmount(row.totalCost)) recorded = row.unitCost;
-      }
-      if (active) setResult({ detail, unit, recorded });
+      if (active) setResult({ detail, unit });
     }
     load().catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
-  }, [batchId, batchNumber, retry]);
+  }, [batchNumber, retry]);
 
   if (failed) return <Button onPress={() => setRetry(value => value + 1)}>{t('batchCost.retry')}</Button>;
   if (!result) return <ActivityIndicator />;
-  const { detail, unit, recorded } = result;
+  const { detail, unit } = result;
   return (
     <ScrollView>
       <List.Subheader>{batchNumber}</List.Subheader>
       <List.Item title={t(`batchCost.${detail.state}`)}
         description={validAmount(detail.rate) && unit ? `${detail.rate} CNY/${unit}` : '—'} />
-      {recorded != null && <List.Item title={t('batchCost.recorded')} description={`${recorded.toFixed(4)} CNY/${unit}`} />}
       {detail.items && <List.Item title={t('batchCost.missing')}
         description={detail.items.map(key => t(`batchCost.${key}`)).join(', ')} />}
     </ScrollView>

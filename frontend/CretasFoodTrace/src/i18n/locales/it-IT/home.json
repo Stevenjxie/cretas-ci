@@ -297,7 +297,6 @@
     "partial": "Costo unitario parziale",
     "complete": "Costo unitario",
     "optional": "Costo unitario rilevato",
-    "recorded": "Costo unitario registrato del lotto",
     "missing": "Voci facoltative non registrate",
     "EQUIPMENT_COST": "Attrezzature",
     "OTHER_COST": "Altri costi",
