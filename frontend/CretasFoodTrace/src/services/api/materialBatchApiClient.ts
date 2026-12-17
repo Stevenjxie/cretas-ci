@@ -27,6 +27,8 @@ export interface MaterialBatch {
   storageType?: 'fresh' | 'frozen' | 'dry';  // 存储类型(来自原料类型)
   inboundQuantity: number;
   remainingQuantity: number;
+  currentQuantity?: number;
+  expireDate?: string | null;
   reservedQuantity: number;
   usedQuantity: number;
   /**

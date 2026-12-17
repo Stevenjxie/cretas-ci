@@ -65,6 +65,9 @@ export interface ProcessingBatch {
   productType: string;
   /** 产品类型 ID (用于 BOM 过滤, 由后端 productTypeId 字段序列化) */
   productTypeId?: string;
+  plannedQuantity?: number;
+  productionPlanId?: string;
+  selectedBomRecipeIdsByProduct?: Record<string, string>;
   status: string;
   targetQuantity: number;
   actualQuantity?: number;
@@ -99,10 +102,8 @@ export interface ProcessingBatch {
 export type BatchResponse = ProcessingBatch;
 
 export interface MaterialConsumptionRecord {
-  materialId: string;
+  materialBatchId: string;
   quantity: number;
-  batchNumbers?: string[];
-  timestamp: string;
 }
 
 export interface QualityInspection {
@@ -225,8 +226,8 @@ class ProcessingApiClient {
   }
 
   // 7. 记录材料消耗
-  async recordMaterialConsumption(batchId: string, consumption: MaterialConsumptionRecord, factoryId?: string): Promise<ApiResponse<{ recorded: boolean }>> {
-    return await apiClient.post(`${this.getPath(factoryId)}/batches/${batchId}/material-consumption`, consumption);
+  async recordMaterialConsumption(batchId: string, consumption: MaterialConsumptionRecord, factoryId?: string): Promise<ApiResponse<void>> {
+    return await apiClient.post(`${this.getPath(factoryId)}/batches/${batchId}/material-consumption`, [consumption]);
   }
 
   // ===== 仪表盘API已移除 =====

@@ -1,4 +1,27 @@
 {
+  "materialIssue": {
+    "change": "Change lot",
+    "title": "Issue materials",
+    "plan": "Planned",
+    "used": "Issued",
+    "left": "Remaining",
+    "issue": "Issue",
+    "confirm": "Confirm issue",
+    "choose": "Check the lot. Use the earliest expiry first.",
+    "expiry": "Expires {{date}}",
+    "available": "Available {{countText}}",
+    "quantity": "Quantity to issue",
+    "limit": "Only {{countText}} available. Reduce the quantity or change lots.",
+    "invalid": "Enter a number greater than zero.",
+    "empty": "No materials found. Check the recipe on the production plan and refresh.",
+    "none": "No stock in this unit. Check with the warehouse and retry.",
+    "error": "Could not load data. Check your connection and retry.",
+    "failed": "Issue unconfirmed. Refresh and check issued quantities before retrying.",
+    "done": "Materials issued",
+    "refresh": "Refresh",
+    "back": "Back",
+    "rate": "Achievement"
+  },
   "common": {
     "loading": "Loading...",
     "retry": "Retry",
