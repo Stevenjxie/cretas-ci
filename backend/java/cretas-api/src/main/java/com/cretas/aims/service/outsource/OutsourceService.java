@@ -461,6 +461,7 @@ public class OutsourceService {
         String requestId = trimToNull(req.clientRequestId());
         for (BatchQuantity it : items) {
             MaterialBatch os = lockOutsourceBatch(factoryId, line, it.batchId());
+            com.cretas.aims.service.gate.MaterialBatchStateGate.assertReportable(os);
             BigDecimal q = it.quantity();
             assertWithinBalance(os, q, "退料");
             OutsourceMovement issue = movementRepository.findByFactoryIdAndLineIdOrderByCreatedAtAsc(line.getFactoryId(), line.getId()).stream()
