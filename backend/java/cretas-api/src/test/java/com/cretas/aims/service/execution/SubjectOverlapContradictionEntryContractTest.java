@@ -293,7 +293,7 @@ class SubjectOverlapContradictionEntryContractTest {
         choice.setMessage(message);
         choice.setFinishReason("tool_calls");
         ChatCompletionResponse response = new ChatCompletionResponse();
-        response.setModel("model-under-test");
+        response.setModel("qwen3:8b");
         response.setChoices(List.of(choice));
         return response;
     }
@@ -334,7 +334,7 @@ class SubjectOverlapContradictionEntryContractTest {
             List<String> checks = f.logLines(ToolDispatchService.SUBJECT_OVERLAP_LOG);
             assertThat(checks).hasSize(1);
             assertThat(checks.get(0)).contains("overlaps=1", "topic=1", "filter=0", "unanswered=0", "outcome=answered",
-                            "model=model-under-test")
+                            "model=qwen3:8b")
                     .doesNotContain(c.topicWord());
 
             f.roleCalls(2); // 每个入口各一次
@@ -597,6 +597,8 @@ class SubjectOverlapContradictionEntryContractTest {
             }
             f.roleCalls(2);
             verify(f.tool, never()).execute(any(), anyMap());
+            assertThat(f.logLines(ToolDispatchService.SUBJECT_SHAPE_LOG)).hasSize(2)
+                    .allSatisfy(line -> assertThat(line).contains("conditions=2", "kept=1", "dropRatio=0.5"));
             assertThat(f.logLines(ToolDispatchService.SUBJECT_DROP_LOG)).as("只放过被问的主题词").hasSize(2)
                     .allSatisfy(line -> assertThat(line).contains("conditionLength=" + c.topicPart().length()));
             assertThat(f.logLines(ToolDispatchService.SUBJECT_OVERLAP_LOG)).hasSize(2)
@@ -619,12 +621,12 @@ class SubjectOverlapContradictionEntryContractTest {
             List<String> shapes = f.logLines(ToolDispatchService.SUBJECT_SHAPE_LOG);
             assertThat(shapes).hasSize(1);
             assertThat(shapes.get(0)).contains("tool=" + c.toolName(), "subjectSet=true", "subjectIsWholeInput=true",
-                    "conditions=1", "conditionsEmpty=false", "overlaps=1").doesNotContain(c.filterWord(), c.filterInput());
+                    "conditions=1", "conditionsEmpty=false", "overlaps=1", "kept=1", "dropRatio=0.0").doesNotContain(c.filterWord(), c.filterInput());
             f.logs.list.clear();
             f.modelAnswers(c.filterInput(), extraction(c.filterInput(), List.of()), Second.FILTER, c.topicPart());
             f.execute(c.filterInput());
             assertThat(f.logLines(ToolDispatchService.SUBJECT_SHAPE_LOG)).hasSize(1).allSatisfy(line ->
-                    assertThat(line).contains("subjectIsWholeInput=true", "conditions=0", "conditionsEmpty=true", "overlaps=0"));
+                    assertThat(line).contains("subjectIsWholeInput=true", "conditions=0", "conditionsEmpty=true", "overlaps=0", "kept=0", "dropRatio=NA"));
         } finally {
             f.close();
         }

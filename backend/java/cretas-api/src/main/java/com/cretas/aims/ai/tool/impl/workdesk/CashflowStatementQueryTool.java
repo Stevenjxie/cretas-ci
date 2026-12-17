@@ -2,6 +2,7 @@ package com.cretas.aims.ai.tool.impl.workdesk;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.TimeRangeFilter;
+import com.cretas.aims.service.execution.ToolDispatchService;
 import com.cretas.aims.dto.finance.report.CashFlowDTO;
 import com.cretas.aims.service.finance.CashFlowService;
 import com.cretas.aims.service.finance.StatementAmountAccess;
@@ -57,6 +58,7 @@ public class CashflowStatementQueryTool extends AbstractBusinessTool {
     public Map<String, Object> getParametersSchema() {
         Map<String, Object> schema = new HashMap<>();
         schema.put("type", "object");
+        schema.put(ToolDispatchService.EXTRACT_OPTIONAL_FLAG, true);
         schema.put(TimeRangeFilter.MODE, TimeRangeFilter.MONTH_RANGE);
 
         Map<String, Object> properties = new HashMap<>();
