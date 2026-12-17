@@ -5,9 +5,12 @@ import { useAuthStore } from '../../../store/authStore';
 import type { FactoryUser } from '../../../types/auth';
 import BossNavigator from '../../../navigation/BossNavigator';
 import WorkshopSupervisorNavigator from '../../../navigation/WorkshopSupervisorNavigator';
+import { costDetail } from '../../../navigation/batchCostTab';
+import { apiClient } from '../../../services/api/apiClient';
 import FinanceNavigator from '../../../navigation/FinanceNavigator';
 
 jest.unmock('@react-navigation/native');
+jest.unmock('../../../utils/factoryIdHelper');
 // Keep React Navigation's state, dispatch and route params. Replace only the native views.
 function mockNavigator(tabs: boolean) {
   const R = require('react');
@@ -26,8 +29,11 @@ function mockNavigator(tabs: boolean) {
 jest.mock('@react-navigation/bottom-tabs', () => ({ createBottomTabNavigator: () => mockNavigator(true) }));
 jest.mock('@react-navigation/native-stack', () => ({ createNativeStackNavigator: () => mockNavigator(false) }));
 jest.mock('../../../hooks/useMyTodos', () => ({ useMyTodoEntry: () => ({ visible: false, count: 0 }) }));
+jest.mock('../../../services/api/apiClient', () => ({ apiClient: { get: jest.fn() } }));
 jest.mock('../../../services/api/processingApiClient', () => ({
-  processingApiClient: { getBatches: async () => ({
+  processingApiClient: { getBatchById: async () => ({ success: true, data: {
+    id: 87, factoryId: 'F006', batchNumber: 'LOT-87', unit: 'kg', costIncomplete: false, unitCost: 18.0775, totalCost: 144.62,
+  } }), getBatches: async () => ({
     success: true, data: { content: [{ id: 87, batchNumber: 'LOT-87' }], totalPages: 1 },
   }) },
 }));
@@ -74,7 +80,7 @@ function mount(Navigator: React.ComponentType, role: FactoryUser['factoryUser'][
   const user: FactoryUser = {
     id: 5, userType: 'factory', username: 'example', email: '', fullName: '', createdAt: '', updatedAt: '', isActive: true,
     factoryUser: { factoryId: 'F006', permissions: [], role,
-      modulePermissions: level ? { batch_cost_analysis: level } : {} },
+      modulePermissions: level ? { batch_cost_analysis: level, procurement: role === 'quality_inspector' ? '-' : 'r', finance: '-' } : {} },
   };
   useAuthStore.setState({ user, isAuthenticated: true });
   return render(<NavigationContainer><Navigator /></NavigationContainer>);
@@ -86,8 +92,41 @@ it.each([
 ] as const)('opens the selected batch through %p for %s', async (Navigator, role, level) => {
   const view = mount(Navigator, role, level);
   fireEvent.press(view.getByTestId('batch-cost-tab'));
-  fireEvent.press(await view.findByText('LOT-87'));
+  fireEvent.press(await view.findByTestId('analyze-87'));
   expect(await view.findByText('analysis-87')).toBeTruthy();
+});
+
+const optional = { finishedBatchNumber: 'LOT-87', priceMasked: false, hasData: true, calculationStatus: 'PARTIAL',
+  costComplete: true, totalCost: 144.66, perBoxCost: 18.08, costDenominatorUnit: 'kg',
+  missingCostItems: ['EQUIPMENT_COST:LOT-87', 'OTHER_COST:LOT-87'] };
+
+it.each(['quality_inspector', 'production_manager'] as const)('denies detail to %s even with a tab grant', async role => {
+  (apiClient.get as jest.Mock).mockClear().mockResolvedValue({ success: true, data: optional });
+  const view = mount(FinanceNavigator, role, 'r');
+  fireEvent.press(view.getByTestId('batch-cost-tab'));
+  fireEvent.press(await view.findByText('LOT-87'));
+  expect(await view.findByText('—')).toBeTruthy();
+  expect(view.queryByText(/CNY|18\.08|18\.0775|^0$/)).toBeNull();
+  expect(apiClient.get).not.toHaveBeenCalled();
+});
+
+it('opens the cost breakdown without AI', async () => {
+  (apiClient.get as jest.Mock).mockResolvedValueOnce({ success: true, data: optional });
+  const view = mount(FinanceNavigator, 'finance_manager', 'r');
+  fireEvent.press(view.getByTestId('batch-cost-tab'));
+  fireEvent.press(await view.findByText('LOT-87'));
+  expect(await view.findByText('18.0775 CNY/kg')).toBeTruthy();
+  expect(view.getByText('18.08 CNY/kg')).toBeTruthy();
+  expect(apiClient.get).toHaveBeenCalledWith('/api/mobile/F006/production/batches/LOT-87/cost-breakdown');
+  expect(view.queryByText('analysis-87')).toBeNull();
+});
+
+it.each<[Record<string, unknown>, string]>([
+  [{ priceMasked: true }, 'masked'], [{ processSecret: { hiddenFields: ['totalCost'] } }, 'secret'],
+  [{ hasData: false }, 'noData'], [{ totalCost: -1 }, 'unverified'], [{ perBoxCost: NaN }, 'unverified'],
+  [{ missingCostItems: ['RAW_MATERIAL_PRICE'] }, 'unverified'], [{ finishedBatchNumber: 'wrong' }, 'unverified'],
+])('withholds the rate for %p', (patch, state) => {
+  expect(costDetail({ ...optional, ...patch }, 'LOT-87')).toEqual({ state });
 });
 
 it.each(['cashier', 'workshop_supervisor', 'viewer', 'finance_manager'] as const)(

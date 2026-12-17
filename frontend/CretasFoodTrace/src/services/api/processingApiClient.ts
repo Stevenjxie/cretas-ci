@@ -60,6 +60,9 @@ export interface BatchSupervisor {
 }
 
 export interface ProcessingBatch {
+  factoryId?: string;
+  costIncomplete?: boolean;
+  priceMasked?: boolean;
   id: number;
   batchNumber: string;
   productType: string;

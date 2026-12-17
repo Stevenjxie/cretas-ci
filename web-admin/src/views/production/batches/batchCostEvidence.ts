@@ -60,7 +60,10 @@ const missingLabels: Record<string, string> = {
 export function missingBatchCostLabels(items?: string[] | null): string[] {
   return [...new Set((items || []).map(item => missingLabels[item.split(':')[0] || ''] || t('production.batches_batchcostevidence.text_404381ea539e')))];
 }
-export function batchCostState(data: BatchCostEvidence | null, loading: boolean, error: string) {
+export function batchCostState(data: BatchCostEvidence | null, loading: boolean, error: string,
+  actor?: { currentRole?: string | null },
+  access?: { canViewPurchasePrice: boolean; hasFullAccess: (module: 'finance') => boolean },
+) {
   if (loading) return 'LOADING';
   if (error) return 'ERROR';
   if (data?.priceMasked) return 'MASKED';
@@ -69,6 +72,15 @@ export function batchCostState(data: BatchCostEvidence | null, loading: boolean,
   if (!data?.hasData || data.calculationStatus === 'NO_DATA') return 'NO_DATA';
   if (typeof data.priceMasked !== 'boolean') return 'UNVERIFIED';
   if (data.calculationStatus === 'PARTIAL' && data.costComplete === false) return 'PARTIAL';
+  if (data.calculationStatus === 'PARTIAL' && data.costComplete === true
+    && data.totalCost != null && Number.isFinite(data.totalCost) && data.totalCost >= 0
+    && data.perBoxCost != null && Number.isFinite(data.perBoxCost) && data.perBoxCost >= 0
+    && data.missingCostItems?.length && data.missingCostItems.every(item =>
+      ['EQUIPMENT_COST', 'OTHER_COST'].includes(item.split(':')[0] || ''))) {
+    if (!access?.canViewPurchasePrice || !actor?.currentRole
+      || (actor.currentRole === 'production_manager' && !access.hasFullAccess('finance'))) return 'MASKED';
+    return 'OPTIONAL_MISSING';
+  }
   if (data.calculationStatus === 'COMPLETE' && data.costComplete === true && data.totalCost != null && data.totalCost >= 0) return 'COMPLETE';
   return 'UNVERIFIED';
 }
