@@ -173,7 +173,6 @@ public class ProcessingController {
      * 获取批次详情
      */
     @GetMapping("/batches/{batchId}")
-    @com.cretas.aims.security.PriceScope("finance:read_write")
     @Operation(summary = "获取批次详情", description = "获取生产批次详细信息")
     public ApiResponse<ProductionBatch> getBatchById(
             @PathVariable @Parameter(description = "工厂ID", example = "F001") String factoryId,

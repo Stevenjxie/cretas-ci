@@ -50,7 +50,7 @@ import java.util.stream.Collectors;
  * 成本 / 损耗异常: 异常 → 证据 → 影响 → 核查路径 → 负责人 → 处理结果。
  *
  * <p>与缺料同一种处理实例, 但入口分开: 缺料的读权限含仓库 / 销售, 这里只给财务、采购价、生产。
- * 无采购价查看权限时金额为 null 并带 priceMasked; 工艺保密产品对无授权调用者不列出, 详情 403。
+ * 无财务成本权限时金额为 null 并带 priceMasked; 工艺保密产品对无授权调用者不列出, 详情 403。
  * 金额 null 且未脱敏 = 金额未知, 不是 0。
  */
 @Slf4j
@@ -171,7 +171,7 @@ public class CostDeviationCaseController {
                                             @RequestParam(defaultValue = "0") int page,
                                             @RequestParam(defaultValue = "50") int size,
                                             @RequestHeader(value = "Authorization", required = false) String authorization) {
-        boolean mask = priceMaskResolver.shouldMaskPrice(authorization);
+        boolean mask = priceMaskResolver.shouldMaskOperationalCost(authorization);
         var rows = caseRepository.findForFactoryBySources(factoryId, openOnly, CostDeviationCaseWriter.SOURCES,
                 PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100))).getContent();
         Map<String, CostDeviationCaseDetail> details = detailRepository
@@ -191,7 +191,7 @@ public class CostDeviationCaseController {
     @Operation(summary = "异常详情", description = "证据 (差异构成 / 批次 / 工序)、影响、核查路径、留痕")
     public ApiResponse<Map<String, Object>> detail(@PathVariable String factoryId, @PathVariable String caseId,
                                                    @RequestHeader(value = "Authorization", required = false) String authorization) {
-        boolean mask = priceMaskResolver.shouldMaskPrice(authorization);
+        boolean mask = priceMaskResolver.shouldMaskOperationalCost(authorization);
         ShortageCase c = own(factoryId, caseId);
         CostDeviationCaseDetail d = detailRepository.findById(c.getId())
                 .orElseThrow(() -> new BusinessException(404, "异常读数不存在"));
@@ -276,7 +276,7 @@ public class CostDeviationCaseController {
     private Impact impact(String factoryId, CostDeviationCaseDetail d, PlanCostVarianceDTO v, MaterialBalanceTableDTO.PlanBlock b,
                           int batchCount, boolean mask) {
         BigDecimal amount = mask ? null : d.getAmountVariance();
-        String note = mask ? "无采购价查看权限, 金额已隐藏" : amountNote(d, amount);
+        String note = mask ? "无财务成本查看权限, 金额已隐藏" : amountNote(d, amount);
         BigDecimal unit = null;
         if (amount != null && v != null && v.getOutputQuantity() != null && v.getOutputQuantity().signum() > 0) {
             unit = amount.divide(v.getOutputQuantity(), 4, RoundingMode.HALF_UP);
