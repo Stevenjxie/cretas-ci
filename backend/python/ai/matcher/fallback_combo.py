@@ -272,6 +272,9 @@ async def aliyun_act(query: str, role: Optional[str], history, notes: str, timeo
 def _reason(ex: BaseException) -> str:
     from ai import legacy_exit_metrics as exit_metrics
     exit_metrics.note_decision_failure(ex)
+    from common.stage_decision import requested
+    if requested() and 'decision_cap_hit' in str(ex):
+        return 'decision_cap_hit'
     if isinstance(ex, LookupError) and str(ex) == 'aliyun_not_configured':
         return 'not_configured'
     return exit_metrics.classify_exception(ex)
@@ -294,6 +297,26 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
     from common.llm_router import aliyun_decision_enabled, begin_served_capture, decision_cloud_enabled
 
     t0 = time.time()
+    from common.stage_decision import requested as stage_decision_requested
+    if stage_decision_requested():
+        failures = {}
+        try:
+            intent = await aliyun_intent(matcher, query, role, options, history, notes, thresholds.aliyun_timeout_s)
+            act = await aliyun_act(query, role, history, notes, thresholds.aliyun_timeout_s)
+            real = _real_ranked(intent)
+            d = decide_v3(dict(intent=intent, act=act, clarify_p=act.get('NEED_CLARIFY', 0.0)),
+                          thresholds.clarify, thresholds.read, prev_intent=prev_intent, modes=modes,
+                          margin_t=thresholds.margin, write_t=thresholds.write,
+                          decisive_write_t=thresholds.decisive_write,
+                          decisive_write_margin_t=thresholds.decisive_write_margin)
+            return FallbackDecision(hop='combo', outcome=d['outcome'], intent=d['intent'], top=d['top'],
+                                    act=d['act'], reason=d['reason'], intent_probs=real,
+                                    intent_source='glm_c', choice_probs=intent)
+        except Exception as ex:
+            reason = _reason(ex)
+            return FallbackDecision(hop='buttons', outcome='CLARIFY', intent=None, top=[],
+                                    reason=reason if reason == 'decision_cap_hit' else 'no_model_signal',
+                                    failures={'stage_decision': reason})
     failures: Dict[str, str] = {}
     timing: Dict[str, int] = {}
     act_source = None

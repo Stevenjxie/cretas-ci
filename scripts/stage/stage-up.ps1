@@ -1,7 +1,8 @@
 [CmdletBinding()]
-param([switch]$Stop)
+param([switch]$Stop, [switch]$NoStageDecision)
 . "$PSScriptRoot/stage-local.ps1"
 . "$PSScriptRoot/catalog.ps1"
+$decisionCheck = Join-Path $PSScriptRoot 'decision-check.py'
 $lock = Enter-StageLock
 $owned = $started = $false
 $rc = 2
@@ -127,6 +128,27 @@ try {
 
     $pythonEnvironment.LLM_ALIYUN_ENABLED = '0'
     $pythonEnvironment.LLM_ALIYUN_DECISION_ENABLED = '0'
+    $state.decisionModel = 'none'
+    $counter = Join-Path $StageControl 'decision-calls.sqlite3'
+    $cKey = Get-StageSetting LLM_ALIYUN_C_API_KEY
+    if (!$NoStageDecision -and $cKey) {
+        try {
+            $oldPythonPath = $env:PYTHONPATH
+            $env:PYTHONPATH = $pythonSource
+            & $pythonExe $decisionCheck assert
+            if ($LASTEXITCODE -ne 0) { throw 'registry assertion failed' }
+            $pythonEnvironment.LLM_ALIYUN_C_API_KEY = $cKey
+            $pythonEnvironment.AI_DECISION_GLM_ENABLED = '1'
+            $pythonEnvironment.STAGE_DECISION_PROVIDER = 'aliyun_c_vl/glm-5.4'
+            $pythonEnvironment.STAGE_DECISION_CAP = '60'
+            $pythonEnvironment.STAGE_DECISION_COUNTER = $counter
+            $state.decisionModel = 'aliyun_c_vl/glm-5.4'
+        } catch { Write-Warning 'Stage decision disabled: registry assertion could not be established.' }
+        finally { $env:PYTHONPATH = $oldPythonPath }
+    } elseif (!$NoStageDecision) { Write-Warning 'Stage decision disabled: C account key unavailable.' }
+    $count = & $pythonExe $decisionCheck count $counter
+    if ($LASTEXITCODE -ne 0) { $count = 'unknown' }
+    Write-Host "stage decision model=$($state.decisionModel) callsToday=$count/60"
     # Local CHAT requires 27B. providers_ready() checks only the key, so verify
     # the tunnel and the proxy's allowlist before passing it to Python.
     $canadaKey = Get-StageSetting LLM_LOCAL_CANADA_API_KEY

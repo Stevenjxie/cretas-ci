@@ -257,7 +257,7 @@ _REGISTRY_AUDIT_DATE = datetime.date(2026, 12, 17)
 #: ⇒ 推日期必须同时换上新一轮的逐条读数, 「只推日期过闸」在结构上做不到不留痕。
 _REGISTRY_AUDIT_PROBE_DATE = datetime.date(2026, 12, 17)
 _REGISTRY_AUDIT_PROBE: Dict[Tuple[str, str], str] = {
-    ("aliyun_c_vl", "glm-5.4"): "2026-12-17 12:03:29.263 +08 B852-EXCEL-FINISH-1217 local probe: HTTP 200, 14+16 tokens (reasoning only, empty content)",
+    ("aliyun_c_vl", "glm-5.4"): "2026-12-17 12:03:29.263 +08 B852-EXCEL-FINISH-1217 local probe: HTTP 200, 14+16 tokens (reasoning only, empty content); stage decision only: 60 calls per Beijing day",
     ("aliyun_b_vl", "glm-5.4"): "Steve 12-14 confirmed free quota, not probed (quota reserved)",
     ("aliyun_a_vl", "qwen4-35b-a3b"): "2026-12-05 47: 200 ×5, logprobs 5/5, correct 5/5, p50/p95 385/435 ms; "
         "2026-12-11 47 CHAT: 403 (270 ms), probe stopped after one request",
@@ -463,6 +463,7 @@ _DECISION_ALIYUN_ORDER: List[Tuple[str, str]] = [
 #: B 账号的逻辑名(含旧名 aliyun_b); 计费闸对它们只认 `DECISION_ALIYUN_ALLOWLIST["aliyun_b_vl"]`。
 _B_ACCOUNT_NAMES: frozenset = frozenset({"aliyun_b", "aliyun_b_vl"})
 _CHOICE_PAIR: ContextVar[Optional[Tuple[str, str]]] = ContextVar("choice_pair", default=None)
+STAGE_DECISION_PAIR = ("aliyun_c_vl", "glm-5.4")
 _ACTION_LOGPROB_CONTEXT: ContextVar[bool] = ContextVar("action_logprob_pool", default=False)
 REQUEST_PURPOSE_CALL: ContextVar[bool] = ContextVar("request_purpose_call", default=False)
 
@@ -1116,6 +1117,9 @@ def _refuse_reason(account: str, model: str,
     if model == "glm-5.4":
         if fallback_slot != "decision" or _CHOICE_PAIR.get() != pair or not glm_choice_enabled():
             return "choice_only"
+        from common.stage_decision import requested, enabled
+        if requested() and (not enabled() or pair != ("aliyun_c_vl", "glm-5.4")):
+            return "stage_decision_refused"
         disabled = account in _DISABLED_ACCOUNTS
     if account.startswith("aliyun"):
         if disabled:
@@ -3519,6 +3523,10 @@ async def call_chain(
 
 
 def _request_chain(slot, level_chain):
+    from common.stage_decision import requested, enabled
+    if slot is SLOT.DECISION and requested():
+        return ([("aliyun_c_vl", "glm-5.4")]
+                if enabled() and _CHOICE_PAIR.get() == ("aliyun_c_vl", "glm-5.4") else [])
     if slot is SLOT.DECISION and level_chain is None and _CHOICE_PAIR.get() is not None:
         return [_CHOICE_PAIR.get()]
     if _requires_27b(slot):
@@ -4386,6 +4394,10 @@ def _choice_request(state, choices, name, *, compact=False):
 
 
 def _glm_accounts():
+    from common.stage_decision import requested, enabled
+    if requested():
+        return (["aliyun_c_vl"] if enabled() and "aliyun_c_vl" not in _DISABLED_ACCOUNTS
+                and all((v or "").strip() for v in _provider_config("aliyun_c_vl")) else [])
     if not glm_choice_enabled():
         return []
     return [account for account in ("aliyun_a_vl", "aliyun_c_vl", ALIYUN_B_DECISION_PAIR[0])
@@ -4432,6 +4444,15 @@ async def call_aliyun_decision_choice(
 
     timeout 是所有尝试共用的预算。
     """
+    from common.stage_decision import requested, enabled, reserve
+    if requested():
+        if not enabled() or not _glm_accounts():
+            raise LLMChainExhausted("stage_decision", ["stage_decision_not_configured"])
+        try:
+            reserve()
+            return await _typed_choice(state, choices, name, timeout, "aliyun_c_vl")
+        except RuntimeError as exc:
+            raise LLMChainExhausted("stage_decision", [str(exc)]) from exc
     cloud = decision_cloud_enabled()
     if not cloud and (not glm_choice_enabled() or name not in ("intent", "act")):
         return await local_choice(state, choices, name=name, timeout=timeout)

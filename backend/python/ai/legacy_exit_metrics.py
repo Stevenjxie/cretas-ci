@@ -128,9 +128,13 @@ def note_decision_failure(ex: BaseException) -> None:
         import asyncio
         import httpx
         from common.llm_router import LLMChainExhausted
+        from common.stage_decision import requested
 
         if isinstance(ex, (asyncio.TimeoutError, TimeoutError, httpx.TimeoutException)):
             trace["_degraded_reason"] = "FALLBACK_TIMEOUT"
+        elif (isinstance(ex, LLMChainExhausted) and 'decision_cap_hit' in str(ex)
+              and requested()):
+            trace['_degraded_reason'] = 'decision_cap_hit'
         elif isinstance(ex, LLMChainExhausted):
             trace.setdefault("_degraded_reason", "ROUTES_EXHAUSTED")
     except Exception:  # noqa: BLE001 - diagnostics must never alter fallback
