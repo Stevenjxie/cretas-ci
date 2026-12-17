@@ -3,6 +3,7 @@ package com.cretas.aims.ai.tool.impl.dataop;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.dto.production.CreateProductionPlanRequest;
 import com.cretas.aims.dto.production.ProductionPlanDTO;
+import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.service.ProductionPlanService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -81,6 +82,11 @@ public class PlanUpdateTool extends AbstractBusinessTool {
         actualQuantity.put("description", "实际产量 (把计划改成已完成时必须有, 用户说的实际做了多少; 用户没说就不要填)");
         actualQuantity.put("minimum", 0);
         properties.put("actualQuantity", actualQuantity);
+
+        Map<String, Object> confirmUninspected = new HashMap<>();
+        confirmUninspected.put("type", "boolean");
+        confirmUninspected.put("description", "仅在用户看到未质检结单提醒后明确同意仍然结单时设为 true；未确认时不要填写。");
+        properties.put("confirmUninspected", confirmUninspected);
 
         // 纪律排查 A12: 工厂开了「缺料时拦开工」时, 用户明确说了「缺料也要开工」及原因才填
         Map<String, Object> forceStartReason = new HashMap<>();
@@ -222,11 +228,11 @@ public class PlanUpdateTool extends AbstractBusinessTool {
                 // ⛔ 不兜底一个写死的 id —— 下游 ProductionCompletedEvent 的监听器原来就是
                 //    这么写死了 0L 的, 而 prod 的 users 表里没有 id=0。
                 // A6: 实际产量只取用户说的实际产量 (validateRequiredParams 已保证有); ⛔ 不拿计划数量顶替
-                case "COMPLETED" -> productionPlanService.completeProduction(factoryId, planId,
+                case "COMPLETED" -> completePlan(factoryId, planId,
                         actualQuantity,
                         getUserId(context),
                         // A7: 超产时服务端要原因; 用户在对话里给的 reason 原样带过去, 没给就由服务端 409 追问
-                        reason);
+                        reason, Boolean.TRUE.equals(getBoolean(params, "confirmUninspected")));
                 case "CANCELLED" -> {
                     productionPlanService.cancelProductionPlan(factoryId, planId,
                             reason != null ? reason : "AI工具取消");
@@ -264,6 +270,19 @@ public class PlanUpdateTool extends AbstractBusinessTool {
 
         log.info("生产计划更新完成 - 计划ID: {}, 更新字段: {}", planId, updatedFields.keySet());
         return result;
+    }
+
+    private ProductionPlanDTO completePlan(String factoryId, String planId, BigDecimal quantity,
+                                           Long userId, String reason, boolean confirmed) {
+        try {
+            return productionPlanService.completeProduction(factoryId, planId, quantity, userId, reason, confirmed);
+        } catch (BusinessException e) {
+            if ("COMPLETION_UNINSPECTED_BLOCKED".equals(e.getErrorCode()) && e.getActionHint() != null) {
+                throw new BusinessException(e.getCode(), e.getMessage() + " " + e.getActionHint())
+                        .withCode(e.getErrorCode());
+            }
+            throw e;
+        }
     }
 
     private CreateProductionPlanRequest buildUpdateRequest(ProductionPlanDTO existing,
