@@ -80,6 +80,7 @@ class SupplyChainOrchestratorP4UnitConversionTest {
     @Mock private AsyncTaskFailureLedger asyncTaskFailureLedger;
     @Mock private PlatformTransactionManager transactionManager;
     @Mock private com.cretas.aims.service.production.SecondaryPlanFeedService secondaryPlanFeedService;
+    @Mock private com.cretas.aims.service.production.CompletionInspectionGuard completionInspectionGuard;
 
     @InjectMocks
     private SupplyChainOrchestrator orchestrator;
@@ -91,6 +92,7 @@ class SupplyChainOrchestratorP4UnitConversionTest {
         ReflectionTestUtils.setField(orchestrator, "warehouseResolver", warehouseResolver);
         ReflectionTestUtils.setField(orchestrator, "asyncTaskFailureLedger", asyncTaskFailureLedger);
         ReflectionTestUtils.setField(orchestrator, "secondaryPlanFeedService", secondaryPlanFeedService);
+        ReflectionTestUtils.setField(orchestrator, "completionInspectionGuard", completionInspectionGuard);
         // 纪律排查 A7: 这里测的是「不要求先结单」的工厂批次完工时自动建成品 / 结束计划, 显式配成开关关
             ReflectionTestUtils.setField(orchestrator, "disciplinePolicy", com.cretas.aims.service.discipline.DisciplineFixtures.policy(java.util.Map.of(
                 com.cretas.aims.service.canvas.ThresholdKeys.PRODUCTION_COMPLETION_REQUIRE_SETTLEMENT, "0")));
