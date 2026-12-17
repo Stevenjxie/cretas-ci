@@ -113,3 +113,6 @@ ToolDispatchServiceParameterGroundingTest
 AttachmentPermissionResolverTest
 ClerkProcessEntryIntegrationTest
 TransferReceiveActualQuantityTest
+# B824: 发货缺货提示和不良批次分配拦截。
+ShipDeliveryInsufficientStockMessageTest
+SalesDeliveryBatchAllocationServiceWarehouseTest
