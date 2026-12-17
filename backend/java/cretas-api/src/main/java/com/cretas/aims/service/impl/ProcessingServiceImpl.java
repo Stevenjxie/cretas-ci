@@ -88,7 +88,8 @@ public class ProcessingServiceImpl implements ProcessingService {
                     .orElseThrow(() -> new IllegalStateException("material issue claim missing"));
             if (claimed == 0) {
                 if (!digest.equals(request.getRequestDigest())) {
-                    throw new BusinessException(409, "该请求标识已用于其他领料，请修改后重新提交");
+                    throw new BusinessException(409, "该请求标识已用于其他领料，请修改后重新提交")
+                            .withHint("请确认领料内容后重新提交");
                 }
                 if (request.getResultJson() == null) throw new IllegalStateException("material issue result missing");
                 return canonical.readValue(request.getResultJson(), canonical.getTypeFactory()
