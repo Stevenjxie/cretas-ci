@@ -10,6 +10,7 @@ import com.cretas.aims.repository.finance.ArApTransactionRepository;
 import com.cretas.aims.repository.finance.ArApPaymentAllocationRepository;
 import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import com.cretas.aims.service.finance.ArApService;
+import com.cretas.aims.exception.BusinessException;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -116,5 +117,51 @@ class QuotePaymentMoneyContractTest {
         actualAr.recordArPayment("TEST-A", "C-1", "SO-1", new BigDecimal("110.00"), PaymentMethod.BANK_TRANSFER, "TEST-PART", 1L, "TEST ONLY");
         assertThat(customer.getCurrentBalance()).isEqualByComparingTo("14.00");
         assertThat(order.getSettlementFlag()).isFalse();
+    }
+
+    @Test void registrationAcceptsTaxInclusiveExactBalance() {
+        stubRecord(); order.setTotalAmount(new BigDecimal("17699.12")); order.setTaxAmount(new BigDecimal("2300.89"));
+        assertThat(record("20000.01").getAmount()).isEqualByComparingTo("20000.01");
+    }
+    @Test void registrationRejectsOneCentAboveTaxInclusiveOutstandingAfterReceipts() {
+        stubRecord(); order.setTotalAmount(new BigDecimal("17699.12")); order.setTaxAmount(new BigDecimal("2300.89"));
+        assertThatThrownBy(() -> record("20000.02"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessage()).contains("待收余额");
+                });
+        when(ledger.sumArPaymentsBySalesOrderId(any(), any())).thenReturn(new BigDecimal("100.00"));
+        assertThatThrownBy(() -> record("19900.02"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessage()).contains("待收余额");
+                });
+        verify(payments, never()).save(any());
+    }
+    @Test void quickReceiptAcceptsTaxInclusiveExactBalance() {
+        order.setTotalAmount(new BigDecimal("17699.12")); order.setTaxAmount(new BigDecimal("2300.89"));
+        var actualAr = postingService("20000.01");
+        customers.findByIdAndFactoryId("C-1", "TEST-A").orElseThrow().setCurrentBalance(new BigDecimal("20000.01"));
+        assertThatCode(() -> actualAr.recordArPayment("TEST-A", "C-1", "SO-1", new BigDecimal("20000.01"),
+                PaymentMethod.BANK_TRANSFER, "TEST-PART", 1L, "TEST ONLY")).doesNotThrowAnyException();
+        verify(ledger).save(any());
+    }
+    @Test void quickReceiptRejectsOneCentAboveTaxInclusiveOutstandingAfterReceipts() {
+        order.setTotalAmount(new BigDecimal("17699.12")); order.setTaxAmount(new BigDecimal("2300.89"));
+        var actualAr = postingService("100.00");
+        assertThatThrownBy(() -> actualAr.recordArPayment("TEST-A", "C-1", "SO-1", new BigDecimal("20000.02"),
+                PaymentMethod.BANK_TRANSFER, "TEST-PART", 1L, "TEST ONLY"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessage()).contains("待收余额");
+                });
+        when(ledger.sumArPaymentsBySalesOrderId("TEST-A", "SO-1")).thenReturn(new BigDecimal("100.00"));
+        assertThatThrownBy(() -> actualAr.recordArPayment("TEST-A", "C-1", "SO-1", new BigDecimal("19900.02"),
+                PaymentMethod.BANK_TRANSFER, "TEST-PART", 1L, "TEST ONLY"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessage()).contains("待收余额");
+                });
+        verify(ledger, never()).save(any());
     }
 }
