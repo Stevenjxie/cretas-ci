@@ -25,6 +25,7 @@ public final class AiTurnLlmUsage {
                           Long llmLatencyMs, int calls, Map<String, Long> stages) { }
 
     static final class State {
+        final AiDecisionTrace decision = new AiDecisionTrace();
         final List<Call> calls = new ArrayList<>();
         final Map<String, Long> stages = new LinkedHashMap<>();
     }

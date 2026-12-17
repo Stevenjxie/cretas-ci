@@ -1,5 +1,6 @@
 package com.cretas.aims.service.impl;
 
+import com.cretas.aims.ai.audit.AiDecisionTrace;
 import com.cretas.aims.ai.tool.gateway.ConfirmationProof;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
@@ -79,6 +80,11 @@ public class IntentExecutorServiceImpl implements IntentExecutorService {
                 // 飞轮 entry 仍记 NORMAL (两条路都是普通入口)
                 recordFlywheel(factoryId, userId, request, response, flywheel.turn(), startedNanos);
             }
+            // Measure the same sanitized answer the controller sends.
+            com.cretas.aims.service.execution.CustomerTextSanitizer.sanitize(response);
+            String resolvedIntent = request != null && request.getIntentCode() != null ? request.getIntentCode()
+                    : AiDecisionTrace.current().resolvedIntent();
+            AiDecisionTrace.current().label(response, resolvedIntent);
             populateConversationRound(factoryId, userId, request, response);
             recordFactoryTrace(factoryId, userId, userRole, response, startedNanos);
             return response;
@@ -98,7 +104,8 @@ public class IntentExecutorServiceImpl implements IntentExecutorService {
         }
         try {
             String intentCode = response != null && response.getIntentCode() != null
-                    ? response.getIntentCode() : (request == null ? null : request.getIntentCode());
+                    ? response.getIntentCode() : (request != null && request.getIntentCode() != null
+                    ? request.getIntentCode() : AiDecisionTrace.current().resolvedIntent());
             String sessionId = response != null && response.getSessionId() != null
                     ? response.getSessionId() : (request == null ? null : request.getSessionId());
             turnAuditRowWriter.recordOutcome(factoryId, userId, intentCode, sessionId, response, null,

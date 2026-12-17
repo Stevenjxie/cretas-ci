@@ -119,6 +119,24 @@ def note_trace(key: str, value: Any) -> None:
         logger.debug("decision trace note failed", exc_info=True)
 
 
+def note_decision_failure(ex: BaseException) -> None:
+    """Only decision-chain failures and fallback timeouts, never raw provider text."""
+    try:
+        trace = get_decision_trace()
+        if trace is None:
+            return
+        import asyncio
+        import httpx
+        from common.llm_router import LLMChainExhausted
+
+        if isinstance(ex, (asyncio.TimeoutError, TimeoutError, httpx.TimeoutException)):
+            trace["_degraded_reason"] = "FALLBACK_TIMEOUT"
+        elif isinstance(ex, LLMChainExhausted):
+            trace.setdefault("_degraded_reason", "ROUTES_EXHAUSTED")
+    except Exception:  # noqa: BLE001 - diagnostics must never alter fallback
+        pass
+
+
 def set_decision_none_reason(reason: Optional[str]) -> None:
     _decision_none_reason.set(reason)
     if reason is not None:

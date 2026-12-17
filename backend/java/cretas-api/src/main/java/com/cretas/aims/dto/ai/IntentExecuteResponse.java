@@ -82,6 +82,13 @@ public class IntentExecuteResponse {
      */
     private String status;
 
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Boolean degraded;
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String degradedReason;
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String degradedNotice;
+
     /** Server-generated failure code only. User-facing text can contain request data. */
     @com.fasterxml.jackson.annotation.JsonIgnore
     private transient String auditFailureCode;

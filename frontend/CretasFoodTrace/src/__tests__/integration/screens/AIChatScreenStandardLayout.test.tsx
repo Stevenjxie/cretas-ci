@@ -113,6 +113,49 @@ beforeEach(() => {
 });
 afterEach(() => { jest.useRealTimers(); });
 
+describe('degraded replies', () => {
+  const notice = 'AI limited. Retry later or use the page.';
+  const metadata = { degraded: true, degradedNotice: notice, degradedReason: 'ROUTES_EXHAUSTED' };
+
+  it.each(['result', 'complete', 'both'])('shows one localized line for %s and keeps the clarification', async (event) => {
+    mockExecuteIntentStream.mockImplementationOnce(async (_input: string, callbacks: any) => {
+      callbacks.onResult({
+        status: 'NEED_MORE_INFO', intentCode: 'MATERIAL_BATCH_QUERY', message: 'Which batch?',
+        ...(event !== 'complete' && metadata),
+      });
+      callbacks.onComplete({ status: 'COMPLETED', ...(event !== 'result' && metadata) });
+    });
+    const view = render(<AIChatScreen />);
+    await send(view, 'Check stock');
+    expect(view.getByText('Which batch?')).toBeTruthy();
+    expect(view.getByText(notice).props.numberOfLines).toBe(1);
+    expect(view.queryByText(metadata.degradedReason)).toBeNull();
+    expect(view.queryByTestId('ai-chat-feedback')).toBeNull();
+    expect(mockConfirmIntent).not.toHaveBeenCalled();
+  });
+
+  it('keeps the existing retry and no-write warning on degraded errors', async () => {
+    mockExecuteIntentStream.mockImplementationOnce(async (_input: string, callbacks: any) => {
+      callbacks.onError('timeout', metadata);
+      throw new Error('timeout');
+    });
+    const view = render(<AIChatScreen />);
+    await send(view, 'Check stock');
+    expect(view.getByText(notice)).toBeTruthy();
+    expect(view.getByText(/没有执行任何写操作/)).toBeTruthy();
+    expect(view.getByTestId('ai-chat-retry')).toBeTruthy();
+    expect(view.queryByTestId('ai-chat-feedback')).toBeNull();
+  });
+
+  it.each([false, undefined, 'true'])('ignores notices without a boolean true flag (%s)', async (degraded) => {
+    replyWith({ ...SUCCESS_ANSWER, ...metadata, degraded });
+    const view = render(<AIChatScreen />);
+    await send(view, 'Check stock');
+    expect(view.getByText(SUCCESS_ANSWER.message)).toBeTruthy();
+    expect(view.queryByText(notice)).toBeNull();
+  });
+});
+
 it('renders a structured read-only refusal without a preview, choice or feedback control', async () => {
   const notice = '当前入口只能查询，未执行写操作。';
   replyWith({

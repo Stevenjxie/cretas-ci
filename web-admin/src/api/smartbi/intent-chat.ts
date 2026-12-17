@@ -6,6 +6,7 @@
  * Endpoint: POST /api/mobile/{factoryId}/ai-intents/execute
  */
 import request from '../request';
+import type { ReplyHealth } from './degradedNotice';
 
 export interface WriteNotAllowed {
   type: 'WRITE_NOT_ALLOWED_HERE';
@@ -13,7 +14,7 @@ export interface WriteNotAllowed {
   destination: 'WEB_AI_OPERATE' | null;
 }
 
-export interface IntentExecuteResponse {
+export interface IntentExecuteResponse extends ReplyHealth {
   intentRecognized: boolean;
   intentCode: string | null;
   intentName: string | null;

@@ -115,7 +115,22 @@ class AiTurnAuditWiringContractTest {
             IntentExecuteRequest input = call.getArgument(2);
             boolean earlyDenial = Boolean.TRUE.equals(input.getContext().get("earlyDenial"));
             IntentExecuteResponse answer;
-            if (earlyDenial) {
+            if (input.getContext().containsKey("fixtureReply")) {
+                var matcher = new com.cretas.aims.client.PythonAiMatcherClient(
+                        new org.springframework.web.client.RestTemplate(), pythonUrl, "fixture");
+                matcher.match(com.cretas.aims.dto.intent.PythonIntentMatchRequest.builder()
+                        .factoryId("F-AUDIT").query(input.getUserInput()).build());
+                if (Boolean.TRUE.equals(input.getContext().get("fixtureTool"))) {
+                    var invocation = ToolInvocationEntry.Invocation.of(
+                                    ToolInvocationEntry.Site.TOOL_DISPATCH_B, tool, new ToolCall(), input.getContext())
+                            .readOnly(new WriteGuardService()).role(Optional::empty);
+                    ToolInvocationEntry.invoke(invocation);
+                }
+                boolean resolvedOnly = Boolean.TRUE.equals(input.getContext().get("fixtureResolvedOnly"));
+                if (resolvedOnly) stream.noteStreamedIntent(emitter, INTENT);
+                answer = IntentExecuteResponse.builder().intentCode(resolvedOnly ? null : INTENT).status((String) input.getContext().getOrDefault("fixtureStatus", "COMPLETED"))
+                        .message((String) input.getContext().get("fixtureReply")).build();
+            } else if (earlyDenial) {
                 answer = IntentExecuteResponse.builder().status("NO_PERMISSION").intentCode(INTENT).message(DENIAL).build();
             } else {
                 var completion = llm.chatCompletionWithTools(List.of(ChatMessage.user(input.getUserInput())),
@@ -200,7 +215,7 @@ class AiTurnAuditWiringContractTest {
     void permissionDeniedBeforeAnyToolIsAnUnsuccessfulTurn(boolean sse) throws Exception {
         AIAuditLog row = execute(sse, Map.of("earlyDenial", true), "NO_PERMISSION");
         assertThat(row.getIsSuccess()).isFalse();
-        assertThat(row.getErrorMessage()).contains("NO_PERMISSION", DENIAL);
+        assertThat(row.getErrorMessage()).isEqualTo("NO_PERMISSION").doesNotContain(DENIAL);
         assertThat(row.getToolCalls()).isNull();
         assertThat(row.getInputTokens()).isNull();
         assertThat(row.getOutputTokens()).isNull();
@@ -218,7 +233,7 @@ class AiTurnAuditWiringContractTest {
         AIAuditLog row = execute(sse, Map.of("deny", true), "PERMISSION_DENIED");
         assertThat(row.getToolCalls()).contains("\"tool\":\"" + TOOL + "\"", "\"status\":\"REFUSED_PERMISSION\"");
         assertThat(row.getIsSuccess()).isFalse();
-        assertThat(row.getErrorMessage()).contains("PERMISSION_DENIED", DENIAL);
+        assertThat(row.getErrorMessage()).isEqualTo("PERMISSION_DENIED").doesNotContain(DENIAL);
         assertThat(row.getInputTokens()).isEqualTo(588);
         assertThat(row.getOutputTokens()).isEqualTo(42);
     }
@@ -335,6 +350,121 @@ class AiTurnAuditWiringContractTest {
         assertThat(row.getErrorMessage()).isEqualTo("TOOL_FAILED");
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void decisionTraceReachesWireLogAndAuditWithoutReplyText(boolean sse) throws Exception {
+        enqueueCompletion("""
+                {"success":true,"data":{},"corrId":"b879-123","degraded":true,"degradedReason":"ROUTES_EXHAUSTED"}
+                """);
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(AiTurnAuditRowWriter.class);
+        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        var original = logger.getLevel();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            logger.setLevel(ch.qos.logback.classic.Level.INFO);
+            String reply = "privateB879📦";
+            AIAuditLog row = execute(sse, Map.of("fixtureReply", reply, "fixtureStatus", "NEED_CLARIFICATION", "expectDegraded", true), "NEED_CLARIFICATION");
+            assertThat(row.getCorrId()).isEqualTo("b879-123");
+            assertThat(row.getDegradedReason()).isEqualTo("ROUTES_EXHAUSTED");
+            assertThat(row.getReplyType()).isEqualTo(AIAuditLog.ReplyType.DEGRADED);
+            assertThat(row.getReplyLength()).isEqualTo(reply.codePointCount(0, reply.length()));
+            assertThat(JSON.writeValueAsString(row)).doesNotContain("privateB879");
+            assertThat(appender.list).extracting(e -> e.getFormattedMessage())
+                    .anySatisfy(line -> assertThat(line).contains("corr=b879-123", "replyType=DEGRADED", "degradedReason=ROUTES_EXHAUSTED"))
+                    .allSatisfy(line -> assertThat(line).doesNotContain("privateB879"));
+        } finally {
+            logger.detachAppender(appender);
+            logger.setLevel(original);
+            appender.stop();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void recoveredExecutionSuppressesNoticeButKeepsDiagnostic(boolean sse) throws Exception {
+        enqueueCompletion("""
+                {"success":true,"data":{},"corrId":"b879-recovered","degraded":true,"degradedReason":"ROUTES_EXHAUSTED"}
+                """);
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(AiTurnAuditRowWriter.class);
+        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            AIAuditLog row = execute(sse, Map.of("fixtureReply", "recovered", "fixtureTool", true), "COMPLETED");
+            assertThat(row.getReplyType()).isEqualTo(AIAuditLog.ReplyType.EXECUTED);
+            assertThat(row.getDegradedReason()).isEqualTo("ROUTES_EXHAUSTED");
+            assertThat(row.getToolCalls()).contains("\"status\":\"OK\"");
+            assertThat(appender.list).extracting(e -> e.getFormattedMessage())
+                    .anySatisfy(line -> assertThat(line).contains("replyType=EXECUTED", "degradedReason=ROUTES_EXHAUSTED"));
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void normalExecutionHasNoNoticeOrDiagnostic(boolean sse) throws Exception {
+        enqueueCompletion("{\"success\":true,\"data\":{},\"corrId\":\"b879-normal\"}");
+        AIAuditLog row = execute(sse, Map.of("fixtureReply", "normal"), "COMPLETED");
+        assertThat(row.getReplyType()).isEqualTo(AIAuditLog.ReplyType.EXECUTED);
+        assertThat(row.getDegradedReason()).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void recoveredResolvedIntentWithoutReplyCodeIsExecuted(boolean sse) throws Exception {
+        enqueueCompletion("""
+                {"success":true,"data":{},"corrId":"b879-resolved","degraded":true,"degradedReason":"ROUTES_EXHAUSTED"}
+                """);
+        AIAuditLog row = execute(sse, Map.of("fixtureReply", "recovered", "fixtureTool", true,
+                "fixtureResolvedOnly", true), "COMPLETED");
+        assertThat(row.getReplyType()).isEqualTo(AIAuditLog.ReplyType.EXECUTED);
+        assertThat(row.getDegradedReason()).isEqualTo("ROUTES_EXHAUSTED");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void blankReplyEvenOnSuccessIsEmpty(boolean sse) throws Exception {
+        enqueueCompletion("""
+                {"success":true,"data":{},"corrId":"b879-456"}
+                """);
+        AIAuditLog row = execute(sse, Map.of("fixtureReply", ""), "COMPLETED");
+        assertThat(row.getCorrId()).isEqualTo("b879-456");
+        assertThat(row.getReplyType()).isEqualTo(AIAuditLog.ReplyType.EMPTY);
+        assertThat(row.getReplyLength()).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"zh-CN", "en-US", "it-IT"})
+    void timeoutUsesLocalizedNoticeOnlyForTypedTimeout(String lang) {
+        var trace = new com.cretas.aims.ai.audit.AiDecisionTrace();
+        var reply = new IntentExecuteResponse();
+        trace.checkTimeout(new IllegalStateException("timeout"));
+        trace.label(reply);
+        assertThat(reply.getDegraded()).isNull();
+        trace.checkTimeout(new RuntimeException(new java.net.SocketTimeoutException()));
+        trace.label(reply);
+        assertThat(reply.getDegraded()).isTrue();
+        assertThat(reply.getDegradedReason()).isEqualTo("FALLBACK_TIMEOUT");
+        assertThat(com.cretas.aims.i18n.AiOutputLanguage.degradedNotice(lang)).contains(switch (lang) {
+            case "en-US" -> "Retry";
+            case "it-IT" -> "Riprova";
+            default -> "重试";
+        });
+    }
+
+    @org.junit.jupiter.api.Test
+    void breakerOpenIsRecordedAsDecisionFailure() {
+        var trace = new com.cretas.aims.ai.audit.AiDecisionTrace();
+        var breaker = io.github.resilience4j.circuitbreaker.CircuitBreaker.ofDefaults("test");
+        trace.checkTimeout(io.github.resilience4j.circuitbreaker.CallNotPermittedException.createCallNotPermittedException(breaker));
+        var reply = IntentExecuteResponse.builder().status("NEED_CLARIFICATION").message("clarify").build();
+        trace.label(reply);
+        assertThat(reply.getDegradedReason()).isEqualTo("BREAKER_OPEN");
+    }
+
     private void enqueueCompletion(String body) {
         python.enqueue(new MockResponse().setHeader("Content-Type", "application/json")
                 .setHeader("X-LLM-Provider", "deepseek").setBody(body));
@@ -351,6 +481,11 @@ class AiTurnAuditWiringContractTest {
             result = mvc.perform(asyncDispatch(pending)).andExpect(content().string(containsString("event:complete")));
         }
         result.andExpect(status().isOk());
+        if (context.get("fixtureReply") instanceof String reply) {
+            String wire = result.andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+            if (!Boolean.TRUE.equals(context.get("expectDegraded"))) assertThat(wire).doesNotContain("\"degraded\":true", "degradedNotice");
+            else assertThat(wire).contains("\"degraded\":true", "ROUTES_EXHAUSTED", "degradedNotice", "AI 服务降级");
+        }
         if (context.containsKey("cacheHit")) {
             var body = assertThat(result.andReturn().getResponse().getContentAsString()).as(sse ? "SSE stream" : "/execute body");
             if ("SUCCESS".equals(expectedStatus)) {

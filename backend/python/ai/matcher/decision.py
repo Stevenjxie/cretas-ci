@@ -31,6 +31,8 @@ from enum import Enum
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Union
 
+from ai.legacy_exit_metrics import classify_exception, note_decision_failure
+
 logger = logging.getLogger(__name__)
 
 
@@ -772,6 +774,7 @@ class DecisionMatcher:
                 return parsed
         except Exception as ex:  # noqa: BLE001
             PURPOSE_PARSE.set("fail")
+            note_decision_failure(ex)
             failure = ex
         if write_options is not None and not choice_first:
             purpose = await self._request_purpose_workspace(query, role, history, write_options)
@@ -781,7 +784,7 @@ class DecisionMatcher:
                 logger.warning("request purpose generative unavailable; used workspace purpose purpose_source=workspace_decision_fallback")
                 return purpose
         if failure is not None:
-            logger.warning("request purpose unavailable: %s", str(failure)[:200])
+            logger.warning("request purpose unavailable: %s", classify_exception(failure))
         if write_choice_failed:
             PURPOSE_PARSE.set("write_choice_fail")
         if PURPOSE_PARSE.get() != "write_choice_fail":
@@ -856,12 +859,14 @@ class DecisionMatcher:
                             f"选择与用户请求对应的业务数据写操作，不判定权限。\n{messages[1]['content']}",
                             write_choices, "purpose_write_intent")
                         return WriteRequest(max(write_choices, key=lambda c: write_dist[c[0]])[0])
-                    except Exception:  # noqa: BLE001
+                    except Exception as ex:  # noqa: BLE001
+                        note_decision_failure(ex)
                         PURPOSE_PARSE.set("write_choice_fail")
                         PURPOSE_SOURCE.set("none")
                         return None
         except Exception as ex:  # noqa: BLE001
-            logger.warning("request purpose choice unavailable: %s", str(ex)[:200])
+            note_decision_failure(ex)
+            logger.warning("request purpose choice unavailable: %s", classify_exception(ex))
             PURPOSE_SOURCE.set("none")
             return None
         return RequestPurpose(selected)
@@ -880,7 +885,8 @@ class DecisionMatcher:
         try:
             body = await self._call(payload, content_validator=valid)
         except Exception as ex:  # noqa: BLE001
-            logger.warning("decision understand failed: %s", str(ex)[:300])
+            note_decision_failure(ex)
+            logger.warning("decision understand failed: %s", classify_exception(ex))
             return None
         content = ((body.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
         return parse_understanding(content, codes, self.shortlist_size, write_options)
@@ -936,7 +942,8 @@ class DecisionMatcher:
         try:
             body = await self._call(payload, content_validator=valid)
         except Exception as ex:  # noqa: BLE001
-            logger.warning("decision shortlist failed: %s", str(ex)[:300])
+            note_decision_failure(ex)
+            logger.warning("decision shortlist failed: %s", classify_exception(ex))
             return None
         content = ((body.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
         return parse_shortlist(content, codes, self.shortlist_size)
@@ -1056,7 +1063,8 @@ class DecisionMatcher:
         try:
             out = await self.choose_qwen(query, role, options, history, special_options)
         except Exception as ex:  # noqa: BLE001
-            logger.warning("decision choose failed: %s", str(ex)[:300])
+            note_decision_failure(ex)
+            logger.warning("decision choose failed: %s", classify_exception(ex))
             if luna_reason is not None:
                 exit_metrics.record_luna_outcome(luna_reason, "failed_" + exit_metrics.classify_exception(ex))
             return None
@@ -1098,7 +1106,8 @@ class DecisionMatcher:
                 with llm_caller_context("ai_decision"), utterance_egress():
                     dist = await call_aliyun_decision_choice(state, choices, name=READ_SET_NAME, timeout=timeout)
             except Exception as ex:  # noqa: BLE001
-                logger.warning("decision read_set unavailable: %s", str(ex)[:300])
+                note_decision_failure(ex)
+                logger.warning("decision read_set unavailable: %s", classify_exception(ex))
                 return None
         if not isinstance(dist, Mapping) or set(dist) != set(sets):
             return None
