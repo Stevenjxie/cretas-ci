@@ -116,7 +116,12 @@ class OperatingReportLocaleContractTest {
     void wrongNumbersAndReferencesFailInEveryLanguageAndFailureTextKeepsItsLanguage() throws Exception {
         for (Fixture fixture : FIXTURES) {
             var wrongNumber = generate(fixture, fixture.prefix() + fixture.badNumber(), List.of("sales.taxed"));
+            // Positive control: the same sentence with the right reference succeeds, and a forgotten ref is filled in.
             var missingRef = generate(fixture, fixture.prefix() + "{{sales.taxed}}", List.of());
+            var completed = codec.decode(missingRef.getAnalysisText()).orElseThrow();
+            assertEquals(Status.SUCCESS, completed.status(), fixture.language());
+            assertEquals(List.of("sales.taxed"), completed.insights().getFirst().refs());
+            var unknownRef = generate(fixture, fixture.prefix() + "{{sales.taxed}}", List.of("sales.taxed", "m9999"));
             var brokenId = generate(fixture, fixture.prefix() + "{{sales.taxe}}", List.of("sales.taxed"));
             var numberFromName = generate(fixture, fixture.prefix() + "3", List.of("sales.taxed"));
             var word = switch (fixture.language()) {
@@ -125,7 +130,7 @@ class OperatingReportLocaleContractTest {
                 default -> "三成";
             };
             var spelled = generate(fixture, fixture.prefix() + word, List.of("sales.taxed"));
-            for (AIAnalysisResult invalid : List.of(wrongNumber, missingRef, brokenId, numberFromName, spelled)) {
+            for (AIAnalysisResult invalid : List.of(wrongNumber, unknownRef, brokenId, numberFromName, spelled)) {
                 assertEquals(fixture.language(), invalid.getOutputLocale());
                 var detail = projection.detail(invalid, true);
                 assertEquals("FAILED", detail.getGenerationStatus());
@@ -185,7 +190,12 @@ class OperatingReportLocaleContractTest {
         });
         var model = mock(PythonLLMClient.class);
         String reply = mapper.writeValueAsString(Map.of("conclusions", List.of(Map.of("text", text, "refs", refs))));
-        when(model.chat(anyString(), anyString())).thenReturn(reply);
+        // Like the real model, the stub copies the id shown next to the figure in the prompt.
+        when(model.chat(anyString(), anyString())).thenAnswer(call -> {
+            var shown = Pattern.compile("\"id\":\"(m\\d+)\",\"label\":\"含税销售额\"").matcher(call.getArgument(1, String.class));
+            assertTrue(shown.find(), "the prompt lists the sales total");
+            return reply.replace("sales.taxed", shown.group(1));
+        });
         var generator = new OperatingReportGenerator(factories, permissions, collector, new OperatingReportAssembler(),
                 codec, new OperatingReportStore(repository, codec), model, mock(AIReportPromptConfigRepository.class));
         try (var ignored = RequestLocaleContext.bind(fixture.language())) {

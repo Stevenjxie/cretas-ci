@@ -82,6 +82,12 @@ class OperatingReportProcessSecretPromptTest {
         return g;
     }
 
+    /** The model sees short metric ids, so a product is recognised by its own margin. */
+    private String profit(String productId) {
+        Map<String, Object> row = sqlRows.stream().filter(r -> productId.equals(r.get("product_type_id"))).findFirst().orElseThrow();
+        return ((BigDecimal) row.get("costed_revenue")).subtract((BigDecimal) row.get("cost")).toPlainString();
+    }
+
     private String prompt(ProcessSecretLlmCostScope scope) throws Exception {
         OperatingReportGenerator g = generator(scope);
         ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
@@ -106,7 +112,7 @@ class OperatingReportProcessSecretPromptTest {
                 .contains("不含 1 个保密产品")
                 .contains(cost.toPlainString(), profit.toPlainString())
                 // 保密产品的成本 / 毛利 (2222.22) / 毛利率, 以及含保密产品的全厂成本 13333.33 都不在
-                .doesNotContain(SECRET_COST.toPlainString(), "2222.22", "22.2222", "13333.33", SECRET + ".");
+                .doesNotContain(SECRET_COST.toPlainString(), "2222.22", "22.2222", "13333.33");
     }
 
     @Test
@@ -132,7 +138,7 @@ class OperatingReportProcessSecretPromptTest {
 
         String prompt = prompt(scope(java.util.Set.of(SECRET), List.of(coPlan)));
 
-        assertThat(prompt).doesNotContain(SECRET + ".", NORMAL2 + ".").contains(NORMAL + ".")
+        assertThat(prompt).doesNotContain(profit(SECRET), profit(NORMAL2)).contains(profit(NORMAL))
                 .contains("不含 1 个保密产品");   // 联产品被一并去掉, 但 N 只数保密产品
     }
 
@@ -141,7 +147,7 @@ class OperatingReportProcessSecretPromptTest {
         String prompt = prompt(unprotectedScope());
 
         // 快照里没有逐产品成本 (只有毛利 / 毛利率), 所以可见的是保密产品的毛利、毛利率和含它的全厂成本
-        assertThat(prompt).contains("2222.22", "22.2222", "13333.33", SECRET + ".").doesNotContain("保密产品");
+        assertThat(prompt).contains("2222.22", "22.2222", "13333.33", profit(SECRET), profit(NORMAL2)).doesNotContain("保密产品");
     }
 
     @Test
