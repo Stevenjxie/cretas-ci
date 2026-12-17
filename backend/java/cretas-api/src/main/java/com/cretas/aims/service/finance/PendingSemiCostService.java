@@ -319,7 +319,7 @@ public class PendingSemiCostService {
     // CostCarryoverService books by delivery date. A reversal mirror is itself
     // POSTED but cancels the original. Revenue-only receipts have no COGS leg.
     static PostedShipment postedShipment(JdbcTemplate jdbc,String factory,String source,boolean finished) {
-        String target = finished ? "SELECT CAST(? AS text) batch_id" : """
+        String target = finished ? "SELECT CAST(? AS text) AS batch_id" : """
                 SELECT o.batch_id FROM pending_semi_outputs o JOIN finished_goods_batches b
                   ON b.factory_id=o.factory_id AND b.id=o.batch_id AND b.unit_cost IS NULL AND b.deleted_at IS NULL
                 WHERE o.anchor=? AND o.factory_id=?
@@ -329,11 +329,11 @@ public class PendingSemiCostService {
                     SELECT m.item_id,m.delivery_date FROM semi_cost_shipments m
                     JOIN targets t ON t.batch_id=m.batch_id WHERE m.factory_id=?
                 ), dates AS (
-                    SELECT delivery_date d FROM affected
+                    SELECT delivery_date AS d FROM affected
                     UNION SELECT delivery_date FROM semi_cost_shipments
                     WHERE factory_id=? AND item_id IN (SELECT item_id FROM affected)
                 ), documents AS (
-                    SELECT d,v.voucher_number ref FROM dates JOIN vouchers v
+                    SELECT d,v.voucher_number AS ref FROM dates JOIN vouchers v
                       ON v.factory_id=? AND v.voucher_date>=date_trunc('month',d)
                       AND v.voucher_date<date_trunc('month',d)+interval '1 month'
                     WHERE v.deleted_at IS NULL AND v.status='POSTED' AND v.original_voucher_id IS NULL
