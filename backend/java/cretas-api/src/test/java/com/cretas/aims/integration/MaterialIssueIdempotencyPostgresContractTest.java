@@ -147,6 +147,7 @@ class MaterialIssueIdempotencyPostgresContractTest {
         Fixture f = fixture(); MockMvc mvc = mvc(true);
         MvcResult first = submit(mvc, f, "same", 1), replay = submit(mvc, f, "same", 1);
         assertThat(first.getResponse().getStatus()).isEqualTo(200);
+        assertThat(replay.getResponse().getStatus()).isEqualTo(200);
         assertThat(replay.getResponse().getContentAsString()).isEqualTo(first.getResponse().getContentAsString());
         assertThat(submit(mvc, f, "same", 2).getResponse().getStatus()).isEqualTo(409);
         counts(f, 1, 1);
