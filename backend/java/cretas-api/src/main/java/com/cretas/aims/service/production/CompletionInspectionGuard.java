@@ -39,14 +39,18 @@ public class CompletionInspectionGuard {
         var waiting = java.util.List.of(java.util.Map.of("productTypeId", plan.getProductTypeId(),
                 "name", product.getName() == null ? plan.getProductTypeId() : product.getName()));
         if ("BLOCK".equalsIgnoreCase(mode == null ? "" : mode.trim())) {
-            throw new BusinessException(409, ErrorMessages.text(inProgress ? "productionPlan.inspectionIncompleteBlock" : "productionPlan.uninspectedBlock", "products", waiting.get(0).get("name")))
+            String key = inProgress ? "productionPlan.inspectionIncompleteBlock" : "productionPlan.uninspectedBlock";
+            String message = ErrorMessages.text(key, "products", waiting.get(0).get("name"));
+            throw new BusinessException(409, message)
                     .withCode("COMPLETION_UNINSPECTED_BLOCKED")
                     .withUninspectedProducts(waiting)
                     .withProductionBatchIds(ids)
                     .withHint(ErrorMessages.text("productionPlan.uninspectedBlockHint"));
         }
         if (!confirmed) {
-            throw new BusinessException(409, ErrorMessages.text(inProgress ? "productionPlan.inspectionIncompleteConfirm" : "productionPlan.uninspectedConfirm", "products", waiting.get(0).get("name")))
+            String key = inProgress ? "productionPlan.inspectionIncompleteConfirm" : "productionPlan.uninspectedConfirm";
+            String message = ErrorMessages.text(key, "products", waiting.get(0).get("name"));
+            throw new BusinessException(409, message)
                     .withCode("COMPLETION_UNINSPECTED_CONFIRM_REQUIRED")
                     .withUninspectedProducts(waiting)
                     .withProductionBatchIds(ids)
