@@ -79,11 +79,34 @@ class OperatingReportModelInputContractTest {
         assertFalse(model.json().contains("sourcePath") || model.json().contains("\"detail\""));
         JsonNode missing = null;
         for (JsonNode section : mapper.readTree(model.json()).path("sections")) for (JsonNode metric : section.path("metrics")) {
-            if (metric.path("id").asText().endsWith("-000000000000:kg.value")) missing = metric;
+            if (model.ids().get(metric.path("id").asText()).endsWith("-000000000000:kg.value")) missing = metric;
         }
         assertNotNull(missing);
         assertTrue(missing.has("value") && missing.path("value").isNull(), "a missing figure stays null, never absent or zero");
         assertEquals(0.5, missing.path("coverage").asDouble());
+    }
+
+    /** F006 12-17: stored ids like inventory.RMT_F006_LSM_03b29205e7391382:kg.quantity were miscopied and the report was refused. */
+    @Test void modelSeesShortIdsAndTheReportKeepsTheStoredOnes() throws Exception {
+        var model = codec.modelInput(new OperatingReportAssembler().assemble(input(300, 80)));
+        assertEquals(new HashSet<>(ids(model.snapshot())), new HashSet<>(model.ids().values()));
+        assertFalse(model.json().contains("e70f0ac2-65cd"), "no stored id reaches the model");
+        String shortId = null;
+        for (JsonNode section : mapper.readTree(model.json()).path("sections")) for (JsonNode metric : section.path("metrics")) {
+            assertTrue(metric.path("id").asText().matches("m[0-9]{1,3}"), metric.path("id").asText());
+            if (metric.path("label").asText().startsWith("物料299 ") && !metric.path("value").isNull()) shortId = metric.path("id").asText();
+        }
+        assertNotNull(shortId);
+        String stored = model.ids().get(shortId);
+        assertTrue(stored.contains("-000000000299:"), stored);
+
+        var insight = codec.parseModelOutput("{\"conclusions\":[{\"text\":\"物料299 占用 {{" + shortId + "}}，先消化库存\",\"refs\":[\"" + shortId + "\"]}]}", model).insights().getFirst();
+        assertEquals("物料299 占用 {{" + stored + "}}，先消化库存", insight.text());
+        assertEquals(List.of(stored), insight.refs());
+        for (String bad : List.of("看 {{m9999}}", "看 " + shortId)) {
+            assertThrows(IllegalArgumentException.class, () -> codec.parseModelOutput(
+                    "{\"conclusions\":[{\"text\":\"" + bad + "\",\"refs\":[]}]}", model), bad);
+        }
     }
 
     @Test void scheduledReportSendsTheBoundedInputAndSavesEveryFigure() throws Exception {

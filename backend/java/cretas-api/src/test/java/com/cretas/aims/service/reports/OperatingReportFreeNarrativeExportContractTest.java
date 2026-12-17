@@ -39,11 +39,37 @@ class OperatingReportFreeNarrativeExportContractTest {
                 "{\"conclusions\":[{\"text\":\"毛利率高达99%\",\"refs\":[]}]}",
                 "{\"conclusions\":[{\"text\":\"成本涨了三成\",\"refs\":[]}]}",
                 "{\"conclusions\":[{\"text\":\"看{{nope}}\",\"refs\":[\"nope\"]}]}",
-                "{\"conclusions\":[{\"text\":\"看{{marginHigh.p1.rate}}\",\"refs\":[]}]}",
                 "{\"conclusions\":[{\"text\":\"看{{marginHigh.p3.rate}}\",\"refs\":[\"marginHigh.p3.rate\"]}]}",
                 "{\"conclusions\":[{\"text\":\"x\",\"refs\":[],\"extra\":1}]}")) {
             assertThrows(IllegalArgumentException.class, () -> codec.parseModelOutput(bad, snap), bad);
         }
+    }
+
+    /** refs decide who may read a conclusion, so a metric used in the text is listed even when the model forgot it. */
+    @Test void metricsUsedInTheTextAreAlwaysListedInRefs() {
+        var insights = codec.parseModelOutput("{\"conclusions\":[{\"text\":\"看{{marginHigh.p1.rate}}\",\"refs\":[]}]}", snapshot("12", List.of()));
+        assertEquals(List.of("marginHigh.p1.rate"), insights.getFirst().refs());
+    }
+
+    private static String conclusions(String... texts) {
+        return java.util.Arrays.stream(texts).map(text -> "{\"text\":\"" + text + "\",\"refs\":[]}")
+                .collect(java.util.stream.Collectors.joining(",", "[", "]"));
+    }
+
+    @Test void oneBadConclusionIsLeftOutAndNeverShown() {
+        var snap = snapshot("12", List.of());
+        String good = "先核对订单", bad = "成本涨了三成";
+        var kept = codec.parseModelOutput("{\"conclusions\":" + conclusions(good, bad, "再补成本", "跟进回款") + "}", snap);
+        assertEquals(List.of(good, "再补成本", "跟进回款"), kept.stream().map(Insight::text).toList());
+        // Too few good ones left: the whole answer is refused and asked again.
+        assertThrows(IllegalArgumentException.class,
+                () -> codec.parseModelOutput("{\"conclusions\":" + conclusions(good, bad, "再补成本") + "}", snap));
+    }
+
+    @Test void conclusionsWithoutTheWrapperAreReadInFull() {
+        var snap = snapshot("12", List.of());
+        assertEquals(2, codec.parseModelOutput("```json\n" + conclusions("先核对订单", "跟进回款") + "\n```", snap).size());
+        assertThrows(IllegalArgumentException.class, () -> codec.parseModelOutput(conclusions("毛利率高达99%"), snap));
     }
 
     @Test void legacyInsightContractStillParses() {
