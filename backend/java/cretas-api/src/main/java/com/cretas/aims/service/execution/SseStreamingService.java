@@ -1,5 +1,6 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.ai.audit.AiDecisionTrace;
 import com.cretas.aims.ai.tool.impl.crm.CustomerSearchTool;
 import com.cretas.aims.ai.tool.impl.material.MaterialBatchQueryTool;
 import com.cretas.aims.ai.tool.ToolRbacEnforcer;
@@ -406,7 +407,8 @@ public class SseStreamingService {
             if (asyncRequest != null) {
                 // Register before MVC installs its emitter callback, which marks the emitter complete before invoking onTimeout.
                 asyncRequest.addTimeoutHandler(RequestLocaleContext.capture(
-                        () -> streamTimeout(emitter, request.getSessionId(), startedAt)));
+                        com.cretas.aims.ai.audit.AiTurnContext.propagate(
+                                () -> streamTimeout(emitter, request.getSessionId(), startedAt))));
             }
         }
         // 流在 intent-sse 工作线程上跑, 没有 Servlet 请求, SecurityUtils.currentUserId() 读不到人 ——
@@ -2812,7 +2814,8 @@ public class SseStreamingService {
                     }
                 });
         } catch (Exception e) {
-            log.error("Stream conversational response failed: {}", e.getMessage());
+            AiDecisionTrace.current().checkTimeout(e);
+            log.error("Stream conversational response failed: {}", e.getClass().getSimpleName());
             String fallback = AiOutputLanguage.foreign(language) ? AiOutputLanguage.unavailable(language)
                     : questionType == QuestionType.GENERAL_QUESTION
                     ? "抱歉，我暂时无法回答您的问题。您可以尝试询问具体的系统操作。"
@@ -2939,6 +2942,7 @@ public class SseStreamingService {
         synchronized (lifecycle) {
             if (lifecycle.closed()) return;
             String language = RequestLocaleContext.currentLanguage();
+            AiDecisionTrace.current().timeout();
             String guidance = AiOutputLanguage.foreign(language) ? AiOutputLanguage.unavailable(language)
                     : "AI 响应超时，暂时无法完成查询。请缩小查询范围、指定日期或指标后重试。";
             IntentExecuteResponse result = lifecycle.terminalStarted ? lastStreamedResult.get(emitter) : null;
@@ -3148,6 +3152,7 @@ public class SseStreamingService {
 
     private void writeWireEvent(SseEmitter emitter, String eventName, Object data,
                                 F006BossQuestionClient.Cancellation cancellation) throws IOException {
+        data = AiDecisionTrace.current().event(eventName, data, streamedIntentCode.get(emitter));
         String json;
         try {
             json = objectMapper.writeValueAsString(priceMaskedWire(eventName, data));
@@ -3169,7 +3174,15 @@ public class SseStreamingService {
             streamedCompleteStatus.put(emitter, completeStatus);
         } else if ("error".equals(eventName)) {
             // The run ended in the error exit without ever sending a result: still a (failed) run.
-            lastStreamedResult.putIfAbsent(emitter, IntentExecuteResponse.builder().status("FAILED").build());
+            var failure = IntentExecuteResponse.builder().status("FAILED").build();
+            // The collecting facade sanitizes error messages separately. On a live stream
+            // measure the actual error event, without persisting its message.
+            if (!(emitter instanceof StreamTurnCollector.CollectingEmitter)
+                    && data instanceof Map<?, ?> fields && fields.get("message") instanceof String text) {
+                failure.setMessage(text);
+                AiDecisionTrace.current().label(failure);
+            }
+            lastStreamedResult.putIfAbsent(emitter, failure);
             if (emitter instanceof StreamTurnCollector.CollectingEmitter) {
                 // 普通入口要知道这一轮走的是 error 出口, 以及要给用户看的那句说明
                 Object message = data instanceof Map<?, ?> error ? error.get("message") : null;

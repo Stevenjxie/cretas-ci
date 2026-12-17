@@ -424,6 +424,7 @@ def _via_http_route(query, monkeypatch):
 
 
 def _post_match(monkeypatch, query):
+    from common.middleware.correlation import CorrelationIdMiddleware
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
@@ -434,6 +435,7 @@ def _post_match(monkeypatch, query):
     monkeypatch.setattr(api, "get_current_snapshot", lambda: SimpleNamespace(rows=rows))
     monkeypatch.setattr(api, "_get_orchestrator", lambda request: orch)
     app = FastAPI()
+    app.add_middleware(CorrelationIdMiddleware)
     app.include_router(api.router)
 
     @app.middleware("http")
@@ -446,6 +448,105 @@ def _post_match(monkeypatch, query):
         response = client.post("/api/ai/intent/match", json=dict(
             query=query, factoryId="F006", businessType="FACTORY", userId="u", role="operator"))
     return response
+
+
+@pytest.mark.parametrize("reason", ["ROUTES_EXHAUSTED", "FALLBACK_TIMEOUT", None])
+def test_b879_decision_metadata(prod_1357, monkeypatch, caplog, reason):
+    """Real matcher, fallback and router, with only offline providers."""
+    private = "B879_PRIVATE_REPLY_CANARY"
+    inner = prod_1357(FakeInner([] if reason == "ROUTES_EXHAUSTED" else [
+        ("aliyun_b_vl", "workspace"), ("aliyun_b_vl", "qwen4-max"),
+        ("aliyun_a_vl", "qwen4-35b-a3b"),
+    ]))
+    if reason == "FALLBACK_TIMEOUT":
+        async def timeout(*args, **kwargs):
+            raise asyncio.TimeoutError(private)
+
+        monkeypatch.setattr(fc, "aliyun_intent", timeout)
+    with caplog.at_level("INFO"):
+        response = _post_match(monkeypatch, "查库存")
+    body = response.json()
+    assert inner.sent and body["success"]
+    if reason:
+        assert body.get("degraded") is True
+        assert body["degradedReason"] == reason
+    else:
+        assert "degraded" not in body and "degradedReason" not in body
+        assert body["data"]["bestMatch"]["intentCode"] == "INVENTORY_QUERY"
+    assert body["corrId"] == response.headers["X-Correlation-ID"]
+    assert f'intent_decision_result corr={body["corrId"]} ' in caplog.text
+    assert private not in caplog.text and private not in response.text
+    assert "_degraded_reason" not in (body["data"].get("decisionTrace") or {})
+
+
+def test_b879_diagnostic_failure_preserves_fallback(prod_1357, monkeypatch):
+    """A broken diagnostic write cannot replace the decision-chain fallback."""
+    prod_1357(FakeInner([]))
+    baseline = _post_match(monkeypatch, "查库存").json()
+
+    class BrokenDiagnostic(dict):
+        def __setitem__(self, key, value):
+            if key == "_degraded_reason":
+                raise RuntimeError("diagnostic failure")
+            return super().__setitem__(key, value)
+
+        def setdefault(self, key, default=None):
+            if key == "_degraded_reason":
+                raise RuntimeError("diagnostic failure")
+            return super().setdefault(key, default)
+
+    def start_broken():
+        trace = BrokenDiagnostic()
+        em._decision_trace.set(trace)
+        return trace
+
+    monkeypatch.setattr(em, "start_decision_trace", start_broken)
+    broken = _post_match(monkeypatch, "查库存").json()
+    assert baseline["success"] and broken["success"]
+    for key in ("bestMatch", "requiresConfirmation", "matchMethod", "topCandidates"):
+        assert broken["data"][key] == baseline["data"][key]
+
+
+def test_b879_concurrent_route_failure_state_is_isolated(monkeypatch):
+    from fastapi import FastAPI
+    from ai.dto import IntentMatchResultDto
+
+    both_started = None
+    count = 0
+
+    async def fake_match(_request, body):
+        nonlocal both_started, count
+        if both_started is None:
+            both_started = asyncio.Event()
+        if body.query == "failure":
+            em.note_decision_failure(asyncio.TimeoutError())
+        count += 1
+        if count == 2:
+            both_started.set()
+        await asyncio.wait_for(both_started.wait(), 5)
+        return IntentMatchResultDto()
+
+    monkeypatch.setattr(api, "_do_match", fake_match)
+    app = FastAPI()
+    app.include_router(api.router)
+
+    @app.middleware("http")
+    async def identity(request, call_next):
+        request.state.auth_method = "internal"
+        request.state.factory_id = "F006"
+        return await call_next(request)
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            async def post(query):
+                return await client.post("/api/ai/intent/match", json=dict(
+                    query=query, factoryId="F006", businessType="FACTORY", userId="u", role="operator"))
+            return await asyncio.gather(post("failure"), post("normal"))
+
+    failed, normal = asyncio.run(run())
+    assert failed.status_code == normal.status_code == 200
+    assert failed.json()["degradedReason"] == "FALLBACK_TIMEOUT"
+    assert "degraded" not in normal.json()
 
 
 def test_defaults_intent_testclient_keeps_workspace_and_action(prod_1357, monkeypatch):

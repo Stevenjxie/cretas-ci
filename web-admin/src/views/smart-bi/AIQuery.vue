@@ -42,6 +42,8 @@ import { useAuthStore } from '@/store/modules/auth';
 import { pickDefaultQuickQuestions } from './quickQuestions';
 import { chatAnalysis, chatAnalysisStream, getUploadHistory, deduplicateUploads, logFeedback, type AnalysisResult, type AIInsightData, type ChartConfig, type UploadHistoryItem } from '@/api/smartbi';
 import { executeIntent, fetchCachedXlsx, submitIntentFeedback, type IntentExecuteResponse, type PageAction } from '@/api/smartbi/intent-chat';
+import { degradedNotice } from '@/api/smartbi/degradedNotice';
+import AiDegradedNotice from './components/AiDegradedNotice.vue';
 import { usePermissionStore } from '@/store/modules/permission';
 import AiOperationCard from './components/chat/AiOperationCard.vue';
 import AiReadOnlyWriteNotice from './components/chat/AiReadOnlyWriteNotice.vue';
@@ -146,6 +148,7 @@ interface UnifiedEntryOptions {
 }
 
 interface ChatMessage {
+  degradedNotice?: string;
   pagination?: NonNullable<IntentExecuteResponse['pagination']> & { sessionId: string };
   id: string;
   role: 'user' | 'assistant';
@@ -1402,6 +1405,7 @@ async function requestOperationPreview(
     const i = idx();
     if (i === -1) return;
     const msg = chatHistory.value[i];
+    msg.degradedNotice ??= degradedNotice(res);
     const st = String(res.status || '').toUpperCase();
     if (st === 'PREVIEW' || OPERATION_CARD_STATUSES.has(st)) {
       msg.operationResponse = res;
@@ -1514,6 +1518,7 @@ async function tryJavaIntentChat(
     const i = idx();
     if (i === -1) return 'handled';
     const msg = chatHistory.value[i];
+    msg.degradedNotice = degradedNotice(res);
     const responseStatus = String(res.status || '').toUpperCase();
     if (responseStatus === 'PAGINATION_REFUSED' ||
         (pageRequest && responseStatus !== 'SUCCESS' && responseStatus !== 'COMPLETED')) {
@@ -2577,6 +2582,10 @@ function startAnalysisStream(
     activeStreamController = null;
   };
   const unifiedCallbacks: UploadEntryCallbacks = {
+    onDegraded(notice) {
+      const msg = chatHistory.value[getMessageIndex()];
+      if (msg) msg.degradedNotice = notice;
+    },
     onStatus: callbacks.onStatus,
     onChunk: callbacks.onChunk,
     onDataSource: callbacks.onDataSource,
@@ -3364,6 +3373,7 @@ function handleKeydown(event: KeyboardEvent) {
               <span class="message-time">{{ formatTime(message.timestamp) }}</span>
             </div>
             <div class="message-body" :data-testid="message.role === 'assistant' ? 'aiq-assistant-body' : 'aiq-user-bubble'">
+              <AiDegradedNotice v-if="message.role === 'assistant' && !message.loading" :notice="message.degradedNotice" />
               <!-- W1: 非餐饮租户加载中用骨架屏 (3 条, 92% / 78% / 62%) + 一行进度文字, 不用单个转圈 -->
               <div
                 v-if="message.loading && !false"

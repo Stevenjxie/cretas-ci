@@ -76,6 +76,16 @@ function mountPanel(domain: 'FACTORY' | 'RESTAURANT'): VueWrapper {
   });
 }
 
+it('keeps degradation on the matching side-panel turn', async () => {
+  const degradedNotice = 'AI limited. Retry later.';
+  h.askIntent.mockResolvedValueOnce(okAnswer({ degraded: true, degradedNotice })).mockResolvedValueOnce(okAnswer());
+  const w = mountPanel('FACTORY');
+  await send(w, 'Question');
+  await send(w, 'Again');
+  expect(w.findAll('[data-testid="ai-degraded-notice"]').map(el => el.text())).toEqual([degradedNotice]);
+  w.unmount();
+});
+
 const okAnswer = (over: Record<string, unknown> = {}) => ({
   status: 'SUCCESS',
   formattedText: '这是答案正文',

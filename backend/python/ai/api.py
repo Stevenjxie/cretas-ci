@@ -223,6 +223,14 @@ DECISION_WHY_MARKS = (
 )
 
 
+def _decision_corr(request):
+    import re
+    from common.middleware.correlation import get_correlation_id
+
+    corr = getattr(request, "headers", {}).get("X-Correlation-ID") or get_correlation_id()
+    return corr if corr != "-" and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", corr) else None
+
+
 def _log_decision(request, body, result, detail):
     """Log only bounded identifiers and numeric model output, never request text."""
     import math
@@ -264,7 +272,7 @@ def _log_decision(request, body, result, detail):
     state = [(t['intentCode'], sorted(t['params'])) for t in tasks]
     fp = hashlib.sha256(json.dumps(state, ensure_ascii=True, separators=(',', ':')).encode()).hexdigest()[:16] if state else '-'
     logger.info('intent_decision_result corr=%s factory=%s purpose=%s purpose_parse=%s cands=%s top=[%s] none=%s clarify_b=%s clarify_a=%s fallback=%s/%s gate=%s f2_prime=%s model_abstained=%s final=%s returned_cands=[%s] history_turns=%s purpose_source=%s query_len=%s task_state_fp=%s main_top=[%s] main_none=%s main_clarify=%s main_ask=%s why=%s shortlist=%s',
-                token(request.headers.get('X-Correlation-ID')), token(body.factoryId), token(detail.get('purpose')),
+                token(_decision_corr(request)), token(body.factoryId), token(detail.get('purpose')),
                 detail.get('purpose_parse') if detail.get('purpose_parse') in ('strict', 'alias', 'fail', 'workspace_fallback', 'write_choice_fail') else 'fail',
                 len(detail.get('codes') or []), ','.join(f'{c}:{number(p)}' for c, p in ranked),
                 number(b_probs.get('__NONE__')), number(b_probs.get('__CLARIFY__')), number(detail.get('clarify_a')),
@@ -328,11 +336,18 @@ async def match_intent(request: Request, body: IntentMatchRequest):
             trace["aiLevel"] = level
         result = await _do_match(request, body)
         detail = trace.pop('_decision_log', None)
+        reason = trace.pop("_degraded_reason", None)
         attach_decision_trace(result, trace)
         response = ApiResponse.ok(
             data=result.model_dump(mode="json"),
             message="OK",
         ).model_dump()
+        # Keep request metadata outside the match DTO (cached by Java).
+        corr = _decision_corr(request)
+        if corr:
+            response["corrId"] = corr
+        if reason:
+            response.update(degraded=True, degradedReason=reason)
         try:
             _log_decision(request, body, result, detail)
         except Exception:  # logging must never change the decision

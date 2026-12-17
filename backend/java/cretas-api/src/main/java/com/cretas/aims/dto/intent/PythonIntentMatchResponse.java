@@ -30,6 +30,9 @@ import lombok.NoArgsConstructor;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class PythonIntentMatchResponse {
 
+    private String corrId;
+    private Boolean degraded;
+    private String degradedReason;
     private boolean success;
     private IntentMatchResult data;
     private String message;

@@ -198,6 +198,24 @@ it('removes the direct SQL entry and submits an ordinary question through the ex
   }
 });
 
+it('shows the localized degraded notice only on its own answer, never raw decision metadata', async () => {
+  const degradedNotice = 'AI limited. Retry later.';
+  const degradedReason = 'ROUTES_EXHAUSTED';
+  executeIntentMock
+    .mockResolvedValueOnce({ ...successResponse, degraded: true, degradedReason, degradedNotice })
+    .mockResolvedValueOnce({ ...successResponse, degraded: false, degradedReason, degradedNotice });
+  const w = await mountPage();
+  await send(w, 'Inventory');
+  await send(w, 'Inventory again');
+  const replies = w.findAll('[data-testid="aiq-assistant-body"]').slice(-2);
+  expect(replies[0].get('[role="status"]').text()).toBe(degradedNotice);
+  expect(replies[0].text()).toContain(successResponse.message);
+  expect(replies[1].text()).toContain(successResponse.message);
+  expect(replies[1].text()).not.toContain(degradedNotice);
+  expect(w.text()).not.toContain(degradedReason);
+  w.unmount();
+});
+
 describe('L1 / L2 / L4: 版式', () => {
   it('非餐饮租户: 无头像、无时间、无角色名行; 用户消息和助手正文仍在 (阴性对照)', async () => {
     executeIntentMock.mockResolvedValue(successResponse);

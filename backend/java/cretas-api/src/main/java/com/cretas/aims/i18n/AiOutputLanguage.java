@@ -73,6 +73,10 @@ public final class AiOutputLanguage {
         return expectedLanguage && (disallowed == null || !disallowed.matcher(prose).find());
     }
 
+    public static String degradedNotice(String language) {
+        return message(language, "degradedNotice");
+    }
+
     public static String unavailable(String language) {
         return message(language, "unavailable");
     }

@@ -156,6 +156,7 @@ class AiTurnAuditRowJpaTest {
     void executeTurnWritesExactlyOneRowWithIntentCodeAndTools() throws Exception {
         IntentExecutionOrchestrator orchestrator = mock(IntentExecutionOrchestrator.class);
         when(orchestrator.execute(eq(factoryId), any(), eq(USER_ID), eq(ROLE))).thenAnswer(inv -> {
+            com.cretas.aims.ai.audit.AiDecisionTrace.current().received("b879-pg", true, "FALLBACK_TIMEOUT");
             AiTurnToolTrace.record("material_batch_query", 7L, AiTurnToolTrace.STATUS_OK);
             AiTurnLlmUsage.recordCall("dashscope", "qwen-plus", 100, 20, 300L);
             return IntentExecuteResponse.builder().intentRecognized(true).intentCode("MATERIAL_BATCH_QUERY")
@@ -169,6 +170,10 @@ class AiTurnAuditRowJpaTest {
         List<AIAuditLog> rows = turnRows();
         assertThat(rows).hasSize(1);
         AIAuditLog row = rows.get(0);
+        assertThat(row.getCorrId()).isEqualTo("b879-pg");
+        assertThat(row.getReplyType()).isEqualTo(AIAuditLog.ReplyType.EXECUTED);
+        assertThat(row.getDegradedReason()).isEqualTo("FALLBACK_TIMEOUT");
+        assertThat(row.getReplyLength()).isEqualTo(5);
         assertThat(row.getIntentCode()).isEqualTo("MATERIAL_BATCH_QUERY");
         assertThat(row.getFactoryId()).isEqualTo(factoryId);
         assertThat(row.getUserId()).isEqualTo(USER_ID);
