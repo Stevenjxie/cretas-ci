@@ -77,15 +77,15 @@ class OperatingReportLocaleContractTest {
 
             String otherUiLanguage = fixture.language().equals("zh-CN") ? "it-IT" : "zh-CN";
             try (var ignored = RequestLocaleContext.bind(otherUiLanguage)) {
-                var detail = projection.detail(report, true);
+                var detail = projection.detail(report, true, true);
                 String markdown = detail.getReportAnalysis();
                 assertEquals(fixture.language(), detail.getOutputLocale());
                 assertTrue(detail.getExportFilename().endsWith("-42"));
                 assertTrue(markdown.startsWith("# " + fixture.title()));
                 assertEquals(16, markdown.lines().filter(line -> line.startsWith("## ")).count());
                 assertTrue(markdown.contains(fixture.prefix() + fixture.amount()), markdown);
-                assertTrue(projection.summary(report, true).getFinancialSummaryText().contains(fixture.amount()));
-                assertFalse(projection.detail(report, false).getAnalysis().contains(fixture.amount()));
+                assertTrue(projection.summary(report, true, true).getFinancialSummaryText().contains(fixture.amount()));
+                assertFalse(projection.detail(report, false, false).getAnalysis().contains(fixture.amount()));
                 assertEquals(otherUiLanguage, RequestLocaleContext.currentLanguage());
 
                 var exporter = new OperatingReportExporter();
@@ -132,7 +132,7 @@ class OperatingReportLocaleContractTest {
             var spelled = generate(fixture, fixture.prefix() + word, List.of("sales.taxed"));
             for (AIAnalysisResult invalid : List.of(wrongNumber, unknownRef, brokenId, numberFromName, spelled)) {
                 assertEquals(fixture.language(), invalid.getOutputLocale());
-                var detail = projection.detail(invalid, true);
+                var detail = projection.detail(invalid, true, true);
                 assertEquals("FAILED", detail.getGenerationStatus());
                 assertEquals("MODEL_OUTPUT_INVALID", detail.getFailureCode());
                 assertTrue(detail.getAnalysis().contains(detail.getErrorMessage()));
@@ -152,17 +152,18 @@ class OperatingReportLocaleContractTest {
             List<String> refs = List.of("sales.taxed");
             var partial = reply(fixture, List.of(Map.of("text", good, "refs", refs), Map.of("text", bad, "refs", refs),
                     Map.of("text", good, "refs", refs), Map.of("text", bad, "refs", refs), Map.of("text", good, "refs", refs)));
-            String shown = projection.detail(partial, true).getReportAnalysis();
+            // A price reader without finance access still receives the sales notice.
+            String shown = projection.detail(partial, true, false).getReportAnalysis();
             String notice = notices.get(fixture.language());
             assertEquals(1, shown.lines().filter(notice::equals).count(), shown);
             assertFalse(shown.contains(fixture.badNumber()), shown);
             assertTrue(new PDFTextStripper().getText(PDDocument.load(new OperatingReportExporter()
                     .pdf(shown, fixture.title(), fixture.language()))).replaceAll("\\s+", "").contains(notice.replace(" ", "")));
-            assertFalse(projection.detail(partial, false).getAnalysis().contains(notice));
+            assertFalse(projection.detail(partial, false, false).getAnalysis().contains(notice));
 
             var complete = generate(fixture, good, refs);
             String words = notice.substring(notice.startsWith("有") ? 4 : 0, notice.length() - 3);
-            assertFalse(projection.detail(complete, true).getReportAnalysis().contains(words), "no notice when nothing was left out");
+            assertFalse(projection.detail(complete, true, false).getReportAnalysis().contains(words), "no notice when nothing was left out");
             assertFalse(complete.getAnalysisText().contains("omittedConclusions"));
         }
     }
@@ -173,7 +174,7 @@ class OperatingReportLocaleContractTest {
         String historicalPayload = report.getAnalysisText();
         report.setOutputLocale(null);
         try (var ignored = RequestLocaleContext.bind("it-IT")) {
-            var detail = projection.detail(report, true);
+            var detail = projection.detail(report, true, true);
             assertEquals("zh-CN", detail.getOutputLocale());
             assertTrue(detail.getReportAnalysis().contains("继续跟进1234.56元。"));
             assertEquals("经营报告-42", detail.getExportFilename());

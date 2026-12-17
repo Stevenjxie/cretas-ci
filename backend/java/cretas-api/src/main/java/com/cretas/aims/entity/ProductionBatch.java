@@ -249,37 +249,37 @@ public class ProductionBatch extends BaseEntity {
      /**
       * 原料成本
       */
-    @PriceSensitive
+    @PriceSensitive(permission = "finance:read_write")
     @Column(name = "material_cost", precision = 12, scale = 2)
     private BigDecimal materialCost;
      /**
       * 人工成本
       */
-    @PriceSensitive
+    @PriceSensitive(permission = "finance:read_write")
     @Column(name = "labor_cost", precision = 12, scale = 2)
     private BigDecimal laborCost;
      /**
       * 设备成本
       */
-    @PriceSensitive
+    @PriceSensitive(permission = "finance:read_write")
     @Column(name = "equipment_cost", precision = 12, scale = 2)
     private BigDecimal equipmentCost;
      /**
       * 其他成本
       */
-    @PriceSensitive
+    @PriceSensitive(permission = "finance:read_write")
     @Column(name = "other_cost", precision = 12, scale = 2)
     private BigDecimal otherCost;
      /**
       * 总成本
       */
-    @PriceSensitive
+    @PriceSensitive(permission = "finance:read_write")
     @Column(name = "total_cost", precision = 12, scale = 2)
     private BigDecimal totalCost;
      /**
       * 单位成本
       */
-    @PriceSensitive
+    @PriceSensitive(permission = "finance:read_write")
     @Column(name = "unit_cost", precision = 12, scale = 4)
     private BigDecimal unitCost;
     /**

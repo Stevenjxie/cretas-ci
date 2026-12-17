@@ -45,7 +45,7 @@ public class OrderCostSummaryController {
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) @Parameter(description = "起始下单日期") LocalDate startDate,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) @Parameter(description = "截止下单日期") LocalDate endDate,
             @RequestHeader(value = "Authorization", required = false) String authorization) {
-        boolean maskPrice = priceMaskResolver.shouldMaskPrice(authorization);
+        boolean maskPrice = priceMaskResolver.shouldMaskOperationalCost(authorization);
         return ApiResponse.success(orderCostSummaryService.summarize(factoryId, startDate, endDate, maskPrice));
     }
 }

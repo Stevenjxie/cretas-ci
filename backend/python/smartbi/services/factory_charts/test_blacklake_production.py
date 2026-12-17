@@ -864,6 +864,26 @@ async def test_configured_exit_guard_keeps_recognized_window(configured_totals, 
     read.assert_awaited_once()
 
 
+@pytest.mark.asyncio
+async def test_configured_cost_denial_is_not_partial_coverage(configured_totals, monkeypatch):
+    from . import cost_authorization
+    from smartbi.api import factory_production_gold
+    app, _ = configured_totals
+    cost_read = AsyncMock()
+    access = AsyncMock(side_effect=cost_authorization.CostPermissionDenied())
+    monkeypatch.setattr(factory_production_gold, "_can_view_cost", lambda _: True)
+    monkeypatch.setattr(cost_authorization, "authorize_batches", access)
+    monkeypatch.setattr(external_production, "load_external_cost", cost_read)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        data = await _localized_ask(client, "明天生产总成本", "zh-CN")
+    access.assert_awaited_once()
+    assert data["status"] == "unavailable"
+    assert "没有黑湖工单成本查看权限" in data["answer"]
+    assert "未覆盖全部" not in data["answer"]
+    cost_read.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("can_view_cost", [False, True])
 async def test_configured_period_guard_respects_cost_access(configured_totals, monkeypatch, can_view_cost):
     from smartbi.api import factory_production_gold

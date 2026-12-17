@@ -253,9 +253,11 @@ jobs:
       #    打线程转储并 halt fork ⇒ surefire 报失败 (不是跳过)。
       # 2) 这里的 step 超时是第二道: 正常一片 ≤16 分钟 (含编译/下依赖), 25 分钟必然是卡死。
       # 2026-11-29 (备用仓库 #2884): mini 上 4 片并发 + 同机 llama-server 占约 3 核时, 两片 0 失败跑到 22 分钟被掐
-      #   (同头前一轮 9-17 分钟)。自建机放宽到 30 分钟; 卡死仍由 fork 内 7 分钟看门狗先拦。托管机不变。
+      #   (同头前一轮 9-17 分钟)。自建机放宽到 30 分钟; 卡死仍由 fork 内 7 分钟看门狗先拦。
+      # 2026-12-18 (r609, B882): 托管机第 2 片在 main 上已 18.9 分钟, 加类后两轮 0 失败跑满 22 分钟被掐
+      #   (最后一个类正常结束, 不是卡死)。托管机也放宽到 30 分钟; job 35 分钟不变, 卡死仍由 7 分钟看门狗先拦。
       - name: Compile all Java tests and run high-signal gates
-        timeout-minutes: ${{ runner.environment == 'github-hosted' && 22 || 30 }}
+        timeout-minutes: 30
         working-directory: backend/java/cretas-api
         env:
           MAVEN_OPTS: -Xmx2g

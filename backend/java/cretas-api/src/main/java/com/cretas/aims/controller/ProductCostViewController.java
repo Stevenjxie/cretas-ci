@@ -43,7 +43,7 @@ public class ProductCostViewController {
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
             @RequestHeader(value = "Authorization", required = false) String authorization) {
         return ApiResponse.success(service.byProduct(factoryId, startDate, endDate,
-                priceMaskResolver.shouldMaskPrice(authorization)));
+                priceMaskResolver.shouldMaskOperationalCost(authorization)));
     }
 
     @RequirePermission({"production:read"})
@@ -53,6 +53,6 @@ public class ProductCostViewController {
             @PathVariable String factoryId, @PathVariable String orderId,
             @RequestHeader(value = "Authorization", required = false) String authorization) {
         return ApiResponse.success(service.laborAllocation(factoryId, orderId,
-                priceMaskResolver.shouldMaskPrice(authorization)));
+                priceMaskResolver.shouldMaskOperationalCost(authorization)));
     }
 }

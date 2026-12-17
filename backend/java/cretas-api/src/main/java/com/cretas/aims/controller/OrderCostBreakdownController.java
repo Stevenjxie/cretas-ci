@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 订单级单盒成本拆分 (混批闭环) — 单一权威端点。
  *
  * <p>沿批次消耗边 T1 谱系遍历 + T2 上游成本回溯, 计算原料/人工/调料/包装/单盒成本及上游各批占比。
- * 价格按 {@code procurement:price:view} 权限脱敏 (PriceMaskResolver, 红线)。
+ * 成本按 {@code finance:read_write} 权限脱敏 (PriceMaskResolver, 红线)。
  */
 @Slf4j
 @RestController
@@ -41,7 +41,7 @@ public class OrderCostBreakdownController {
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
             @PathVariable @Parameter(description = "订单ID") String orderId,
             @RequestHeader(value = "Authorization", required = false) String authorization) {
-        boolean maskPrice = priceMaskResolver.shouldMaskPrice(authorization);
+        boolean maskPrice = priceMaskResolver.shouldMaskOperationalCost(authorization);
         return ApiResponse.success(orderCostBreakdownService.compute(factoryId, orderId, maskPrice));
     }
 }

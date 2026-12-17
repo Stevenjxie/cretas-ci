@@ -61,6 +61,10 @@ class CostAuthorizationError(RuntimeError):
     """A fail-closed authority/identity response."""
 
 
+class CostPermissionDenied(CostAuthorizationError):
+    """The Java manufacturing-cost authority refused this reader."""
+
+
 @dataclass(frozen=True)
 class CostAuthorization:
     factory_id: str
@@ -139,6 +143,9 @@ async def authorize(request: Any, factory_id: str, product_ids: Iterable[Any], *
         except (httpx.TimeoutException, httpx.RequestError):
             raise CostAuthorizationError("java authority unavailable") from None
         break
+    # The Java endpoint enforces finance:read_write before evaluating product grants.
+    if response is not None and response.status_code == 403:
+        raise CostPermissionDenied("cost authority denied")
     if response is None or response.status_code != 200:
         raise CostAuthorizationError("cost authority denied")
     try:

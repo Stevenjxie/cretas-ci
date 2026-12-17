@@ -13,7 +13,7 @@ import java.util.Map;
  * report_finance_ratio) 共用: 金额与比率的可见性判定、取数 (缺数 ⇒ null, 不兜成 0 / 1)、文字。
  *
  * <p>口径 (与 #1801 利润表同, Steve 11-17): 金额与由金额算出的比率只看价格查看权限 ({@link #AMOUNT_SPEC},
- * 经 PriceFieldResponseAdvice#showsSpec 按权限配置判), 不另要 finance:read_write。过了这道门的结果, 出口不再按键名
+ * 经 PriceFieldResponseAdvice#showsSpec 按权限配置判), 涉及生产成本和由其推算的利润时另需财务读写。过了这道门的结果, 出口不再按键名
  * (Rule 2b = finance:read_write) 把<b>本工具用到的</b>金额与比率剥掉 ({@link #sameVisibilityForAmounts}), 否则「有价格查看、
  * 无财务读写」的账号文字里有数、字段里却是 null; 报表里其余键仍按 web 同一判定处理。
  * (键名像金额的比率, 如 currentRatio 含 rent、profitMargin 含 profit, 也要登记。)
@@ -23,8 +23,20 @@ public final class FinanceFigures {
     private FinanceFigures() {
     }
 
-    /** 金额与比率的唯一口径: 价格查看。 */
+    /** 价格查看为基础权限，生产成本另按财务权限投影。 */
     public static final String AMOUNT_SPEC = PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION;
+
+    /** Never forward plan costs or reconstruct them from revenue minus profit. */
+    public static Map<String, Object> ratioInputs(Map<String, Object> report, boolean finance) {
+        if (finance) return report;
+        var visible = com.cretas.aims.ai.tool.OperationalCostVisibility.publicFinance(report);
+        for (String key : List.of("totalAssets", "totalEquity", "currentAssets", "currentLiabilities",
+                "totalLiabilities", "inventory")) {
+            if (report.containsKey(key)) visible.put(key, report.get(key));
+        }
+        visible.put("profitUnavailableReason", com.cretas.aims.ai.tool.OperationalCostVisibility.notice());
+        return visible;
+    }
 
     public static final String INSUFFICIENT = "数据不足，无法计算";
 
@@ -79,6 +91,7 @@ public final class FinanceFigures {
      * 净利润 ({@link #netProfit}) 实际读了报表哪几个键: 报表给了 totalProfit 就只读它, 否则读营收与成本。
      */
     public static List<String> profitInputKeys(Map<String, Object> finance) {
+        if (finance != null && profitUnavailableReason(finance) != null) return List.of();
         if (finance != null && finance.containsKey("totalProfit")) {
             return List.of("totalProfit");
         }

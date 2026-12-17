@@ -35,10 +35,11 @@ class BatchCostPurchasePriceDerivedFieldsContractTest {
         }
     }
 
-    @Test
-    void revokedFinanceGetsNoMaterialOrDerivedBatchAmounts() {
-        JsonNode plain = get(105L, "F008", "");
-        JsonNode enhanced = get(105L, "F008", "/enhanced");
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"105,F008", "107,F006", "102,F006"})
+    void purchaseRevokedOrFinanceMissingHidesMaterialAndDerivatives(long user, String factory) {
+        JsonNode plain = get(user, factory, "");
+        JsonNode enhanced = get(user, factory, "/enhanced");
         assertThat(enhanced.path("materialConsumptions").size()).isEqualTo(1);
         assertThat(enhanced.at("/materialConsumptions/0/quantity").decimalValue()).isEqualByComparingTo("100.05");
         assertMasked(enhanced, "/materialConsumptions/0/unitPrice", "/materialConsumptions/0/cost",
@@ -49,7 +50,13 @@ class BatchCostPurchasePriceDerivedFieldsContractTest {
         assertMasked(plain, "/materialCost", "/totalCost", "/unitCost", "/materialCostRatio",
                 "/laborCostRatio", "/equipmentCostRatio", "/otherCostRatio");
         assertThat(enhanced.path("risks").toString()).doesNotContain("原材料成本占比过高（");
-        assertThat(plain.path("laborCost").decimalValue()).isEqualByComparingTo("345.67");
+        if (user == 105L) {
+            assertThat(plain.path("laborCost").decimalValue()).isEqualByComparingTo("345.67");
+        } else {
+            assertMasked(plain, "/laborCost", "/equipmentCost", "/otherCost");
+            assertMasked(enhanced, "/totalLaborCost", "/costSummary/laborCost", "/costBreakdown/laborCost",
+                    "/totalEquipmentCost", "/costSummary/equipmentCost", "/costSummary/otherCost");
+        }
     }
 
     @Test

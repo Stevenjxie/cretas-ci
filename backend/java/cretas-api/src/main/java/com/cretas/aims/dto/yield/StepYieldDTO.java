@@ -44,13 +44,13 @@ public class StepYieldDTO {
 
     // ── 单元 A.4/A.5: 逐道成本 (Σ 本道各次报工的持久化成本, null-safe) ──────────────
     /** Σ 本道人工成本(元); 全 null → null (绝不默认 0) */
-    @PriceSensitive
+    @PriceSensitive(permission = "finance:read_write")
     private BigDecimal laborCost;
     /** Σ 本道材料成本(元); 全 null → null (绝不默认 0) */
-    @PriceSensitive
+    @PriceSensitive(permission = "finance:read_write")
     private BigDecimal materialCost;
     /** 本道总成本 = laborCost + materialCost (null-safe; 两者全 null → null) */
-    @PriceSensitive
+    @PriceSensitive(permission = "finance:read_write")
     private BigDecimal stepCost;
 
     // ── 适配单元3: 传统报工证据/工时段/副产物/损耗/留样 (本道各次报工合并) ──────────────
@@ -76,8 +76,8 @@ public class StepYieldDTO {
     private List<Map<String, Object>> packagingDetail;
     /** AUDIT-004 共享锅标识 (各次报工取首个非 null); null=辅料不按锅分摊 */
     private String auxPotNo;
-    /** AUDIT-004 该锅辅料总成本 (取首个非 null)。@PriceSensitive: 经 yield 端点暴露时对无 procurement:price:view 用户脱敏 (与 OrderCostBreakdown maskCosts 一致) */
-    @PriceSensitive
+    /** AUDIT-004 该锅辅料总成本 (取首个非 null)，无财务成本权限时脱敏。 */
+    @PriceSensitive(permission = "finance:read_write")
     private BigDecimal auxPotTotalCost;
     /** AUDIT-004 分摊方式 BY_OUTPUT/FIXED_RATIO (取首个非 null) */
     private String auxAllocMethod;
