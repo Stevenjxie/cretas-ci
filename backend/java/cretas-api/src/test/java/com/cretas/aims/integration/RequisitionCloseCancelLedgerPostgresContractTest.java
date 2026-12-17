@@ -202,7 +202,7 @@ class RequisitionCloseCancelLedgerPostgresContractTest {
         tx = new TransactionTemplate(transactionManager);
         jdbc.execute("DO $$ DECLARE r record; BEGIN "
                 + "FOR r IN SELECT conrelid::regclass AS t, conname FROM pg_constraint "
-                + "WHERE contype = 'f' AND connamespace = 'public'::regnamespace LOOP "
+                + "WHERE contype = 'f' AND connamespace = current_schema()::regnamespace LOOP "
                 + "EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.t, r.conname); END LOOP; END $$");
         when(permissionService.hasPermission(any(), anyString())).thenReturn(true);
         when(userRepository.findById(any())).thenReturn(Optional.of(new User()));

@@ -34,8 +34,11 @@ class WorkflowCurrentVersionTransactionPostgresIntegrationTest {
     private static final String FACTORY = "F006";
     private static final String PLAN = "PLAN-WF-TX";
 
+    private PostgresTestScope scope;
+
     @BeforeEach
     void createSchema() throws Exception {
+        scope = new PostgresTestScope(false);
         try (Connection connection = openConnection(); Statement statement = connection.createStatement()) {
             connection.setAutoCommit(true);
             dropObjects(statement);
@@ -83,10 +86,9 @@ class WorkflowCurrentVersionTransactionPostgresIntegrationTest {
     }
 
     @AfterEach
-    void removeSchema() throws Exception {
-        try (Connection connection = openConnection(); Statement statement = connection.createStatement()) {
-            connection.setAutoCommit(true);
-            dropObjects(statement);
+    void removeSchema() {
+        if (scope != null) {
+            scope.close();
         }
     }
 
@@ -283,9 +285,9 @@ class WorkflowCurrentVersionTransactionPostgresIntegrationTest {
         }
     }
 
-    private static Connection openConnection() throws Exception {
+    private Connection openConnection() throws Exception {
         return DriverManager.getConnection(
-                DisposablePostgresTargetGuard.requireSafeUrl(requiredEnv("CRETAS_WORKFLOW_PG_URL")),
+                scope.url(),
                 requiredEnv("CRETAS_WORKFLOW_PG_USER"),
                 System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", ""));
     }

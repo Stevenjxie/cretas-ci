@@ -103,11 +103,12 @@ def test_classes(repo):
     return out
 
 
-def is_selected(name, sels):
+def is_selected(name, sels, path=""):
+    qualified = path.removeprefix(TEST_ROOT + "/").removesuffix(".java").replace("/", ".")
     for _, inc, exc in sels:
-        if any(fnmatch.fnmatchcase(name, p) for p in exc):
+        if any(fnmatch.fnmatchcase(qualified if "." in p else name, p) for p in exc):
             continue
-        if any(fnmatch.fnmatchcase(name, p) for p in inc):
+        if any(fnmatch.fnmatchcase(qualified if "." in p else name, p) for p in inc):
             return True
     return False
 
@@ -153,13 +154,13 @@ def main():
             return 1
         allow[parts[0]] = parts[1]
 
-    unselected = sorted(p for p, n in classes.items() if not is_selected(n, sels) and n not in allow)
+    unselected = sorted(p for p, n in classes.items() if not is_selected(n, sels, p) and n not in allow)
     baseline = set(read_lines(baseline_path))
     new = [p for p in unselected if p not in baseline]
     stale = sorted(baseline - set(unselected))
 
     print(f"READING: jobs={sorted({j for j, _, _ in sels})} patterns={patterns} test_classes={len(classes)} "
-          f"selected={sum(1 for n in classes.values() if is_selected(n, sels))} allowlisted={len(allow)} "
+          f"selected={sum(1 for p, n in classes.items() if is_selected(n, sels, p))} allowlisted={len(allow)} "
           f"unselected={len(unselected)} baseline={len(baseline)}")
 
     if a.bootstrap:
@@ -209,7 +210,7 @@ def main():
         if name not in classes.values():
             rc = 1
             print(f"FAIL: allowlist 里的 {name} 已不存在, 请删掉这条", file=sys.stderr)
-        elif is_selected(name, sels):
+        elif any(is_selected(n, sels, p) for p, n in classes.items() if n == name):
             rc = 1
             print(f"FAIL: allowlist 里的 {name} 已被 PR 作业选中, 请删掉这条", file=sys.stderr)
     if rc == 0:

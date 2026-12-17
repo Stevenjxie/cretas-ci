@@ -272,10 +272,7 @@ class AutonomousScheduledWriteIsolatedPostgresContractTest {
         grant(fired, 3);
         var fireBinding = SchedulerGrantBinding.of(fired, toolRegistry.getExecutor(TOOL).orElseThrow().getVersion(),
                 objectMapper);
-        String url = safeUrl();
-        String user = System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_USER", "cretas_ci");
-        String password = System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", "");
-        try (java.sql.Connection edit = java.sql.DriverManager.getConnection(url, user, password)) {
+        try (java.sql.Connection edit = dataSource.getConnection()) {
             edit.setAutoCommit(false);
             try (java.sql.Statement statement = edit.createStatement()) {
                 statement.executeUpdate("UPDATE factory_scheduler_configs SET cron_expression = '0 0 3 * * ?' WHERE id = "
@@ -339,11 +336,8 @@ class AutonomousScheduledWriteIsolatedPostgresContractTest {
             throws Exception {
         FactorySchedulerConfig config = scheduleSoon();
         grant(config, 3);
-        String url = safeUrl();
-        String user = System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_USER", "cretas_ci");
-        String password = System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", "");
         String runKey;
-        try (java.sql.Connection holder = java.sql.DriverManager.getConnection(url, user, password)) {
+        try (java.sql.Connection holder = dataSource.getConnection()) {
             // The business write stalls on the target's row: the state between consumption and outcome
             // that a crash would leave behind, observed through the real cron fire on two instances.
             holder.setAutoCommit(false);
@@ -452,10 +446,7 @@ class AutonomousScheduledWriteIsolatedPostgresContractTest {
         String grantId = grant(fired, 3);
         var fireBinding = SchedulerGrantBinding.of(fired, toolRegistry.getExecutor(TOOL).orElseThrow().getVersion(),
                 objectMapper);
-        String url = safeUrl();
-        String user = System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_USER", "cretas_ci");
-        String password = System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", "");
-        try (java.sql.Connection revoke = java.sql.DriverManager.getConnection(url, user, password)) {
+        try (java.sql.Connection revoke = dataSource.getConnection()) {
             revoke.setAutoCommit(false);
             try (java.sql.Statement statement = revoke.createStatement()) {
                 statement.executeUpdate("UPDATE autonomous_tool_grants SET revoked_at = now(), revoked_by = " + operator

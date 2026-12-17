@@ -80,6 +80,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         "spring.datasource.hikari.maximum-pool-size=8"
 })
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+@PostgresTestScope.RequiresPublic // V20261120_97 targets public.scheduling_alerts.
 class SchedulingDashboardPostgresContractTest {
 
     private static final LocalDate DAY = LocalDate.of(2026, 12, 21);

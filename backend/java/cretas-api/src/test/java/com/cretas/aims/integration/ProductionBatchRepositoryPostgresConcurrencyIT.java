@@ -80,7 +80,7 @@ class ProductionBatchRepositoryPostgresConcurrencyIT {
         // ddl-auto=none: 这张表不会自动出现 —— 只有别的测试先建过才在, 结果取决于执行顺序。
         // ⛔ 不无条件 DROP/CREATE: 同库别的测试上下文 (create-drop, 会被缓存复用) 可能正用着它。
         createdPlansTable = jdbcTemplate.queryForObject(
-                "SELECT to_regclass('public.production_plans') IS NULL", Boolean.class);
+                "SELECT to_regclass('production_plans') IS NULL", Boolean.class);
         if (createdPlansTable) {
             jdbcTemplate.execute("CREATE TABLE production_plans (id VARCHAR(191) PRIMARY KEY, planned_unit VARCHAR(32))");
         }
