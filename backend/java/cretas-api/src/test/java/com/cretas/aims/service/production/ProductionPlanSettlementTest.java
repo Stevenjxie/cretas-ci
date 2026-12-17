@@ -335,6 +335,29 @@ class ProductionPlanSettlementTest {
     }
 
     @Test
+    void settlementUninspectedWarningAndBlockPrecedeReservationRelease() {
+        ProductionPlan plan = plan();
+        when(productionPlanRepository.findByIdAndFactoryId(PLAN_ID, FACTORY_ID)).thenReturn(Optional.of(plan));
+        var product = new com.cretas.aims.entity.ProductType();
+        product.setInspectionRequired(true);
+        when(productTypeRepository.findByIdAndFactoryId("PT-1", FACTORY_ID)).thenReturn(Optional.of(product));
+        var thresholds = org.mockito.Mockito.mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+        when(thresholds.getString(any(), any(), any())).thenReturn("REMIND", "BLOCK");
+        ReflectionTestUtils.setField(service, "completionInspectionGuard",
+                new CompletionInspectionGuard(productTypeRepository, productionBatchRepository, thresholds));
+        var request = baseRequest();
+        var warning = assertThrows(BusinessException.class, () -> service.settleProduction(FACTORY_ID, PLAN_ID, request, 10L));
+        assertEquals("COMPLETION_UNINSPECTED_CONFIRM_REQUIRED", warning.getErrorCode());
+        verify(workshopReservationService, never()).releaseForPlan(any(), any());
+        verify(productionSettlementRepository, never()).save(any());
+        request.setConfirmUninspected(true);
+        var block = assertThrows(BusinessException.class, () -> service.settleProduction(FACTORY_ID, PLAN_ID, request, 10L));
+        assertEquals("COMPLETION_UNINSPECTED_BLOCKED", block.getErrorCode());
+        assertEquals(ProductionPlanStatus.IN_PROGRESS, plan.getStatus());
+        verify(workshopReservationService, never()).releaseForPlan(any(), any());
+    }
+
+    @Test
     @DisplayName("结单保存原料+半成品+人效并完成计划")
     void settleProduction_validRequest_savesSettlementAndCompletesPlan() {
         ProductionPlan plan = plan();

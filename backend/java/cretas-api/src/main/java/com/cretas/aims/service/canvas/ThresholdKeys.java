@@ -312,6 +312,7 @@ public final class ThresholdKeys {
     public static final String QUALITY_BATCH_RELEASE_REQUIRE_REASON = "quality.batch_release.require_reason";
     /** A7 完工必须先结单: 1 (默认) / 0。 */
     public static final String PRODUCTION_COMPLETION_REQUIRE_SETTLEMENT = "production.completion.require_settlement";
+    public static final String PRODUCTION_COMPLETION_UNINSPECTED_MODE = "production.completion.uninspected_mode";
     /** A11 仓库多收: BLOCK (默认) | WITHIN_RATE | ALWAYS_WITH_REASON。认不出 = BLOCK。 */
     public static final String PRODUCTION_RECEIPT_OVER_RECEIVE_MODE = "production.receipt.over_receive_mode";
     /** A11 WITHIN_RATE 模式下的多收比例 (小数). Default = 0.05。 */

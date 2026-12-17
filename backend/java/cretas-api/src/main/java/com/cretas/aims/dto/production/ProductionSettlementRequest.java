@@ -34,6 +34,9 @@ public class ProductionSettlementRequest {
     @Builder.Default
     private boolean confirm = false;
 
+    /** Separate acknowledgement of the uninspected output warning. */
+    private boolean confirmUninspected = false;
+
     /**
      * 人工补录: 文员处理完阻塞项后, 按手工录入的事实结单 (web「部分数据需人工核对补全」那条路)。
      * 只在 {@code confirm=true} 时写库; Workflow 计划的产出与领用仍以报工为准。
