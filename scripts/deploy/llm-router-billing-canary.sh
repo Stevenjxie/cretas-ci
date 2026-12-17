@@ -35,6 +35,9 @@ ALERTS="${LLM_ROUTER_ALERTS:-/www/wwwroot/cretas/logs/llm-canary-alerts.log}"
     echo "LLM CANARY INSTRUMENT DEAD $(date '+%F %T') reason=cron-common-missing — scripts/cron/cron-common.sh 没装 (装序: 先 cron/ 再本脚本), 本次读数作废" >> "$ALERTS"
     echo "LLM CANARY INSTRUMENT DEAD reason=cron-common-missing" >&2; exit 2; }
 cron_pin_path
+if [[ "${1:-}" == --scheduled || "$PYDIR" == /www/wwwroot/cretas/code/backend/python && $# == 0 ]]; then
+    cron_shared_probe_limit "$ALERTS" "LLM CANARY" || exit 2
+fi
 cron_require_cmds "$ALERTS" "LLM CANARY" systemctl grep date
 cd "$PYDIR" || cron_dead "$ALERTS" "LLM CANARY" "pydir-missing" "no $PYDIR"
 cron_activate_venv "$PYDIR/venv-current/bin/activate" "$ALERTS" "LLM CANARY"

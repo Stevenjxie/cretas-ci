@@ -56,6 +56,9 @@ PFX="PROBE LLM REGISTRY"
     echo "$PFX INSTRUMENT DEAD $(date '+%F %T') reason=cron-common-missing — scripts/cron/cron-common.sh 不在本脚本旁边 (3d 整目录同步应一起到), 本次读数作废" >> "$ALERTS"
     echo "$PFX INSTRUMENT DEAD reason=cron-common-missing" >&2; exit 2; }
 cron_pin_path
+if [[ "${1:-}" == --scheduled || "$PYDIR" == /www/wwwroot/cretas/code/backend/python && $# == 0 ]]; then
+    cron_shared_probe_limit "$ALERTS" "$PFX" || exit 2
+fi
 
 mkdir -p "$(dirname "$LOG")"
 

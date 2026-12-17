@@ -26,6 +26,18 @@
 # reason= 是分派键(与 soft-delete-orphans-watch.sh / refresh-testenv-backend.sh 同一约定):
 # 将来告警通道接上时按它分派, ⛔ 不从中文散文里猜。
 
+# Registry and billing probes target the same free accounts as production.
+# The scheduled budget is zero. Refuse before key loading or any HTTP attempt,
+# including retries and concurrent starts. Manual audits have a separate owner.
+cron_shared_probe_limit() {
+    local alerts=$1 prefix=$2 hm
+    hm=$(TZ=Asia/Shanghai date +%H%M) || cron_dead "$alerts" "$prefix" clock-unavailable
+    if [[ ! "$hm" =~ ^[0-9]{4}$ || "$hm" < 0630 || "$hm" > 0929 ]]; then
+        cron_dead "$alerts" "$prefix" outside-window "NOT-MEASURED rc=2 (06:30–09:30 Asia/Shanghai)"
+    fi
+    cron_dead "$alerts" "$prefix" daily-cap "NOT-MEASURED rc=2 shared production requests=0 daily_cap=0"
+}
+
 # 生产 PATH。测试用 CRON_BIN_PATH 指到一个自己控制的目录来构造「缺命令」——
 # PATH 里加不回来的东西才是真的没有。
 cron_pin_path() {
