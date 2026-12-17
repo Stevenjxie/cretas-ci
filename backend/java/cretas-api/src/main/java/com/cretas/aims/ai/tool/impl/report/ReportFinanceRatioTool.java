@@ -97,7 +97,7 @@ public class ReportFinanceRatioTool extends AbstractBusinessTool {
         Map<String, Object> result = new HashMap<>();
         result.put("ratioType", ratioType);
         result.put("period", startDate + " 至 " + endDate);
-        // 金额与比率只看价格查看 (与 finance_roe / finance_roa / finance_dupont / #1801 利润表同一判定)。
+        // 价格查看控制比率入口，生产成本及其派生利润另按财务权限裁剪。
         // 看不到 ⇒ 不查库, 比率与金额键都不出现 (不是 0)。
         if (!replyShowsPriceSpec(context, FinanceFigures.AMOUNT_SPEC)) {
             result.put("amountsHidden", true);
@@ -105,7 +105,9 @@ public class ReportFinanceRatioTool extends AbstractBusinessTool {
             return result;
         }
 
-        Map<String, Object> finance = reportService.getFinanceReport(factoryId, startDate, endDate);
+        Map<String, Object> finance = FinanceFigures.ratioInputs(
+                reportService.getFinanceReport(factoryId, startDate, endDate),
+                replyShowsPriceSpec(context, com.cretas.aims.security.PriceFieldResponseAdvice.FINANCE_READ_PERMISSION));
         result.put("financeData", finance);
 
         Double totalRevenue = FinanceFigures.figure(finance, "totalRevenue");

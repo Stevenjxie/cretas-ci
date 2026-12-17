@@ -21,6 +21,7 @@ import java.time.LocalDate;
 @RequiredArgsConstructor
 public class ShippedGrossProfitChatQuery {
     private static final String INVALID_PERIOD = "INVALID_PERIOD";
+    private static final String COST_HIDDEN = "COST_HIDDEN";
     private final ShipmentSkuMarginService shipments;
     private final InsightPriceAccess priceAccess;
     private final BusinessRowScope rowScope;
@@ -33,14 +34,19 @@ public class ShippedGrossProfitChatQuery {
 
     @Transactional(readOnly = true, timeout = 30)
     public ShippedGrossProfitDTO load(String factoryId, LocalDate start, LocalDate end) {
-        if (AuthenticatedActor.fromCurrentExecution().isEmpty() || !priceAccess.currentFinance(factoryId)
+        if (AuthenticatedActor.fromCurrentExecution().isEmpty() || !priceAccess.currentShippedRevenue(factoryId)
                 || !ShippedGrossProfitScope.permits(factoryId, rowScope, costScope)) {
             return null;
         }
         if (start == null || end == null || end.isBefore(start) || !end.isBefore(start.plusYears(1))) {
             return ShippedGrossProfitDTO.builder().status(INVALID_PERIOD).build();
         }
-        return shipments.summarize(factoryId, start, end);
+        var summary = shipments.summarize(factoryId, start, end);
+        if (summary == null || priceAccess.currentFinance(factoryId)) return summary;
+        return ShippedGrossProfitDTO.builder().periodStart(start).periodEnd(end)
+                .status(COST_HIDDEN).basis(summary.getBasis()).revenueBasis(summary.getRevenueBasis())
+                .shipmentLineCount(summary.getShipmentLineCount()).revenue(summary.getRevenue())
+                .unavailableReason(ChatReadMessages.text("shippedProfit.hidden")).build();
     }
 
     public String answer(ShippedGrossProfitDTO result) {
@@ -50,9 +56,13 @@ public class ShippedGrossProfitChatQuery {
         if (INVALID_PERIOD.equals(result.getStatus())) {
             return ChatReadMessages.text("shippedProfit.periodLimit");
         }
-        return ChatReadMessages.text("shippedProfit.answer", result.getPeriodStart(), result.getPeriodEnd(),
-                ChatReadMessages.text(result.getBasis() == ShippedRevenueBasis.NET
-                        ? "shippedProfit.net" : "shippedProfit.gross"),
+        String basis = ChatReadMessages.text(result.getBasis() == ShippedRevenueBasis.NET
+                ? "shippedProfit.net" : "shippedProfit.gross");
+        if (COST_HIDDEN.equals(result.getStatus())) {
+            return ChatReadMessages.text("shippedProfit.revenueOnly", result.getPeriodStart(),
+                    result.getPeriodEnd(), basis, amount(result.getRevenue()));
+        }
+        return ChatReadMessages.text("shippedProfit.answer", result.getPeriodStart(), result.getPeriodEnd(), basis,
                 amount(result.getRevenue()), amount(result.getCost()), amount(result.getGrossProfit()),
                 result.getMarginRate() == null ? amount(null) : result.getMarginRate().toPlainString() + "%",
                 switch (result.getStatus()) {

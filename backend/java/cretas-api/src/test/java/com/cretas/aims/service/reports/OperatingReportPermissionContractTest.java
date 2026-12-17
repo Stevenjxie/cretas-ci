@@ -21,14 +21,14 @@ class OperatingReportPermissionContractTest {
                 List.of(new Insight(InsightKind.REVIEW_RECORDED_VALUE,"profit",Action.REVIEW_PROFIT)),null);
         AIAnalysisResult report=AIAnalysisResult.builder().factoryId("SYNTHETIC_REPORT_PERMISSIONS").reportType("daily").analysisText(codec.encode(snapshot)).build();
         report.setId(81L);
-        var finance=projection.detail(report,true);
-        var warehouse=projection.detail(report,false);
+        var finance=projection.detail(report,true, true);
+        var warehouse=projection.detail(report,false, false);
         assertTrue(finance.getReportAnalysis().contains("55321元"),"Negative control requires real financial data");
         assertFalse(finance.getReportAnalysis().contains("99999"),"Model numbers cannot enter report");
         assertTrue(finance.getReportAnalysis().contains("复核已过账凭证"));
         assertNull(warehouse.getReportAnalysis());
         String detailJson=mapper.writeValueAsString(warehouse);
-        String listJson=mapper.writeValueAsString(projection.summary(report,false));
+        String listJson=mapper.writeValueAsString(projection.summary(report,false, false));
         for(String output:List.of(detailJson,listJson)){
             assertFalse(output.contains("55321")); assertFalse(output.contains("99999"));
             assertFalse(output.contains("复核已过账凭证")); assertFalse(output.contains(SCHEMA));
@@ -41,10 +41,10 @@ class OperatingReportPermissionContractTest {
     @Test void legacyMarkdownAndCorruptEnvelopesNeverEscapePublicProjection(){
         var projection=new OperatingReportProjection(codec);
         var legacy=AIAnalysisResult.builder().analysisText("毛利55321元；建议降本").build();
-        assertNull(projection.detail(legacy,false).getReportAnalysis());
-        assertFalse(projection.summary(legacy,false).getSummaryText().contains("55321"));
+        assertNull(projection.detail(legacy,false, false).getReportAnalysis());
+        assertFalse(projection.summary(legacy,false, false).getSummaryText().contains("55321"));
         var corrupt=AIAnalysisResult.builder().analysisText("{\"schema\":\"CRETAS_OPERATING_REPORT_V1\",\"narrative\":\"SECRET 12345\"}").build();
-        assertEquals("FAILED",projection.detail(corrupt,false).getGenerationStatus());
-        assertFalse(projection.detail(corrupt,false).getAnalysis().contains("SECRET"));
+        assertEquals("FAILED",projection.detail(corrupt,false, false).getGenerationStatus());
+        assertFalse(projection.detail(corrupt,false, false).getAnalysis().contains("SECRET"));
     }
 }

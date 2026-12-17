@@ -98,6 +98,7 @@ class AIEnterpriseServiceProcessSecretPromptTest {
         when(operating.isFactory(anyString())).thenReturn(false);
         when(operating.usesLegacyReportContract(anyString())).thenReturn(true);
         ReflectionTestUtils.setField(service, "operatingReports", operating);
+        ReflectionTestUtils.setField(service, "costVisibility", mock(com.cretas.aims.security.PriceMaskResolver.class));
         ReflectionTestUtils.setField(service, "operatingCodec",
                 new com.cretas.aims.service.reports.OperatingReportCodec(new ObjectMapper()));
         ReflectionTestUtils.setField(service, "basicAIService", basic);

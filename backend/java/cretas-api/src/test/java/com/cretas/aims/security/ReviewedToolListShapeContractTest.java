@@ -645,6 +645,8 @@ class ReviewedToolListShapeContractTest {
                 assertThat(factoryValue.isNumber()).as("%s %s must be visible to factory admin", name, path).isTrue();
                 assertThat(factoryValue.decimalValue()).as("%s factory %s", name, path)
                         .isEqualByComparingTo(AMOUNT);
+            } else if (name.equals("processing_batch_detail")) {
+                assertThat(platformValue.isNull()).as("%s %s requires finance permission", name, path).isTrue();
             } else {
                 assertThat(platformValue.isNumber()).as("%s %s", name, path).isTrue();
                 assertThat(platformValue.decimalValue()).as("%s %s", name, path).isEqualByComparingTo(AMOUNT);

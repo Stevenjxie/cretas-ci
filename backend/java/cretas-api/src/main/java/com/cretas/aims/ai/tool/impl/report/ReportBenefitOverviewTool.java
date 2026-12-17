@@ -1,6 +1,8 @@
 package com.cretas.aims.ai.tool.impl.report;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.OperationalCostVisibility;
+import com.cretas.aims.security.PriceMaskResolver;
 import com.cretas.aims.service.ReportService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +27,9 @@ public class ReportBenefitOverviewTool extends AbstractBusinessTool {
 
     @Autowired
     private ReportService reportService;
+
+    @Autowired
+    private PriceMaskResolver priceMaskResolver;
 
     @Override
     public String getToolName() {
@@ -63,10 +68,15 @@ public class ReportBenefitOverviewTool extends AbstractBusinessTool {
 
         Map<String, Object> result = new HashMap<>();
         result.put("efficiency", efficiency);
-        result.put("kpi", kpi);
+        boolean masked = OperationalCostVisibility.masked(priceMaskResolver);
+        result.put("kpi", masked ? OperationalCostVisibility.publicKpi(kpi) : kpi);
         result.put("period", startDate + " 至 " + endDate);
         result.put("message", "经营效益概览获取成功，包含近30天的生产效率、KPI达标率等核心经营数据。");
 
+        if (masked) {
+            result.put("message", (result.containsKey("message") ? result.get("message") + " " : "")
+                    + OperationalCostVisibility.notice());
+        }
         return result;
     }
 
