@@ -77,3 +77,16 @@ def test_registry_assert_rejects_always_on_glm(monkeypatch):
     monkeypatch.setattr(router, '_decision_pool', lambda: [('aliyun_c_vl', 'glm-5.4')])
     with pytest.raises(AssertionError):
         check.assert_registry(router)
+
+
+def test_purpose_stage_choice_when_cloud_disabled(stage_env, monkeypatch):
+    from ai.matcher.decision import DecisionMatcher, RequestPurpose
+    calls = []
+    async def choice(state, options, **kwargs):
+        calls.append(kwargs['name'])
+        return {value: float(value == RequestPurpose.CURRENT.value) for value, _ in options}
+    monkeypatch.setattr(router, 'call_aliyun_decision_choice', choice)
+    monkeypatch.setattr(router, 'decision_choice_available', lambda: False)
+    result = asyncio.run(DecisionMatcher()._request_purpose_workspace('test', 'role', []))
+    assert result == RequestPurpose.CURRENT
+    assert calls == ['purpose']
