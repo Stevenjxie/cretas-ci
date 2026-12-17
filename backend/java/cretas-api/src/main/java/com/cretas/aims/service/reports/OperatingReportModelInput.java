@@ -4,8 +4,6 @@ import com.cretas.aims.service.reports.OperatingReportSnapshot.Metric;
 import com.cretas.aims.service.reports.OperatingReportSnapshot.Section;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -97,23 +95,16 @@ record OperatingReportModelInput(OperatingReportSnapshot snapshot, String json, 
         return dot > 0 && metric.id().indexOf('.') < dot ? metric.id().substring(0, dot) : null;
     }
 
+    /** Figures are copied unrounded: redaction of protected costs compares exact values. */
     private static Map<String, Object> compact(Metric metric) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", metric.id());
         result.put("label", metric.label());
-        result.put("value", plain(metric.value(), 2)); // Null stays visible: the prompt forbids null placeholders.
+        result.put("value", metric.value()); // Null stays visible: the prompt forbids null placeholders.
         result.put("unit", metric.unit());
-        if (metric.previousValue() != null) result.put("previousValue", plain(metric.previousValue(), 2));
+        if (metric.previousValue() != null) result.put("previousValue", metric.previousValue());
         if (metric.missingReason() != null) result.put("missingReason", metric.missingReason());
-        if (metric.coverage() != null) result.put("coverage", plain(metric.coverage(), 4));
+        if (metric.coverage() != null) result.put("coverage", metric.coverage());
         return result;
-    }
-
-    private static BigDecimal plain(BigDecimal value, int scale) {
-        if (value == null) return null;
-        BigDecimal rounded = value.setScale(scale, RoundingMode.HALF_UP).stripTrailingZeros();
-        // A small non-zero figure must not reach the model as zero.
-        if (rounded.signum() == 0 && value.signum() != 0) rounded = value.stripTrailingZeros();
-        return rounded.scale() < 0 ? rounded.setScale(0) : rounded;
     }
 }
