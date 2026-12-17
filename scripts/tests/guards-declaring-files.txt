@@ -44,3 +44,4 @@ test-fast-shard-context-cache-cap.sh
 test-mini-job-started-sparse-reset.sh
 test-ota-upload-fails-loud.sh
 test-food-kb-migration-runner.sh
+test-shared-probe-cap.sh

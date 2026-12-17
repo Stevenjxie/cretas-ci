@@ -1309,7 +1309,7 @@ FINAL_STATUS_PRINTED=true
 # 上线后自动实测关 (INTENT-DISTILL-20261111 方案第 7 节一级第 3 条; #1706 离线全绿、上线没生效的先例):
 # Java 真的部署了 (outcome=deployed) 才跑 —— 在 F006 用两个 AI 入口跑固定话术 + 一条模拟写入真跑。
 # 放在 RELEASE_FINAL_STATUS 之后: 那一行仍恰好 1 次、语义不变 (部署本身成没成)。
-# 默认 AI_LIVE_PROBE=report 只打印不阻断; =enforce 没过就报警 + 回滚提示并以退出码 3 结束
+# 默认 AI_LIVE_PROBE=off 由独立卡冒烟；=report 只打印不阻断; =enforce 没过就报警 + 回滚提示并以退出码 3 结束
 # (RELEASE_FINAL_STATUS=deployed 且 DEPLOY_EXIT=3 = 已上线但实测没过); =off 不跑。
 # ⚠️ enforce 下 exit 3 的读法: 终端已打出 RELEASE_FINAL_STATUS=deployed (部署本身成了), 但
 #    on_exit 按 rc≠0 把 release 报告 JSON 的 status 写成 failed —— 两者不矛盾: 前者说「部署发生了」,

@@ -26,11 +26,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from aliyun_switch import decision_cloud_enabled, require_aliyun_script  # noqa: E402
 
 if __name__ == "__main__" and sys.argv[1:] != ["--local-only"]:
-    if sys.argv[1:] != ["--decision-only"] or not decision_cloud_enabled():
+    if sys.argv[1:] not in (["--decision-only"], ["--scheduled"]) or not decision_cloud_enabled():
         require_aliyun_script()
 
 import httpx  # noqa: E402
-from common.llm_probe import decision_pairs
+from common.llm_probe import decision_pairs, audit_pairs, reserve, log_response
 from common import llm_router as r  # noqa: E402
 
 _PROMPT = "用一句话说明什么是库存周转率。"
@@ -90,7 +90,7 @@ def skip_reason(account: str, model: str, decision_only=False) -> Optional[str]:
 
 
 async def _probe(client: httpx.AsyncClient, account: str, model: str,
-                 slot: r.SLOT, decision_only=False) -> Tuple[str, str]:
+                 slot: r.SLOT, decision_only=False, *, audit_cap=None) -> Tuple[str, str]:
     # 2026-11-25 Steve 定 (B467): 到期的额度、不允许的型号、没配 key 的账号都不发, 单独记「跳过」, 不算坏。
     skip = skip_reason(account, model, decision_only)
     if skip is not None:
@@ -100,12 +100,17 @@ async def _probe(client: httpx.AsyncClient, account: str, model: str,
     # (见 llm_router.call_chain 的 req_payload 构造) —— 今天 normalize 是纯
     # passthrough, 这里只是前瞻性对齐; 一旦它长出真正的逻辑, 探针不会因为
     # "忘了接线"而悄悄和生产分岔。
-    normalized = r._normalize_payload_for_provider({
-        "model": model,
-        "messages": [{"role": "user", "content": _prompt_for(slot)}],
-        "max_tokens": 200,
-    }, account)
-    payload = r._apply_slot_params(slot, account, model, normalized)
+    if audit_cap is not None:
+        payload = {"model": model, "messages": [{"role": "user", "content": "hi"}],
+                   "max_tokens": 16}
+        reserve("registry", audit_cap, account, model)
+    else:
+        normalized = r._normalize_payload_for_provider({
+            "model": model,
+            "messages": [{"role": "user", "content": _prompt_for(slot)}],
+            "max_tokens": 200,
+        }, account)
+        payload = r._apply_slot_params(slot, account, model, normalized)
     # 2026-11-12: 鉴权头按供应商取(Anthropic 是 x-api-key); Anthropic 走与生产同一个翻译层
     # (common.llm_anthropic), 只是不经脱敏客户端 —— 探针内容是固定的合成提示词。
     url = base.rstrip("/") + "/chat/completions"
@@ -125,6 +130,8 @@ async def _probe(client: httpx.AsyncClient, account: str, model: str,
     except Exception as exc:  # noqa: BLE001 — 网络层任何异常都算 error
         return "error", type(exc).__name__
     body = resp.text
+    if audit_cap is not None:
+        log_response(account, model, resp)
     content = ""
     if 200 <= resp.status_code < 300:
         try:
@@ -136,6 +143,29 @@ async def _probe(client: httpx.AsyncClient, account: str, model: str,
         except Exception:  # noqa: BLE001
             content = ""
     return classify_probe_result(resp.status_code, body, content), f"{resp.status_code}"
+
+
+async def audit_registry() -> int:
+    pairs = audit_pairs()
+    measured = 0
+    failed = False
+    async with httpx.AsyncClient() as client:
+        for account, model in pairs:
+            token = r._CHOICE_PAIR.set((account, model))
+            try:
+                label, detail = await _probe(client, account, model, r.SLOT.DECISION,
+                                             True, audit_cap=len(pairs))
+            finally:
+                r._CHOICE_PAIR.reset(token)
+            if detail.isdigit():
+                measured += 1
+            else:
+                print(f"{account}/{model} HTTP=- error_code={detail}")
+            failed |= label != "ok"
+    print(f"[probe] {r._today()} 共探 {measured} 个 (账号,模型)")
+    if not measured or measured != len(pairs):
+        return 2
+    return int(failed)
 
 
 def _aggregate_verdicts(verdicts: List[Tuple[str, str]]) -> Tuple[str, str]:
@@ -266,5 +296,8 @@ if __name__ == "__main__":
     mode.add_argument("--account", choices=("aliyun_a_vl", "aliyun_c_vl"))
     mode.add_argument("--local-only", action="store_true", help="Only probe Canada's 8B on the local tunnel")
     mode.add_argument("--decision-only", action="store_true")
+    mode.add_argument("--scheduled", action="store_true")
     args = parser.parse_args()
+    if args.scheduled:
+        raise SystemExit(asyncio.run(audit_registry()))
     raise SystemExit(asyncio.run(probe_local()) if args.local_only else main(args.account, decision_only=args.decision_only))

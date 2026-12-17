@@ -29,6 +29,7 @@ for t in date mktemp rm grep head cut tr sed cat dirname awk mkdir wc tail basen
     printf '#!/bin/sh\nexec %s "$@"\n' "$abs" > "$FAKEBIN/$t"; chmod +x "$FAKEBIN/$t"
 done
 export STUB
+printf '#!/bin/sh\nif [ "$1" = +%%H%%M ]; then echo 0717; else exec /bin/date "$@"; fi\n' > "$FAKEBIN/date"
 printf 'export PATH="%s:$PATH"\n' "$PYBIN" > "$PYDIR/venv-current/bin/activate"
 cat > "$PYBIN/python" <<'S'
 #!/bin/sh
@@ -133,8 +134,8 @@ grep -q '共探 1 个' "$LOG" || fail "[12] 缺少本地探针读数"
 ok "关闭时显式 --local-only 仍只跑一次本地检查"
 
 reset; PROBE_TEST_ENABLED=0 run_it "$SCRIPT"
-[ "$RC" = 0 ] && grep -q 'scripts.probe_llm_registry --decision-only$' "$STUB/calls.log" || fail "[13] 缺少决策探针"
-ok "仅决策层启用时保留决策探针"
+[ "$RC" = 0 ] && grep -q 'scripts.probe_llm_registry --scheduled$' "$STUB/calls.log" || fail "[13] 缺少限额探针"
+ok "仅决策层启用时保留限额探针"
 
 n=$(printf '%s' "$RC2" | wc -w | tr -d ' ')
 echo "READING: RC2_REASONS_CONSTRUCTED=$n [${RC2# }]"
