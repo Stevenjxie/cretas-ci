@@ -14,7 +14,12 @@ public record OperatingReportSnapshot(
     public OperatingReportSnapshot(String schema, Status status, String reportType, String periodStart, String periodEnd,
                                    String fetchedAt, List<SourceReceipt> sources, List<Section> sections,
                                    List<Insight> insights, Failure failure) {
-        this(schema,status,reportType,periodStart,periodEnd,fetchedAt,sources,sections,insights,failure,null,null);
+        this(schema,status,reportType,periodStart,periodEnd,fetchedAt,sources,sections,insights,failure,null);
+    }
+    public OperatingReportSnapshot(String schema, Status status, String reportType, String periodStart, String periodEnd,
+                                   String fetchedAt, List<SourceReceipt> sources, List<Section> sections,
+                                   List<Insight> insights, Failure failure, AuditReceipt audit) {
+        this(schema,status,reportType,periodStart,periodEnd,fetchedAt,sources,sections,insights,failure,audit,null);
     }
     public OperatingReportSnapshot withAudit(AuditReceipt receipt) {
         return new OperatingReportSnapshot(schema,status,reportType,periodStart,periodEnd,fetchedAt,sources,sections,insights,failure,receipt,omittedConclusions);
