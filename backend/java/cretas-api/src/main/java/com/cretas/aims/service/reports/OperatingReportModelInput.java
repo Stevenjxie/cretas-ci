@@ -18,9 +18,10 @@ import java.util.Set;
  * A factory with 60 materials produced a 26k-token prompt; the local 27B has a 16k window and
  * reads about 110 tokens a second, so the report could never finish. Per-item rows are cut to the
  * leading ones and the cut is stated ({@code rowsNotShown}); factory totals are always kept.
- * The saved and displayed report is not touched.
+ * Metrics carry short ids (m1, m2, ...) because stored ids reach 62 characters and one miscopied
+ * character voids a conclusion; {@code ids} maps them back. The saved and displayed report is not touched.
  */
-record OperatingReportModelInput(OperatingReportSnapshot snapshot, String json, boolean partial) {
+record OperatingReportModelInput(OperatingReportSnapshot snapshot, String json, boolean partial, Map<String, String> ids) {
     static final int MAX_CHARS = 10_000;
     private static final int[] ROWS = {8, 5, 3, 2, 1};
     private static final int MISSING_COST_ROWS = 2;
@@ -39,6 +40,7 @@ record OperatingReportModelInput(OperatingReportSnapshot snapshot, String json, 
         List<Section> sections = new ArrayList<>();
         List<Map<String, Object>> out = new ArrayList<>();
         boolean partial = false;
+        Map<String, String> shortIds = new LinkedHashMap<>();
         for (Section section : full.sections()) {
             Set<String> all = new LinkedHashSet<>();
             section.metrics().forEach(metric -> { if (row(metric) != null) all.add(row(metric)); });
@@ -56,7 +58,8 @@ record OperatingReportModelInput(OperatingReportSnapshot snapshot, String json, 
                 partial = true;
                 item.put("rowsNotShown", hidden);
             }
-            item.put("metrics", metrics.stream().map(OperatingReportModelInput::compact).toList());
+            item.put("metrics", metrics.stream().map(metric -> compact(metric,
+                    shortIds.computeIfAbsent(metric.id(), id -> "m" + (shortIds.size() + 1)))).toList());
             out.add(item);
         }
         Map<String, Object> root = new LinkedHashMap<>();
@@ -65,7 +68,8 @@ record OperatingReportModelInput(OperatingReportSnapshot snapshot, String json, 
         root.put("periodEnd", full.periodEnd());
         root.put("sections", out);
         try {
-            return new OperatingReportModelInput(full.withSections(sections), mapper.writeValueAsString(root), partial);
+            return new OperatingReportModelInput(full.withSections(sections), mapper.writeValueAsString(root), partial,
+                    shortIds.entrySet().stream().collect(java.util.stream.Collectors.toUnmodifiableMap(Map.Entry::getValue, Map.Entry::getKey)));
         } catch (Exception failure) {
             throw new IllegalStateException("Operating report encoding failed");
         }
@@ -96,9 +100,9 @@ record OperatingReportModelInput(OperatingReportSnapshot snapshot, String json, 
     }
 
     /** Figures are copied unrounded: redaction of protected costs compares exact values. */
-    private static Map<String, Object> compact(Metric metric) {
+    private static Map<String, Object> compact(Metric metric, String shortId) {
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("id", metric.id());
+        result.put("id", shortId);
         result.put("label", metric.label());
         result.put("value", metric.value()); // Null stays visible: the prompt forbids null placeholders.
         result.put("unit", metric.unit());
