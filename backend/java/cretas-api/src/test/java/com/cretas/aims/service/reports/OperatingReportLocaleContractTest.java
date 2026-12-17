@@ -116,7 +116,12 @@ class OperatingReportLocaleContractTest {
     void wrongNumbersAndReferencesFailInEveryLanguageAndFailureTextKeepsItsLanguage() throws Exception {
         for (Fixture fixture : FIXTURES) {
             var wrongNumber = generate(fixture, fixture.prefix() + fixture.badNumber(), List.of("sales.taxed"));
+            // Positive control: the same sentence with the right reference succeeds, and a forgotten ref is filled in.
             var missingRef = generate(fixture, fixture.prefix() + "{{sales.taxed}}", List.of());
+            var completed = codec.decode(missingRef.getAnalysisText()).orElseThrow();
+            assertEquals(Status.SUCCESS, completed.status(), fixture.language());
+            assertEquals(List.of("sales.taxed"), completed.insights().getFirst().refs());
+            var unknownRef = generate(fixture, fixture.prefix() + "{{sales.taxed}}", List.of("sales.taxed", "m9999"));
             var brokenId = generate(fixture, fixture.prefix() + "{{sales.taxe}}", List.of("sales.taxed"));
             var numberFromName = generate(fixture, fixture.prefix() + "3", List.of("sales.taxed"));
             var word = switch (fixture.language()) {
@@ -125,7 +130,7 @@ class OperatingReportLocaleContractTest {
                 default -> "三成";
             };
             var spelled = generate(fixture, fixture.prefix() + word, List.of("sales.taxed"));
-            for (AIAnalysisResult invalid : List.of(wrongNumber, missingRef, brokenId, numberFromName, spelled)) {
+            for (AIAnalysisResult invalid : List.of(wrongNumber, unknownRef, brokenId, numberFromName, spelled)) {
                 assertEquals(fixture.language(), invalid.getOutputLocale());
                 var detail = projection.detail(invalid, true);
                 assertEquals("FAILED", detail.getGenerationStatus());
@@ -133,6 +138,32 @@ class OperatingReportLocaleContractTest {
                 assertTrue(detail.getAnalysis().contains(detail.getErrorMessage()));
                 if (!fixture.language().equals("zh-CN")) assertNoFixedChinese(detail.getAnalysis());
             }
+        }
+    }
+
+    /** A report that lost conclusions to the checks must say so to the reader, not only in the log. */
+    @Test
+    void readersAreToldHowManyConclusionsWereLeftOut() throws Exception {
+        var notices = Map.of("zh-CN", "有 2 条 AI 结论未通过数据核对，已省略。",
+                "en-US", "AI conclusions left out because they failed the data check: 2.",
+                "it-IT", "Conclusioni AI omesse perché non hanno superato la verifica dei dati: 2.");
+        for (Fixture fixture : FIXTURES) {
+            String good = fixture.prefix() + "{{sales.taxed}}", bad = fixture.prefix() + fixture.badNumber();
+            List<String> refs = List.of("sales.taxed");
+            var partial = reply(fixture, List.of(Map.of("text", good, "refs", refs), Map.of("text", bad, "refs", refs),
+                    Map.of("text", good, "refs", refs), Map.of("text", bad, "refs", refs), Map.of("text", good, "refs", refs)));
+            String shown = projection.detail(partial, true).getReportAnalysis();
+            String notice = notices.get(fixture.language());
+            assertEquals(1, shown.lines().filter(notice::equals).count(), shown);
+            assertFalse(shown.contains(fixture.badNumber()), shown);
+            assertTrue(new PDFTextStripper().getText(PDDocument.load(new OperatingReportExporter()
+                    .pdf(shown, fixture.title(), fixture.language()))).replaceAll("\\s+", "").contains(notice.replace(" ", "")));
+            assertFalse(projection.detail(partial, false).getAnalysis().contains(notice));
+
+            var complete = generate(fixture, good, refs);
+            String words = notice.substring(notice.startsWith("有") ? 4 : 0, notice.length() - 3);
+            assertFalse(projection.detail(complete, true).getReportAnalysis().contains(words), "no notice when nothing was left out");
+            assertFalse(complete.getAnalysisText().contains("omittedConclusions"));
         }
     }
 
@@ -164,6 +195,10 @@ class OperatingReportLocaleContractTest {
     }
 
     private AIAnalysisResult generate(Fixture fixture, String text, List<String> refs) throws Exception {
+        return reply(fixture, List.of(Map.of("text", text, "refs", refs)));
+    }
+
+    private AIAnalysisResult reply(Fixture fixture, List<Map<String, Object>> conclusions) throws Exception {
         var factories = mock(FactoryRepository.class);
         var factory = new Factory();
         factory.setId(FACTORY);
@@ -184,8 +219,13 @@ class OperatingReportLocaleContractTest {
             return result;
         });
         var model = mock(PythonLLMClient.class);
-        String reply = mapper.writeValueAsString(Map.of("conclusions", List.of(Map.of("text", text, "refs", refs))));
-        when(model.chat(anyString(), anyString())).thenReturn(reply);
+        String reply = mapper.writeValueAsString(Map.of("conclusions", conclusions));
+        // Like the real model, the stub copies the id shown next to the figure in the prompt.
+        when(model.chat(anyString(), anyString())).thenAnswer(call -> {
+            var shown = Pattern.compile("\"id\":\"(m\\d+)\",\"label\":\"含税销售额\"").matcher(call.getArgument(1, String.class));
+            assertTrue(shown.find(), "the prompt lists the sales total");
+            return reply.replace("sales.taxed", shown.group(1));
+        });
         var generator = new OperatingReportGenerator(factories, permissions, collector, new OperatingReportAssembler(),
                 codec, new OperatingReportStore(repository, codec), model, mock(AIReportPromptConfigRepository.class));
         try (var ignored = RequestLocaleContext.bind(fixture.language())) {

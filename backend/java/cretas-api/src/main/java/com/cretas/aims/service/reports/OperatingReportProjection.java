@@ -133,7 +133,7 @@ public class OperatingReportProjection {
                     return i.metricId()==null||!maskedIds.contains(i.metricId());
                 }).toList();
         return new OperatingReportSnapshot(snapshot.schema(),snapshot.status(),snapshot.reportType(),snapshot.periodStart(),snapshot.periodEnd(),
-                snapshot.fetchedAt(),snapshot.sources(),sections,insights,snapshot.failure(),snapshot.audit());
+                snapshot.fetchedAt(),snapshot.sources(),sections,insights,snapshot.failure(),snapshot.audit(),snapshot.omittedConclusions());
     }
 
     private boolean showsLedger(String factoryId) {
@@ -155,7 +155,7 @@ public class OperatingReportProjection {
                 .toList();
         return new OperatingReportSnapshot(snapshot.schema(), snapshot.status(), snapshot.reportType(),
                 snapshot.periodStart(), snapshot.periodEnd(), snapshot.fetchedAt(), sources, sections,
-                insights, snapshot.failure(), snapshot.audit());
+                insights, snapshot.failure(), snapshot.audit(), snapshot.omittedConclusions());
     }
     /** M3 裁定为「遮」时用: 汇总里由逐产品成本算出的已回填成本 / 毛利 / 毛利率换成「已保密」, 收入照常。 */
     static OperatingReportSnapshot.Section maskMarginSummary(OperatingReportSnapshot.Section section){
