@@ -202,8 +202,13 @@ _FROZEN_REGISTRY = {
     ("openai", "gpt-5.4-mini"): None,
     ("openai", "gpt-4.1-mini"): None,
     ("openai", "gpt-6-luna"): None,
-    # 2026-11-25 (B467) Steve 定: 阿里云只用 A、C 两个账号还有免费额度的模型。到期日 = 控制台读数, 到期硬拒。
-    **llm_router._ALIYUN_FREE_QUOTA,
+    # 12-17 独立冻结，避免生产额度表变化时测试期望随之变化。
+    ("aliyun_c_vl", "glm-5.4"): datetime.date(2027, 1, 13),
+    ("aliyun_b_vl", "glm-5.4"): datetime.date(2027, 1, 13),
+    ("aliyun_b_vl", "qwen4-max"): datetime.date(2027, 2, 14),
+    ("aliyun_b_vl", "kimi-k3.1-pro"): datetime.date(2027, 2, 2),
+    ("aliyun_b_vl", "deepseek-v4.1-flash-1017"): datetime.date(2027, 1, 17),
+    ("aliyun_b_vl", "deepseek-v4.1-flash"): datetime.date(2026, 12, 13),
     # 2026-11-03 Steve 裁定「换模型 用aurora或者加拿大macmini的模型」→ 加拿大 Mac mini 上的
     # ollama qwen3:8b 作文本槽最后一跳兜底(自有机器, 无计费面)。
     ("local_canada", "qwen3:8b"): None,
@@ -213,6 +218,17 @@ _FROZEN_REGISTRY = {
 def test_registry_matches_frozen_probe_result():
     """人审冻结表 vs 代码里的注册表。两边来源不同, 不是恒真式。"""
     assert llm_router._SAFE_MODELS == _FROZEN_REGISTRY
+
+
+def test_exhausted_glm_refused_even_when_choice_enabled(monkeypatch):
+    monkeypatch.setenv("AI_DECISION_GLM_ENABLED", "1")
+    pair = ("aliyun_a_vl", "glm-5.4")
+    assert pair not in llm_router._ALIYUN_FREE_QUOTA
+    token = llm_router._CHOICE_PAIR.set(pair)
+    try:
+        assert llm_router._slot_refuse_reason(llm_router.SLOT.DECISION, *pair) == "not_allowlisted"
+    finally:
+        llm_router._CHOICE_PAIR.reset(token)
 
 
 def test_minimal_safe_set_is_a_subset_of_the_registry():

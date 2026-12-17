@@ -672,6 +672,12 @@ def test_glm_choice_route(prod_1357, monkeypatch, caplog, case):
     import json
     from common import llm_egress_audit, llm_metrics
 
+    # 模拟额度尚在时的多账号故障转移，保留 403/429 后换账号的完整断言。
+    account, model = "aliyun_a_vl", "glm-5.4"
+    policy = llm_router.DECISION_ALIYUN_ALLOWLIST["aliyun_c_vl"][model]
+    monkeypatch.setitem(llm_router.DECISION_ALIYUN_ALLOWLIST[account], model, policy)
+    monkeypatch.setitem(llm_router._SAFE_MODELS, (account, model), policy[1])
+
     monkeypatch.setenv("LLM_ALIYUN_ENABLED", "0")
     monkeypatch.setenv("LLM_ALIYUN_DECISION_ENABLED", "1" if case == "404" else "0")
     local_only = case == "off" or case.startswith("local_")
