@@ -55,15 +55,15 @@ public class OrderYieldSummaryDTO {
     private String lastOutputUnit;
 
     /** Σ 各批次人工成本 (null-safe; 全 null → null)。 */
-    @PriceSensitive
+    @PriceSensitive(permission = "finance:read_write")
     private BigDecimal totalLaborCost;
 
     /** Σ 各批次材料成本 (null-safe; 全 null → null)。 */
-    @PriceSensitive
+    @PriceSensitive(permission = "finance:read_write")
     private BigDecimal totalMaterialCost;
 
     /** Σ 各批次总成本 (null-safe; 全 null → null)。 */
-    @PriceSensitive
+    @PriceSensitive(permission = "finance:read_write")
     private BigDecimal totalCost;
 
     /** 该订单下生产批次数量。 */

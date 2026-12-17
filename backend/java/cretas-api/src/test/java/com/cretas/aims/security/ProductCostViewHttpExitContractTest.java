@@ -84,7 +84,7 @@ class ProductCostViewHttpExitContractTest {
         when(noHide.hiddenFor(anyString(), any(java.util.Collection.class), anyString())).thenReturn(Set.of());
         PriceMaskResolver price = mock(PriceMaskResolver.class);
         // 无 procurement:price:view 的账号 = 控制器里 shouldMaskPrice 返回 true
-        when(price.shouldMaskPrice(any())).thenAnswer(inv -> priceMasked);
+        when(price.shouldMaskOperationalCost(any())).thenAnswer(inv -> priceMasked);
 
         ProductCostViewController controller = new ProductCostViewController(
                 new ProductCostViewService(orders, breakdown, noHide), price);

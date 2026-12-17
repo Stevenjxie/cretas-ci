@@ -110,3 +110,5 @@ ToolDispatchServiceParameterGroundingTest
 AttachmentPermissionResolverTest
 ClerkProcessEntryIntegrationTest
 TransferReceiveActualQuantityTest
+# Batch cost finance permission HTTP context
+BatchCostFinanceContextContractTest
