@@ -463,6 +463,7 @@ _DECISION_ALIYUN_ORDER: List[Tuple[str, str]] = [
 #: B 账号的逻辑名(含旧名 aliyun_b); 计费闸对它们只认 `DECISION_ALIYUN_ALLOWLIST["aliyun_b_vl"]`。
 _B_ACCOUNT_NAMES: frozenset = frozenset({"aliyun_b", "aliyun_b_vl"})
 _CHOICE_PAIR: ContextVar[Optional[Tuple[str, str]]] = ContextVar("choice_pair", default=None)
+STAGE_DECISION_PAIR = ("aliyun_c_vl", "glm-5.4")
 _ACTION_LOGPROB_CONTEXT: ContextVar[bool] = ContextVar("action_logprob_pool", default=False)
 REQUEST_PURPOSE_CALL: ContextVar[bool] = ContextVar("request_purpose_call", default=False)
 

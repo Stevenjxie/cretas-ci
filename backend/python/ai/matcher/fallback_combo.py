@@ -272,7 +272,8 @@ async def aliyun_act(query: str, role: Optional[str], history, notes: str, timeo
 def _reason(ex: BaseException) -> str:
     from ai import legacy_exit_metrics as exit_metrics
     exit_metrics.note_decision_failure(ex)
-    if 'decision_cap_hit' in str(ex):
+    from common.stage_decision import requested
+    if requested() and 'decision_cap_hit' in str(ex):
         return 'decision_cap_hit'
     if isinstance(ex, LookupError) and str(ex) == 'aliyun_not_configured':
         return 'not_configured'

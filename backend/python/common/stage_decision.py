@@ -7,7 +7,8 @@ LIMIT = 60
 
 
 def requested():
-    return os.environ.get("STAGE_DECISION_PROVIDER") == "aliyun_c_vl/glm-5.4"
+    from common.llm_router import STAGE_DECISION_PAIR
+    return os.environ.get("STAGE_DECISION_PROVIDER") == "/".join(STAGE_DECISION_PAIR)
 
 
 def enabled():
