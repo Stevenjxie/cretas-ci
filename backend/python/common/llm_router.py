@@ -527,7 +527,8 @@ def _paid_generative_enabled(account: str) -> bool:
 
 def decision_choice_enabled() -> bool:
     """意图细选能不能先问 Luna(有出口 + 有 key)。没有 -> 直接走阿里云 qwen 读概率链。"""
-    return _paid_provider_enabled(DECISION_CHOICE_PAIR[0])
+    from common.stage_decision import requested
+    return not requested() and _paid_provider_enabled(DECISION_CHOICE_PAIR[0])
 
 
 def decision_choice_available() -> bool:
@@ -4433,6 +4434,28 @@ async def _typed_choice(state, choices, name, timeout, account):
     return DecisionChoiceDistribution(dist, source)
 
 
+def _reserve_stage_decision() -> float:
+    from common.stage_decision import enabled, reserve, timeout_s
+    if not enabled() or not _glm_accounts():
+        raise LLMChainExhausted("stage_decision", ["stage_decision_not_configured"])
+    try:
+        reserve()
+    except RuntimeError as exc:
+        raise LLMChainExhausted("stage_decision", [str(exc)]) from exc
+    return timeout_s()
+
+
+async def call_stage_shortlist(payload, content_validator):
+    """Scope the reserved GLM pair to this shortlist, never to general DECISION traffic."""
+    budget = _reserve_stage_decision()
+    token = _CHOICE_PAIR.set(STAGE_DECISION_PAIR)
+    try:
+        return await call_chain(SLOT.DECISION, {**payload, "max_tokens": 1536},
+                                timeout=budget, total_timeout=budget, content_validator=content_validator)
+    finally:
+        _CHOICE_PAIR.reset(token)
+
+
 async def call_aliyun_decision_choice(
     state: str,
     choices: List[Tuple[str, str]],
@@ -4444,13 +4467,11 @@ async def call_aliyun_decision_choice(
 
     timeout 是所有尝试共用的预算。
     """
-    from common.stage_decision import requested, enabled, reserve
+    from common.stage_decision import requested
     if requested():
-        if not enabled() or not _glm_accounts():
-            raise LLMChainExhausted("stage_decision", ["stage_decision_not_configured"])
+        budget = _reserve_stage_decision()
         try:
-            reserve()
-            return await _typed_choice(state, choices, name, timeout, "aliyun_c_vl")
+            return await _typed_choice(state, choices, name, budget, STAGE_DECISION_PAIR[0])
         except RuntimeError as exc:
             raise LLMChainExhausted("stage_decision", [str(exc)]) from exc
     cloud = decision_cloud_enabled()

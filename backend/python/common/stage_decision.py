@@ -1,10 +1,20 @@
 """Stage-only decision quota. SQLite serializes reservations across workers."""
 import datetime
+import math
 import os
 import sqlite3
 from contextlib import closing
 
 LIMIT = 60
+
+
+def timeout_s() -> float:
+    """Per GLM call, independent of the production matcher and fallback deadlines."""
+    try:
+        seconds = float(os.environ.get("STAGE_DECISION_TIMEOUT_S", "15"))
+    except ValueError:
+        return 15.0
+    return min(seconds, 30.0) if math.isfinite(seconds) and seconds > 0 else 15.0
 
 
 def requested():

@@ -4,6 +4,8 @@ $health = Get-Content -Raw "$PSScriptRoot/stage-health.ps1"
 if ($source -notmatch '\[switch\]\$NoStageDecision' -or
     $source -notmatch 'if \(!\$NoStageDecision -and \$cKey\)' -or
     $source -notmatch "STAGE_DECISION_CAP = '60'" -or
+    $source -notmatch 'Get-StageSetting STAGE_DECISION_TIMEOUT_S' -or
+    $source -notmatch '\$pythonEnvironment\.STAGE_DECISION_TIMEOUT_S = \$decisionTimeout' -or
     $source -notmatch 'stage decision model=' -or $health -notmatch 'stage decision model=') {
     throw 'Stage decision undo or visibility contract missing'
 }

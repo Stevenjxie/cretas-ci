@@ -142,6 +142,8 @@ try {
             $pythonEnvironment.STAGE_DECISION_PROVIDER = 'aliyun_c_vl/glm-5.4'
             $pythonEnvironment.STAGE_DECISION_CAP = '60'
             $pythonEnvironment.STAGE_DECISION_COUNTER = $counter
+            $decisionTimeout = Get-StageSetting STAGE_DECISION_TIMEOUT_S
+            if ($decisionTimeout) { $pythonEnvironment.STAGE_DECISION_TIMEOUT_S = $decisionTimeout }
             $state.decisionModel = 'aliyun_c_vl/glm-5.4'
         } catch { Write-Warning 'Stage decision disabled: registry assertion could not be established.' }
         finally { $env:PYTHONPATH = $oldPythonPath }
