@@ -220,13 +220,19 @@ public class CostDeviationCaseController {
             log.warn("成本异常证据算不出 case={}: {}", caseId, e.getMessage());
             body.put("evidenceError", "证据暂时算不出: " + e.getMessage());
         }
-        body.put("varianceEvidence", variance);
+        body.put("varianceEvidence", mask && variance != null ? variance.withoutOperationalCosts() : variance);
         body.put("balanceEvidence", balance);
         body.put("explanation", CostDeviationExplanation.build(c.getSourceType(), d, variance, balance, mask));
         body.put("impact", impact(factoryId, d, variance, balance, batches.size(), mask));
         body.put("verifyPath", verifyPath(c.getSourceType(), factoryId, d.getPlanId(), balance));
         body.put("events", eventRepository.findByCaseIdOrderByIdAsc(c.getId()).stream()
-                .map(ShortageCaseController.EventView::of).toList());
+                .map(e -> {
+                    var event = ShortageCaseController.EventView.of(e);
+                    if (!mask || (e.getEventType() != com.cretas.aims.entity.shortage.ShortageCaseEvent.EventType.CREATED
+                            && e.getEventType() != com.cretas.aims.entity.shortage.ShortageCaseEvent.EventType.REFRESHED)) return event;
+                    return new ShortageCaseController.EventView(event.eventType(), event.fromStage(), event.toStage(),
+                            event.triggerReason(), "金额相关摘要已隐藏", event.actorType(), event.actorId(), event.createdAt());
+                }).toList());
         return ApiResponse.success("获取成功", body);
     }
 
@@ -391,7 +397,8 @@ public class CostDeviationCaseController {
         return new CaseView(c.getId(), c.getSourceType().name(), cost ? "成本差异" : "物料损耗", d.getPlanId(),
                 d.getPlanNumber(), productLabel(c.getFactoryId(), d), c.getStage().name(), stageLabel, c.getOwnerRole(),
                 c.getOwnerUserId(), owner, d.getMetricPct(), d.getThresholdPct(),
-                mask ? null : d.getAmountVariance(), mask, d.getUnknownItemCount(), d.getSummary(),
+                mask ? null : d.getAmountVariance(), mask, d.getUnknownItemCount(),
+                mask && d.getSummary() != null ? "金额相关摘要已隐藏" : d.getSummary(),
                 d.getBelowThresholdAt(), d.getResolutionCode() == null ? null : d.getResolutionCode().name(),
                 d.getResolutionCode() == null ? null : d.getResolutionCode().label(), d.getResolutionNote(),
                 d.getResolvedAt(), c.getLastRefreshedAt(), c.getCreatedAt());
