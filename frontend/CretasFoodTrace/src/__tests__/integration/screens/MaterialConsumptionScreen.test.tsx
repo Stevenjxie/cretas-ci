@@ -4,6 +4,9 @@ import { MaterialConsumptionScreen } from '../../../screens/workshop-supervisor/
 import { processingApiClient } from '../../../services/api/processingApiClient';
 import { createApiMock, resetApiMock } from '../../utils/mockApiClient';
 
+jest.mock('uuid', () => ({ v4: () => `test-${++mockUuidCounter}` }));
+let mockUuidCounter = 0;
+
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({}),
   useRoute: () => ({ params: { batchId: 42 } }),
