@@ -1,4 +1,7 @@
 {
+  "production.inspectionConfirm.title": "质检提醒",
+  "production.inspectionConfirm.continue": "仍然结单",
+  "production.inspectionConfirm.inspectFirst": "先去质检",
   "production.product.notesMasked": "受工艺保密保护，无权限查看或修改",
   "production.product.notesPlaceholder": "请输入备注信息",
   "production.analysis_index.label_1115782be9ce": "成品出厂核算",
