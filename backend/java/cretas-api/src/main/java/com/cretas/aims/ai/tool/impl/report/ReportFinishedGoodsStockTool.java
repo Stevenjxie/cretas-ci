@@ -1,6 +1,7 @@
 package com.cretas.aims.ai.tool.impl.report;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.OperationalCostVisibility;
 import com.cretas.aims.ai.tool.PersonalViewGrants;
 import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.entity.Customer;
@@ -104,7 +105,7 @@ public class ReportFinishedGoodsStockTool extends AbstractBusinessTool {
             throw new SecurityException("NO_PERMISSION");
         }
         boolean mask = prices.shouldMaskToolPrice(actor);
-        boolean maskCost = mask || prices.shouldMaskOperationalCost();
+        boolean maskCost = prices.shouldMaskOperationalCost();
         var products = new LinkedHashMap<Product, Summary>();
         var lots = new ArrayList<Map<String, Object>>();
         int lotsCount = 0;
@@ -151,6 +152,7 @@ public class ReportFinishedGoodsStockTool extends AbstractBusinessTool {
         text.add(InterfaceMessages.text(products.isEmpty() ? "finishedStock.empty" : "finishedStock.title"));
         var summaries = new ArrayList<Map<String, Object>>();
         products.forEach((product, summary) -> summaries.add(summary.render(product, text)));
+        if (maskCost && lotsCount > 0) text.add(OperationalCostVisibility.notice());
         if (lotsCount > LOT_LIMIT) {
             text.add(InterfaceMessages.text("finishedStock.truncated", LOT_LIMIT, lotsCount));
             return Map.of("message", text.toString(), "products", summaries, "lots", lots,

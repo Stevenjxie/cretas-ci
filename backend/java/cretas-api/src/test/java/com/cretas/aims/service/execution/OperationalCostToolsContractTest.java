@@ -651,7 +651,7 @@ class OperationalCostToolsContractTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"production", "weekly", "finance", "payment", "reportPayment"})
+    @ValueSource(strings = {"production", "weekly", "finance", "payment", "reportPayment", "stats", "kpi", "benefit"})
     void reportVisibility(String key) throws Exception {
         levels.put("viewer", Map.of("analytics", "r", "finance", "r"));
         when(reports.getProductionReport(eq(F), any(), any())).thenReturn(Map.of("totalOutput", 82, "totalCost", 771.21));
@@ -661,7 +661,12 @@ class OperationalCostToolsContractTest {
                 "planCount", 8, "totalCost", 771.21, "materialCost", 772.21, "laborCost", 773.21,
                 "equipmentCost", 774.21, "otherCost", 775.21, "avgCostPerPlan", 776.21,
                 "totalProfit", 777.21, "profitMargin", 78.21));
+        when(reports.getKPIMetrics(eq(F), any())).thenReturn(Map.of("production", Map.of("throughput", 82),
+                "cost", Map.of("unitCost", 771.21, "laborCost", 773.21)));
         ToolExecutor tool = switch (key) {
+            case "stats" -> new com.cretas.aims.ai.tool.impl.finance.FinanceStatsTool();
+            case "kpi" -> new com.cretas.aims.ai.tool.impl.report.ReportKpiTool();
+            case "benefit" -> new com.cretas.aims.ai.tool.impl.report.ReportBenefitOverviewTool();
             case "production" -> new ReportProductionTool();
             case "weekly" -> new ReportProductionWeeklyComparisonTool();
             case "finance" -> new ReportFinanceTool();
@@ -678,6 +683,7 @@ class OperationalCostToolsContractTest {
             String tree = mapper.writeValueAsString(response.getResultData());
             String display = new ResultFormatterServiceImpl().format(response);
             assertThat(tree).as(key).contains(switch (key) {
+                case "kpi", "benefit" -> "throughput";
                 case "production" -> "totalOutput";
                 case "weekly" -> "production_weekly_comparison";
                 default -> "planCount";

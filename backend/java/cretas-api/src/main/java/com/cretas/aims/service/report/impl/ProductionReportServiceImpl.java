@@ -20,6 +20,8 @@ import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import com.cretas.aims.repository.ProductionLineRepository;
 import com.cretas.aims.repository.FactorySettingsRepository;
 import com.cretas.aims.service.AIAnalysisService;
+import com.cretas.aims.ai.tool.OperationalCostVisibility;
+import com.cretas.aims.security.PriceMaskResolver;
 import com.cretas.aims.service.ProcessingService;
 import com.cretas.aims.service.finance.FinanceReportText;
 import com.cretas.aims.service.report.ProductionReportService;
@@ -74,6 +76,9 @@ public class ProductionReportServiceImpl implements ProductionReportService {
 
     @org.springframework.beans.factory.annotation.Autowired
     private ArApReportProjection arApReportProjection;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private PriceMaskResolver priceMaskResolver;
 
     /** 食品 DAG 缺口 09: 逐计划的标准成本差异 (开计划时快照)。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -924,6 +929,16 @@ public class ProductionReportServiceImpl implements ProductionReportService {
             ));
         }
 
+        report.put("anomalies", anomalies);
+        report.put("totalAnomalies", anomalies.size());
+        report.put("period", Map.of("startDate", startDate.toString(), "endDate", endDate.toString()));
+        report.put("dataContext", dataContext);
+        if (OperationalCostVisibility.masked(priceMaskResolver)) {
+            dataContext.remove("totalCost");
+            report.put("amountsHidden", true);
+            report.put("message", OperationalCostVisibility.notice());
+            return report;
+        }
         try {
             // 工艺保密: dataContext 的总成本已按调用者只算他能看的计划, 发给 AI 的就是这一份
             BigDecimal aiTotalCost = (BigDecimal) dataContext.get("totalCost");
@@ -964,10 +979,6 @@ public class ProductionReportServiceImpl implements ProductionReportService {
             report.put("analysisMethod", "Rule-based Detection (AI Fallback)");
         }
 
-        report.put("anomalies", anomalies);
-        report.put("totalAnomalies", anomalies.size());
-        report.put("period", Map.of("startDate", startDate.toString(), "endDate", endDate.toString()));
-        report.put("dataContext", dataContext);
         return report;
     }
 
@@ -1115,6 +1126,10 @@ public class ProductionReportServiceImpl implements ProductionReportService {
         Map<String, Object> report = new HashMap<>();
 
         LocalDate today = LocalDate.now();
+        if ("cost".equalsIgnoreCase(type) && OperationalCostVisibility.masked(priceMaskResolver)) {
+            return Map.of("type", type, "forecastDays", days, "amountsHidden", true,
+                    "message", OperationalCostVisibility.notice());
+        }
         int historicalDays = 30;
         List<Map<String, Object>> historicalData = new ArrayList<>();
         BigDecimal totalHistorical = BigDecimal.ZERO;

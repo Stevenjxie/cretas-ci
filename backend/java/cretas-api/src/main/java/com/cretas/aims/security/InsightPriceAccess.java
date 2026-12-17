@@ -68,7 +68,8 @@ public class InsightPriceAccess {
             if (identity.userId() == null) return false;
             return users.findByIdAndFactoryId(Long.valueOf(identity.userId()), factoryId)
                     .filter(user -> Boolean.TRUE.equals(user.getIsActive()) && identity.role().equalsIgnoreCase(user.getRoleCode()))
-                    .map(user -> prices.canReadFinanceReport(user)
+                    .map(user -> prices.canViewFinanceColumns(user)
+                            && prices.canReadFinanceReport(user)
                             && prices.canView(user, PriceSensitive.FINANCE)).orElse(false);
         } catch (IOException | RuntimeException denied) {
             return false;

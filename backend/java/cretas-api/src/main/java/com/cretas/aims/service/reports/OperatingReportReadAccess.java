@@ -35,6 +35,7 @@ public class OperatingReportReadAccess {
             User user = actor(factoryId,request);
             // The stored financial sections and conclusions cover the whole factory.
             return Boolean.TRUE.equals(user.getIsActive()) && prices.canView(user, PriceSensitive.FINANCE)
+                    && prices.canViewFinanceColumns(user)
                     && rowScope.creatorIdsForExecution(factoryId,user.getId(),user.getRoleCode())==null;
         }
         catch(Exception denied){return false;}

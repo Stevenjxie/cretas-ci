@@ -103,6 +103,7 @@ class BatchCostApiMaskingContractTest {
         user(104L, FactoryUserRole.factory_super_admin, F006);
         user(105L, FactoryUserRole.finance_manager, F_REVOKED);
         user(106L, FactoryUserRole.finance_manager, F007);
+        user(107L, FactoryUserRole.production_manager, F006);
         when(userRepository.findByIdAndFactoryId(anyLong(), anyString())).thenAnswer(inv -> Optional.ofNullable(
                 users.get((Long) inv.getArgument(0))).filter(u -> u.getFactoryId().equals(inv.getArgument(1))));
         when(userRepository.findById(anyLong())).thenAnswer(inv -> Optional.ofNullable(users.get((Long) inv.getArgument(0))));
@@ -133,7 +134,9 @@ class BatchCostApiMaskingContractTest {
         aiResponse.setAnalysis(AI_TEXT);
         when(aiEnterpriseService.analyzeCost(anyString(), anyLong(), any(), any())).thenReturn(aiResponse);
 
-        mvc = MockMvcBuilders.standaloneSetup(processingController, aiController)
+        var scope = new SmartBICostProductAccessController(
+                mock(com.cretas.aims.service.processsecret.ProcessSecretAccessService.class));
+        mvc = MockMvcBuilders.standaloneSetup(processingController, aiController, scope)
                 .setControllerAdvice(advice, new GlobalExceptionHandler())
                 .addInterceptors(new PermissionInterceptor(permissionService, userRepository, mapper))
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper)).build();
@@ -147,15 +150,15 @@ class BatchCostApiMaskingContractTest {
     // ───────────────────────── 出纳 / 查看者: 三条出口 ─────────────────────────
 
     @ParameterizedTest(name = "userId={0} GET plain")
-    @ValueSource(longs = {101L, 102L})
-    void plainCostGetHidesEveryAmountForCashierAndViewer(long userId) throws Exception {
+    @ValueSource(longs = {101L, 102L, 107L})
+    void plainCostGetHidesEveryAmountForNonFinance(long userId) throws Exception {
         JsonNode body = call(userId, F006, "/api/mobile/F006/processing/batches/77/cost-analysis");
         assertRefusedOrMasked(userId, "plain GET", body, "$.data.totalCost");
     }
 
     @ParameterizedTest(name = "userId={0} GET enhanced")
-    @ValueSource(longs = {101L, 102L})
-    void enhancedCostGetHidesEveryAmountForCashierAndViewer(long userId) throws Exception {
+    @ValueSource(longs = {101L, 102L, 107L})
+    void enhancedCostGetHidesEveryAmountForNonFinance(long userId) throws Exception {
         JsonNode body = call(userId, F006, "/api/mobile/F006/processing/batches/77/cost-analysis/enhanced");
         assertRefusedOrMasked(userId, "enhanced GET", body, "$.data.costSummary.totalCost");
         assertThat(moneyKeyCount(body)).as("enhanced GET must expose the seeded nested amount keys (masked)")
@@ -163,8 +166,8 @@ class BatchCostApiMaskingContractTest {
     }
 
     @ParameterizedTest(name = "userId={0} AI POST")
-    @ValueSource(longs = {101L, 102L})
-    void aiBatchCostPostIsRefusedOrCarriesNoAmountForCashierAndViewer(long userId) throws Exception {
+    @ValueSource(longs = {101L, 102L, 107L})
+    void aiBatchCostPostIsRefusedOrCarriesNoAmountForNonFinance(long userId) throws Exception {
         MvcResult result = aiPost(userId);
         int status = result.getResponse().getStatus();
         String raw = result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
@@ -197,6 +200,18 @@ class BatchCostApiMaskingContractTest {
         assertThat(enhanced.at("/data/costBreakdown/totalCost").decimalValue()).isEqualByComparingTo("1680.44");
         assertThat(enhanced.at("/data/materialConsumptions/0/unitPrice").decimalValue()).isEqualByComparingTo("12.34");
         assertThat(enhanced.at("/data/materialConsumptions/0/cost").decimalValue()).isEqualByComparingTo("1234.56");
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {102L, 103L, 107L})
+    void smartBiManufacturingScopeAlsoRequiresFinance(long userId) throws Exception {
+        var response = mvc.perform(post("/api/mobile/F006/smart-bi/cost-product-access")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"productIds\":[]}")
+                .requestAttr("userId", userId)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor(userId))).andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(userId == 103L ? 200 : 403);
+        assertThat(mapper.readTree(response.getContentAsByteArray()).path("success").asBoolean())
+                .isEqualTo(userId == 103L);
     }
 
     @Test
@@ -245,6 +260,8 @@ class BatchCostApiMaskingContractTest {
 
     @Test
     void batchCostModuleDefaultsMatchTheEntryGate() {
+        assertThat(permissionService.hasPermission(users.get(107L), "procurement:price:view")).isTrue();
+        assertThat(permissionService.hasPermission(users.get(107L), "finance:read_write")).isFalse();
         assertThat(permissionService.resolveModuleLevels(users.get(103L))).containsEntry("batch_cost_analysis", "r");
         assertThat(permissionService.resolveModuleLevels(users.get(104L))).containsEntry("batch_cost_analysis", "rw");
         assertThat(permissionService.resolveModuleLevels(users.get(101L))).doesNotContainKey("batch_cost_analysis");

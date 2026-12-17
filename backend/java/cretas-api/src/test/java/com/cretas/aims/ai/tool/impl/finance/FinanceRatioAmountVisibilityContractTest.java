@@ -41,11 +41,11 @@ import static org.mockito.Mockito.when;
  * 资产 / 权益 / 负债当 1, 算出假的比率 (getFinanceReport 根本不给 totalAssets / totalEquity ⇒ 线上 ROE = 净利润 / 1 × 100%)。
  *
  * <p>现在 (与 #1801 利润表、指标中心同口径, Steve 11-17): 金额与比率只看价格查看权限 ({@link FinanceFigures#AMOUNT_SPEC},
- * 经真实 {@link PriceFieldResponseAdvice#showsSpec}, 权限只来自一组权限码, 不看角色名), 不另要 finance:read_write;
+ * 经真实 {@link PriceFieldResponseAdvice#showsSpec}, 权限只来自一组权限码, 不看角色名), 成本及其派生利润另需 finance:read_write;
  * 过门后出口 (maskedViewFor) 也不按键名剥。缺数 ⇒「数据不足，无法计算」, 不出数。全部走工具真实的 execute 入口,
  * 与 ToolDispatchService 直调分支一样记录按口径可见的键再经出口遮挡。
  */
-@DisplayName("财务比率: 金额与比率按价格查看口径 (不另要财务读写); 缺数不出假值")
+@DisplayName("财务比率: 金额与比率按价格查看口径 (生产成本另需财务读写); 缺数不出假值")
 class FinanceRatioAmountVisibilityContractTest {
 
     private static final long USER_ID = 7L;
@@ -236,9 +236,23 @@ class FinanceRatioAmountVisibilityContractTest {
 
     @ParameterizedTest(name = "{0}")
     @EnumSource(Ratio.class)
-    @DisplayName("有价格查看、没有财务读写: 看得到 (口径只看价格查看), 出口也不剥")
+    @DisplayName("仅有价格查看时保留独立比率，隐藏生产成本和由其推算的利润")
     void priceViewWithoutReadWriteSees(Ratio ratio) throws Exception {
-        assertSees(ratio, run(ratio, PRICE_VIEW_NO_RW, completeReport()));
+        Run result = run(ratio, PRICE_VIEW_NO_RW, completeReport());
+        if (!ratio.usedInputs().contains("totalProfit")) {
+            assertSees(ratio, result);
+        } else {
+            assertTrue(result.message().contains("不显示成本金额"), result.message());
+            for (var view : List.of(result.raw(), result.exit())) {
+                assertNull(view.get(ratio.ratioKey));
+                assertNull(view.get("netProfit"));
+            }
+        }
+        for (var view : List.of(result.raw(), result.exit())) {
+            var report = (Map<?, ?>) view.get("financeData");
+            for (String key : List.of("totalCost", "totalProfit", "materialCost", "laborCost",
+                    "equipmentCost", "otherCost", "profitMargin")) assertNull(report.get(key), key);
+        }
     }
 
     @ParameterizedTest(name = "{0}")
