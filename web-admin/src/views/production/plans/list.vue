@@ -18,7 +18,7 @@ import { useRouter, useRoute } from 'vue-router';
 import { isTourFrame } from '@/demo/tour/frame';
 import { pickSettlementEligibleWarehouses, summarizeStockByWarehouse } from './rawWarehousePicker';
 import { applyPickedMaterialBatchToLine, rawConsumptionDisplayLabel } from './settlementRawBatchDisplay';
-import { INSPECTION_CONFIRM_CODE, submitWithInspectionConfirmation } from './completionInspectionConfirm';
+import { goToPendingInspections, INSPECTION_CONFIRM_CODE, submitWithInspectionConfirmation } from './completionInspectionConfirm';
 import UpstreamMissingHint from '@/components/common/UpstreamMissingHint.vue';
 import { useCreateAndReturn } from '@/composables/useCreateAndReturn';
 import { useAuthStore } from '@/store/modules/auth';
@@ -2960,7 +2960,9 @@ async function submitComplete() {
         type: 'warning',
         confirmButtonText: t('production.inspectionConfirm.continue'),
         cancelButtonText: t('production.inspectionConfirm.inspectFirst'),
+        distinguishCancelAndClose: true,
       }),
+      () => goToPendingInspections(path => router.push(path)),
     );
     if (!response) return;
     if (response.success) {

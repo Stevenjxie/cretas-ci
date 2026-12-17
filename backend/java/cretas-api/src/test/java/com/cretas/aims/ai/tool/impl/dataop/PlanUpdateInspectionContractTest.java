@@ -33,6 +33,7 @@ class PlanUpdateInspectionContractTest {
         plan.setId("P1");
         plan.setProductTypeId("product");
         var product = new ProductType();
+        product.setName("测试产品");
         product.setInspectionRequired(true);
         when(products.findByIdAndFactoryId("product", "F006")).thenReturn(Optional.of(product));
         var dto = new ProductionPlanDTO();
@@ -53,7 +54,7 @@ class PlanUpdateInspectionContractTest {
         var args = new java.util.HashMap<String, Object>(Map.of("planId", "P1", "status", "COMPLETED", "actualQuantity", 10));
         when(thresholds.getString(anyString(), anyString(), anyString())).thenReturn("REMIND");
         String warning = tool.execute(ToolCall.of("1", "plan_update", mapper.writeValueAsString(args)), context);
-        assertThat(warning).contains("这一单还没质检", "质检放行后才能发货");
+        assertThat(warning).contains("这一单还没质检", "测试产品", "质检放行后才能发货");
         assertThat(completed).isFalse();
         args.put("confirmUninspected", true);
         String success = tool.execute(ToolCall.of("2", "plan_update", mapper.writeValueAsString(args)), context);
@@ -62,7 +63,7 @@ class PlanUpdateInspectionContractTest {
         completed.set(false);
         when(thresholds.getString(anyString(), anyString(), anyString())).thenReturn("BLOCK");
         String blocked = tool.execute(ToolCall.of("3", "plan_update", mapper.writeValueAsString(args)), context);
-        assertThat(blocked).contains("暂不能结单", "质量管理", "生产批次");
+        assertThat(blocked).contains("测试产品", "暂不能结单", "质量管理", "生产批次");
         assertThat(completed).isFalse();
         assertThat(((Map<?, ?>) tool.getParametersSchema().get("properties")).containsKey("confirmUninspected")).isTrue();
     }

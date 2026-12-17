@@ -1,4 +1,7 @@
 export const INSPECTION_CONFIRM_CODE = 'COMPLETION_UNINSPECTED_CONFIRM_REQUIRED';
+export function goToPendingInspections(push: (path: string) => unknown): void {
+  void push('/quality/release');
+}
 
 type RequestFailure = { status?: number; code?: string; message?: string; data?: unknown };
 
@@ -7,6 +10,7 @@ export async function submitWithInspectionConfirmation<T>(
   payload: Record<string, unknown>,
   submit: (body: Record<string, unknown>) => Promise<T>,
   confirm: (message: string) => Promise<unknown>,
+  inspectFirst: () => void,
 ): Promise<T | undefined> {
   try {
     return await submit(payload);
@@ -18,7 +22,8 @@ export async function submitWithInspectionConfirmation<T>(
     try {
       await confirm(failure.message || '');
     } catch (action) {
-      if (action === 'cancel' || action === 'close') return undefined;
+      if (action === 'cancel') { inspectFirst(); return undefined; }
+      if (action === 'close') return undefined;
       throw action;
     }
     return submit({ ...payload, confirmUninspected: true });

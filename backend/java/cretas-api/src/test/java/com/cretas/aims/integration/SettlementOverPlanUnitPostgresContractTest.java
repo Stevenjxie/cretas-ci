@@ -241,6 +241,7 @@ class SettlementOverPlanUnitPostgresContractTest {
     @Test
     void realFactoryThresholdIsolationAndConfirmedReceipt() {
         String planId = fixture("3", "袋", "3", "袋", "100");
+        String productName = jdbc.queryForObject("select name from product_types where id = (select product_type_id from production_plans where id = ?)", String.class, planId);
         jdbc.update("update product_types set inspection_required = true where id = (select product_type_id from production_plans where id = ?)", planId);
         String key = com.cretas.aims.service.canvas.ThresholdKeys.PRODUCTION_COMPLETION_UNINSPECTED_MODE;
         jdbc.update("insert into factory_thresholds (id, factory_id, threshold_key, category, value_type, threshold_value, default_value, enabled, version, created_at, updated_at) values (?, ?, ?, 'PRODUCTION', 'STRING', 'BLOCK', 'REMIND', true, 0, now(), now())", UUID.randomUUID(), "OTHER-" + planId, key);
@@ -258,7 +259,7 @@ class SettlementOverPlanUnitPostgresContractTest {
         assertThat(statusOf(otherPlan)).isEqualTo("IN_PROGRESS");
         var request = confirm("k-" + planId, null);
         assertThatThrownBy(() -> planService.settleProduction(F, planId, request, OPERATOR))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo("COMPLETION_UNINSPECTED_CONFIRM_REQUIRED"));
+                .isInstanceOfSatisfying(BusinessException.class, e -> { assertThat(e.getErrorCode()).isEqualTo("COMPLETION_UNINSPECTED_CONFIRM_REQUIRED"); assertThat(e.getMessage()).contains(productName); assertThat(e.getUninspectedProducts().get(0).get("name")).isEqualTo(productName); });
         assertThat(settlementsOf(planId)).isZero();
         assertThat(statusOf(planId)).isEqualTo("IN_PROGRESS");
         assertThat(jdbc.queryForObject("select count(*) from finished_goods_batches where production_plan_id = ?", Integer.class, planId)).isZero();
