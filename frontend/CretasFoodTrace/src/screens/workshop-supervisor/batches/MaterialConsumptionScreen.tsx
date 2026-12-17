@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import 'react-native-get-random-values';
+import { v4 as uuidv4 } from 'uuid';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
@@ -46,6 +48,7 @@ export function MaterialConsumptionScreen() {
   const [state, setState] = useState<'loading' | 'ready' | 'error' | 'sending' | 'failed'>('loading');
   const request = useRef(0);
   const sending = useRef(false);
+  const submissionKey = useRef<string>();
   const lot = lots.find(item => item.id === selected);
   const value = Number(quantity.replace(',', '.'));
   const invalid = !/^\d+([.,]\d+)?$/.test(quantity) || !Number.isFinite(value) || value <= 0;
@@ -79,6 +82,7 @@ export function MaterialConsumptionScreen() {
   }, [load]);
 
   async function choose(row: IssueLine) {
+    if (line?.materialTypeId !== row.materialTypeId) submissionKey.current = undefined;
     const seq = ++request.current;
     if (!line) setQuantity('');
     setLine(row);
@@ -91,7 +95,9 @@ export function MaterialConsumptionScreen() {
       if (seq !== request.current) return;
       const choices = availableLots(dataOf(result), row, todayIso());
       setLots(choices);
-      setSelected(choices[0]?.id ?? '');
+      const nextLot = choices[0]?.id ?? '';
+      if (selected && selected !== nextLot) submissionKey.current = undefined;
+      setSelected(nextLot);
       setState('ready');
     } catch {
       if (seq === request.current) setState('error');
@@ -105,14 +111,16 @@ export function MaterialConsumptionScreen() {
   };
 
   async function submit() {
-    if (sending.current || state !== 'ready' || !line || !lot || invalid || over) return;
+    if (sending.current || (state !== 'ready' && state !== 'failed') || !line || !lot || invalid || over) return;
     sending.current = true;
     setState('sending');
     try {
+      submissionKey.current ??= uuidv4();
       const result = await processingApiClient.recordMaterialConsumption(batchId, {
         materialBatchId: lot.id, quantity: value,
-      });
+      }, undefined, submissionKey.current);
       if (!result.success) throw new Error('Issue rejected');
+      submissionKey.current = undefined;
       appAlert(t('materialIssue.done'), `${line.materialName} · ${lot.batchNumber} · ${value} ${line.unit}`,
         [{ text: t('common.confirm') }]);
       await load();
@@ -165,14 +173,14 @@ export function MaterialConsumptionScreen() {
           <>
             <Text style={s.muted}>{t('materialIssue.choose')}</Text>
             {lots.length > 1 && (
-              <Button mode="outlined" contentStyle={s.button} disabled={busy || state === 'failed'}
+              <Button mode="outlined" contentStyle={s.button} disabled={busy}
                 onPress={() => setChangingLot(!changingLot)}>
                 {changingLot ? t('common.cancel') : t('materialIssue.change')}
               </Button>
             )}
             {(changingLot ? lots : lots.filter(item => item.id === selected)).map(item => (
               <TouchableRipple key={item.id} accessibilityRole="radio" accessibilityState={{ checked: item.id === selected }}
-                disabled={busy || state === 'failed'} onPress={() => { setSelected(item.id); setChangingLot(false); }}
+                disabled={busy} onPress={() => { if (item.id !== selected) submissionKey.current = undefined; setSelected(item.id); setChangingLot(false); }}
                 style={[s.card, item.id === selected && s.selected]}>
                 <View style={s.row}>
                   <Icon source={item.id === selected ? 'radiobox-marked' : 'radiobox-blank'} color="#135a93" size={24} />
@@ -185,13 +193,14 @@ export function MaterialConsumptionScreen() {
               </TouchableRipple>
             ))}
             {!changingLot && <>
-              <TextInput mode="outlined" label={t('materialIssue.quantity')} value={quantity} onChangeText={setQuantity}
+              <TextInput mode="outlined" label={t('materialIssue.quantity')} value={quantity} onChangeText={text => { if (text !== quantity) submissionKey.current = undefined; setQuantity(text); }}
                 keyboardType="numeric" style={s.input} right={<TextInput.Affix text={line.unit} />}
-                disabled={busy || state === 'failed'} error={!!quantity && (invalid || !!over)} />
+                disabled={busy} error={!!quantity && (invalid || !!over)} />
               {over ? <Text style={s.error}>{t('materialIssue.limit', { countText: `${lot.available} ${line.unit}` })}</Text>
                 : !!quantity && invalid && <Text style={s.error}>{t('materialIssue.invalid')}</Text>}
               {state === 'failed' ? <>
                 <Text style={s.error}>{t('materialIssue.failed')}</Text>
+                <Button onPress={submit} disabled={!lot || invalid || !!over}>{t('common.retry')}</Button>
                 <Button onPress={load}>{t('materialIssue.refresh')}</Button>
               </> : <Button mode="contained" contentStyle={s.button} onPress={submit} loading={busy}
                 disabled={!lot || invalid || !!over || busy}>{t('materialIssue.confirm')}</Button>}

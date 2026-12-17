@@ -67,6 +67,44 @@ public class ProcessingServiceImpl implements ProcessingService {
     private static final Logger log = LoggerFactory.getLogger(ProcessingServiceImpl.class);
 
     @Autowired
+    private MaterialIssueRequestRepository materialIssueRequestRepository;
+    @Autowired
+    private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public com.cretas.aims.dto.common.ApiResponse<Void> recordMaterialConsumptionIdempotent(
+            String factoryId, String batchId, List<Map<String, Object>> consumptions, Long userId, String key) throws RuntimeException {
+        if (key.isBlank() || key.length() > 64) {
+            throw new BusinessException(400, "请求标识无效，请重新提交");
+        }
+        try {
+            // Sort map keys to avoid treating JSON object member order as a payload change.
+            var canonical = objectMapper.copy().configure(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
+            byte[] bytes = canonical.writeValueAsBytes(List.of(batchId, consumptions));
+            String digest = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+            int claimed = materialIssueRequestRepository.claim(factoryId, key, batchId, digest);
+            MaterialIssueRequest request = materialIssueRequestRepository.findByFactoryIdAndIdempotencyKey(factoryId, key)
+                    .orElseThrow(() -> new IllegalStateException("material issue claim missing"));
+            if (claimed == 0) {
+                if (!digest.equals(request.getRequestDigest())) {
+                    throw new BusinessException(409, "该请求标识已用于其他领料，请修改后重新提交");
+                }
+                if (request.getResultJson() == null) throw new IllegalStateException("material issue result missing");
+                return canonical.readValue(request.getResultJson(), canonical.getTypeFactory()
+                        .constructParametricType(com.cretas.aims.dto.common.ApiResponse.class, Void.class));
+            }
+            recordMaterialConsumption(factoryId, batchId, consumptions, userId);
+            com.cretas.aims.dto.common.ApiResponse<Void> result = com.cretas.aims.dto.common.ApiResponse.success();
+            request.setResultJson(canonical.writeValueAsString(result));
+            materialIssueRequestRepository.save(request);
+            return result;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException | java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("material issue serialization failed", e);
+        }
+    }
+
+    @Autowired
     private SchedulingResourceWriteLock resourceWriteLock;
 
     /**
