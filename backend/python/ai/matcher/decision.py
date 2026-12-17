@@ -805,7 +805,10 @@ class DecisionMatcher:
         # 两个都没有 ⇒ None, 调用方走生成链 (本地模式下生成链落本地)。
         native = decision_choice_available()
         workspace = aliyun_decision_enabled()
-        if not decision_cloud_enabled() or not (native or workspace):
+        from common.stage_decision import enabled as stage_decision_enabled
+        if stage_decision_enabled():
+            native, workspace = False, True
+        if (not decision_cloud_enabled() and not stage_decision_enabled()) or not (native or workspace):
             return None
         cap = min(2.0, self.timeout_s / 2)
         luna_failed = False

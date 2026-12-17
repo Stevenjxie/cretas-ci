@@ -13,6 +13,8 @@ try {
     $stubs = {
         $StagePorts = @{ python = 1234 }
         $StageHealth = @{ python = 'fake' }
+        $StageControl = $PSScriptRoot
+        function Get-StageSetting($Name) { $null }
         $receipt = Join-Path $PSScriptRoot 'build.json'
         function Get-StageState { @{ sha = 'a' * 40; processes = @{ python = 1 } } }
         function Get-StageProcess { @{ Id = 1; WorkingSet64 = 0 } }
@@ -28,6 +30,7 @@ try {
         }
     }
     Set-Content "$fixture/stage-local.ps1" $stubs.ToString()
+    Copy-Item "$PSScriptRoot/decision-check.py" "$fixture/decision-check.py"
     Set-Content "$fixture/build.json" (@{ sha = 'a' * 40 } | ConvertTo-Json)
     foreach ($case in 'recover','foreign','missing','dead') {
         $stats = @{ calls = 0 }
@@ -45,6 +48,6 @@ try {
         Write-Output "PASS $result"
     }
 } finally {
-    Remove-Item -LiteralPath "$fixture/stage-local.ps1","$fixture/build.json",$entry -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath "$fixture/stage-local.ps1","$fixture/build.json","$fixture/decision-check.py",$entry -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $fixture
 }
