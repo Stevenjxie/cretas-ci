@@ -148,6 +148,9 @@ public interface ProcessingService {
      */
     void recordMaterialConsumption(String factoryId, String productionBatchId,
                                    List<Map<String, Object>> consumptions, Long userId);
+    com.cretas.aims.dto.common.ApiResponse<Void> recordMaterialConsumptionIdempotent(
+            String factoryId, String productionBatchId, List<Map<String, Object>> consumptions,
+            Long userId, String key);
     // ========== 质量检验 ==========
      /**
      * 提交质检记录
