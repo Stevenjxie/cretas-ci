@@ -97,7 +97,8 @@ class SmartBiAnalysisVersionContractTest {
     private static final String PRICE_VIEW = "X-SmartBI-Price-View";
     private static final String ROOT = "/api/mobile/" + FACTORY + "/smart-bi/dashboard/executive/insights";
     private static final String INSIGHTS = "[{\"level\":\"INFO\",\"message\":\"核对订单\",\"category\":\"经营\"}]";
-    private static final String REPORT = "{\"conclusions\":[{\"text\":\"Controlla gli ordini di vendita\",\"refs\":[\"sales.orders\"]}]}";
+    /** The model answers with the short ids it was shown; m1 is the first figure of the report. */
+    private static final String REPORT = "{\"conclusions\":[{\"text\":\"Controlla gli ordini di vendita\",\"refs\":[\"m1\"]}]}";
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
     private final AtomicInteger orders = new AtomicInteger(3);
     private final FactoryRepository factories = mock(FactoryRepository.class);
