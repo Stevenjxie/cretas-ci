@@ -33,6 +33,8 @@ export interface MaterialConsumption {
   productionBatchId?: string;
   batchId: string;
   batchNumber?: string;
+  materialTypeId?: string;
+  unit?: string;
   materialTypeName?: string;
   quantity: number;
   unitPrice: number;
@@ -68,6 +70,7 @@ export interface ConsumptionStats {
 }
 
 export interface MaterialConsumptionSummaryItem {
+  materialTypeId?: string;
   materialTypeName: string;
   plannedQuantity: number;
   actualQuantity: number;
@@ -114,6 +117,7 @@ export interface BatchConsumptionSummary {
 
 function transformSummary(raw: RawBatchConsumptionSummary): BatchConsumptionSummary {
   const materials = (raw.items || []).map(item => ({
+    materialTypeId: item.materialTypeId,
     materialTypeName: item.materialTypeName,
     plannedQuantity: item.plannedQty || 0,
     actualQuantity: item.actualQty || 0,
@@ -131,7 +135,20 @@ function transformSummary(raw: RawBatchConsumptionSummary): BatchConsumptionSumm
   };
 }
 
+export interface IssueIngredient {
+  materialTypeId: string;
+  materialName: string;
+  standardQuantity: number | null;
+  unit: string;
+}
+
 class MaterialConsumptionApiClient {
+  async getIssueRecipe(recipeId: string): Promise<ApiResponse<{ items: IssueIngredient[] }>> {
+    const factoryId = getCurrentFactoryId();
+    if (!factoryId) throw new Error('Missing factoryId');
+    return apiClient.get(`/api/mobile/${factoryId}/bom/recipes/${encodeURIComponent(recipeId)}`);
+  }
+
   private getPath(factoryId?: string) {
     const currentFactoryId = getCurrentFactoryId(factoryId);
     if (!currentFactoryId) {

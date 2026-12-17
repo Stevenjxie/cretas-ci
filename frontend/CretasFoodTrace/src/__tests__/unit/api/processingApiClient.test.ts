@@ -90,9 +90,10 @@ describe('processingApiClient', () => {
 
   describe('recordMaterialConsumption', () => {
     it('should record material consumption', async () => {
-      const data = { materialId: 'M001', quantity: 50 };
+      const data = { materialBatchId: 'LOT-2', quantity: 50 };
       mock.onPost(`${BASE}/batches/B001/material-consumption`).reply(200, { success: true, data: { id: 'C001' } });
       const result = await processingApiClient.recordMaterialConsumption('B001', data);
+      expect(JSON.parse(mock.history.post[0].data)).toEqual([data]);
       expect(result.success).toBe(true);
     });
   });

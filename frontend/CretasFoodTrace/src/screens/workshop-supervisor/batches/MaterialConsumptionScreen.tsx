@@ -1,398 +1,226 @@
-/**
- * 原料消耗记录页面 — 真实API版
- *
- * 功能:
- * - 查看批次的BOM物料清单 (计划量 vs 实际量 vs 差异)
- * - 录入实际领料用量 (POST /batches/{batchId}/material-consumption)
- * - BOM达成率统计
- */
-import React, { useState, useEffect, useCallback } from 'react';
-import {
-  View, Text, StyleSheet, TouchableOpacity, FlatList,
-  Alert, ActivityIndicator, Modal, TextInput as RNTextInput,
-  KeyboardAvoidingView, Platform,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
-import { Icon } from 'react-native-paper';
+import { Button, Icon, IconButton, TextInput, TouchableRipple } from 'react-native-paper';
+import { useTranslation } from 'react-i18next';
+import { appAlert } from '../../../components/ui/AppDialog';
 import { WSBatchesStackParamList } from '../../../types/navigation';
-import { materialConsumptionApiClient, BatchConsumptionSummary, MaterialConsumptionSummaryItem } from '../../../services/api/materialConsumptionApiClient';
-import { processingApiClient } from '../../../services/api/processingApiClient';
+import { materialConsumptionApiClient as consumption } from '../../../services/api/materialConsumptionApiClient';
+import { materialBatchApiClient } from '../../../services/api/materialBatchApiClient';
+import { processingApiClient, ProcessingBatch } from '../../../services/api/processingApiClient';
+import { productionPlanApiClient } from '../../../services/api/productionPlanApiClient';
+import { todayIso } from '../../../utils/orderDate';
+import { availableLots, IssueLine, mergeIssueLines } from './workshopIssue';
 
 type RouteProps = RouteProp<WSBatchesStackParamList, 'MaterialConsumption'>;
 
+function dataOf<T>(response: { success: boolean; data: T }): T {
+  if (!response.success || !response.data) throw new Error('Missing issue data');
+  return response.data;
+}
+
+async function recipeFor(batch: ProcessingBatch) {
+  const product = batch.productTypeId;
+  let id = product && batch.selectedBomRecipeIdsByProduct?.[product];
+  if (!id && batch.productionPlanId) {
+    const plan = dataOf(await productionPlanApiClient.getProductionPlanById(batch.productionPlanId));
+    id = plan.selectedBomRecipeIdsByProduct?.[product ?? plan.productTypeId]
+      ?? (!product || product === plan.productTypeId ? plan.selectedBomRecipeId : undefined);
+  }
+  return id ? dataOf(await consumption.getIssueRecipe(id)).items : [];
+}
+
 export function MaterialConsumptionScreen() {
+  const { t } = useTranslation('workshop');
   const navigation = useNavigation();
-  const route = useRoute<RouteProps>();
-  const insets = useSafeAreaInsets();
-  const batchId = route.params?.batchId || '';
+  const batchId = String(useRoute<RouteProps>().params.batchId);
+  const [batch, setBatch] = useState<ProcessingBatch>();
+  const [lines, setLines] = useState<IssueLine[]>([]);
+  const [rate, setRate] = useState<number | null>(null);
+  const [line, setLine] = useState<IssueLine>();
+  const [lots, setLots] = useState<ReturnType<typeof availableLots>>([]);
+  const [changingLot, setChangingLot] = useState(false);
+  const [selected, setSelected] = useState('');
+  const [quantity, setQuantity] = useState('');
+  const [state, setState] = useState<'loading' | 'ready' | 'error' | 'sending' | 'failed'>('loading');
+  const request = useRef(0);
+  const sending = useRef(false);
+  const lot = lots.find(item => item.id === selected);
+  const value = Number(quantity.replace(',', '.'));
+  const invalid = !/^\d+([.,]\d+)?$/.test(quantity) || !Number.isFinite(value) || value <= 0;
+  const over = lot && value > lot.available;
+  const busy = state === 'sending';
 
-  // Data state
-  const [loading, setLoading] = useState(true);
-  const [batchInfo, setBatchInfo] = useState<{ batchNumber: string; productName: string; status: string } | null>(null);
-  const [summary, setSummary] = useState<BatchConsumptionSummary | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-
-  // Input modal state
-  const [inputVisible, setInputVisible] = useState(false);
-  const [inputMaterial, setInputMaterial] = useState<MaterialConsumptionSummaryItem | null>(null);
-  const [inputQty, setInputQty] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-
-  const loadData = useCallback(async () => {
+  const load = useCallback(async () => {
+    const seq = ++request.current;
+    setLine(undefined);
+    setState('loading');
     try {
-      // Load batch info
-      const batchRes = await processingApiClient.getBatchById(batchId) as any;
-      if (batchRes?.success && batchRes.data) {
-        setBatchInfo({
-          batchNumber: batchRes.data.batchNumber || batchId,
-          productName: batchRes.data.productType || batchRes.data.productName || '-',
-          status: batchRes.data.status || '-',
-        });
-      }
-
-      // Load consumption summary (BOM achievement)
-      const summaryRes = await materialConsumptionApiClient.getBatchConsumptionSummary(batchId);
-      if (summaryRes?.success && summaryRes.data) {
-        setSummary(summaryRes.data);
-      }
-    } catch (e) {
-      console.error('加载消耗数据失败:', e);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+      const current = dataOf(await processingApiClient.getBatchById(batchId));
+      // Detail resolves missing materialTypeId via batchId (MaterialConsumptionController:607–616).
+      const [items, records, summary] = await Promise.all([
+        recipeFor(current), consumption.getConsumptionsByBatch(batchId),
+        consumption.getBatchConsumptionSummary(batchId),
+      ]);
+      if (seq !== request.current) return;
+      setBatch(current);
+      setLines(mergeIssueLines(items, current.plannedQuantity ?? current.targetQuantity, dataOf(records)));
+      setRate(summary.success ? summary.data.overallAchievementRate : null);
+      setState('ready');
+    } catch {
+      if (seq === request.current) setState('error');
     }
   }, [batchId]);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => {
+    load();
+    return () => { request.current++; };
+  }, [load]);
 
-  const onRefresh = () => { setRefreshing(true); loadData(); };
-
-  // Open input modal for a specific material
-  const handleRecordUsage = (material: MaterialConsumptionSummaryItem) => {
-    setInputMaterial(material);
-    setInputQty('');
-    setInputVisible(true);
-  };
-
-  // Submit consumption record
-  const handleSubmit = async () => {
-    if (!inputMaterial || !inputQty) return;
-    const qty = parseFloat(inputQty);
-    if (isNaN(qty) || qty <= 0) {
-      Alert.alert('提示', '请输入有效的数量');
-      return;
-    }
-
-    setSubmitting(true);
+  async function choose(row: IssueLine) {
+    const seq = ++request.current;
+    if (!line) setQuantity('');
+    setLine(row);
+    setChangingLot(false);
+    setLots([]);
+    setState('loading');
     try {
-      await processingApiClient.recordMaterialConsumption(batchId, {
-        materialId: (inputMaterial as any).materialTypeId || inputMaterial.materialTypeName,
-        quantity: qty,
-        timestamp: new Date().toISOString(),
-      });
-      Alert.alert('录入成功', `${inputMaterial.materialTypeName} 实际用量 ${qty}`);
-      setInputVisible(false);
-      loadData(); // refresh
-    } catch (e) {
-      Alert.alert('录入失败', e instanceof Error ? e.message : '请重试');
-    } finally {
-      setSubmitting(false);
+      // FEFO stops at requiredQuantity. Request the full choice, even for a one-piece issue.
+      const result = await materialBatchApiClient.getFefoBatches(row.materialTypeId, Number.MAX_SAFE_INTEGER);
+      if (seq !== request.current) return;
+      const choices = availableLots(dataOf(result), row, todayIso());
+      setLots(choices);
+      setSelected(choices[0]?.id ?? '');
+      setState('ready');
+    } catch {
+      if (seq === request.current) setState('error');
     }
-  };
-
-  // Achievement rate color
-  // null = 没有计划数据, 算不出来 ⇒ 中性灰。⛔ 不要让它掉进红色那一档
-  //   ——「不知道」画成「很糟」和显示成 100% 是同一种谎, 只是方向相反。
-  const getColor = (rate: number | null) =>
-    rate == null ? '#8c8c8c' : rate >= 95 ? '#52c41a' : rate >= 85 ? '#faad14' : '#ff4d4f';
-  const fmtRate = (rate: number | null) => (rate == null ? '—' : `${rate.toFixed(1)}%`);
-
-  const renderMaterial = ({ item }: { item: MaterialConsumptionSummaryItem }) => {
-    const hasActual = item.actualQuantity > 0;
-    // ⛔ 不再本地重算: `transformSummary` 已经算过, 而且它带着「没有计划量 ⇒ null」
-    //   这个语义。本地再算一遍就是同一件事的第二份, 一定会漂 —— 本地这份把
-    //   「没有计划」算成 0, 与 API 那份相反。
-    const rate = item.achievementRate;
-
-    return (
-      <View style={s.card}>
-        <View style={s.cardHeader}>
-          <View style={{ flex: 1 }}>
-            <Text style={s.materialName}>{item.materialTypeName}</Text>
-          </View>
-          {hasActual ? (
-            <View style={[s.badge, { backgroundColor: getColor(rate) + '18' }]}>
-              <Text style={[s.badgeText, { color: getColor(rate) }]}>{fmtRate(rate)}</Text>
-            </View>
-          ) : (
-            <View style={[s.badge, { backgroundColor: '#fff7e6' }]}>
-              <Text style={[s.badgeText, { color: '#faad14' }]}>待领料</Text>
-            </View>
-          )}
-        </View>
-
-        <View style={s.qtyRow}>
-          <View style={s.qtyItem}>
-            <Text style={s.qtyLabel}>计划量</Text>
-            <Text style={s.qtyValue}>{item.plannedQuantity}</Text>
-          </View>
-          <View style={s.qtyDivider} />
-          <View style={s.qtyItem}>
-            <Text style={s.qtyLabel}>实际量</Text>
-            <Text style={[s.qtyValue, !hasActual && { color: '#ccc' }]}>
-              {hasActual ? item.actualQuantity : '-'}
-            </Text>
-          </View>
-          <View style={s.qtyDivider} />
-          <View style={s.qtyItem}>
-            <Text style={s.qtyLabel}>差异</Text>
-            {hasActual ? (
-              <Text style={[s.qtyValue, { color: item.variance > 0 ? '#ff4d4f' : item.variance < 0 ? '#52c41a' : '#333' }]}>
-                {item.variance > 0 ? '+' : ''}{item.variance.toFixed(1)}
-              </Text>
-            ) : (
-              <Text style={[s.qtyValue, { color: '#ccc' }]}>-</Text>
-            )}
-          </View>
-        </View>
-
-        <TouchableOpacity style={s.recordBtn} onPress={() => handleRecordUsage(item)}>
-          <Icon source="pencil-plus-outline" size={16} color="#667eea" />
-          <Text style={s.recordBtnText}>{hasActual ? '更新用量' : '录入实际用量'}</Text>
-        </TouchableOpacity>
-      </View>
-    );
-  };
-
-  if (loading) {
-    return (
-      <View style={s.container}>
-        <View style={[s.header, { paddingTop: insets.top + 8 }]}>
-          <TouchableOpacity onPress={() => navigation.goBack()}>
-            <Icon source="arrow-left" size={24} color="#fff" />
-          </TouchableOpacity>
-          <Text style={s.headerTitle}>原料消耗</Text>
-          <View style={{ width: 24 }} />
-        </View>
-        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-          <ActivityIndicator size="large" color="#667eea" />
-        </View>
-      </View>
-    );
   }
 
-  const materials = summary?.materials || [];
-  // ⛔ 不要 `|| 0`: 「接口没返回」和「达成率 0%」是两件事, 折成同一个数之后
-  //   看屏的人无法区分「这批料一点没按计划做」和「这批料根本没有计划」。
-  const overallRate: number | null = summary?.overallAchievementRate ?? null;
+  const back = () => {
+    if (sending.current) return;
+    if (line) load();
+    else navigation.goBack();
+  };
 
+  async function submit() {
+    if (sending.current || state !== 'ready' || !line || !lot || invalid || over) return;
+    sending.current = true;
+    setState('sending');
+    try {
+      const result = await processingApiClient.recordMaterialConsumption(batchId, {
+        materialBatchId: lot.id, quantity: value,
+      });
+      if (!result.success) throw new Error('Issue rejected');
+      appAlert(t('materialIssue.done'), `${line.materialName} · ${lot.batchNumber} · ${value} ${line.unit}`,
+        [{ text: t('common.confirm') }]);
+      await load();
+    } catch {
+      setState('failed');
+    } finally {
+      sending.current = false;
+    }
+  }
+
+  const empty = line ? !lots.length : !lines.length;
   return (
-    <View style={s.container}>
-      {/* Header */}
-      <View style={[s.header, { paddingTop: insets.top + 8 }]}>
-        <TouchableOpacity onPress={() => navigation.goBack()}>
-          <Icon source="arrow-left" size={24} color="#fff" />
-        </TouchableOpacity>
-        <Text style={s.headerTitle}>原料消耗</Text>
-        <TouchableOpacity onPress={onRefresh}>
-          <Icon source="refresh" size={22} color="#fff" />
-        </TouchableOpacity>
+    <SafeAreaView style={s.container}>
+      <View style={s.header}>
+        <IconButton icon="arrow-left" accessibilityLabel={t('materialIssue.back')} disabled={busy} onPress={back} />
+        <Text style={s.title}>{t('materialIssue.title')}</Text>
+        <IconButton icon="refresh" accessibilityLabel={t('materialIssue.refresh')} disabled={busy || state === 'loading'}
+          onPress={() => line && state !== 'failed' ? choose(line) : load()} />
       </View>
-
-      {/* Batch info card */}
-      <View style={s.batchCard}>
-        <View>
-          <Text style={s.batchNumber}>{batchInfo?.batchNumber || batchId}</Text>
-          <Text style={s.batchProduct}>{batchInfo?.productName || '-'}</Text>
-        </View>
-        <View style={[s.rateBadge, { backgroundColor: getColor(overallRate) + '30' }]}>
-          <Text style={[s.rateText, { color: getColor(overallRate) }]}>
-            达成率 {fmtRate(overallRate)}
-          </Text>
-        </View>
-      </View>
-
-      {/* Stats */}
-      {summary && (
-        <View style={s.statsCard}>
-          <View style={s.statsRow}>
-            <View style={s.statItem}>
-              <Text style={s.statValue}>{materials.length}</Text>
-              <Text style={s.statLabel}>物料种类</Text>
-            </View>
-            <View style={s.statDivider} />
-            <View style={s.statItem}>
-              <Text style={s.statValue}>{summary.totalPlannedQuantity.toFixed(0)}</Text>
-              <Text style={s.statLabel}>计划总量</Text>
-            </View>
-            <View style={s.statDivider} />
-            <View style={s.statItem}>
-              <Text style={[s.statValue, { color: '#52c41a' }]}>
-                {summary.totalActualQuantity.toFixed(0)}
-              </Text>
-              <Text style={s.statLabel}>实际总量</Text>
-            </View>
+      <ScrollView key={line?.materialTypeId ?? 'list'} keyboardShouldPersistTaps="handled" contentContainerStyle={s.body}>
+        {batch && <View style={s.banner}>
+          <Text style={s.white}>{batch.productType}</Text>
+          <Text style={s.white}>{batch.batchNumber}</Text>
+          {!line && <Text style={s.white}>{t('materialIssue.rate')} {rate == null ? '—' : rate.toFixed(1) + '%'}</Text>}
+        </View>}
+        {line && <Text style={s.title}>{line.materialName} · {t('materialIssue.left')} {line.remaining ?? '—'} {line.unit}</Text>}
+        {state === 'loading' ? <ActivityIndicator size="large" /> : state === 'error' || empty ? (
+          <View style={s.card}>
+            <Text>{state === 'error' ? t('materialIssue.error') : line ? t('materialIssue.none') : t('materialIssue.empty')}</Text>
+            <Button onPress={() => line ? choose(line) : load()}>{t('common.retry')}</Button>
           </View>
-        </View>
-      )}
-
-      {/* Material list */}
-      <View style={s.listHeader}>
-        <Text style={s.listTitle}>BOM物料清单</Text>
-        <Text style={s.listSubtitle}>{materials.filter(m => m.actualQuantity > 0).length}/{materials.length} 已录入</Text>
-      </View>
-
-      {materials.length === 0 ? (
-        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 40 }}>
-          <Icon source="package-variant" size={48} color="#ddd" />
-          <Text style={{ color: '#999', marginTop: 12, fontSize: 14 }}>暂无BOM物料数据</Text>
-          <Text style={{ color: '#bbb', marginTop: 4, fontSize: 12 }}>请先在Web端设置产品的BOM清单</Text>
-        </View>
-      ) : (
-        <FlatList
-          data={materials}
-          renderItem={renderMaterial}
-          keyExtractor={(item, idx) => `${item.materialTypeName}-${idx}`}
-          contentContainerStyle={s.listContent}
-          refreshing={refreshing}
-          onRefresh={onRefresh}
-        />
-      )}
-
-      {/* Input Modal */}
-      <Modal visible={inputVisible} transparent animationType="slide">
-        <KeyboardAvoidingView style={s.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={s.modalCard}>
-            <Text style={s.modalTitle}>录入实际用量</Text>
-            <Text style={s.modalMaterial}>{inputMaterial?.materialTypeName}</Text>
-
-            <View style={s.modalInfoRow}>
-              <Text style={s.modalInfoLabel}>计划用量</Text>
-              <Text style={s.modalInfoValue}>{inputMaterial?.plannedQuantity ?? 0}</Text>
-            </View>
-            {(inputMaterial?.actualQuantity ?? 0) > 0 && (
-              <View style={s.modalInfoRow}>
-                <Text style={s.modalInfoLabel}>已录入</Text>
-                <Text style={s.modalInfoValue}>{inputMaterial?.actualQuantity}</Text>
+        ) : !line ? lines.map(row => (
+          <TouchableRipple key={JSON.stringify([row.materialTypeId, row.unit])} onPress={() => choose(row)} style={s.card}>
+            <View style={s.stack}>
+              <View style={s.row}>
+                <Text style={[s.title, s.grow]}>{row.materialName} ({row.unit})</Text>
+                <Text style={s.action}>{t('materialIssue.issue')} ›</Text>
               </View>
-            )}
-
-            <RNTextInput
-              style={s.modalInput}
-              placeholder="输入实际用量"
-              keyboardType="decimal-pad"
-              value={inputQty}
-              onChangeText={setInputQty}
-              autoFocus
-            />
-
-            {/* Quick fill buttons */}
-            {inputMaterial && (
-              <View style={s.quickRow}>
-                <Text style={{ fontSize: 13, color: '#666' }}>快捷:</Text>
-                {[inputMaterial.plannedQuantity, Math.round(inputMaterial.plannedQuantity * 0.95)].filter(v => v > 0).map(v => (
-                  <TouchableOpacity key={v} style={s.quickBtn} onPress={() => setInputQty(String(v))}>
-                    <Text style={s.quickBtnText}>{v}</Text>
-                  </TouchableOpacity>
+              <View style={s.row}>
+                {[['plan', row.planned], ['used', row.consumed], ['left', row.remaining]].map(([key, amount]) => (
+                  <View key={key} style={s.grow}>
+                    <Text style={s.muted}>{t(`materialIssue.${key}`)}</Text>
+                    <Text style={s.title}>{amount ?? '—'}</Text>
+                  </View>
                 ))}
               </View>
-            )}
-
-            <View style={s.modalBtns}>
-              <TouchableOpacity style={s.modalCancelBtn} onPress={() => setInputVisible(false)}>
-                <Text style={s.modalCancelText}>取消</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[s.modalSubmitBtn, (!inputQty || submitting) && { opacity: 0.5 }]}
-                onPress={handleSubmit}
-                disabled={!inputQty || submitting}
-              >
-                {submitting ? <ActivityIndicator color="#fff" size="small" /> :
-                  <Text style={s.modalSubmitText}>确认录入</Text>
-                }
-              </TouchableOpacity>
             </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-    </View>
+          </TouchableRipple>
+        )) : (
+          <>
+            <Text style={s.muted}>{t('materialIssue.choose')}</Text>
+            {lots.length > 1 && (
+              <Button mode="outlined" contentStyle={s.button} disabled={busy || state === 'failed'}
+                onPress={() => setChangingLot(!changingLot)}>
+                {changingLot ? t('common.cancel') : t('materialIssue.change')}
+              </Button>
+            )}
+            {(changingLot ? lots : lots.filter(item => item.id === selected)).map(item => (
+              <TouchableRipple key={item.id} accessibilityRole="radio" accessibilityState={{ checked: item.id === selected }}
+                disabled={busy || state === 'failed'} onPress={() => { setSelected(item.id); setChangingLot(false); }}
+                style={[s.card, item.id === selected && s.selected]}>
+                <View style={s.row}>
+                  <Icon source={item.id === selected ? 'radiobox-marked' : 'radiobox-blank'} color="#135a93" size={24} />
+                  <View style={s.grow}>
+                    <Text style={s.title}>{item.batchNumber}</Text>
+                    {item.expireDate && <Text>{t('materialIssue.expiry', { date: item.expireDate })}</Text>}
+                    <Text style={s.action}>{t('materialIssue.available', { countText: `${item.available} ${line.unit}` })}</Text>
+                  </View>
+                </View>
+              </TouchableRipple>
+            ))}
+            {!changingLot && <>
+              <TextInput mode="outlined" label={t('materialIssue.quantity')} value={quantity} onChangeText={setQuantity}
+                keyboardType="numeric" style={s.input} right={<TextInput.Affix text={line.unit} />}
+                disabled={busy || state === 'failed'} error={!!quantity && (invalid || !!over)} />
+              {over ? <Text style={s.error}>{t('materialIssue.limit', { countText: `${lot.available} ${line.unit}` })}</Text>
+                : !!quantity && invalid && <Text style={s.error}>{t('materialIssue.invalid')}</Text>}
+              {state === 'failed' ? <>
+                <Text style={s.error}>{t('materialIssue.failed')}</Text>
+                <Button onPress={load}>{t('materialIssue.refresh')}</Button>
+              </> : <Button mode="contained" contentStyle={s.button} onPress={submit} loading={busy}
+                disabled={!lot || invalid || !!over || busy}>{t('materialIssue.confirm')}</Button>}
+            </>}
+          </>
+        )}
+        {line && <Button disabled={busy} contentStyle={s.button} onPress={back}>{t('common.cancel')}</Button>}
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
-const s = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f5f7fa' },
-  header: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    paddingHorizontal: 16, paddingVertical: 12, backgroundColor: '#667eea',
-  },
-  headerTitle: { fontSize: 18, fontWeight: '600', color: '#fff' },
-
-  // Batch card
-  batchCard: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    backgroundColor: '#667eea', marginHorizontal: 16, marginTop: 12,
-    borderRadius: 12, padding: 16,
-  },
-  batchNumber: { fontSize: 16, fontWeight: 'bold', color: '#fff' },
-  batchProduct: { fontSize: 13, color: 'rgba(255,255,255,0.8)', marginTop: 4 },
-  rateBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
-  rateText: { fontSize: 13, fontWeight: '600' },
-
-  // Stats
-  statsCard: { backgroundColor: '#fff', marginHorizontal: 16, marginTop: 12, borderRadius: 12, padding: 16 },
-  statsRow: { flexDirection: 'row', alignItems: 'center' },
-  statItem: { flex: 1, alignItems: 'center' },
-  statDivider: { width: 1, height: 30, backgroundColor: '#f0f0f0' },
-  statValue: { fontSize: 18, fontWeight: 'bold', color: '#333' },
-  statLabel: { fontSize: 12, color: '#999', marginTop: 4 },
-
-  // List
-  listHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, marginTop: 16, marginBottom: 8 },
-  listTitle: { fontSize: 15, fontWeight: '600', color: '#333' },
-  listSubtitle: { fontSize: 13, color: '#999' },
-  listContent: { paddingHorizontal: 16, paddingBottom: 32 },
-
-  // Material card
-  card: { backgroundColor: '#fff', borderRadius: 12, padding: 14, marginBottom: 10 },
-  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
-  materialName: { fontSize: 16, fontWeight: '600', color: '#333' },
-  badge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10 },
-  badgeText: { fontSize: 12, fontWeight: '500' },
-
-  qtyRow: { flexDirection: 'row', backgroundColor: '#f8f9fa', borderRadius: 8, padding: 10 },
-  qtyItem: { flex: 1, alignItems: 'center' },
-  qtyDivider: { width: 1, backgroundColor: '#e8e8e8' },
-  qtyLabel: { fontSize: 11, color: '#999' },
-  qtyValue: { fontSize: 14, fontWeight: '600', color: '#333', marginTop: 4 },
-
-  recordBtn: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
-    marginTop: 10, paddingVertical: 8, borderRadius: 8,
-    borderWidth: 1, borderColor: '#667eea', borderStyle: 'dashed',
-  },
-  recordBtnText: { fontSize: 13, color: '#667eea', fontWeight: '500' },
-
-  // Modal
-  modalOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
-  modalCard: { backgroundColor: '#fff', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 24, paddingBottom: 40 },
-  modalTitle: { fontSize: 18, fontWeight: '700', color: '#333', marginBottom: 4 },
-  modalMaterial: { fontSize: 15, color: '#667eea', fontWeight: '600', marginBottom: 16 },
-  modalInfoRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 },
-  modalInfoLabel: { fontSize: 14, color: '#999' },
-  modalInfoValue: { fontSize: 14, fontWeight: '600', color: '#333' },
-  modalInput: {
-    fontSize: 20, fontWeight: '600', borderWidth: 1, borderColor: '#e8e8e8',
-    borderRadius: 10, padding: 14, marginTop: 12, backgroundColor: '#fafafa',
-  },
-  quickRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 },
-  quickBtn: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16, borderWidth: 1, borderColor: '#667eea' },
-  quickBtnText: { color: '#667eea', fontSize: 14, fontWeight: '600' },
-  modalBtns: { flexDirection: 'row', gap: 12, marginTop: 20 },
-  modalCancelBtn: { flex: 1, paddingVertical: 14, borderRadius: 10, alignItems: 'center', backgroundColor: '#f5f5f5' },
-  modalCancelText: { fontSize: 16, color: '#666' },
-  modalSubmitBtn: { flex: 2, paddingVertical: 14, borderRadius: 10, alignItems: 'center', backgroundColor: '#667eea' },
-  modalSubmitText: { fontSize: 16, fontWeight: '600', color: '#fff' },
-});
-
 export default MaterialConsumptionScreen;
+
+const s = StyleSheet.create({
+  container: { flex: 1, backgroundColor: '#f3f6fa' },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#fff' },
+  body: { padding: 16, gap: 14 },
+  stack: { gap: 14 },
+  banner: { backgroundColor: '#204f78', padding: 16, borderRadius: 12, gap: 5 },
+  white: { color: '#fff', fontSize: 16 },
+  card: { backgroundColor: '#fff', padding: 16, borderRadius: 12, borderWidth: 1, borderColor: '#dce4ed' },
+  selected: { borderColor: '#135a93', backgroundColor: '#e8f4ff' },
+  title: { fontSize: 18, fontWeight: '600', color: '#172f46' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  grow: { flex: 1 },
+  action: { color: '#135a93', fontSize: 16, fontWeight: '600' },
+  muted: { color: '#526477', fontSize: 15 },
+  error: { color: '#a51629', fontSize: 16 },
+  input: { fontSize: 24, backgroundColor: '#fff' },
+  button: { minHeight: 48 },
+});

@@ -45,6 +45,8 @@ export function createProductionPlanClientRequestId(): string {
  * 生产计划
  */
 export interface ProductionPlan {
+  selectedBomRecipeId?: string;
+  selectedBomRecipeIdsByProduct?: Record<string, string>;
   id: string;
   planNumber: string;
   clientRequestId?: string;

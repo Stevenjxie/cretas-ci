@@ -1,4 +1,27 @@
 {
+  "materialIssue": {
+    "change": "Cambia lotto",
+    "title": "Prelievo materiali",
+    "plan": "Piano",
+    "used": "Prelevato",
+    "left": "Residuo",
+    "issue": "Preleva",
+    "confirm": "Conferma prelievo",
+    "choose": "Verifica il lotto. Usa prima quello in scadenza.",
+    "expiry": "Scade il {{date}}",
+    "available": "Disponibile {{countText}}",
+    "quantity": "Quantità da prelevare",
+    "limit": "Disponibili solo {{countText}}. Riduci la quantità o cambia lotto.",
+    "invalid": "Inserisci un numero maggiore di zero.",
+    "empty": "Nessun materiale. Controlla la ricetta del piano e aggiorna.",
+    "none": "Nessuna scorta in questa unità. Contatta il magazzino e riprova.",
+    "error": "Caricamento non riuscito. Controlla la connessione e riprova.",
+    "failed": "Prelievo non confermato. Aggiorna e verifica le quantità prima di riprovare.",
+    "done": "Prelievo riuscito",
+    "refresh": "Aggiorna",
+    "back": "Indietro",
+    "rate": "Avanzamento"
+  },
   "common": {
     "loading": "Caricamento…",
     "retry": "Riprovare",
