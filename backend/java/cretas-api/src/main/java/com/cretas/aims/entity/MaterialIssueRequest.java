@@ -6,7 +6,8 @@ import lombok.Setter;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "material_issue_requests")
+@Table(name = "material_issue_requests", uniqueConstraints =
+        @UniqueConstraint(name = "uq_material_issue_request", columnNames = {"factory_id", "idempotency_key"}))
 @Getter
 @Setter
 public class MaterialIssueRequest {
