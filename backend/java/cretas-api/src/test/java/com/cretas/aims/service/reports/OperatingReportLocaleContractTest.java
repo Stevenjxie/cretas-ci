@@ -152,7 +152,8 @@ class OperatingReportLocaleContractTest {
             List<String> refs = List.of("sales.taxed");
             var partial = reply(fixture, List.of(Map.of("text", good, "refs", refs), Map.of("text", bad, "refs", refs),
                     Map.of("text", good, "refs", refs), Map.of("text", bad, "refs", refs), Map.of("text", good, "refs", refs)));
-            String shown = projection.detail(partial, true, true).getReportAnalysis();
+            // A price reader without finance access still receives the sales notice.
+            String shown = projection.detail(partial, true, false).getReportAnalysis();
             String notice = notices.get(fixture.language());
             assertEquals(1, shown.lines().filter(notice::equals).count(), shown);
             assertFalse(shown.contains(fixture.badNumber()), shown);
@@ -162,7 +163,7 @@ class OperatingReportLocaleContractTest {
 
             var complete = generate(fixture, good, refs);
             String words = notice.substring(notice.startsWith("有") ? 4 : 0, notice.length() - 3);
-            assertFalse(projection.detail(complete, true, true).getReportAnalysis().contains(words), "no notice when nothing was left out");
+            assertFalse(projection.detail(complete, true, false).getReportAnalysis().contains(words), "no notice when nothing was left out");
             assertFalse(complete.getAnalysisText().contains("omittedConclusions"));
         }
     }
