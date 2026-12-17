@@ -79,4 +79,14 @@ class MaterialConsumptionArrayEntryContractTest {
         verify(permissions).hasAnyPermission(operator, "production:read_write");
         verifyNoInteractions(processing);
     }
+
+    @Test
+    void keyedReplayWithoutProductionWriteIsForbiddenBeforeService() throws Exception {
+        mvc.perform(post(PATH).requestAttr("userId", 14L)
+                .header("Authorization", "Bearer issue-test")
+                .header("Idempotency-Key", "existing-key")
+                .contentType(MediaType.APPLICATION_JSON).content("[" + ITEM + "]"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(processing);
+    }
 }

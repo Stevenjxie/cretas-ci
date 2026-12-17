@@ -400,7 +400,8 @@ public class ProcessingController {
             @PathVariable @Parameter(description = "工厂ID", example = "F001") String factoryId,
             @PathVariable @Parameter(description = "批次ID", example = "123") String batchId,
             @RequestBody @Parameter(description = "消耗记录") List<Map<String, Object>> consumptions,
-            @RequestHeader("Authorization") @Parameter(description = "访问令牌", example = "Bearer eyJhbGciOiJIUzI1NiJ9...") String authorization) {
+            @RequestHeader("Authorization") @Parameter(description = "访问令牌", example = "Bearer eyJhbGciOiJIUzI1NiJ9...") String authorization,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
         // 从Token获取用户ID，用于设置recordedBy
         Long userId = null;
         try {
@@ -411,8 +412,12 @@ public class ProcessingController {
             log.warn("无法从Token获取用户ID: {}", e.getMessage());
         }
         log.info("记录原材料消耗: factoryId={}, batchId={}, userId={}", factoryId, batchId, userId);
-        processingService.recordMaterialConsumption(factoryId, batchId, consumptions, userId);
-        return ApiResponse.success();
+        if (idempotencyKey == null) {
+            log.info("material_consumption_missing_idempotency_key");
+            processingService.recordMaterialConsumption(factoryId, batchId, consumptions, userId);
+            return ApiResponse.success();
+        }
+        return processingService.recordMaterialConsumptionIdempotent(factoryId, batchId, consumptions, userId, idempotencyKey);
     }
 
     // ========== 质量检验接口 ==========
