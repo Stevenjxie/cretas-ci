@@ -4435,14 +4435,15 @@ async def _typed_choice(state, choices, name, timeout, account):
 
 
 def _reserve_stage_decision() -> float:
-    from common.stage_decision import enabled, reserve, timeout_s
+    from common.stage_decision import enabled, remaining_s, reserve, timeout_s
     if not enabled() or not _glm_accounts():
         raise LLMChainExhausted("stage_decision", ["stage_decision_not_configured"])
     try:
+        budget = remaining_s(timeout_s())
         reserve()
+        return remaining_s(budget)
     except RuntimeError as exc:
         raise LLMChainExhausted("stage_decision", [str(exc)]) from exc
-    return timeout_s()
 
 
 async def call_stage_shortlist(payload, content_validator):

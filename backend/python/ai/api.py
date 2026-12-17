@@ -334,7 +334,9 @@ async def match_intent(request: Request, body: IntentMatchRequest):
         level = level_evidence()
         if level is not None:
             trace["aiLevel"] = level
-        result = await _do_match(request, body)
+        from common.stage_decision import decision_turn
+        with decision_turn():
+            result = await _do_match(request, body)
         detail = trace.pop('_decision_log', None)
         reason = trace.pop("_degraded_reason", None)
         attach_decision_trace(result, trace)

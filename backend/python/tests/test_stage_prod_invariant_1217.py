@@ -37,13 +37,32 @@ def flag_off(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     # A timeout setting alone must not activate the stage-only code.
     monkeypatch.setenv('STAGE_DECISION_TIMEOUT_S', '27')
+    monkeypatch.setenv('STAGE_DECISION_TURN_BUDGET_S', '1')
 
     def forbidden(*args, **kwargs):
         pytest.fail('flag-off path accessed stage budget, counter or HTTP')
 
     monkeypatch.setattr(stage_decision, 'timeout_s', forbidden)
+    monkeypatch.setattr(stage_decision, 'monotonic', forbidden)
     monkeypatch.setattr(stage_decision, 'reserve', forbidden)
     monkeypatch.setattr(router, '_client_for', forbidden)
+
+
+@pytest.mark.asyncio
+async def test_match_intent_ignores_stage_budget_without_provider(monkeypatch):
+    from ai import api
+    from ai.dto import IntentMatchRequest, IntentMatchResultDto
+
+    async def match(request, body):
+        return IntentMatchResultDto.empty(userInput=body.query)
+
+    monkeypatch.setattr(api, '_do_match', match)
+    old = base_function(api, 'backend/python/ai/api.py', 'match_intent')
+    request = SimpleNamespace(state=SimpleNamespace(auth_method='internal', factory_id='F006'), headers={})
+    body = IntentMatchRequest(query='test', factoryId='F006', userId='u', role='operator', businessType='FACTORY')
+    expected = await old(request, body)
+    assert expected['success']
+    assert await api.match_intent(request, body) == expected
 
 
 @pytest.mark.asyncio
@@ -216,12 +235,19 @@ async def test_fallback_and_failure_classification_match_base(monkeypatch):
     monkeypatch.setattr(router, 'aliyun_decision_enabled', lambda: False)
     async def fail(*args, **kwargs):
         raise LookupError('offline')
-    monkeypatch.setattr(fallback, 'aliyun_intent', fail)
+    timeouts = []
+    async def record_intent(*args):
+        timeouts.append(args[-1])
+        raise LookupError('offline')
+    monkeypatch.setattr(fallback, 'aliyun_intent', record_intent)
     monkeypatch.setattr(fallback, 'qwen_act', fail)
     old.__globals__.update(fallback.__dict__)
     class Matcher:
         choose_qwen = staticmethod(fail)
-    args = (Matcher(), 'test', 'role', [], [], {}, fallback.FallbackThresholds())
+    thresholds = fallback.FallbackThresholds()
+    args = (Matcher(), 'test', 'role', [], [], {}, thresholds)
     a, b = await old(*args), await fallback.run_fallback(*args)
+    assert thresholds.aliyun_timeout_s == 2.0
+    assert timeouts == [thresholds.aliyun_timeout_s] * 2
     a.timing = b.timing = {}
     assert a == b

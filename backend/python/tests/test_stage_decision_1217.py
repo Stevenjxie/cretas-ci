@@ -19,6 +19,7 @@ from ai.matcher import fallback_combo as fallback
 def stage_env(monkeypatch, tmp_path, aliyun_enabled_offline):
     monkeypatch.setenv('LLM_ALIYUN_ENABLED', '0')
     monkeypatch.delenv('STAGE_DECISION_TIMEOUT_S', raising=False)
+    monkeypatch.delenv('STAGE_DECISION_TURN_BUDGET_S', raising=False)
     monkeypatch.setenv('STAGE_DECISION_PROVIDER', 'aliyun_c_vl/glm-5.4')
     monkeypatch.setenv('STAGE_DECISION_CAP', '60')
     monkeypatch.setenv('STAGE_DECISION_COUNTER', str(tmp_path / 'counter.db'))
@@ -62,7 +63,7 @@ def transport(stage_env, monkeypatch, egress_as_factory_request):
     return calls
 
 
-@pytest.mark.parametrize('setting,expected', [(None, 15), ('12.5', 12.5), ('99', 30), ('nan', 15),
+@pytest.mark.parametrize('setting,expected', [(None, 15), ('12.5', 12.5), ('99', 20), ('nan', 15),
                                                ('inf', 15), ('0', 15), ('invalid', 15)])
 @pytest.mark.asyncio
 async def test_stage_steps_use_reserved_glm_budget(stage_env, transport, monkeypatch, setting, expected):
@@ -80,6 +81,48 @@ async def test_stage_steps_use_reserved_glm_budget(stage_env, transport, monkeyp
     assert router._request_chain(router.SLOT.DECISION, None) == []
     with closing(sqlite3.connect(stage_env)) as db:
         assert db.execute('SELECT count FROM calls').fetchall() == [(5,)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('setting,seconds', [(None, 45), ('100', 60), ('4.5', 4.5),
+                                             ('nan', 45), ('0', 45), ('bad', 45)])
+async def test_match_shares_one_deadline_across_tasks(stage_env, transport, monkeypatch, setting, seconds):
+    from types import SimpleNamespace
+    from ai import api
+    from ai.dto import IntentMatchRequest, IntentMatchResultDto
+
+    if setting is not None:
+        monkeypatch.setenv('STAGE_DECISION_TURN_BUDGET_S', setting)
+    now = 100.0
+    monkeypatch.setattr(stage, 'monotonic', lambda: now)
+    matcher = DecisionMatcher(timeout_s=0.01)
+
+    async def match(request, body):
+        nonlocal now
+        now += seconds - 2.5
+        await asyncio.gather(matcher.shortlist('test', 'role', ROWS),
+                             router.call_aliyun_decision_choice('test', [('ORDER_LIST', '订单列表')]))
+        now += 2
+        await router.call_aliyun_decision_choice('test', [('NEW_TASK', 'new')], name='act')
+        now += 0.5
+        with monkeypatch.context() as patch:
+            patch.setattr(stage, 'reserve', lambda: pytest.fail('reserved after deadline'))
+            with pytest.raises(router.LLMChainExhausted, match='stage_decision_turn_exhausted'):
+                await router.call_stage_shortlist({}, lambda _: None)
+            with pytest.raises(router.LLMChainExhausted, match='stage_decision_turn_exhausted'):
+                await router.call_aliyun_decision_choice('test', [('NONE', 'none')], name='read_set')
+        return IntentMatchResultDto.empty(userInput=body.query)
+
+    monkeypatch.setattr(api, '_do_match', match)
+    request = SimpleNamespace(state=SimpleNamespace(auth_method='internal', factory_id='F006'), headers={})
+    body = IntentMatchRequest(query='test', factoryId='F006', userId='u', role='operator', businessType='FACTORY')
+    assert (await api.match_intent(request, body))['success']
+    assert stage.remaining_s(15) == 15
+    assert len(transport) == 3
+    assert {name: value for name, _, _, value in transport} == pytest.approx(
+        {'shortlist': 2.5, 'intent': 2.5, 'act': 0.5}, abs=0.05)
+    with closing(sqlite3.connect(stage_env)) as db:
+        assert db.execute('SELECT count FROM calls').fetchall() == [(3,)]
 
 
 @pytest.mark.asyncio
