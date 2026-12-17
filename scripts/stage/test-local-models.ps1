@@ -5,6 +5,11 @@ $start = $source.IndexOf('$pythonEnvironment = @{')
 $end = $source.IndexOf('Start-StageProcess python ', $start)
 $setup = [scriptblock]::Create($source.Substring($start, $end - $start))
 $run = $PSScriptRoot
+$state = @{}
+$StageControl = $PSScriptRoot
+$NoStageDecision = $true
+$pythonExe = (Get-Command python).Source
+$decisionCheck = Join-Path $PSScriptRoot 'decision-check.py'
 function Get-StageSetting($Name) { $settings[$Name] }
 function Invoke-RestMethod($Uri, $Headers, [switch]$NoProxy, $MaximumRedirection, $TimeoutSec) {
     $script:probes++

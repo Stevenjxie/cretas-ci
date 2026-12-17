@@ -53,6 +53,10 @@ def configure_stage_models(app, router):
         Path(models_file).write_text(json.dumps(rows), encoding="utf-8")
 
     def refuse(account, model, *args, **kwargs):
+        from common.stage_decision import enabled
+        if (enabled() and (account, model) == ("aliyun_c_vl", "glm-5.4")
+                and kwargs.get("fallback_slot") == "decision"):
+            return original_refusal(account, model, *args, **kwargs)
         if ((account, model) not in allowed or router.is_paid_denied(model)
                 or any(model.lower().startswith(name) for name in banned)):
             return "stage_model_not_approved"

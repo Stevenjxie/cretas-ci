@@ -4,6 +4,13 @@ param([ValidatePattern('^[0-9a-f]{40}$')][string]$Sha)
 $rc = 2
 try {
     $state = Get-StageState
+    $decisionModel = if ($state.decisionModel) { $state.decisionModel } else { 'none' }
+    $counter = Join-Path $StageControl 'decision-calls.sqlite3'
+    $pythonExe = Get-StageSetting CRETAS_STAGE_PYTHON
+    if (!$pythonExe) { $pythonExe = (Get-Command python.exe).Source }
+    $count = & $pythonExe "$PSScriptRoot/decision-check.py" count $counter
+    if ($LASTEXITCODE -ne 0) { $count = 'unknown' }
+    Write-Host "stage decision model=$decisionModel callsToday=$count/60"
     $expected = Get-Content -Raw $receipt | ConvertFrom-Json
     if (!$Sha) { $Sha = $expected.sha }
     Write-Host "expected=$Sha running=$($state.sha)"
