@@ -9,7 +9,8 @@ Endpoints (registered under /api/smartbi/factory prefix in main.py):
     GET /factory/product-cost-compare — per-product cost comparison
 
 RBAC:
-    Cost fields (all NUMERIC cost columns) visible only to PRICE_VIEW_ROLES.
+    PRICE_VIEW_ROLES is only a preliminary filter. User cost reads also
+    require Java finance:read_write and product scope via cost-product-access.
     Non-price roles get cost fields stripped to null (belt-and-suspenders via
     strip_price_for_role + explicit cost-key sweep, same pattern as
     restaurant_cost_card.py).
@@ -768,6 +769,10 @@ async def product_cost_compare(
                     _hide_fields(product, _PRODUCT_COST_FIELDS, scope)
                     hidden.append(product)
             products = visible
+
+    else:
+        # A public list must not reveal the hidden cost ranking either.
+        hidden, products = products, []
 
     # Sort by totalCost DESC (nulls last).  Hidden products go after every
     # visible one in a cost-independent order, so their position does not

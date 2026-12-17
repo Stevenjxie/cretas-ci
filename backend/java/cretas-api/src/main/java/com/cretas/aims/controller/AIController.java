@@ -111,7 +111,7 @@ public class AIController {
      * 2. Follow-up对话（有question + sessionId）- 追问，少量消耗配额
      * 3. 历史综合报告（历史批次）- 深度分析，较多消耗配额
      */
-    @RequirePermission({"analytics:read_write"})
+    @RequirePermission(value = {"analytics:read_write"}, alsoAny = {"finance:read_write"})
     @PostMapping("/analysis/cost/batch")
     @Operation(summary = "AI批次成本分析",
                description = "对指定批次进行AI成本分析，支持默认分析、follow-up对话和历史综合报告")
@@ -140,7 +140,7 @@ public class AIController {
      *
      * 分析指定时间段内的成本数据
      */
-    @RequirePermission({"analytics:read_write"})
+    @RequirePermission(value = {"analytics:read_write"}, alsoAny = {"finance:read_write"})
     @PostMapping("/analysis/cost/time-range")
     @Operation(summary = "AI时间范围成本分析",
                description = "分析指定时间范围内的成本数据，支持日/周/月等不同维度")
@@ -181,7 +181,7 @@ public class AIController {
      * 实时返回AI分析过程，包括思考过程和最终答案
      * 适用于需要实时展示分析进度的场景
      */
-    @RequirePermission({"analytics:read_write"})
+    @RequirePermission(value = {"analytics:read_write"}, alsoAny = {"finance:read_write"})
     @PostMapping("/analysis/cost/time-range/stream")
     @Operation(summary = "AI时间范围成本分析 - 流式响应",
                description = "流式返回AI分析过程，支持实时显示思考过程和答案")
@@ -224,7 +224,7 @@ public class AIController {
      *
      * 对比多个批次的成本效率
      */
-    @RequirePermission({"analytics:read_write"})
+    @RequirePermission(value = {"analytics:read_write"}, alsoAny = {"finance:read_write"})
     @PostMapping("/analysis/cost/compare")
     @Operation(summary = "AI批次对比分析",
                description = "对比2-5个批次的成本、效率、质量等指标")
@@ -407,7 +407,7 @@ public class AIController {
     /**
      * 生成新报告（手动触发）
      */
-    @RequirePermission({"analytics:read_write"})
+    @RequirePermission(value = {"analytics:read_write"}, alsoAny = {"finance:read_write"})
     @PostMapping("/reports/generate")
     @Operation(summary = "生成AI报告",
                description = "手动触发生成AI分析报告（周报/月报等）")
@@ -622,6 +622,7 @@ public class AIController {
      * - 成本结构分析
      * - 产量/成本排名
      */
+    @RequirePermission({"finance:read_write"})
     @GetMapping("/context/production-summary")
     @Operation(summary = "获取生产统计 AI 上下文",
                description = "返回预计算的生产统计数据，用于AI分析时减少Token消耗")
@@ -656,6 +657,7 @@ public class AIController {
      *
      * 返回指定产品的 BOM 成本与实际成本对比分析
      */
+    @RequirePermission({"finance:read_write"})
     @GetMapping("/context/cost-analysis")
     @Operation(summary = "获取产品成本 AI 上下文",
                description = "返回产品的BOM理论成本与实际成本对比分析")
@@ -685,6 +687,7 @@ public class AIController {
      *
      * 返回工厂所有产品的 BOM vs 实际成本差异汇总
      */
+    @RequirePermission({"finance:read_write"})
     @GetMapping("/context/cost-variance-summary")
     @Operation(summary = "获取成本差异汇总",
                description = "返回所有产品的BOM vs 实际成本差异，用于异常检测")

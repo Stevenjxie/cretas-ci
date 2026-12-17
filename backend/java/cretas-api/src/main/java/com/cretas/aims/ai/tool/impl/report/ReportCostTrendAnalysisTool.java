@@ -2,6 +2,8 @@ package com.cretas.aims.ai.tool.impl.report;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.ToolRbacGuard;
+import com.cretas.aims.ai.tool.OperationalCostVisibility;
+import com.cretas.aims.security.PriceMaskResolver;
 import com.cretas.aims.dto.MobileDTO;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.service.AIEnterpriseService;
@@ -33,6 +35,9 @@ public class ReportCostTrendAnalysisTool extends AbstractBusinessTool {
 
     @Autowired
     private ToolRbacGuard rbac;
+
+    @Autowired
+    private PriceMaskResolver prices;
 
     @Override
     public String getToolName() {
@@ -90,6 +95,10 @@ public class ReportCostTrendAnalysisTool extends AbstractBusinessTool {
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
         log.info("执行成本趋势分析 - 工厂ID: {}, 参数: {}", factoryId, params);
 
+        // Analysis is unstructured and can come from cache. Refuse before either read or generation.
+        if (OperationalCostVisibility.masked(prices)) {
+            return Map.of("message", OperationalCostVisibility.notice());
+        }
         LocalDate startDate = LocalDate.now().minusDays(30);
         LocalDate endDate = LocalDate.now();
         String dimension = getString(params, "dimension", "trend");
@@ -155,7 +164,7 @@ public class ReportCostTrendAnalysisTool extends AbstractBusinessTool {
     }
 
     /**
-     * S6 gated-data rule (2026-10-29, organizer ruling): same codes as AIController#analyzeTimeRangeCost;
+     * S6 gated-data rule (2026-10-29, organizer ruling): analytics admits the tool; finance controls analysis before generation;
      * pinned by GatedDataToolAiPathPermissionTest.
      */
     @Override

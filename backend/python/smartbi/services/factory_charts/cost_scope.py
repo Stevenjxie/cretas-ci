@@ -127,6 +127,9 @@ class CostScopeResolver:
             try:
                 authority = await cost_authorization.authorize_batches(
                     self._request, self._factory_id, pending)
+            except cost_authorization.CostPermissionDenied:
+                self._failure = "当前账号无权查看成本金额"
+                return unavailable(self._failure)
             except cost_authorization.CostAuthorizationError:
                 self._failure = REASON_FAILED
                 return unavailable(self._failure)

@@ -125,6 +125,9 @@ public class AIEnterpriseService {
     @Autowired
     private com.cretas.aims.service.reports.OperatingReportReadAccess operatingReadAccess;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.security.PriceMaskResolver costVisibility;
+
     @Autowired
     private AIAnalysisService basicAIService;
 
@@ -2519,7 +2522,9 @@ public class AIEnterpriseService {
         if (operatingCodec.decode(cached.getAnalysisText()).isPresent()) {
             return operatingProjection.detail(cached, operatingReadAccess.current(factoryId));
         }
-        if (isScheduledReport(cached) && !operatingReadAccess.current(factoryId)) {
+        // Batch and range calls already checked their row scope. A tool worker has no servlet request.
+        if (isScheduledReport(cached) ? !operatingReadAccess.current(factoryId)
+                : !isManualPeriodReport(cached) && com.cretas.aims.ai.tool.OperationalCostVisibility.masked(costVisibility)) {
             return operatingProjection.detail(cached, false);
         }
         return buildLegacyReportResponse(cached, factoryId);
@@ -2527,8 +2532,14 @@ public class AIEnterpriseService {
 
     private boolean canUseLegacyReportBody(AIAnalysisResult report, boolean legacyContract, boolean canViewPrices) {
         // Structured operating snapshots always go through the caller's financial projection.
-        return legacyContract && (canViewPrices || !isScheduledReport(report))
+        return legacyContract && (canViewPrices || isManualPeriodReport(report))
                 && operatingCodec.decode(report.getAnalysisText()).isEmpty();
+    }
+
+    private boolean isManualPeriodReport(AIAnalysisResult report) {
+        return !isScheduledReport(report) && report.getBatchId() == null
+                && ("weekly".equals(report.getReportType()) || "monthly".equals(report.getReportType())
+                || "daily".equals(report.getReportType()));
     }
 
     private MobileDTO.AICostAnalysisResponse buildLegacyReportResponse(AIAnalysisResult cached, String factoryId) {

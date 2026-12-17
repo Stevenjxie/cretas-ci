@@ -34,6 +34,46 @@ def test_empty_production_endpoint_localizes_message(monkeypatch, endpoint, data
             assert response.json() == {"success": True, "data": data, "message": message}
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["production_manager", "finance_manager", "viewer"])
+async def test_batch_amounts_require_java_finance_grant(monkeypatch, role):
+    import httpx
+    from smartbi.api import factory_production_gold as gold
+    from smartbi.services.factory_charts import cost_authorization as auth
+
+    calls = []
+
+    async def decision(self, url, *, json, headers):
+        assert url.endswith("/F006/smart-bi/cost-product-access")
+        assert headers["Authorization"] == "Bearer synthetic"
+        calls.append(json["productIds"])
+        if role != "finance_manager":
+            return httpx.Response(403)
+        return httpx.Response(200, json={"success": True, "data": {
+            "factoryId": "F006", "userId": 7, "allowedProductIds": json["productIds"],
+            "unscopedCostAllowed": True}})
+
+    monkeypatch.setattr(auth, "java_base_url", lambda: "http://test.invalid")
+    monkeypatch.setattr(httpx.AsyncClient, "post", decision)
+    rows = [_fact("Z", "kg", 10, 1622), _fact("A", "kg", 20, 400)]
+    rows[0].update(labor_cost=322, material_cost=1300)
+    monkeypatch.setattr(gold, "_query_fact_product_rows", lambda *args: _rows(rows))
+    request = SimpleNamespace(state=SimpleNamespace(factory_id="F006", user_id=7, role=role),
+                              headers={"authorization": "Bearer synthetic"})
+    products = (await gold.product_cost_compare(request, None, None))["data"]["products"]
+    z = next(p for p in products if p["productTypeId"] == "Z")
+    assert z["totalActualQty"] == 10
+    if role == "finance_manager":
+        assert (z["totalCost"], z["totalLaborCost"], z["costPerUnit"]) == (1622, 322, 162.2)
+        assert products[0] == z
+    else:
+        assert all(p[key] is None for p in products for key in gold._PRODUCT_COST_FIELDS)
+        assert products[0]["productTypeId"] == "A"
+        if role == "production_manager":
+            assert calls == [["A", "Z"]]
+            assert "无权查看成本" in z["processSecret"]["message"]
+
+
 def _request():
     return SimpleNamespace(state=SimpleNamespace(factory_id="F006", role="factory_super_admin"))
 
