@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.PageImpl;
 
 import java.util.List;
+import java.math.BigDecimal;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -125,6 +126,31 @@ class CostDeviationCaseProductLabelContractTest {
         assertThat(l.values()).noneMatch(v -> v.startsWith("RMT_") || v.startsWith("__"));
         // 只有真查不到的那一条说「已删除」
         assertThat(l.values().stream().filter(CostDeviationCaseController.PRODUCT_MISSING_LABEL::equals).count()).isEqualTo(1);
+    }
+
+    @Test
+    void listAndDetailHideAmountsForPriceOnlyButShowFinance() {
+        givenCases(new Object[][]{{"c1", "p1", "Product", "PT1"}});
+        var c = new ShortageCase(); c.setId("c1"); c.setFactoryId(F);
+        c.setSourceType(ShortageCase.SourceType.COST_VARIANCE); c.setStage(ShortageCase.Stage.DETECTED);
+        var d = new CostDeviationCaseDetail(); d.setCaseId("c1"); d.setFactoryId(F);
+        d.setPlanId("p1"); d.setProductName("Product"); d.setAmountVariance(BigDecimal.TEN);
+        when(detailRepository.findByCaseIdIn(any())).thenReturn(List.of(d));
+        when(detailRepository.findById("c1")).thenReturn(Optional.of(d));
+        when(caseRepository.findByIdAndFactoryIdAndSourceTypeIn(eq("c1"), eq(F), anyCollection())).thenReturn(Optional.of(c));
+        when(varianceService.computeForPlan(eq(F), eq("p1"), anyBoolean()))
+                .thenReturn(new com.cretas.aims.dto.report.PlanCostVarianceDTO());
+        when(priceMaskResolver.shouldMaskPrice(anyString())).thenReturn(false);
+        for (boolean masked : List.of(true, false)) {
+            when(priceMaskResolver.shouldMaskOperationalCost("Bearer token")).thenReturn(masked);
+            var list = controller.list(F, true, 0, 50, "Bearer token").getData().get(0);
+            var detail = controller.detail(F, "c1", "Bearer token").getData();
+            var detailCase = (CostDeviationCaseController.CaseView) detail.get("case");
+            var impact = (CostDeviationCaseController.Impact) detail.get("impact");
+            assertThat(list.amountVariance()).isEqualTo(masked ? null : BigDecimal.TEN);
+            assertThat(detailCase.amountVariance()).isEqualTo(masked ? null : BigDecimal.TEN);
+            assertThat(impact.amount()).isEqualTo(masked ? null : BigDecimal.TEN);
+        }
     }
 
     @Test

@@ -49,6 +49,6 @@ public class CostLaborReviewController {
     }
 
     private Result read(String factoryId, Filter filter, String authorization) {
-        return service.review(factoryId, filter, priceMaskResolver.shouldMaskPrice(authorization));
+        return service.review(factoryId, filter, priceMaskResolver.shouldMaskOperationalCost(authorization));
     }
 }
