@@ -88,12 +88,12 @@ def build_issues(dataset):
 
 async def load(factory_id, start, end, auth_request, *, configured_source=False):
     try:
+        # Only configured factories need a scope decision. Never use the presence
+        # of work orders in the requested period to decide whether to show a gap.
+        if not configured_source and not await external_production.has_configured_blacklake(factory_id):
+            return None, None
         access = await cost_scope.resolve_cost_scope(auth_request, factory_id, [])
         if not access.is_full:
-            # A hidden notice must not reveal which dates have work orders. On the
-            # generic dashboard only check integration status, never the cost facts.
-            if not configured_source and not await external_production.has_configured_blacklake(factory_id):
-                return None, None
             return None, _hidden_gap(SOURCE_KEY, SOURCE_LABEL, access)
         data = (await load_external_cost(factory_id, start, end, configured_source=True)
                 if configured_source else await load_external_cost(factory_id, start, end))
