@@ -1,5 +1,6 @@
 package com.cretas.aims.client;
 
+import com.cretas.aims.ai.audit.AiDecisionTrace;
 import static com.cretas.aims.utils.IntentLogPrivacy.intentInputSummary;
 
 import com.cretas.aims.i18n.RequestLocaleContext;
@@ -167,6 +168,8 @@ public class PythonAiMatcherClient {
         if (body == null) {
             throw new RuntimeException("Python returned null body");
         }
+        String corr = body.getCorrId() != null ? body.getCorrId() : response.getHeaders().getFirst("X-Correlation-ID");
+        AiDecisionTrace.current().received(corr, body.getDegraded(), body.getDegradedReason());
         if (!body.isSuccess()) {
             String code = body.getCode() != null ? body.getCode() : "UNKNOWN";
             throw new RuntimeException(
@@ -217,8 +220,9 @@ public class PythonAiMatcherClient {
      * have to handle null or rethrow.
      */
     public IntentMatchResult matchFallback(PythonIntentMatchRequest request, Throwable t) {
+        AiDecisionTrace.current().checkTimeout(t);
         log.warn("Python AI matcher fallback triggered: {} (query={})",
-                t.getMessage(), intentInputSummary(request.getQuery()));
+                t.getClass().getSimpleName(), intentInputSummary(request.getQuery()));
         recordCall(RESULT_FALLBACK);
         return IntentMatchResult.empty(request.getQuery());
     }

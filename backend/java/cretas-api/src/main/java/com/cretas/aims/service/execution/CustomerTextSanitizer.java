@@ -49,8 +49,7 @@ public final class CustomerTextSanitizer {
         boolean stepLeak = (text.contains("Step1") || text.contains("实体识别"))
                 && text.contains("意图分析");
         if (stepLeak || (metaTalk && INTERNAL_CODE_TOKEN.matcher(text).find())) {
-            log.warn("[sanitize] internal intent reasoning leaked, replaced. head={}",
-                    text.substring(0, Math.min(80, text.length())));
+            log.warn("[sanitize] internal intent reasoning replaced, length={}", text.length());
             setter.accept(SAFE_REPLY);
         }
     }

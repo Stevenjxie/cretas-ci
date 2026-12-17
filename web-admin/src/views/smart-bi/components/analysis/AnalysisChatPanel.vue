@@ -22,6 +22,8 @@ import { ElButton, ElInput, ElMessage, ElRadioButton, ElRadioGroup } from 'eleme
 import ChatBubble from '../chat/ChatBubble.vue';
 import AiReadOnlyWriteNotice from '../chat/AiReadOnlyWriteNotice.vue';
 import { executeIntent } from '@/api/smartbi/intent-chat';
+import { degradedNotice } from '@/api/smartbi/degradedNotice';
+import AiDegradedNotice from '../AiDegradedNotice.vue';
 import type { ChatTurn } from '@/types/smartbi-chat';
 import type { AnalysisChartContext } from './analysisBullets';
 
@@ -47,7 +49,7 @@ const EXAMPLE_QUESTIONS = ['用3条要点解读并给出建议', '这个数据�
 const ALL_FOCUS = '__all__';
 const focusKey = ref<string>(ALL_FOCUS);
 
-const turns = ref<ChatTurn[]>([]);
+const turns = ref<Array<ChatTurn & { degradedNotice?: string }>>([]);
 const isTyping = ref(false);
 const inputText = ref('');
 const chatContainer = ref<HTMLElement | null>(null);
@@ -208,12 +210,14 @@ async function sendMessage(text?: string) {
     const response = controller ? await raceAbort(Promise.resolve(pending), controller.signal) : await pending;
     if (controller) followBottom = isNearBottom();
 
+    const notice = degradedNotice(response);
     if (response.status === 'FAILED' || response.status === 'ERROR') {
       if (controller) {
         // 标准版式: 说人话, 不露后端原文 (W2)
         turns.value.push({
           id: crypto.randomUUID(),
           role: 'ai',
+          degradedNotice: notice,
           content: FRIENDLY_FAILURE_TEXT,
           timestamp: Date.now(),
         });
@@ -224,6 +228,7 @@ async function sendMessage(text?: string) {
         turns.value.push({
           id: crypto.randomUUID(),
           role: 'ai',
+          degradedNotice: notice,
           content: `**请求失败**\n\n${errMsg}`,
           timestamp: Date.now(),
           error: errMsg,
@@ -234,6 +239,7 @@ async function sendMessage(text?: string) {
       turns.value.push({
         id: crypto.randomUUID(),
         role: 'ai',
+        degradedNotice: notice,
         content: response.formattedText || response.message || '已完成分析',
         timestamp: Date.now(),
         source: response.status,
@@ -341,6 +347,7 @@ defineExpose({ setFocus, sendMessage, clearConversation });
       </div>
 
       <template v-for="turn in turns" :key="turn.id">
+        <AiDegradedNotice :notice="turn.degradedNotice" />
         <AiReadOnlyWriteNotice
           v-if="turn.writeNotAllowed?.type === 'WRITE_NOT_ALLOWED_HERE'"
           :message="turn.content"

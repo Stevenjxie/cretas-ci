@@ -122,6 +122,28 @@ describe('AIChat server-owned session binding', () => {
     expect(onResult).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'slot-1' }));
   });
 
+  it('forwards the localized degraded notice on a complete-only reply', async () => {
+    const onComplete = jest.fn();
+    const stream = aiApiClient.executeIntentStream('Check stock', { onComplete }, 'F006');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const metadata = { degraded: true, degradedNotice: 'AI limitata. Riprova o usa la pagina.' };
+    mockEventSources[0].emit('complete', {
+      data: JSON.stringify({ status: 'COMPLETED', fullContent: 'Quale lotto?', ...metadata }),
+    });
+    await stream;
+    expect(onComplete).toHaveBeenCalledWith(expect.objectContaining(metadata));
+  });
+
+  it('forwards availability metadata on a server error while retaining the rejection', async () => {
+    const onError = jest.fn();
+    const stream = aiApiClient.executeIntentStream('Check stock', { onError }, 'F006');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const metadata = { degraded: true, degradedNotice: 'AI limitata. Riprova o usa la pagina.' };
+    mockEventSources[0].emit('error', { data: JSON.stringify({ message: 'timeout', ...metadata }) });
+    await expect(stream).rejects.toThrow('timeout');
+    expect(onError).toHaveBeenCalledWith('timeout', metadata);
+  });
+
   it('aborts before opening SSE without reading auth or creating a network source', async () => {
     const controller = new AbortController();
     controller.abort();

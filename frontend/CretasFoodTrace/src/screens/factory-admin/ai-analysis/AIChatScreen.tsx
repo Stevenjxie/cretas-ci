@@ -67,6 +67,11 @@ interface FollowUpSuggestion {
   intentCode?: string;
 }
 
+function readDegradedNotice(data?: { degraded?: unknown; degradedNotice?: unknown } | null): string | undefined {
+  if (data?.degraded !== true || typeof data.degradedNotice !== 'string') return undefined;
+  return data.degradedNotice.trim() || undefined;
+}
+
 function mapFollowUps(raw: unknown): FollowUpSuggestion[] {
   if (!Array.isArray(raw)) return [];
   return raw.map((item) => {
@@ -172,6 +177,7 @@ export const pickFreshLastAction = (
 
 // 消息类型
 interface Message {
+  degradedNotice?: string;
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
@@ -1042,6 +1048,7 @@ function AIChatScreenContent() {
                 ? {
                     ...msg,
                     content: streamedContent || msg.content || t('aiChat.defaultReply'),
+                    degradedNotice: readDegradedNotice(data) ?? readDegradedNotice(resultData),
                     isLoading: false,
                     mode: msg.mode || modeResult.mode,
                     responseTimeMs: data.totalLatencyMs || (Date.now() - startTime),
@@ -1067,14 +1074,15 @@ function AIChatScreenContent() {
           }
         },
 
-        onError: (message) => {
+        onError: (message, availability) => {
           if (!isCurrentStream()) return;
-          console.error('[AI Stream] Error:', message);
+          console.error('[AI Stream] Error');
           setMessages((prev) =>
             prev.map((msg) =>
               msg.id === assistantMessageId
                 ? {
                     ...msg,
+                    degradedNotice: readDegradedNotice(availability) ?? readDegradedNotice(resultData),
                     content: (() => {
                       const raw = message || '';
                       if (/timeout|aborted|abort|超时/i.test(raw)) return '这次没处理完，请再说一遍。没有执行任何写操作，写操作都要先经过确认卡。';
@@ -1116,7 +1124,7 @@ function AIChatScreenContent() {
 
     } catch (error) {
       if (!isCurrentStream()) return;
-      console.error('AI 对话失败:', error);
+      console.error('AI 对话失败');
 
       // 如果流式已经有内容，保留已有内容
       if (streamedContent) {
@@ -1381,6 +1389,11 @@ function AIChatScreenContent() {
                 </Text>
               ) : null}
             </View>
+          )}
+          {!isRestaurantMode && message.degradedNotice && (
+            <Text testID="ai-chat-degraded-notice" variant="bodySmall" numberOfLines={1} style={[tone.muted, styles.degradedNotice]}>
+              {message.degradedNotice}
+            </Text>
           )}
           {/* 助手回答直接排在页面背景上: 无气泡 / 无头像 / 无时间戳 (标准 L1 / L4) */}
           {/* 2026-07-24: resolver 答案已 markdown 化 (加粗/列表/引用块) —
@@ -1698,6 +1711,9 @@ const styles = StyleSheet.create({
   // 助手正文列: 占满内容宽 (屏宽 - 32), 没有背景 / 阴影 / 圆角 / 内边距 (标准 L1)
   aiMessageContainer: {
     alignSelf: 'stretch',
+  },
+  degradedNotice: {
+    marginBottom: 8,
   },
   answerText: {
     fontSize: 16,

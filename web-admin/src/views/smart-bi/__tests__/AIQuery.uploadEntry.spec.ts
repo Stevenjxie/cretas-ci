@@ -150,6 +150,24 @@ describe('AIQuery 问数据统一入口 (B355-S1B)', () => {
     entryEnabledMock.mockResolvedValue(true);
   });
 
+  it.each([
+    ['result', okResult],
+    ['result', { status: 'NEED_CLARIFICATION', message: 'Which month?' }],
+    ['error', { message: 'Please retry.' }],
+  ] as const)('preserves a single degraded notice on %s %o', async (event, response) => {
+    const degradedNotice = 'AI limitata. Riprova.';
+    stubSse([
+      ev(event, { ...response, degraded: true, degradedNotice, degradedReason: 'FALLBACK_TIMEOUT' }),
+      ev('complete', { degraded: true, degradedNotice: 'Duplicate' }),
+    ]);
+    const wrapper = await mountAs();
+    (wrapper.vm as unknown as Vm).selectedUploadId = 77;
+    await ask(wrapper, 'Monthly sales');
+    expect(wrapper.findAll('[data-testid="ai-degraded-notice"]').map(el => el.text())).toEqual([degradedNotice]);
+    expect(wrapper.text()).not.toContain('FALLBACK_TIMEOUT');
+    wrapper.unmount();
+  });
+
   it('开关关: 直连 chatAnalysisStream, 请求参数与改前一致, 不发 fetch', async () => {
     entryEnabledMock.mockResolvedValue(false);
     const fetchMock = stubSse([]);

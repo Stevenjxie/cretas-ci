@@ -271,6 +271,7 @@ async def aliyun_act(query: str, role: Optional[str], history, notes: str, timeo
 
 def _reason(ex: BaseException) -> str:
     from ai import legacy_exit_metrics as exit_metrics
+    exit_metrics.note_decision_failure(ex)
     if isinstance(ex, LookupError) and str(ex) == 'aliyun_not_configured':
         return 'not_configured'
     return exit_metrics.classify_exception(ex)
@@ -360,11 +361,11 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
     if isinstance(ali, BaseException):
         failures['aliyun_intent'] = _reason(ali)
         if not isinstance(ali, LookupError):
-            logger.warning('decision fallback: aliyun intent failed: %s', str(ali)[:200])
+            logger.warning('decision fallback: aliyun intent failed: %s', failures['aliyun_intent'])
         ali = None
     if not with_candidates and not b_primary and isinstance(act, BaseException):
         failures.setdefault('qwen_act', _reason(act))
-        logger.warning('decision fallback: qwen act failed: %s', str(act)[:200])
+        logger.warning('decision fallback: qwen act failed: %s', failures['qwen_act'])
         act = None
 
     intent, source = ali, 'aliyun'
@@ -373,7 +374,7 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
             intent, source = await _qwen_intent(), 'qwen'
         except Exception as ex:  # noqa: BLE001
             failures['qwen_intent'] = _reason(ex)
-            logger.warning('decision fallback: qwen intent failed: %s', str(ex)[:200])
+            logger.warning('decision fallback: qwen intent failed: %s', failures['qwen_intent'])
             intent = None
 
     if b_primary and source == 'aliyun' and intent is not None:
@@ -395,7 +396,7 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
             act = await _act(intent)
         except Exception as ex:  # noqa: BLE001
             failures.setdefault('qwen_act', _reason(ex))
-            logger.warning('decision fallback: qwen act failed: %s', str(ex)[:200])
+            logger.warning('decision fallback: qwen act failed: %s', failures['qwen_act'])
 
     act_clarify = act.get('NEED_CLARIFY', 0.0) if act_source == 'qwen_act' and isinstance(act, dict) else None
 

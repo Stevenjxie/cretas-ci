@@ -179,4 +179,16 @@ public class AIAuditLog extends BaseEntity {
     /** JSON object stage to ms (e.g. aiServiceMs, pythonMs, llmMs, toolsMs); a null value = not measured. */
     @Column(name = "stage_timings", columnDefinition = "TEXT")
     private String stageTimings;
+
+    @Column(name = "corr_id", length = 100)
+    private String corrId;
+
+    public enum ReplyType { EXECUTED, CLARIFY, GENERIC, DEGRADED, EMPTY, ERROR }
+
+    @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)
+    @Column(name = "reply_type", length = 16)
+    private ReplyType replyType;
+
+    @Column(name = "reply_length")
+    private Integer replyLength;
 }

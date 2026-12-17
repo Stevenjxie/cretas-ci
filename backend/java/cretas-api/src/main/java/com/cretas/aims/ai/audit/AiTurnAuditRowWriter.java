@@ -2,6 +2,7 @@ package com.cretas.aims.ai.audit;
 
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.entity.AIAuditLog;
+import com.cretas.aims.entity.AIAuditLog.ReplyType;
 import com.cretas.aims.repository.AIAuditLogRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -61,7 +62,7 @@ public class AiTurnAuditRowWriter {
      */
     public boolean record(String factoryId, Long userId, String intentCode, String sessionId,
                           boolean success, long responseTimeMs) {
-        return record(factoryId, userId, intentCode, sessionId, success, success ? null : "FAILED", responseTimeMs);
+        return record(factoryId, userId, intentCode, sessionId, success, success ? null : "FAILED", responseTimeMs, null, null);
     }
 
     /** The completion event can carry an SSE-only denial or failure. */
@@ -77,8 +78,7 @@ public class AiTurnAuditRowWriter {
                             || AiTurnToolTrace.STATUS_REFUSED_WRITE.equals(s))
                     .findFirst().orElse(null);
         }
-        String message = responseDenied ? response.getMessage() : null;
-        String reason = denial == null || message == null || message.isBlank() ? denial : denial + ": " + message;
+        String reason = denial;
         boolean success = response != null && denial == null && !failed(status) && !failed(terminalStatus);
         if (!success && denial == null) {
             // Do not persist response text, exception details, tool arguments or raw terminal values.
@@ -87,7 +87,18 @@ public class AiTurnAuditRowWriter {
                 reason = failed(status) ? status : terminalStatus;
             }
         }
-        return record(factoryId, userId, intentCode, sessionId, success, reason, responseTimeMs);
+        String text = response == null ? null : response.getFormattedText();
+        if (text == null || text.isBlank()) text = response == null ? null : response.getMessage();
+        int length = text == null ? 0 : text.codePointCount(0, text.length());
+        ReplyType type;
+        if (response == null) type = ReplyType.ERROR;
+        else if (text == null || text.isBlank()) type = ReplyType.EMPTY;
+        else if (Boolean.TRUE.equals(response.getDegraded())) type = ReplyType.DEGRADED;
+        else if (!success) type = ReplyType.ERROR;
+        else if ("NEED_CLARIFICATION".equals(status) || "NEED_MORE_INFO".equals(status)) type = ReplyType.CLARIFY;
+        else if (Boolean.TRUE.equals(response.getIntentRecognized()) || intentCode != null) type = ReplyType.EXECUTED;
+        else type = ReplyType.GENERIC;
+        return record(factoryId, userId, intentCode, sessionId, success, reason, responseTimeMs, type, length);
     }
 
     private static boolean failed(String status) {
@@ -95,12 +106,18 @@ public class AiTurnAuditRowWriter {
     }
 
     private boolean record(String factoryId, Long userId, String intentCode, String sessionId,
-                           boolean success, String errorMessage, long responseTimeMs) {
+                           boolean success, String errorMessage, long responseTimeMs,
+                           ReplyType type, Integer length) {
         if (!turnOpen() || factoryId == null || factoryId.isBlank()) {
             return false;
         }
         try {
+            String corrId = AiDecisionTrace.current().corrId();
+            log.info("[ai-turn] corr={} replyType={} replyLength={}", corrId, type, length);
             AIAuditLog row = AIAuditLog.builder()
+                    .corrId(corrId)
+                    .replyType(type)
+                    .replyLength(length)
                     .factoryId(factoryId)
                     .userId(userId)
                     .questionType(QUESTION_TYPE)

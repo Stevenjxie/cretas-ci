@@ -115,9 +115,18 @@ export interface IntentSSEEventData {
   cacheHit?: boolean;
 }
 
-/**
- * 意图执行 SSE 回调函数
- */
+interface ReplyAvailability {
+  degraded?: boolean;
+  degradedNotice?: string;
+}
+
+function replyAvailability(data: Record<string, unknown> | null): ReplyAvailability {
+  return data?.degraded === true && typeof data.degradedNotice === 'string'
+    ? { degraded: true, degradedNotice: data.degradedNotice }
+    : {};
+}
+
+/** 意图执行 SSE 回调函数 */
 export interface IntentSSECallbacks {
   /** Live actor guard, checked again after token lookup before opening transport. */
   isCurrentRequest?: () => boolean;
@@ -143,9 +152,9 @@ export interface IntentSSECallbacks {
   /** 执行结果 */
   onResult?: (result: Record<string, unknown>) => void;
   /** 完成 */
-  onComplete?: (data: { status: string; cacheHit: boolean; fullContent?: string; totalLatencyMs?: number; sessionId?: string }) => void;
+  onComplete?: (data: ReplyAvailability & { status: string; cacheHit: boolean; fullContent?: string; totalLatencyMs?: number; sessionId?: string }) => void;
   /** 错误 */
-  onError?: (message: string) => void;
+  onError?: (message: string, availability?: ReplyAvailability) => void;
 }
 
 /**
@@ -1262,6 +1271,7 @@ class AIApiClient {
         const d = safeParseJSON(event.data);
         try {
           callbacks.onComplete?.({
+            ...replyAvailability(d),
             status: (d?.status as string) || 'SUCCESS',
             cacheHit: (d?.cacheHit as boolean) || false,
             fullContent: d?.fullContent as string | undefined,
@@ -1282,7 +1292,7 @@ class AIApiClient {
         const errorMessage = d?.message as string
           || ('message' in event && typeof event.message === 'string' ? event.message : '流式请求失败');
         try {
-          callbacks.onError?.(errorMessage);
+          callbacks.onError?.(errorMessage, replyAvailability(d));
         } finally {
           finish(new Error(errorMessage));
         }

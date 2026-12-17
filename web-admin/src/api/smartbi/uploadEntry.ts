@@ -14,6 +14,7 @@ import { languageHeader, requestLanguage } from '@/i18n/network';
 import { factoryViewTokenForRequest } from '@/store/modules/platformFactoryContext';
 import type { ChartConfig, AnalysisResult } from './common';
 import type { IntentExecuteResponse } from './intent-chat';
+import { degradedNotice, type ReplyHealth } from './degradedNotice';
 import { parseSseFrame, splitSseFrames } from './sse';
 
 export const UPLOAD_ENTRY_MODULE_ID = 'ai_upload_entry';
@@ -42,6 +43,7 @@ export async function getUploadEntryEnabled(factoryId: string | null | undefined
 }
 
 export interface UploadEntryCallbacks {
+  onDegraded?: (notice: string) => void;
   onStatus?: (message: string) => void;
   onChunk?: (text: string) => void;
   onDataSource?: (info: { uploadId: number; label: string; autoSelected?: boolean }) => void;
@@ -109,6 +111,10 @@ export function streamUploadEntry(
       data = raw === '' ? undefined : JSON.parse(raw);
     } catch {
       return;
+    }
+    if (event === 'result' || event === 'error' || event === 'complete') {
+      const notice = degradedNotice(data as ReplyHealth);
+      if (notice) callbacks.onDegraded?.(notice);
     }
     switch (event) {
       case 'progress': {

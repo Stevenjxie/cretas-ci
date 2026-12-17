@@ -424,6 +424,7 @@ def _via_http_route(query, monkeypatch):
 
 
 def _post_match(monkeypatch, query):
+    from common.middleware.correlation import CorrelationIdMiddleware
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
@@ -434,6 +435,7 @@ def _post_match(monkeypatch, query):
     monkeypatch.setattr(api, "get_current_snapshot", lambda: SimpleNamespace(rows=rows))
     monkeypatch.setattr(api, "_get_orchestrator", lambda request: orch)
     app = FastAPI()
+    app.add_middleware(CorrelationIdMiddleware)
     app.include_router(api.router)
 
     @app.middleware("http")
@@ -446,6 +448,35 @@ def _post_match(monkeypatch, query):
         response = client.post("/api/ai/intent/match", json=dict(
             query=query, factoryId="F006", businessType="FACTORY", userId="u", role="operator"))
     return response
+
+
+@pytest.mark.parametrize("reason", ["ROUTES_EXHAUSTED", "FALLBACK_TIMEOUT", None])
+def test_b879_decision_metadata(prod_1357, monkeypatch, caplog, reason):
+    """Real matcher, fallback and router, with only offline providers."""
+    private = "B879_PRIVATE_REPLY_CANARY"
+    inner = prod_1357(FakeInner([] if reason == "ROUTES_EXHAUSTED" else [
+        ("aliyun_b_vl", "workspace"), ("aliyun_b_vl", "qwen4-max"),
+        ("aliyun_a_vl", "qwen4-35b-a3b"),
+    ]))
+    if reason == "FALLBACK_TIMEOUT":
+        async def timeout(*args, **kwargs):
+            raise asyncio.TimeoutError(private)
+
+        monkeypatch.setattr(fc, "aliyun_intent", timeout)
+    with caplog.at_level("INFO"):
+        response = _post_match(monkeypatch, "查库存")
+    body = response.json()
+    assert inner.sent and body["success"]
+    if reason:
+        assert body.get("degraded") is True
+        assert body["degradedReason"] == reason
+    else:
+        assert "degraded" not in body and "degradedReason" not in body
+        assert body["data"]["bestMatch"]["intentCode"] == "INVENTORY_QUERY"
+    assert body["corrId"] == response.headers["X-Correlation-ID"]
+    assert f'intent_decision_result corr={body["corrId"]} ' in caplog.text
+    assert private not in caplog.text and private not in response.text
+    assert "_degraded_reason" not in (body["data"].get("decisionTrace") or {})
 
 
 def test_defaults_intent_testclient_keeps_workspace_and_action(prod_1357, monkeypatch):
