@@ -51,6 +51,7 @@ for t in date mktemp rm grep head cut tr sed cat dirname awk mkdir; do
     printf '#!/bin/sh\nexec %s "$@"\n' "$abs" > "$FAKEBIN/$t"; chmod +x "$FAKEBIN/$t"
 done
 export STUB
+printf '#!/bin/sh\nif [ "$1" = +%%H%%M ]; then echo 0800; else exec /bin/date "$@"; fi\n' > "$FAKEBIN/date"
 # 🔴 systemctl 桩按 **prod 现状**的形状 (2026-09-06 终审): `-p Environment` 只回 unit 里 inline 的
 #    5 个非密钥变量 —— 密钥在 EnvironmentFile=.env.prod, 只在活进程的 /proc/<MainPID>/environ 里。
 #    第一版桩把密钥塞进 Environment= 的输出, 于是「从 -p Environment 读密钥」这条**已经断了 7 周**

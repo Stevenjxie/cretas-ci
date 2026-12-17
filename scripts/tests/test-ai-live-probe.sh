@@ -238,6 +238,10 @@ ok "enforce: 没量到同样拦下"
 hook_run enforce 0
 [ "$HRC" = 0 ] && grep -q 'AI_LIVE_PROBE_GATE=passed' "$HOUT" || fail "全过应 rc=0 + passed"
 ok "enforce: 全过放行"
+for mode in '' invalid; do
+    hook_run "$mode" 1
+    [ "$HRC" = 0 ] && grep -q 'AI_LIVE_PROBE_GATE=skipped' "$HOUT" && ! grep -q FAKE_PROBE "$HOUT" || fail "implicit or invalid mode must not send a second smoke"
+done
 hook_run off 1
 [ "$HRC" = 0 ] && grep -q 'AI_LIVE_PROBE_GATE=skipped' "$HOUT" && ! grep -q FAKE_PROBE "$HOUT" || fail "off 不跑且留痕"
 ok "off: 不跑, 留痕"

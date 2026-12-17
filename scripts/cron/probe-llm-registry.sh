@@ -6,8 +6,6 @@ if [[ "${1:-}" == --local-only ]]; then
 elif [[ "${LLM_ALIYUN_ENABLED:-}" != 1 && "${LLM_ALIYUN_DECISION_ENABLED:-}" == 0 ]]; then
     echo "DISABLED: aliyun off by decision 2026-12-12"
     exit 0
-elif [[ "${LLM_ALIYUN_ENABLED:-}" != 1 ]]; then
-    probe_args=(--decision-only)
 fi
 
 # probe-llm-registry.sh — 每日全量探针, 把 llm_router._SAFE_MODELS 与现实对账。
@@ -34,8 +32,7 @@ fi
 #
 # Install (on server 47, as root):
 #   crontab -e
-# 建议找一个不冲突的时段, 例如凌晨:
-#   17 3 * * *  /www/wwwroot/cretas/code/scripts/cron/probe-llm-registry.sh
+#   17 7 * * * bash /www/wwwroot/cretas/code/scripts/cron/probe-llm-registry.sh --scheduled
 #
 set -uo pipefail
 
@@ -56,6 +53,10 @@ PFX="PROBE LLM REGISTRY"
     echo "$PFX INSTRUMENT DEAD $(date '+%F %T') reason=cron-common-missing — scripts/cron/cron-common.sh 不在本脚本旁边 (3d 整目录同步应一起到), 本次读数作废" >> "$ALERTS"
     echo "$PFX INSTRUMENT DEAD reason=cron-common-missing" >&2; exit 2; }
 cron_pin_path
+if [[ "${1:-}" != --local-only ]]; then
+    cron_shared_probe_limit "$ALERTS" "$PFX" || exit 2
+    probe_args=(--scheduled)
+fi
 
 mkdir -p "$(dirname "$LOG")"
 
@@ -72,13 +73,15 @@ mkdir -p "$(dirname "$LOG")"
   . "$ENV_FILE"
   set +a
 
-  out=$(PYTHONIOENCODING=utf-8 python -X utf8 -m scripts.probe_llm_registry "${probe_args[@]}" 2>&1)
+  # Choice-only GLM grant for this isolated audit process.
+  out=$(AI_DECISION_GLM_ENABLED=1 PYTHONIOENCODING=utf-8 python -X utf8 -m scripts.probe_llm_registry "${probe_args[@]}" 2>&1)
   rc=$?
   printf '%s\n' "$out"
   echo "=== done (rc=$rc) ==="
 
   # ── 三态 ──────────────────────────────────────────────────────────────
   case "$out" in
+    *"NOT-MEASURED rc=2 reservation failed"*) cron_dead "$ALERTS" "$PFX" reservation-failed "见 $LOG" ;;
     *"[probe] "*) ;;
     *) cron_dead "$ALERTS" "$PFX" "probe-crashed" \
          "python rc=$rc, 没打出 [probe] 抬头 —— 崩在判定之前 (import / 密钥 / 网络), 见 $LOG" ;;

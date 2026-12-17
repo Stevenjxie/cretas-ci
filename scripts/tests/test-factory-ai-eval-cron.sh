@@ -21,6 +21,7 @@ cp "$TASK_TMP/py/smartbi/scripts/factory_ai_eval.py" "$TASK_TMP/py/smartbi/scrip
 cat > "$TASK_TMP/py/venv-current/bin/python" <<'FAKE'
 #!/usr/bin/env bash
 set -eu
+if [ "$1" = -I ]; then exit "${STAGE_HEALTH_RC:-0}"; fi
 case "${5:-}" in
     smartbi.scripts.factory_ai_eval) export FACTORY_TEST_RESULT="${FACTORY_TEST_READ_RC:-0}" ;;
     smartbi.scripts.factory_write_eval) export FACTORY_TEST_RESULT="${FACTORY_TEST_WRITE_RC:-0}" ;;
@@ -35,10 +36,12 @@ FAKE
 chmod +x "$TASK_TMP/py/venv-current/bin/python"
 printf 'export FACTORY_EVAL_USERNAME=fixture_only\n' > "$TASK_TMP/production.env"
 export FACTORY_AI_EVAL_PYDIR="$TASK_TMP/py"
-export FACTORY_AI_EVAL_ENV_PROD="$TASK_TMP/production.env"
+export FACTORY_AI_EVAL_ENV_STAGE="$TASK_TMP/production.env"
+export FACTORY_AI_EVAL_PYTHON="$TASK_TMP/py/venv-current/bin/python"
+export FACTORY_STAGE_ISOLATED_MODEL=1
 export FACTORY_AI_EVAL_LOG="$TASK_TMP/eval.log"
 export FACTORY_AI_EVAL_ALERTS="$TASK_TMP/alerts.log"
-export FACTORY_AI_EVAL_BASE=https://factory-eval.invalid
+unset FACTORY_AI_EVAL_BASE
 export FACTORY_TEST_CALLS="$TASK_TMP/calls.log"
 
 run_case() {
@@ -49,8 +52,8 @@ run_case() {
     if bash "$ROOT/scripts/cron/factory-ai-eval.sh"; then actual=0; else actual=$?; fi
     [ "$actual" -eq "$expected" ] || { echo "wrong aggregate status: $actual" >&2; exit 1; }
     [ "$(wc -l < "$FACTORY_TEST_CALLS" | tr -d ' ')" -eq 2 ]
-    grep -qx 'smartbi.scripts.factory_ai_eval --base https://factory-eval.invalid' "$FACTORY_TEST_CALLS"
-    grep -qx 'smartbi.scripts.factory_write_eval --base https://factory-eval.invalid' "$FACTORY_TEST_CALLS"
+    grep -qx 'smartbi.scripts.factory_ai_eval --base http://127.0.0.1:11010' "$FACTORY_TEST_CALLS"
+    grep -qx 'smartbi.scripts.factory_write_eval --base http://127.0.0.1:11010' "$FACTORY_TEST_CALLS"
 }
 
 run_case 0 0 0
@@ -108,10 +111,15 @@ grep -q 'candidate recall has a zero denominator' "$FACTORY_AI_EVAL_LOG"
 unset FACTORY_AI_EVAL_RECALL_DIR
 
 : > "$FACTORY_TEST_CALLS"
-export FACTORY_AI_EVAL_ENV_PROD="$TASK_TMP/missing.env"
+for setting in FACTORY_AI_EVAL_BASE=https://admin.cretaceousfuture.com FACTORY_STAGE_ISOLATED_MODEL=0 STAGE_HEALTH_RC=2; do
+    if env "$setting" bash "$ROOT/scripts/cron/factory-ai-eval.sh"; then exit 1; else [ "$?" -eq 2 ]; fi
+    [ ! -s "$FACTORY_TEST_CALLS" ]
+done
+export FACTORY_AI_EVAL_ENV_STAGE="$TASK_TMP/missing.env"
 if bash "$ROOT/scripts/cron/factory-ai-eval.sh"; then exit 1; else [ "$?" -eq 2 ]; fi
 [ ! -s "$FACTORY_TEST_CALLS" ]
-export FACTORY_AI_EVAL_ENV_PROD="$TASK_TMP/production.env"
+export FACTORY_AI_EVAL_ENV_STAGE="$TASK_TMP/production.env"
+export FACTORY_AI_EVAL_PYTHON="$TASK_TMP/no-venv/bin/python"
 mkdir -p "$TASK_TMP/no-venv"
 export FACTORY_AI_EVAL_PYDIR="$TASK_TMP/no-venv"
 if bash "$ROOT/scripts/cron/factory-ai-eval.sh"; then exit 1; else [ "$?" -eq 2 ]; fi
@@ -119,4 +127,4 @@ if bash "$ROOT/scripts/cron/factory-ai-eval.sh"; then exit 1; else [ "$?" -eq 2 
 export FACTORY_AI_EVAL_PYDIR="$TASK_TMP/missing-python"
 if bash "$ROOT/scripts/cron/factory-ai-eval.sh"; then exit 1; else [ "$?" -eq 2 ]; fi
 [ ! -s "$FACTORY_TEST_CALLS" ]
-echo 'Factory evaluation cron: 11 executable cases passed'
+echo 'Factory evaluation cron: 11 executable cases and 3 stage guard cases passed'
