@@ -101,6 +101,32 @@ try {
         '--ai.use-python-matcher=true', '--ai.python-matcher-factories=F006',
         '--python-classifier.url=http://127.0.0.1:18083', '--python-error-analysis.url=http://127.0.0.1:18083',
         '--spring.data.redis.host=127.0.0.1', '--spring.data.redis.port=6379', '--spring.data.redis.database=15')
+    $decisionEnvironment = @{}
+    $state.decisionModel = 'none'
+    $counter = Join-Path $StageControl 'decision-calls.sqlite3'
+    $cKey = Get-StageSetting LLM_ALIYUN_C_API_KEY
+    if (!$NoStageDecision -and $cKey) {
+        try {
+            $oldPythonPath = $env:PYTHONPATH
+            $env:PYTHONPATH = $pythonSource
+            & $pythonExe $decisionCheck assert
+            if ($LASTEXITCODE -ne 0) { throw 'registry assertion failed' }
+            $decisionEnvironment.LLM_ALIYUN_C_API_KEY = $cKey
+            $decisionEnvironment.AI_DECISION_GLM_ENABLED = '1'
+            $decisionEnvironment.STAGE_DECISION_PROVIDER = 'aliyun_c_vl/glm-5.4'
+            $decisionEnvironment.STAGE_DECISION_CAP = '60'
+            $decisionEnvironment.STAGE_DECISION_COUNTER = $counter
+            $decisionTimeout = Get-StageSetting STAGE_DECISION_TIMEOUT_S
+            if ($decisionTimeout) { $decisionEnvironment.STAGE_DECISION_TIMEOUT_S = $decisionTimeout }
+            $turnBudget = Get-StageSetting STAGE_DECISION_TURN_BUDGET_S
+            if ($turnBudget) { $decisionEnvironment.STAGE_DECISION_TURN_BUDGET_S = $turnBudget }
+            $state.decisionModel = 'aliyun_c_vl/glm-5.4'
+        } catch { $decisionEnvironment.Clear(); Write-Warning 'Stage decision disabled: registry assertion could not be established.' }
+        finally { $env:PYTHONPATH = $oldPythonPath }
+    } elseif (!$NoStageDecision) { Write-Warning 'Stage decision disabled: C account key unavailable.' }
+    if ($decisionEnvironment.STAGE_DECISION_PROVIDER) {
+        $javaArguments += "--cretas.stage.decision-provider=$($decisionEnvironment.STAGE_DECISION_PROVIDER)"
+    }
     Start-StageProcess java $javaExe $javaArguments $StageRoot $run $state $javaEnvironment
     Wait-StageComponent java $commit $state 1200
 
@@ -128,24 +154,7 @@ try {
 
     $pythonEnvironment.LLM_ALIYUN_ENABLED = '0'
     $pythonEnvironment.LLM_ALIYUN_DECISION_ENABLED = '0'
-    $state.decisionModel = 'none'
-    $counter = Join-Path $StageControl 'decision-calls.sqlite3'
-    $cKey = Get-StageSetting LLM_ALIYUN_C_API_KEY
-    if (!$NoStageDecision -and $cKey) {
-        try {
-            $oldPythonPath = $env:PYTHONPATH
-            $env:PYTHONPATH = $pythonSource
-            & $pythonExe $decisionCheck assert
-            if ($LASTEXITCODE -ne 0) { throw 'registry assertion failed' }
-            $pythonEnvironment.LLM_ALIYUN_C_API_KEY = $cKey
-            $pythonEnvironment.AI_DECISION_GLM_ENABLED = '1'
-            $pythonEnvironment.STAGE_DECISION_PROVIDER = 'aliyun_c_vl/glm-5.4'
-            $pythonEnvironment.STAGE_DECISION_CAP = '60'
-            $pythonEnvironment.STAGE_DECISION_COUNTER = $counter
-            $state.decisionModel = 'aliyun_c_vl/glm-5.4'
-        } catch { Write-Warning 'Stage decision disabled: registry assertion could not be established.' }
-        finally { $env:PYTHONPATH = $oldPythonPath }
-    } elseif (!$NoStageDecision) { Write-Warning 'Stage decision disabled: C account key unavailable.' }
+    $pythonEnvironment += $decisionEnvironment
     $count = & $pythonExe $decisionCheck count $counter
     if ($LASTEXITCODE -ne 0) { $count = 'unknown' }
     Write-Host "stage decision model=$($state.decisionModel) callsToday=$count/60"

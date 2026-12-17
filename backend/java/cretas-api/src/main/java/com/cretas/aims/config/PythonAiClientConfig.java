@@ -1,6 +1,7 @@
 package com.cretas.aims.config;
 
 import org.apache.hc.client5.http.config.RequestConfig;
+import org.apache.hc.client5.http.protocol.HttpClientContext;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManager;
@@ -41,10 +42,13 @@ import org.springframework.web.client.RestTemplate;
 @Configuration
 public class PythonAiClientConfig {
 
+    @Value("${cretas.stage.decision-provider:}")
+    private String stageDecisionProvider;
+
     @Bean(name = "pythonAiRestTemplate")
     @Qualifier("pythonAiRestTemplate")
     public RestTemplate pythonAiRestTemplate() {
-        return buildRestTemplate(35);
+        return buildRestTemplate(35, "aliyun_c_vl/glm-5.4".equals(stageDecisionProvider));
     }
 
     /**
@@ -55,7 +59,7 @@ public class PythonAiClientConfig {
     @Bean(name = "labelQcRestTemplate")
     @Qualifier("labelQcRestTemplate")
     public RestTemplate labelQcRestTemplate() {
-        return buildRestTemplate(210);
+        return buildRestTemplate(210, false);
     }
 
     @Bean(name = "pythonLegacyRestTemplate")
@@ -76,7 +80,7 @@ public class PythonAiClientConfig {
         return factory;
     }
 
-    private RestTemplate buildRestTemplate(int responseTimeoutSeconds) {
+    private RestTemplate buildRestTemplate(int responseTimeoutSeconds, boolean stageMatcher) {
         PoolingHttpClientConnectionManager pool = new PoolingHttpClientConnectionManager();
         pool.setMaxTotal(50);
         pool.setDefaultMaxPerRoute(20);
@@ -95,7 +99,21 @@ public class PythonAiClientConfig {
                 .evictIdleConnections(Timeout.ofSeconds(30))
                 .build();
 
-        return new RestTemplate(new HttpComponentsClientHttpRequestFactory(httpClient));
+        var factory = new HttpComponentsClientHttpRequestFactory(httpClient);
+        if (stageMatcher) {
+            // Stage alone allows a 60s decision turn. Preserve the 5s transport margin.
+            RequestConfig matcherConfig = RequestConfig.copy(requestConfig)
+                    .setResponseTimeout(Timeout.ofSeconds(65)).build();
+            factory.setHttpContextFactory((method, uri) -> {
+                if (!"/api/ai/intent/match".equals(uri.getPath())) {
+                    return null;
+                }
+                HttpClientContext context = HttpClientContext.create();
+                context.setRequestConfig(matcherConfig);
+                return context;
+            });
+        }
+        return new RestTemplate(factory);
     }
 
     @Bean(name = "pythonAiBaseUrl")

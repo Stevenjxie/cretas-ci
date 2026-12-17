@@ -11,6 +11,7 @@ try {
     $count = & $pythonExe "$PSScriptRoot/decision-check.py" count $counter
     if ($LASTEXITCODE -ne 0) { $count = 'unknown' }
     Write-Host "stage decision model=$decisionModel callsToday=$count/60"
+    Write-Host 'Up to 6 reservations per turn (shortlist, purpose, write-purpose, intent, act, read_set). SmartBI upload auto-select shares the 60/day limit.'
     $expected = Get-Content -Raw $receipt | ConvertFrom-Json
     if (!$Sha) { $Sha = $expected.sha }
     Write-Host "expected=$Sha running=$($state.sha)"

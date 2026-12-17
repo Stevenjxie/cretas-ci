@@ -299,10 +299,12 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
     t0 = time.time()
     from common.stage_decision import requested as stage_decision_requested
     if stage_decision_requested():
+        from common.stage_decision import timeout_s
         failures = {}
         try:
-            intent = await aliyun_intent(matcher, query, role, options, history, notes, thresholds.aliyun_timeout_s)
-            act = await aliyun_act(query, role, history, notes, thresholds.aliyun_timeout_s)
+            budget = timeout_s()
+            intent = await aliyun_intent(matcher, query, role, options, history, notes, budget)
+            act = await aliyun_act(query, role, history, notes, budget)
             real = _real_ranked(intent)
             d = decide_v3(dict(intent=intent, act=act, clarify_p=act.get('NEED_CLARIFY', 0.0)),
                           thresholds.clarify, thresholds.read, prev_intent=prev_intent, modes=modes,

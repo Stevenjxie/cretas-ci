@@ -739,7 +739,9 @@ class DecisionMatcher:
         # PURPOSE-CHOICE-1214: 以前 Luna 能用时这一步直接跳过 (只问工作空间, 而工作空间又以 Luna 不能用为前提),
         # 目的只能靠生成链; 生成链上的免费模型额度用完时目的就是 UNAVAILABLE, Luna 自己从没被问过这道题。
         # 带写操作目录的轮次: Luna 能用就同样先问选择题 (两道: 目的, 再选写操作); 否则维持原顺序, 先生成链后选择题。
-        choice_first = write_options is None or decision_choice_available()
+        from common.stage_decision import requested
+        stage = requested()
+        choice_first = stage or write_options is None or decision_choice_available()
         write_choice_failed = False
         # 选择题在前时整步共用一个截止时间 (= 一次决策调用的预算 timeout_s): 选择题用掉多少, 生成链只拿剩下的。
         # 不然最坏是 Luna 2s + 工作空间 2s + 生成链 6s = 10s, 写轮 14s (复审 r378 P1)。
@@ -751,6 +753,8 @@ class DecisionMatcher:
                 if PURPOSE_SOURCE.get() == "none":
                     PURPOSE_SOURCE.set("workspace")
                 return purpose
+            if stage:
+                return None  # No unreserved generative fallback on stage.
             write_choice_failed = PURPOSE_PARSE.get() == "write_choice_fail"
             PURPOSE_PARSE.set("fail")
         payload = {"messages": build_purpose_messages(query, role, history, write_options),
@@ -803,8 +807,9 @@ class DecisionMatcher:
         from common.llm_router import decision_cloud_enabled
         # 目的这道选择题谁来答: Luna 此刻能用就先问它, 拿不到再问工作空间决策模型 (与 read_set 同一顺序)。
         # 两个都没有 ⇒ None, 调用方走生成链 (本地模式下生成链落本地)。
-        from common.stage_decision import enabled, requested
-        if requested():
+        from common.stage_decision import enabled, requested, timeout_s
+        stage = requested()
+        if stage:
             if not enabled():
                 return None
             native, workspace = False, True
@@ -817,6 +822,8 @@ class DecisionMatcher:
         luna_failed = False
 
         def left() -> float:
+            if stage:
+                return timeout_s()  # The optional write choice gets a fresh budget too.
             remaining = cap if deadline is None else min(cap, deadline - time.monotonic())
             if remaining <= 0.05:
                 raise TimeoutError("purpose deadline spent")
@@ -935,9 +942,12 @@ class DecisionMatcher:
 
     async def shortlist(self, query: str, role: Optional[str], visible: List[Dict[str, Any]],
                         history: Optional[List[Dict[str, Any]]] = None) -> Optional[List[str]]:
-        native = await self._shortlist_native(query, role, visible, history)
-        if native is not None:
-            return native
+        from common.stage_decision import requested
+        stage = requested()
+        if not stage:
+            native = await self._shortlist_native(query, role, visible, history)
+            if native is not None:
+                return native
         codes = {str(r.get("intent_code")) for r in visible}
 
         def valid(content: str) -> Optional[str]:
@@ -946,7 +956,14 @@ class DecisionMatcher:
         payload = {"messages": build_shortlist_messages(query, role, visible, self.shortlist_size, history),
                    "max_tokens": 160}
         try:
-            body = await self._call(payload, content_validator=valid)
+            if stage:
+                from common.llm_metrics import llm_caller_context
+                from common.llm_redactor import utterance_egress
+                from common.llm_router import call_stage_shortlist
+                with llm_caller_context("ai_decision"), utterance_egress():
+                    body = await call_stage_shortlist(payload, valid)
+            else:
+                body = await self._call(payload, content_validator=valid)
         except Exception as ex:  # noqa: BLE001
             note_decision_failure(ex)
             logger.warning("decision shortlist failed: %s", classify_exception(ex))
