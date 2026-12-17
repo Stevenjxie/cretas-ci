@@ -79,6 +79,21 @@ def test_registry_assert_rejects_always_on_glm(monkeypatch):
         check.assert_registry(router)
 
 
+def test_incomplete_stage_config_blocks_purpose_even_with_cloud(stage_env, monkeypatch):
+    from ai.matcher.decision import DecisionMatcher
+    monkeypatch.delenv('STAGE_DECISION_CAP')
+    assert stage.requested() and not stage.enabled()
+    for name in ('decision_cloud_enabled', 'decision_choice_available', 'aliyun_decision_enabled'):
+        monkeypatch.setattr(router, name, lambda: True)
+
+    async def forbidden(*args, **kwargs):
+        pytest.fail('incomplete stage configuration must not call a provider')
+
+    monkeypatch.setattr(router, 'call_decision_choice', forbidden)
+    monkeypatch.setattr(router, 'call_aliyun_decision_choice', forbidden)
+    assert asyncio.run(DecisionMatcher()._request_purpose_workspace('test', 'role', [])) is None
+
+
 def test_purpose_stage_choice_when_cloud_disabled(stage_env, monkeypatch):
     from ai.matcher.decision import DecisionMatcher, RequestPurpose
     calls = []

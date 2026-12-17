@@ -803,13 +803,16 @@ class DecisionMatcher:
         from common.llm_router import decision_cloud_enabled
         # 目的这道选择题谁来答: Luna 此刻能用就先问它, 拿不到再问工作空间决策模型 (与 read_set 同一顺序)。
         # 两个都没有 ⇒ None, 调用方走生成链 (本地模式下生成链落本地)。
-        native = decision_choice_available()
-        workspace = aliyun_decision_enabled()
-        from common.stage_decision import enabled as stage_decision_enabled
-        if stage_decision_enabled():
+        from common.stage_decision import enabled, requested
+        if requested():
+            if not enabled():
+                return None
             native, workspace = False, True
-        if (not decision_cloud_enabled() and not stage_decision_enabled()) or not (native or workspace):
-            return None
+        else:
+            native = decision_choice_available()
+            workspace = aliyun_decision_enabled()
+            if not decision_cloud_enabled() or not (native or workspace):
+                return None
         cap = min(2.0, self.timeout_s / 2)
         luna_failed = False
 

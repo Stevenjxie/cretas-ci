@@ -2,6 +2,7 @@
 import datetime
 import os
 import sqlite3
+from contextlib import closing
 
 LIMIT = 60
 
@@ -23,7 +24,7 @@ def reserve():
         raise RuntimeError("stage_decision_not_configured")
     day = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=8)).date().isoformat()
     try:
-        with sqlite3.connect(os.environ["STAGE_DECISION_COUNTER"], timeout=5) as db:
+        with closing(sqlite3.connect(os.environ["STAGE_DECISION_COUNTER"], timeout=5)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("CREATE TABLE IF NOT EXISTS calls (day TEXT PRIMARY KEY, count INTEGER NOT NULL)")
             row = db.execute("SELECT count FROM calls WHERE day = ?", (day,)).fetchone()

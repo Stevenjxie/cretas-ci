@@ -1,4 +1,8 @@
-"""Compare flag-off behavior against the pre-stage implementation, offline."""
+"""Compare flag-off behavior against the pre-stage implementation, offline.
+
+After an approved production routing change, review the flag-off diff, pin BASE
+to the reviewed commit, update explicit expectations and rerun the mutations.
+"""
 import ast
 import asyncio
 import subprocess
@@ -43,6 +47,20 @@ def test_router_flag_off_matches_base(monkeypatch):
                 '_refuse_reason': [('aliyun_c_vl', 'glm-5.4'), ('aliyun_b_vl', 'decision-model'), ('local_canada', 'qwen3:8b')]}[name]
         for arg in args:
             assert new(*arg) == old(*arg)
+
+
+@pytest.mark.parametrize('account', ['aliyun_a_vl', 'aliyun_c_vl'])
+def test_glm_decision_guard_flag_off_matches_base(monkeypatch, account):
+    monkeypatch.setattr(router, 'glm_choice_enabled', lambda: True)
+    old = base_function(router, 'backend/python/common/llm_router.py', '_refuse_reason')
+    pair = (account, 'glm-5.4')
+    token = router._CHOICE_PAIR.set(pair)
+    try:
+        expected = old(*pair, fallback_slot='decision')
+        assert expected != 'choice_only'
+        assert router._refuse_reason(*pair, fallback_slot='decision') == expected
+    finally:
+        router._CHOICE_PAIR.reset(token)
 
 
 @pytest.mark.asyncio
