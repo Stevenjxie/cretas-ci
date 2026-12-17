@@ -175,7 +175,7 @@ public class ToolDispatchService {
     static final String PARAM_EGRESS_SITE = "tool-param-extraction";
     private static final java.util.Set<String> ROW_SCOPED_READ_TOOLS = java.util.Set.of(
             "income_statement_query", "balance_sheet_query", "cashflow_statement_query", "report_cost_trend_analysis",
-            "lineage_query", "production_demand_query");
+            "lineage_query", "production_demand_query", "report_shipped_gross_profit");
     private static final java.time.ZoneId PURCHASE_FACTORY_ZONE = java.time.ZoneId.of("Asia/Shanghai");
     private java.time.Clock purchaseQueryClock = java.time.Clock.system(PURCHASE_FACTORY_ZONE);
 

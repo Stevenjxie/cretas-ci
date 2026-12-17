@@ -4,6 +4,7 @@ import logging
 
 import pandas as pd
 
+from smartbi.services import external_production
 from smartbi.services.external_production import load_external_cost
 
 from . import cost_scope
@@ -87,13 +88,17 @@ def build_issues(dataset):
 
 async def load(factory_id, start, end, auth_request, *, configured_source=False):
     try:
+        access = await cost_scope.resolve_cost_scope(auth_request, factory_id, [])
+        if not access.is_full:
+            # A hidden notice must not reveal which dates have work orders. On the
+            # generic dashboard only check integration status, never the cost facts.
+            if not configured_source and not await external_production.has_configured_blacklake(factory_id):
+                return None, None
+            return None, _hidden_gap(SOURCE_KEY, SOURCE_LABEL, access)
         data = (await load_external_cost(factory_id, start, end, configured_source=True)
                 if configured_source else await load_external_cost(factory_id, start, end))
         if not data or not data.work_orders:
             return None, None
-        access = await cost_scope.resolve_cost_scope(auth_request, factory_id, [])
-        if not access.is_full:
-            return None, _hidden_gap(SOURCE_KEY, SOURCE_LABEL, access)
     except Exception:
         logger.warning("Blacklake cost chart source unavailable", exc_info=True)
         return None, {"source": "外部工单成本", "message": "暂时无法核实或读取本厂外部工单成本"}
