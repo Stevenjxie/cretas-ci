@@ -127,6 +127,26 @@ try {
 
     $pythonEnvironment.LLM_ALIYUN_ENABLED = '0'
     $pythonEnvironment.LLM_ALIYUN_DECISION_ENABLED = '0'
+    # Local CHAT requires 27B. providers_ready() checks only the key, so verify
+    # the tunnel and the proxy's allowlist before passing it to Python.
+    $canadaKey = Get-StageSetting LLM_LOCAL_CANADA_API_KEY
+    $canadaUrl = (Get-StageSetting LLM_LOCAL_CANADA_BASE_URL) ?? 'http://127.0.0.1:11437/v1'
+    $canadaModel = 'qwen3.8:27b-cretas16k'
+    if ($canadaKey -and $canadaUrl -cmatch '\Ahttp://127\.0\.0\.1:[0-9]{2,5}/v1/?\z') {
+        $canadaUrl = $canadaUrl.TrimEnd('/')
+        try {
+            $models = Invoke-RestMethod -Uri "$canadaUrl/models" -NoProxy -MaximumRedirection 0 -TimeoutSec 5 `
+                -Headers @{ Authorization = "Bearer $canadaKey" }
+            if ($models.data.id -ccontains $canadaModel) {
+                $pythonEnvironment.LLM_LOCAL_CANADA_API_KEY = $canadaKey
+                $pythonEnvironment.LLM_LOCAL_CANADA_BASE_URL = $canadaUrl
+                $pythonEnvironment.LLM_LOCAL_27B_MODEL = $canadaModel
+            }
+        } catch { Write-Warning 'Canada model probe failed. Check tunnel and bearer.' }
+    }
+    if (!$pythonEnvironment.LLM_LOCAL_CANADA_API_KEY) {
+        Write-Warning 'Stage AI unavailable. Check Canada settings and 27B availability.'
+    }
     $pythonEnvironment.OPENBLAS_NUM_THREADS = '1'
     $pythonEnvironment.OMP_NUM_THREADS = '1'
     $pythonEnvironment.STAGE_ASK_OBSERVATIONS = Join-Path $run 'ask-models.jsonl'
