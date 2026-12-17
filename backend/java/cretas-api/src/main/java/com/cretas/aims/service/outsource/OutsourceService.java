@@ -1912,9 +1912,10 @@ public class OutsourceService {
     }
 
     private void consumeOutsourceBatch(MaterialBatch os, BigDecimal q) {
+        com.cretas.aims.service.gate.MaterialBatchStateGate.assertUsable(os);
         os.setUsedQuantity(nz(os.getUsedQuantity()).add(q));
         if (os.getCurrentQuantity().signum() <= 0) {
-            os.setStatus(MaterialBatchStatus.DEPLETED);
+            os.setStatus(MaterialBatchStatus.whenExhausted(os.getStatus(), MaterialBatchStatus.DEPLETED));
         }
         materialBatchRepository.save(os);
     }

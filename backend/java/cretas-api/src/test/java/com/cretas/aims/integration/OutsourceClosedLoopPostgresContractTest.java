@@ -264,6 +264,19 @@ class OutsourceClosedLoopPostgresContractTest {
         String osRawNo = batches.findById(osRaw).orElseThrow().getBatchNumber();
         assertThat(holds.freeze(F, osRawNo, "PG 扣留", USER).held()).isTrue();
         assertThat(status(osRaw)).isEqualTo(MaterialBatchStatus.INSPECTING.name());
+        BigDecimal heldQuantity = current(osRaw);
+        assertThatThrownBy(() -> outsource.returnMaterial(F, orderId, lineId,
+                new MaterialReturnRequest("HELD-RETURN", null, List.of(new BatchQuantity(osRaw, BigDecimal.ONE))), USER))
+                .isInstanceOf(BusinessException.class).hasFieldOrPropertyWithValue("errorCode", "MATERIAL_BATCH_INSPECTING");
+        assertThatThrownBy(() -> outsource.registerLoss(F, orderId, lineId,
+                new LossRequest("HELD-LOSS", null, List.of(new BatchQuantity(osRaw, BigDecimal.ONE)), "损耗"), USER))
+                .isInstanceOf(BusinessException.class).hasFieldOrPropertyWithValue("errorCode", "MATERIAL_BATCH_INSPECTING");
+        assertThatThrownBy(() -> outsource.receive(F, orderId, lineId,
+                new ReceiveRequest("HELD-RECEIVE", null, BigDecimal.ONE, BigDecimal.ZERO,
+                        List.of(new BatchQuantity(osRaw, BigDecimal.ONE))), USER))
+                .isInstanceOf(BusinessException.class).hasFieldOrPropertyWithValue("errorCode", "MATERIAL_BATCH_INSPECTING");
+        assertThat(current(osRaw)).isEqualByComparingTo(heldQuantity);
+        assertThat(status(osRaw)).isEqualTo(MaterialBatchStatus.INSPECTING.name());
         MaterialBatch held = batches.findById(osRaw).orElseThrow();
         held.setStatus(MaterialBatchHoldService.releaseTarget(held, MaterialBatchStatus.AVAILABLE));
         batches.saveAndFlush(held);
