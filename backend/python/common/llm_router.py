@@ -246,7 +246,8 @@ def is_banned_embedding_model(model: str) -> bool:
 #
 # 2026-12-17 复审 (REGISTRY-AUDIT-RENEW-1217/probe.log): 47 上 A/C 在册 5 项各一次，max_tokens=16。
 # A/C kimi-k3.1-pro、C qwen3.8-max-0902 均 403 insufficient_quota，移除。仓库识图默认无候选，推理槽仅本地。
-# 两个 GLM 参数错误，额度未核实，不重试。其余账号与独立 35B 授权未调用，保留历史证据。
+# 12-17 GLM 复核（不传 enable_thinking）：47 A 12:04:45 +08 HTTP 403 insufficient_quota，移除；
+# C 复用 B852-EXCEL-FINISH-1217 首次探测 200，保留 Choice 限制。其余账号与独立 35B 保留历史证据。
 # 2027-01-07 为最后有效日，01-08 起超龄。
 _REGISTRY_AUDIT_DATE = datetime.date(2026, 12, 17)
 #: 注册表与独立 35B 授权的逐条证据(值是读数本身, ⛔ 不是布尔)。
@@ -256,8 +257,7 @@ _REGISTRY_AUDIT_DATE = datetime.date(2026, 12, 17)
 #: ⇒ 推日期必须同时换上新一轮的逐条读数, 「只推日期过闸」在结构上做不到不留痕。
 _REGISTRY_AUDIT_PROBE_DATE = datetime.date(2026, 12, 17)
 _REGISTRY_AUDIT_PROBE: Dict[Tuple[str, str], str] = {
-    ("aliyun_a_vl", "glm-5.4"): "2026-12-17 00:52:53.825 +08 47 unverified: HTTP 400 invalid_parameter_error (enable_thinking=false)",
-    ("aliyun_c_vl", "glm-5.4"): "2026-12-17 00:52:54.094 +08 47 unverified: HTTP 400 invalid_parameter_error (enable_thinking=false)",
+    ("aliyun_c_vl", "glm-5.4"): "2026-12-17 12:03:29.263 +08 B852-EXCEL-FINISH-1217 local probe: HTTP 200, 14+16 tokens (reasoning only, empty content)",
     ("aliyun_b_vl", "glm-5.4"): "Steve 12-14 confirmed free quota, not probed (quota reserved)",
     ("aliyun_a_vl", "qwen4-35b-a3b"): "2026-12-05 47: 200 ×5, logprobs 5/5, correct 5/5, p50/p95 385/435 ms; "
         "2026-12-11 47 CHAT: 403 (270 ms), probe stopped after one request",
@@ -415,9 +415,7 @@ _DECISION_GENERATIVE_TAIL: List[Tuple[str, str]] = [
 # B 的到期日沿用热修，实际控制台日期待核。工作空间模型使用 SystemOne。
 # glm-5.4 free quota: Steve 12-14 confirmed. TODO verify console expiries (30-day cap).
 DECISION_ALIYUN_ALLOWLIST: Dict[str, Dict[str, Tuple[str, Optional[datetime.date]]]] = {
-    "aliyun_a_vl": {
-        "glm-5.4": ("compatible", _d(2027, 1, 13)),
-    },
+    "aliyun_a_vl": {},  # 仍须识别账号，独立 35B 授权不进通用白名单。
     "aliyun_b_vl": {
         "glm-5.4": ("compatible", _d(2027, 1, 13)),
         "qwen4-max": ("compatible", _d(2027, 2, 14)),
@@ -2043,7 +2041,8 @@ _NO_TEXT_TAIL_SLOTS: frozenset = frozenset({SLOT.VL, SLOT.WAREHOUSE_VL, SLOT.DEC
 
 
 #: 用免费额度的两个账号: 它们的条目按书写顺序排, 不按到期日重排(见 `_build_chain`)。
-_FREE_QUOTA_ACCOUNTS = frozenset(account for account, _ in _ALIYUN_FREE_QUOTA)
+# 账号排序和 action logprobs 也覆盖独立 35B 授权，不依赖该账号是否还有通用额度。
+_FREE_QUOTA_ACCOUNTS = frozenset(account for account, _ in (*_ALIYUN_FREE_QUOTA, *_QWEN4_35B_PAIRS))
 
 
 def _action_logprob_chain() -> List[Tuple[str, str]]:

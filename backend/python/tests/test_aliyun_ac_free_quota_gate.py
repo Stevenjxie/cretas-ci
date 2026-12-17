@@ -244,7 +244,10 @@ def test_runtime_chains_only_use_compatible_free_quota_models():
     pairs = _all_runtime_pairs(llm_router)
     assert _offenders(pairs) == []
     aliyun = {p for p in pairs if p[0].startswith("aliyun")}
-    assert aliyun and {a for a, _m in aliyun} == set(llm_router.DECISION_ALIYUN_ALLOWLIST)
+    assert {a for a, _m in aliyun} == {"aliyun_b_vl", "aliyun_c_vl"}
+    assert llm_router._FREE_QUOTA_ACCOUNTS == set(llm_router.DECISION_ALIYUN_ALLOWLIST) == {
+        "aliyun_a_vl", "aliyun_b_vl", "aliyun_c_vl",
+    }
     assert aliyun == set(llm_router._ALIYUN_FREE_QUOTA) | {
         ("aliyun_c_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-35b-a3b"),
     }
