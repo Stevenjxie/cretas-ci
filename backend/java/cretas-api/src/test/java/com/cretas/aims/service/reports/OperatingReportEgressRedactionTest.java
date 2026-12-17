@@ -107,7 +107,7 @@ class OperatingReportEgressRedactionTest {
 
         var persisted = ArgumentCaptor.forClass(OperatingReportSnapshot.class);
         verify(store).save(eq("F006"), persisted.capture(), eq(true));
-        assertThat(prompt.getValue()).doesNotContain("91823.57", "aging.days91_120").contains("经营指标快照");
+        assertThat(prompt.getValue()).doesNotContain("91823.57", "应收账龄与坏账风险").contains("经营指标快照");
         assertThat(codec.encode(persisted.getValue())).doesNotContain("91823.57", "\"id\":\"aging\"");
     }
 
@@ -137,7 +137,7 @@ class OperatingReportEgressRedactionTest {
                 () -> assertEquals("54aefa0f6af71c62bc16690bd49e153b6c54c1c633050fbdf38dcc6911307161",
                         sha256(system.getAllValues().getFirst()), "first system prompt"),
                 () -> assertEquals(system.getAllValues().getFirst(), system.getAllValues().getLast(), "retry system prompt"),
-                () -> assertEquals("eec96b6fbda6ab984d22ffc79be0b2bf892ff5cca5f897d5b0d0bd2c9f5828a2",
+                () -> assertEquals("071374a117446618e2777b1123351cbd35ee58fe569f2ddc6d51e48614ef6b92",
                         sha256(first), "first user prompt"),
                 () -> assertEquals("6821b3a40d55b7a037fff65000c796fbb44350c9f4ee70f814fef96f5f72257b",
                         sha256(retry.substring(first.length())), "retry suffix")

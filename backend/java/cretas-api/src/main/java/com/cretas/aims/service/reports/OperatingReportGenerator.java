@@ -111,7 +111,6 @@ public class OperatingReportGenerator {
                     input.aging(),input.income(),input.inventory(),input.inventoryCostCoverage()));
             if (!collectedLedger) promptSnapshot = OperatingReportProjection.withoutLedger(promptSnapshot);
             var modelInput = codec.modelInput(promptSnapshot);
-            final OperatingReportSnapshot modelSnapshot = modelInput.snapshot();
             stage=OperatingReportSnapshot.Failure.MODEL_UNAVAILABLE;
             String system = message(language, "prompt.system", language);
             String prompt = message(language, "prompt.user");
@@ -131,13 +130,14 @@ public class OperatingReportGenerator {
             List<OperatingReportSnapshot.Insight> insights;
             if (automatic) {
                 var identity = PythonAnalysisIdentity.forJob(context.factoryId());
-                insights = resultCache == null ? requestInsights(identity, redacted, modelSnapshot, language)
+                insights = resultCache == null ? requestInsights(identity, redacted, modelInput, language)
                         : resultCache.reuse("operating-report", identity,
-                                List.of(system, prompt, redacted.text(0), redacted.text(1), message(language, "prompt.retry", language)),
+                                List.of(system, prompt, redacted.text(0), redacted.text(1), message(language, "prompt.retry", language),
+                                        new java.util.TreeMap<>(modelInput.ids()).toString()),
                                 new TypeReference<List<OperatingReportSnapshot.Insight>>() {},
-                                () -> requestInsights(identity, redacted, modelSnapshot, language));
+                                () -> requestInsights(identity, redacted, modelInput, language));
             } else {
-                insights = requestInsights(null, redacted, snapshot, language);
+                insights = requestInsights(null, redacted, modelInput, language);
             }
             snapshot=snapshot.withInsights(insights).withAudit(context.audit("SUCCESS"));
             stage=OperatingReportSnapshot.Failure.GENERATION_FAILED;
@@ -163,26 +163,26 @@ public class OperatingReportGenerator {
     }
 
     private List<OperatingReportSnapshot.Insight> requestInsights(PythonAnalysisIdentity identity,
-            LlmEgressRedactor.Result redacted, OperatingReportSnapshot snapshot, String language) {
+            LlmEgressRedactor.Result redacted, OperatingReportModelInput input, String language) {
         String output = modelOutput(identity, redacted, "");
         try {
-            return parseInsights(output, snapshot, identity != null, language, redacted);
+            return parseInsights(output, input, identity != null, language, redacted);
         } catch (IllegalArgumentException firstReject) {
             log.warn("Operating report output rejected, retrying once: check={}", rejectionCode(firstReject));
             String retry = message(language, "prompt.retry", language);
-            return parseInsights(modelOutput(identity, redacted, retry), snapshot, identity != null,
+            return parseInsights(modelOutput(identity, redacted, retry), input, identity != null,
                     language, redacted);
         }
     }
 
     private List<OperatingReportSnapshot.Insight> parseInsights(String output,
-            OperatingReportSnapshot snapshot, boolean automatic, String language, LlmEgressRedactor.Result redacted) {
-        var insights = codec.parseModelOutput(output, snapshot);
+            OperatingReportModelInput input, boolean automatic, String language, LlmEgressRedactor.Result redacted) {
+        var insights = codec.parseModelOutput(output, input);
         if (automatic && insights.isEmpty()) {
             throw new OperatingReportCodec.InvalidOutput("no-insights");
         }
         if (!SupportedLocale.DEFAULT.equals(language)) {
-            var names = OperatingReportCodec.businessNames(snapshot.sections().stream()
+            var names = OperatingReportCodec.businessNames(input.snapshot().sections().stream()
                     .flatMap(section -> section.metrics().stream()).toList());
             for (var insight : insights) {
                 if (insight.kind() != OperatingReportSnapshot.InsightKind.NARRATIVE) continue;

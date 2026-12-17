@@ -14,6 +14,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /** All report surfaces use this projection; stored JSON is never an API report body. */
+@lombok.extern.slf4j.Slf4j
 @Component
 public class OperatingReportCodec {
     private final ObjectMapper mapper;
@@ -76,68 +77,112 @@ public class OperatingReportCodec {
     private static final java.util.regex.Pattern DIGITS = java.util.regex.Pattern.compile("\\p{N}+");
     private static final java.util.regex.Pattern CN_QUANTITY = java.util.regex.Pattern.compile("[一二两三四五六七八九十百千万亿]+(?:[成倍元万%％]|个点)|百分之");
 
+    /** 整份里不合格的单条不采用; 剩下合格的达到这个条数 (提示词要求的下限) 就用, 否则整份作废重问。 */
+    private static final int MIN_KEPT_CONCLUSIONS = 3;
+
     /**
      * 自由业务结论: 模型输出 {"conclusions":[{"text":"...","refs":["指标id"]}]}。
-     * 数字只能写成 {{指标id}} 占位 (读取时按真实指标值替换); 正文里任何裸数字 / 中文数量词一律拒收 (整份输出作废, 不静默删句)。
+     * 数字只能写成 {{指标id}} 占位 (读取时按真实指标值替换); 正文里带裸数字 / 中文数量词的那一条不采用, 并记一行日志。
      * 产品名等词语来自指标标签, 里面带的数字 (如「3号」) 允许原样出现。
      */
-    public List<OperatingReportSnapshot.Insight> parseConclusions(String raw, OperatingReportSnapshot snapshot) {
-        try {
-            if (raw == null || raw.length() > 65536) throw new IllegalArgumentException();
-            String json = raw.trim();
-            json = extractJson(json);
-            var root = mapper.readTree(json);
-            if (!root.isObject() || root.size() != 1 || !root.path("conclusions").isArray() || root.path("conclusions").size() > 8) throw new IllegalArgumentException();
-            Map<String, OperatingReportSnapshot.Metric> metrics = metricsById(snapshot);
-            var names = businessNames(metrics.values());
-            var sourceTokens = snapshot.sources().stream().map(OperatingReportSnapshot.SourceReceipt::endpoint)
-                    .filter(java.util.Objects::nonNull)
-                    .flatMap(path -> java.util.Arrays.stream(path.split("[^A-Za-z0-9_-]+")))
-                    .filter(token -> token.contains("-")).collect(Collectors.toSet());
-            List<OperatingReportSnapshot.Insight> result = new ArrayList<>();
-            for (var item : root.path("conclusions")) {
-                if (!item.isObject() || item.size() != 2 || !item.path("text").isTextual() || !item.path("refs").isArray()) throw new IllegalArgumentException();
-                String text = item.path("text").asText().strip();
-                if (text.isEmpty() || text.length() > 400) throw new IllegalArgumentException();
-                List<String> refs = new ArrayList<>();
-                for (var ref : item.path("refs")) { if (!ref.isTextual() || !metrics.containsKey(ref.asText())) throw new IllegalArgumentException(); refs.add(ref.asText()); }
-                var placeholders = PLACEHOLDER.matcher(text);
-                while (placeholders.find()) {
-                    String id = placeholders.group(1).trim();
-                    var metric = metrics.get(id);
-                    if (metric == null || metric.value() == null || !refs.contains(id)) throw new IllegalArgumentException("metric-reference");
-                }
-                String bare = PLACEHOLDER.matcher(text).replaceAll(" ");
-                if (bare.indexOf('{') >= 0 || bare.indexOf('}') >= 0) throw new IllegalArgumentException("placeholder");
-                bare = withoutNames(bare, names);
-                if (DIGITS.matcher(bare).find() || CN_QUANTITY.matcher(bare).find()
-                        || spelledQuantity(bare)) throw new IllegalArgumentException("literal-number");
-                if (DEV_TOKEN.matcher(bare).find() || sourceTokens.stream().anyMatch(bare::contains))
-                    throw new IllegalArgumentException("developer-token");
-                result.add(new OperatingReportSnapshot.Insight(OperatingReportSnapshot.InsightKind.NARRATIVE, null, null, text, List.copyOf(refs)));
+    private List<OperatingReportSnapshot.Insight> parseConclusions(com.fasterxml.jackson.databind.JsonNode root,
+            OperatingReportSnapshot snapshot, Map<String, OperatingReportSnapshot.Metric> metrics) {
+        if (root.size() != 1 || !root.path("conclusions").isArray()) throw new InvalidOutput("conclusion-root");
+        if (root.path("conclusions").size() > 8) throw new InvalidOutput("conclusion-count");
+        var names = businessNames(metrics.values());
+        var sourceTokens = snapshot.sources().stream().map(OperatingReportSnapshot.SourceReceipt::endpoint)
+                .filter(java.util.Objects::nonNull)
+                .flatMap(path -> java.util.Arrays.stream(path.split("[^A-Za-z0-9_-]+")))
+                .filter(token -> token.contains("-")).collect(Collectors.toSet());
+        List<OperatingReportSnapshot.Insight> result = new ArrayList<>();
+        List<InvalidOutput> rejected = new ArrayList<>();
+        for (var item : root.path("conclusions")) {
+            try {
+                result.add(conclusion(item, metrics, names, sourceTokens));
+            } catch (InvalidOutput rejection) {
+                rejected.add(rejection);
             }
-            return List.copyOf(result);
-        } catch (IllegalArgumentException rejection) {
-            // Only fixed rejection codes may be logged, never model text or JSON parser errors.
-            throw new InvalidOutput(switch (String.valueOf(rejection.getMessage())) {
-                case "placeholder", "literal-number", "developer-token", "metric-reference" -> rejection.getMessage();
-                default -> "conclusion-shape";
-            });
-        } catch (Exception exception) { throw new InvalidOutput("conclusion-json"); }
+        }
+        if (!rejected.isEmpty()) {
+            if (result.size() < MIN_KEPT_CONCLUSIONS) throw rejected.getFirst();
+            // Only fixed rejection codes may be logged, never model text.
+            log.warn("Operating report conclusions left out: kept={}, checks={}", result.size(),
+                    rejected.stream().map(Throwable::getMessage).toList());
+        }
+        return List.copyOf(result);
+    }
+
+    private static OperatingReportSnapshot.Insight conclusion(com.fasterxml.jackson.databind.JsonNode item,
+            Map<String, OperatingReportSnapshot.Metric> metrics, List<String> names, java.util.Set<String> sourceTokens) {
+        if (!item.isObject() || item.size() != 2 || !item.path("text").isTextual() || !item.path("refs").isArray())
+            throw new InvalidOutput("conclusion-fields");
+        String text = item.path("text").asText().strip();
+        if (text.isEmpty() || text.length() > 400) throw new InvalidOutput("conclusion-length");
+        var refs = new java.util.LinkedHashSet<String>();
+        for (var ref : item.path("refs")) {
+            var metric = ref.isTextual() ? metrics.get(ref.asText()) : null;
+            if (metric == null) throw new InvalidOutput("unknown-ref");
+            refs.add(metric.id());
+        }
+        var placeholders = PLACEHOLDER.matcher(text);
+        StringBuilder stored = new StringBuilder();
+        while (placeholders.find()) {
+            var metric = metrics.get(placeholders.group(1).trim());
+            if (metric == null || metric.value() == null) throw new InvalidOutput("metric-reference");
+            // refs decide which conclusions are hidden from a restricted reader, so they always cover the text.
+            refs.add(metric.id());
+            placeholders.appendReplacement(stored, java.util.regex.Matcher.quoteReplacement("{{" + metric.id() + "}}"));
+        }
+        placeholders.appendTail(stored);
+        String bare = PLACEHOLDER.matcher(text).replaceAll(" ");
+        if (bare.indexOf('{') >= 0 || bare.indexOf('}') >= 0) throw new InvalidOutput("placeholder");
+        bare = withoutNames(bare, names);
+        if (DIGITS.matcher(bare).find() || CN_QUANTITY.matcher(bare).find() || spelledQuantity(bare))
+            throw new InvalidOutput("literal-number");
+        if (DEV_TOKEN.matcher(bare).find() || sourceTokens.stream().anyMatch(bare::contains))
+            throw new InvalidOutput("developer-token");
+        return new OperatingReportSnapshot.Insight(OperatingReportSnapshot.InsightKind.NARRATIVE, null, null,
+                stored.toString(), List.copyOf(refs));
     }
 
     /** 新合同 conclusions 与旧合同 insights 都认 (旧合同仅为兼容既有调用与测试)。 */
     public List<OperatingReportSnapshot.Insight> parseModelOutput(String raw, OperatingReportSnapshot snapshot) {
+        return parseModelOutput(raw, snapshot, metricsById(snapshot));
+    }
+
+    /** The model answered with the short ids of {@code input}; the result carries the stored ids. */
+    List<OperatingReportSnapshot.Insight> parseModelOutput(String raw, OperatingReportModelInput input) {
+        var stored = metricsById(input.snapshot());
+        return parseModelOutput(raw, input.snapshot(), input.ids().entrySet().stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, entry -> stored.get(entry.getValue()))));
+    }
+
+    private List<OperatingReportSnapshot.Insight> parseModelOutput(String raw, OperatingReportSnapshot snapshot,
+            Map<String, OperatingReportSnapshot.Metric> metrics) {
+        if (raw != null && raw.length() > 65536) throw new InvalidOutput("output-length");
         try {
-            String json = raw == null ? "" : raw.trim();
-            json = extractJson(json);
-            var root = mapper.readTree(json);
+            var list = conclusionList(raw);
+            if (list != null) return parseConclusions(mapper.createObjectNode().set("conclusions", list), snapshot, metrics);
+            var root = mapper.readTree(extractJson(raw));
             if (root == null || root.isMissingNode()) throw new InvalidOutput("empty-output");
-            if (root.has("conclusions")) return parseConclusions(raw, snapshot);
+            if (root.has("conclusions")) return parseConclusions(root, snapshot, metrics);
         } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
             throw new InvalidOutput("invalid-json");
         }
         return parseInsights(raw, snapshot);
+    }
+
+    /** The model sometimes returns the conclusions array without its {"conclusions": ...} wrapper. Null when it did not. */
+    private com.fasterxml.jackson.databind.JsonNode conclusionList(String raw) {
+        int start = raw == null ? -1 : raw.indexOf('['), object = raw == null ? -1 : raw.indexOf('{');
+        int end = raw == null ? -1 : raw.lastIndexOf(']');
+        if (start < 0 || object < start || end < object) return null;
+        try {
+            var list = mapper.readTree(raw.substring(start, end + 1));
+            return list.isArray() && list.path(0).has("text") ? list : null;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException notAList) {
+            return null;
+        }
     }
 
     static final class InvalidOutput extends IllegalArgumentException {
