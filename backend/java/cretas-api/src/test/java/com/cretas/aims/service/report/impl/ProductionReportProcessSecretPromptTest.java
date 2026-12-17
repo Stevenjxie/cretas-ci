@@ -79,7 +79,22 @@ class ProductionReportProcessSecretPromptTest {
         ReflectionTestUtils.setField(service, "llmCostScope", scope);
         ReflectionTestUtils.setField(ai, "llmCostScope", scope);
         ReflectionTestUtils.setField(service, "arApReportProjection", mock(com.cretas.aims.service.report.ArApReportProjection.class));
+        ReflectionTestUtils.setField(service, "priceMaskResolver", mock(com.cretas.aims.security.PriceMaskResolver.class));
         return service;
+    }
+
+    @Test
+    void hiddenCostDoesNotReachAnomalyOrForecastGeneration() throws Exception {
+        var service = service(Set.of());
+        var resolver = mock(com.cretas.aims.security.PriceMaskResolver.class);
+        when(resolver.shouldMaskOperationalCost()).thenReturn(true);
+        ReflectionTestUtils.setField(service, "priceMaskResolver", resolver);
+        var anomalies = service.getAnomalyReport(FACTORY, LocalDate.now().minusDays(7), LocalDate.now());
+        assertThat(anomalies).containsKey("anomalies").doesNotContainKeys("aiAnalysis", "reasoningContent");
+        assertThat(anomalies.toString()).doesNotContain("totalCost").contains("totalOutput", "不显示成本金额");
+        assertThat(service.getForecastReport(FACTORY, "cost", 7)).containsEntry("amountsHidden", true)
+                .doesNotContainKeys("forecastData", "historicalSummary", "aiAnalysis");
+        verifyNoInteractions(python);
     }
 
     private String sentToModel() throws Exception {

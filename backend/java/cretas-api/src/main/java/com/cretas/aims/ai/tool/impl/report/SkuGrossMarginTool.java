@@ -230,9 +230,24 @@ public class SkuGrossMarginTool extends AbstractBusinessTool {
             data.put("charts", List.of(chart));
         }
         data.put("sortOrder", lowestFirst ? "lowest" : "highest");
-        return buildSimpleResult(buildMessage(shown, total, start, end, defaultPeriod, secret,
-                        replyShowsAmounts(context, MARGIN_AMOUNT_KEYS), replyShowsAmount(context, "costCoverage"), lowestFirst),
-                data);
+        boolean amounts = replyShowsAmounts(context, MARGIN_AMOUNT_KEYS);
+        boolean coverage = replyShowsAmount(context, "costCoverage");
+        String message = buildMessage(shown, total, start, end, defaultPeriod, secret, amounts, coverage, lowestFirst);
+        // execute() also returns the raw map before the chat formatter applies Rule 2b.
+        for (var item : shown) {
+            var realized = castMap(item.get("realized"));
+            if (!coverage) realized.put("costCoverage", null);
+            if (!amounts) {
+                for (String key : List.of("totalRevenue", "revenue", "cost", "grossProfit")) {
+                    realized.put(key, null);
+                }
+                var catalog = castMap(item.get("catalog"));
+                for (String key : List.of("price", "unitCost", "latestBatchUnitCost")) {
+                    catalog.replace(key, null);
+                }
+            }
+        }
+        return buildSimpleResult(message, data);
     }
 
     /**

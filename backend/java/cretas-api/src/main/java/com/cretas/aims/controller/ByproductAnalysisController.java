@@ -56,7 +56,7 @@ public class ByproductAnalysisController {
     private ApiResponse<Result> analysis(String factoryId, String reference, String version, boolean byBatch,
                                          String authorization) {
         return ApiResponse.success(costs.byproductAllocation(factoryId, reference, byBatch,
-                policies.resolve(factoryId, parseVersion(version)), prices.shouldMaskPrice(authorization)));
+                policies.resolve(factoryId, parseVersion(version)), prices.shouldMaskOperationalCost(authorization)));
     }
 
     private static Long parseVersion(String value) {

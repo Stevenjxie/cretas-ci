@@ -61,14 +61,16 @@ public class FinanceLiquidityTool extends AbstractBusinessTool {
         Map<String, Object> result = new HashMap<>();
         result.put("ratioType", "LIQUIDITY");
         result.put("period", startDate + " 至 " + endDate);
-        // 金额与比率只看价格查看 (与 ROE / ROA / 杜邦 / #1801 利润表同口径)
+        // 价格查看控制比率入口，生产成本及其派生利润另按财务权限裁剪。
         if (!replyShowsPriceSpec(context, FinanceFigures.AMOUNT_SPEC)) {
             result.put("amountsHidden", true);
             result.put("message", FinanceFigures.amountsHiddenMessage("流动比率 / 速动比率", "流动资产、流动负债"));
             return result;
         }
 
-        Map<String, Object> finance = reportService.getFinanceReport(factoryId, startDate, endDate);
+        Map<String, Object> finance = FinanceFigures.ratioInputs(
+                reportService.getFinanceReport(factoryId, startDate, endDate),
+                replyShowsPriceSpec(context, com.cretas.aims.security.PriceFieldResponseAdvice.FINANCE_READ_PERMISSION));
         result.put("financeData", finance);
         FinanceFigures.sameVisibilityForAmounts(List.of("currentAssets", "currentLiabilities", "inventory", "currentRatio", "quickRatio"));
 

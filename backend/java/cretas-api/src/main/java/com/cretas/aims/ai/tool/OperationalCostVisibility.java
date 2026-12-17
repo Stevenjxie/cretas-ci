@@ -37,6 +37,12 @@ public final class OperationalCostVisibility {
         return result;
     }
 
+    public static Map<String, Object> publicKpi(Map<String, Object> kpi) {
+        var visible = new LinkedHashMap<>(kpi);
+        visible.remove("cost");
+        return visible;
+    }
+
     public static String notice() {
         String language = RequestLocaleContext.currentLanguage();
         return switch (language) {

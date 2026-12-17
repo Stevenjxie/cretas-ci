@@ -66,6 +66,12 @@ class WageCostSummaryToolTest {
         when(wageCalculationRepository.findByFactoryIdAndPeriodMonth(
                 anyString(), any(LocalDate.class))).thenReturn(List.of(w1, w2));
 
+        var prices = org.mockito.Mockito.mock(com.cretas.aims.security.PriceFieldResponseAdvice.class);
+        injectField(tool, "priceView", prices);
+        String hidden = tool.execute(com.cretas.aims.ai.dto.ToolCall.of("t", tool.getToolName(), "{}"), ctx());
+        assertTrue(hidden.contains("金额按权限不显示"));
+        for (String amount : List.of("3000", "4000", "7500", "500")) assertFalse(hidden.contains(amount));
+        when(prices.showsKey(any(), anyString())).thenReturn(true);
         Map<String, Object> result = invoke("doExecute", FACTORY_ID,
                 Map.of("year", 2026, "month", 5), ctx());
         Map<String, Object> data = (Map<String, Object>) result.get("data");

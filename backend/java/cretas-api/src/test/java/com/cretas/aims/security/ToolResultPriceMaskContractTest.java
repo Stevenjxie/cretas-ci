@@ -151,13 +151,19 @@ class ToolResultPriceMaskContractTest {
     void registeredBatchCostProjectionRetainsNonPriceColumnsAndHonorsOuterDenial() throws Exception {
         var data = Map.of("batchId", "PB-1", "workerCount", 12, "costData", Map.of("unitCost", 9, "laborCost", 108));
         try (var restricted = PriceSensitiveContext.scopedSpecs(java.util.Set.of(
-                PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION))) {
+                PriceFieldResponseAdvice.FINANCE_READ_PERMISSION))) {
             var hidden = mapper.readTree(ToolResultPriceMask.writeSuccess(mapper, "processing_batch_detail", data,
                     spec -> true));
             assertThat(hidden.at("/data/costData/unitCost").isNull()).isTrue();
             assertThat(hidden.at("/data/costData/laborCost").isNull()).isTrue();
             assertThat(hidden.at("/data/batchId").asText()).isEqualTo("PB-1");
             assertThat(hidden.at("/data/workerCount").asInt()).isEqualTo(12);
+        }
+        try (var priceOnlyRestricted = PriceSensitiveContext.scopedSpecs(java.util.Set.of(
+                PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION))) {
+            var financeAllowed = mapper.readTree(ToolResultPriceMask.writeSuccess(mapper, "processing_batch_detail", data,
+                    spec -> true));
+            assertThat(financeAllowed.at("/data/costData/laborCost").intValue()).isEqualTo(108);
         }
         var allowed = mapper.readTree(ToolResultPriceMask.writeSuccess(mapper, "processing_batch_detail", data,
                 spec -> true));
