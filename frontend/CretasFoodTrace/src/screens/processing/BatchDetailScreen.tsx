@@ -2,7 +2,7 @@ import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState } from 'react';
 import { View, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, FlatList } from 'react-native';
 import { Text, Appbar, Divider, ActivityIndicator, IconButton, Menu, SegmentedButtons, Surface } from 'react-native-paper';
-import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
+import { CommonActions, useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
 import { useTranslation } from 'react-i18next';
 import { isAxiosError } from 'axios';
 import { ProcessingScreenProps } from '../../types/navigation';
@@ -29,6 +29,8 @@ export default function BatchDetailScreen() {
   const navigation = useNavigation<BatchDetailScreenProps['navigation']>();
   const route = useRoute<BatchDetailScreenProps['route']>();
   const { batchId, readonly } = route.params;
+  // Only the workshop stack registers this write route. Other stacks share this screen.
+  const canIssueHere = !readonly && navigation.getState().routeNames.some(name => String(name) === 'MaterialConsumption');
 
   // 扩展类型以包含后端可能返回的额外字段
   interface ExtendedBatch extends ProcessingBatch {
@@ -505,6 +507,16 @@ export default function BatchDetailScreen() {
         <NeoCard style={styles.card} padding="m">
           <Text variant="titleMedium" style={styles.sectionTitle}>快捷操作</Text>
           <View style={styles.actionGrid}>
+            {canIssueHere && batch.status?.toUpperCase() === 'IN_PROGRESS' && (
+              <NeoButton
+                variant="outline"
+                style={styles.actionButton}
+                onPress={() => navigation.dispatch(CommonActions.navigate('MaterialConsumption', { batchId: String(batch.id) }))}
+                icon="package-down"
+              >
+                {t('workshop:materialIssue.title')}
+              </NeoButton>
+            )}
             <Menu
               visible={qualityMenuVisible}
               onDismiss={() => setQualityMenuVisible(false)}

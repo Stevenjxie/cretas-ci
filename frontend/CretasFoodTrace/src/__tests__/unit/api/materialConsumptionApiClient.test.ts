@@ -85,7 +85,7 @@ describe('materialConsumptionApiClient', () => {
     it('transforms summary with correct variance calculation', async () => {
       const rawData = {
         items: [
-          { materialTypeName: 'Flour', plannedQty: 100, actualQty: 110 },
+          { materialTypeId: 'flour-id', materialTypeName: 'Flour', plannedQty: 100, actualQty: 110 },
           { materialTypeName: 'Sugar', plannedQty: 50, actualQty: 45 },
         ],
         totalPlannedCost: 800,
@@ -96,6 +96,7 @@ describe('materialConsumptionApiClient', () => {
 
       const result = await materialConsumptionApiClient.getBatchConsumptionSummary('B1');
       expect(result.success).toBe(true);
+      expect(result.data.materials[0].materialTypeId).toBe('flour-id');
       // variance = actual - planned
       expect(result.data.materials[0].variance).toBe(10);  // 110 - 100
       expect(result.data.materials[1].variance).toBe(-5);   // 45 - 50
