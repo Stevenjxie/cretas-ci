@@ -24,5 +24,6 @@ public class MaterialIssueRequest {
     @Column(name = "result_json", columnDefinition = "text")
     private String resultJson;
     @Column(name = "created_at", nullable = false)
+    @org.hibernate.annotations.ColumnDefault("CURRENT_TIMESTAMP")
     private LocalDateTime createdAt;
 }
