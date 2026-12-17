@@ -11,11 +11,27 @@ try {
     $bad = !$state -or $state.sha -cne $Sha -or $expected.sha -cne $Sha
     foreach ($name in $StagePorts.Keys) {
         $port = $StagePorts[$name]
-        $process = if ($state.processes.$name) { Get-StageProcess $state.processes.$name }
-        $owners = @($listeners | Where-Object LocalPort -eq $port)
-        $owned = $process -and $owners.Count -eq 1 -and $owners[0].LocalAddress -eq '127.0.0.1' -and
-            $owners[0].OwningProcess -eq $process.Id
-        $healthy = $owned -and (Test-StageHealth $name $Sha)
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $probes = 0
+        $componentListeners = $listeners
+        while ($true) {
+            $process = if ($state.processes.$name) { Get-StageProcess $state.processes.$name }
+            $owners = @($componentListeners | Where-Object LocalPort -eq $port)
+            $owned = $process -and $owners.Count -eq 1 -and $owners[0].LocalAddress -eq '127.0.0.1' -and
+                $owners[0].OwningProcess -eq $process.Id
+            $healthy = $false
+            if (!$owned) { break }
+            # Reserve the full 4s Test-StageHealth timeout within the 60s warmup budget.
+            if ($probes -gt 0 -and $timer.Elapsed.TotalSeconds -gt 56) { break }
+            $probes++
+            $healthy = Test-StageHealth $name $Sha
+            if ($healthy -or $name -ne 'python' -or $timer.Elapsed.TotalSeconds + 2 -gt 56) { break }
+            Start-Sleep -Seconds 2
+            $componentListeners = Get-NetTCPConnection -State Listen
+        }
+        if ($name -eq 'python') {
+            Write-Host "python probes=$probes elapsedMs=$($timer.ElapsedMilliseconds)"
+        }
         Write-Host "$name $($StageHealth[$name]) listenerOwned=$owned health=$healthy pid=$($process.Id) RSSMiB=$([int]($process.WorkingSet64/1MB))"
         if (!$healthy) { $bad = $true }
     }
