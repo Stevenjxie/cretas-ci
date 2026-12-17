@@ -254,6 +254,19 @@ class OperatingReportSecretMaskContractTest {
         assertThat(owner).hasSize(3).anySatisfy(i -> assertThat(i.metricId()).contains("." + SECRET + "."));
     }
 
+    /** Restricted readers get a re-built snapshot; it must still say that conclusions were left out. */
+    @Test
+    void theLeftOutNoticeSurvivesMaskingAndLedgerRemoval() {
+        OperatingReportProjection projection = new OperatingReportProjection(codec);
+        ReflectionTestUtils.setField(projection, "secretScope", protectedScope());
+        for (AuthenticatedActor reader : List.of(sameFactoryUser(), owner())) {
+            try (var ignored = as(reader)) {
+                var shown = projection.maskForCaller(withInsightsOnSecretAndNormal().withOmittedConclusions(2), FACTORY);
+                assertThat(codec.render(shown, true)).contains("有 2 条 AI 结论未通过数据核对，已省略。");
+            }
+        }
+    }
+
     @Test
     void theMarginSummaryIsLeftAsIsUntilTheOwnerRulesButTheSwitchMasksExactlyTheCostDerivedTotals() {
         // 现状: 汇总不遮 (待 Steve 裁定 M3); 开关是一处常量, 打开时只遮由成本算出的三项
