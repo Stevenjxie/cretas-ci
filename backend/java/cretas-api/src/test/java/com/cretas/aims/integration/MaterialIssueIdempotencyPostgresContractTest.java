@@ -149,6 +149,7 @@ class MaterialIssueIdempotencyPostgresContractTest {
         MvcResult first = submit(mvc, f, "same", 1), replay = submit(mvc, f, "same", 1);
         assertThat(first.getResponse().getStatus()).isEqualTo(200);
         assertThat(replay.getResponse().getStatus()).isEqualTo(200);
+        counts(f, 1, 1);
         assertThat(replay.getResponse().getContentAsString()).isEqualTo(first.getResponse().getContentAsString());
         assertThat(submit(mvc, f, "same", 2).getResponse().getStatus()).isEqualTo(409);
         counts(f, 1, 1);
@@ -165,8 +166,8 @@ class MaterialIssueIdempotencyPostgresContractTest {
             MvcResult first = a.get(60, TimeUnit.SECONDS), second = b.get(60, TimeUnit.SECONDS);
             assertThat(first.getResponse().getStatus()).isEqualTo(200);
             assertThat(second.getResponse().getStatus()).isEqualTo(200);
-            assertThat(second.getResponse().getContentAsString()).isEqualTo(first.getResponse().getContentAsString());
             counts(f, 1, 1);
+            assertThat(second.getResponse().getContentAsString()).isEqualTo(first.getResponse().getContentAsString());
         } finally { pool.shutdownNow(); }
     }
 
