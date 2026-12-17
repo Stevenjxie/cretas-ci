@@ -141,6 +141,32 @@ class OperatingReportLocaleContractTest {
         }
     }
 
+    /** A report that lost conclusions to the checks must say so to the reader, not only in the log. */
+    @Test
+    void readersAreToldHowManyConclusionsWereLeftOut() throws Exception {
+        var notices = Map.of("zh-CN", "有 2 条 AI 结论未通过数据核对，已省略。",
+                "en-US", "AI conclusions left out because they failed the data check: 2.",
+                "it-IT", "Conclusioni AI omesse perché non hanno superato la verifica dei dati: 2.");
+        for (Fixture fixture : FIXTURES) {
+            String good = fixture.prefix() + "{{sales.taxed}}", bad = fixture.prefix() + fixture.badNumber();
+            List<String> refs = List.of("sales.taxed");
+            var partial = reply(fixture, List.of(Map.of("text", good, "refs", refs), Map.of("text", bad, "refs", refs),
+                    Map.of("text", good, "refs", refs), Map.of("text", bad, "refs", refs), Map.of("text", good, "refs", refs)));
+            String shown = projection.detail(partial, true).getReportAnalysis();
+            String notice = notices.get(fixture.language());
+            assertEquals(1, shown.lines().filter(notice::equals).count(), shown);
+            assertFalse(shown.contains(fixture.badNumber()), shown);
+            assertTrue(new PDFTextStripper().getText(PDDocument.load(new OperatingReportExporter()
+                    .pdf(shown, fixture.title(), fixture.language()))).replaceAll("\\s+", "").contains(notice.replace(" ", "")));
+            assertFalse(projection.detail(partial, false).getAnalysis().contains(notice));
+
+            var complete = generate(fixture, good, refs);
+            String words = notice.substring(notice.startsWith("有") ? 4 : 0, notice.length() - 3);
+            assertFalse(projection.detail(complete, true).getReportAnalysis().contains(words), "no notice when nothing was left out");
+            assertFalse(complete.getAnalysisText().contains("omittedConclusions"));
+        }
+    }
+
     @Test
     void historicalBodyWithNoSavedLocaleRemainsChineseAndKeepsItsNarrative() throws Exception {
         var report = generate(FIXTURES.getFirst(), "继续跟进{{sales.taxed}}。", List.of("sales.taxed"));
@@ -169,6 +195,10 @@ class OperatingReportLocaleContractTest {
     }
 
     private AIAnalysisResult generate(Fixture fixture, String text, List<String> refs) throws Exception {
+        return reply(fixture, List.of(Map.of("text", text, "refs", refs)));
+    }
+
+    private AIAnalysisResult reply(Fixture fixture, List<Map<String, Object>> conclusions) throws Exception {
         var factories = mock(FactoryRepository.class);
         var factory = new Factory();
         factory.setId(FACTORY);
@@ -189,7 +219,7 @@ class OperatingReportLocaleContractTest {
             return result;
         });
         var model = mock(PythonLLMClient.class);
-        String reply = mapper.writeValueAsString(Map.of("conclusions", List.of(Map.of("text", text, "refs", refs))));
+        String reply = mapper.writeValueAsString(Map.of("conclusions", conclusions));
         // Like the real model, the stub copies the id shown next to the figure in the prompt.
         when(model.chat(anyString(), anyString())).thenAnswer(call -> {
             var shown = Pattern.compile("\"id\":\"(m\\d+)\",\"label\":\"含税销售额\"").matcher(call.getArgument(1, String.class));

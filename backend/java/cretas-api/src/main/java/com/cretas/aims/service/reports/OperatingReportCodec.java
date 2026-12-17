@@ -82,10 +82,12 @@ public class OperatingReportCodec {
 
     /**
      * 自由业务结论: 模型输出 {"conclusions":[{"text":"...","refs":["指标id"]}]}。
-     * 数字只能写成 {{指标id}} 占位 (读取时按真实指标值替换); 正文里带裸数字 / 中文数量词的那一条不采用, 并记一行日志。
+     * 数字只能写成 {{指标id}} 占位 (读取时按真实指标值替换); 正文里带裸数字 / 中文数量词的那一条不采用, 记一行日志, 并在报告里写明省略了几条。
      * 产品名等词语来自指标标签, 里面带的数字 (如「3号」) 允许原样出现。
      */
-    private List<OperatingReportSnapshot.Insight> parseConclusions(com.fasterxml.jackson.databind.JsonNode root,
+    record Conclusions(List<OperatingReportSnapshot.Insight> insights, int omitted) { }
+
+    private Conclusions parseConclusions(com.fasterxml.jackson.databind.JsonNode root,
             OperatingReportSnapshot snapshot, Map<String, OperatingReportSnapshot.Metric> metrics) {
         if (root.size() != 1 || !root.path("conclusions").isArray()) throw new InvalidOutput("conclusion-root");
         if (root.path("conclusions").size() > 8) throw new InvalidOutput("conclusion-count");
@@ -109,7 +111,7 @@ public class OperatingReportCodec {
             log.warn("Operating report conclusions left out: kept={}, checks={}", result.size(),
                     rejected.stream().map(Throwable::getMessage).toList());
         }
-        return List.copyOf(result);
+        return new Conclusions(List.copyOf(result), rejected.size());
     }
 
     private static OperatingReportSnapshot.Insight conclusion(com.fasterxml.jackson.databind.JsonNode item,
@@ -147,17 +149,17 @@ public class OperatingReportCodec {
 
     /** 新合同 conclusions 与旧合同 insights 都认 (旧合同仅为兼容既有调用与测试)。 */
     public List<OperatingReportSnapshot.Insight> parseModelOutput(String raw, OperatingReportSnapshot snapshot) {
-        return parseModelOutput(raw, snapshot, metricsById(snapshot));
+        return parseModelOutput(raw, snapshot, metricsById(snapshot)).insights();
     }
 
     /** The model answered with the short ids of {@code input}; the result carries the stored ids. */
-    List<OperatingReportSnapshot.Insight> parseModelOutput(String raw, OperatingReportModelInput input) {
+    Conclusions parseModelOutput(String raw, OperatingReportModelInput input) {
         var stored = metricsById(input.snapshot());
         return parseModelOutput(raw, input.snapshot(), input.ids().entrySet().stream()
                 .collect(Collectors.toMap(Map.Entry::getKey, entry -> stored.get(entry.getValue()))));
     }
 
-    private List<OperatingReportSnapshot.Insight> parseModelOutput(String raw, OperatingReportSnapshot snapshot,
+    private Conclusions parseModelOutput(String raw, OperatingReportSnapshot snapshot,
             Map<String, OperatingReportSnapshot.Metric> metrics) {
         if (raw != null && raw.length() > 65536) throw new InvalidOutput("output-length");
         try {
@@ -169,7 +171,7 @@ public class OperatingReportCodec {
         } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
             throw new InvalidOutput("invalid-json");
         }
-        return parseInsights(raw, snapshot);
+        return new Conclusions(parseInsights(raw, snapshot), 0);
     }
 
     /** The model sometimes returns the conclusions array without its {"conclusions": ...} wrapper. Null when it did not. */
@@ -317,6 +319,8 @@ public class OperatingReportCodec {
                 any = true;
             }
             if (!any) text.append(message(language, "noFindings"));
+            if (snapshot.omittedConclusions() != null)
+                text.append('\n').append(message(language, "omittedConclusions", snapshot.omittedConclusions()));
             appendFollowUp(text, snapshot, metrics);
         } else text.append(message(language, "priceMask"));
         return text.toString();

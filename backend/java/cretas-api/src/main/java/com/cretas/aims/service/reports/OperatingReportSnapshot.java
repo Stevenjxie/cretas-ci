@@ -7,20 +7,26 @@ import java.util.List;
 public record OperatingReportSnapshot(
         String schema, Status status, String reportType, String periodStart, String periodEnd,
         String fetchedAt, List<SourceReceipt> sources, List<Section> sections,
-        List<Insight> insights, Failure failure, AuditReceipt audit) {
+        List<Insight> insights, Failure failure, AuditReceipt audit,
+        /* Model conclusions that failed a check and were left out; absent when none (and in older reports). */
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        Integer omittedConclusions) {
     public OperatingReportSnapshot(String schema, Status status, String reportType, String periodStart, String periodEnd,
                                    String fetchedAt, List<SourceReceipt> sources, List<Section> sections,
                                    List<Insight> insights, Failure failure) {
-        this(schema,status,reportType,periodStart,periodEnd,fetchedAt,sources,sections,insights,failure,null);
+        this(schema,status,reportType,periodStart,periodEnd,fetchedAt,sources,sections,insights,failure,null,null);
     }
     public OperatingReportSnapshot withAudit(AuditReceipt receipt) {
-        return new OperatingReportSnapshot(schema,status,reportType,periodStart,periodEnd,fetchedAt,sources,sections,insights,failure,receipt);
+        return new OperatingReportSnapshot(schema,status,reportType,periodStart,periodEnd,fetchedAt,sources,sections,insights,failure,receipt,omittedConclusions);
     }
     OperatingReportSnapshot withSections(List<Section> selected) {
-        return new OperatingReportSnapshot(schema,status,reportType,periodStart,periodEnd,fetchedAt,sources,selected,insights,failure,audit);
+        return new OperatingReportSnapshot(schema,status,reportType,periodStart,periodEnd,fetchedAt,sources,selected,insights,failure,audit,omittedConclusions);
     }
     public OperatingReportSnapshot withInsights(List<Insight> selection) {
-        return new OperatingReportSnapshot(schema,status,reportType,periodStart,periodEnd,fetchedAt,sources,sections,selection,failure,audit);
+        return new OperatingReportSnapshot(schema,status,reportType,periodStart,periodEnd,fetchedAt,sources,sections,selection,failure,audit,omittedConclusions);
+    }
+    OperatingReportSnapshot withOmittedConclusions(int count) {
+        return new OperatingReportSnapshot(schema,status,reportType,periodStart,periodEnd,fetchedAt,sources,sections,insights,failure,audit,count > 0 ? count : null);
     }
     public record AuditReceipt(String principalType,String principalId,String factoryId,String runId,
                                String correlationId,String purpose,String scopedCapability,String outcome) { }

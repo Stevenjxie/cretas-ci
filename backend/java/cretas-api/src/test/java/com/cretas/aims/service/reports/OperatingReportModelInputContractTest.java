@@ -100,7 +100,7 @@ class OperatingReportModelInputContractTest {
         String stored = model.ids().get(shortId);
         assertTrue(stored.contains("-000000000299:"), stored);
 
-        var insight = codec.parseModelOutput("{\"conclusions\":[{\"text\":\"物料299 占用 {{" + shortId + "}}，先消化库存\",\"refs\":[\"" + shortId + "\"]}]}", model).getFirst();
+        var insight = codec.parseModelOutput("{\"conclusions\":[{\"text\":\"物料299 占用 {{" + shortId + "}}，先消化库存\",\"refs\":[\"" + shortId + "\"]}]}", model).insights().getFirst();
         assertEquals("物料299 占用 {{" + stored + "}}，先消化库存", insight.text());
         assertEquals(List.of(stored), insight.refs());
         for (String bad : List.of("看 {{m9999}}", "看 " + shortId)) {

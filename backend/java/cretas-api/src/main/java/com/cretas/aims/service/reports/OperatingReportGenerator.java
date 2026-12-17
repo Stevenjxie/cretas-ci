@@ -127,19 +127,19 @@ public class OperatingReportGenerator {
             if(redacted.refused())throw new IllegalStateException("Operating report prompt could not be redacted");
             // Existing configured application model client; no process, credential or provider override.
             stage=OperatingReportSnapshot.Failure.MODEL_OUTPUT_INVALID;
-            List<OperatingReportSnapshot.Insight> insights;
+            OperatingReportCodec.Conclusions conclusions;
             if (automatic) {
                 var identity = PythonAnalysisIdentity.forJob(context.factoryId());
-                insights = resultCache == null ? requestInsights(identity, redacted, modelInput, language)
+                conclusions = resultCache == null ? requestInsights(identity, redacted, modelInput, language)
                         : resultCache.reuse("operating-report", identity,
                                 List.of(system, prompt, redacted.text(0), redacted.text(1), message(language, "prompt.retry", language),
                                         new java.util.TreeMap<>(modelInput.ids()).toString()),
-                                new TypeReference<List<OperatingReportSnapshot.Insight>>() {},
+                                new TypeReference<OperatingReportCodec.Conclusions>() {},
                                 () -> requestInsights(identity, redacted, modelInput, language));
             } else {
-                insights = requestInsights(null, redacted, modelInput, language);
+                conclusions = requestInsights(null, redacted, modelInput, language);
             }
-            snapshot=snapshot.withInsights(insights).withAudit(context.audit("SUCCESS"));
+            snapshot=snapshot.withInsights(conclusions.insights()).withOmittedConclusions(conclusions.omitted()).withAudit(context.audit("SUCCESS"));
             stage=OperatingReportSnapshot.Failure.GENERATION_FAILED;
             if (retryId != null) return store.replaceBusyDaily(context.factoryId(), retryId, snapshot);
             return store.save(context.factoryId(),snapshot,automatic);
@@ -162,7 +162,7 @@ public class OperatingReportGenerator {
         }
     }
 
-    private List<OperatingReportSnapshot.Insight> requestInsights(PythonAnalysisIdentity identity,
+    private OperatingReportCodec.Conclusions requestInsights(PythonAnalysisIdentity identity,
             LlmEgressRedactor.Result redacted, OperatingReportModelInput input, String language) {
         String output = modelOutput(identity, redacted, "");
         try {
@@ -175,9 +175,10 @@ public class OperatingReportGenerator {
         }
     }
 
-    private List<OperatingReportSnapshot.Insight> parseInsights(String output,
+    private OperatingReportCodec.Conclusions parseInsights(String output,
             OperatingReportModelInput input, boolean automatic, String language, LlmEgressRedactor.Result redacted) {
-        var insights = codec.parseModelOutput(output, input);
+        var conclusions = codec.parseModelOutput(output, input);
+        var insights = conclusions.insights();
         if (automatic && insights.isEmpty()) {
             throw new OperatingReportCodec.InvalidOutput("no-insights");
         }
@@ -193,7 +194,7 @@ public class OperatingReportGenerator {
                 }
             }
         }
-        return insights;
+        return conclusions;
     }
 
     private static final java.util.regex.Pattern HAN = java.util.regex.Pattern.compile("\\p{IsHan}");
