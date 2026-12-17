@@ -617,6 +617,62 @@ class SmartBiAnalysisVersionContractTest {
         verify(reportStore, times(3)).save(eq(FACTORY), any(), eq(true));
     }
 
+    /**
+     * The scheduled report goes through the result cache. With the application's own JSON settings, the second run
+     * must be answered from the stored text alone: a result that cannot be read back would ask the model again.
+     */
+    @Test
+    void scheduledReportIsReadBackFromTheCacheWithTheProductionJsonSettings() throws Exception {
+        var settings = new java.util.Properties();
+        try (var file = getClass().getResourceAsStream("/application-pg-prod.properties")) {
+            settings.load(file);
+        }
+        String[] jackson = settings.stringPropertyNames().stream().filter(name -> name.startsWith("spring.jackson."))
+                .map(name -> name + "=" + settings.getProperty(name)).toArray(String[]::new);
+        assertThat(jackson).hasSizeGreaterThan(3);
+        new org.springframework.boot.test.context.runner.ApplicationContextRunner()
+                .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(
+                        org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration.class))
+                .withUserConfiguration(com.cretas.aims.config.EnumCoercionJacksonConfig.class,
+                        com.cretas.aims.config.PriceSensitiveJacksonConfig.class)
+                .withPropertyValues(jackson).run(context -> {
+            var appMapper = context.getBean(ObjectMapper.class);
+            var factory = factory(FACTORY);
+            when(factories.findById(FACTORY)).thenReturn(Optional.of(factory));
+            var collector = mock(OperatingReportCollector.class);
+            when(collector.collect(any(), eq("daily"), any(), any())).thenAnswer(call -> new OperatingReportAssembler.Input(
+                    "daily", call.getArgument(2), call.getArgument(2), cacheTime.toString(), List.of(),
+                    Map.of("summary", Map.of("orderCount", 3)), Map.of(), Map.of(),
+                    Map.of(), Map.of(), Map.of(), List.of(), Map.of(), List.of(), Map.of()));
+            var codec = new OperatingReportCodec(appMapper);
+            List<OperatingReportSnapshot> saved = new java.util.ArrayList<>();
+            var reportStore = mock(OperatingReportStore.class);
+            when(reportStore.save(eq(FACTORY), any(), eq(true))).thenAnswer(call -> {
+                saved.add(call.getArgument(1));
+                var report = new AIAnalysisResult();
+                report.setAnalysisText(codec.encode(call.getArgument(1)));
+                return report;
+            });
+            var generator = new OperatingReportGenerator(factories, mock(PermissionService.class), collector,
+                    new OperatingReportAssembler(), codec, reportStore, model, mock(AIReportPromptConfigRepository.class));
+            ReflectionTestUtils.setField(generator, "resultCache", cache(appMapper));
+
+            String good = "{\"text\":\"先核对销售订单\",\"refs\":[\"m1\"]}", bad = "{\"text\":\"成本涨了三成\",\"refs\":[\"m1\"]}";
+            enqueueModel("{\"conclusions\":[" + String.join(",", good, bad, good, bad, good) + "]}", "stop");
+            var day = java.time.LocalDate.of(2026, 12, 18);
+            generator.scheduled(FACTORY, "daily", day, day);
+            assertThat(store).hasSize(1);
+            generator.scheduled(FACTORY, "daily", day, day);
+
+            assertThat(python.getRequestCount()).as("the second report comes from the cache").isEqualTo(1);
+            assertThat(saved).hasSize(2).allSatisfy(report -> {
+                assertThat(report.insights()).hasSize(3);
+                assertThat(report.omittedConclusions()).isEqualTo(2);
+            });
+            assertThat(saved.getLast().insights()).isEqualTo(saved.getFirst().insights());
+        });
+    }
+
     @Test
     void legacyDailySchedulerForwardsSystemAndDoesNotSaveIncompletePythonResults() throws Exception {
         var factory = factory(FACTORY);
