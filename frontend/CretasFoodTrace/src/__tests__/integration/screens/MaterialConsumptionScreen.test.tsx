@@ -46,9 +46,45 @@ it('submits the changed lot through processingApiClient as a one-element JSON ar
     await waitFor(() => expect(http.history.post).toHaveLength(1));
     const item = { materialBatchId: 'B', quantity: 3 };
     expect(record).toHaveBeenCalledTimes(1);
-    expect(record).toHaveBeenCalledWith('42', item);
+    expect(record).toHaveBeenCalledWith('42', item, undefined, expect.any(String));
     expect(http.history.post[0]!.url).toBe(path + '/material-consumption');
     expect(JSON.parse(http.history.post[0]!.data)).toStrictEqual([item]);
+  } finally {
+    record.mockRestore();
+    resetApiMock(http);
+  }
+});
+
+it('reuses the key after a timeout and replaces it after an edit and success', async () => {
+  const http = createApiMock();
+  const path = '/api/mobile/CRETAS_2024_001/processing/batches/42';
+  http.onGet(path).reply(200, { success: true, data: {
+    productTypeId: 'product', selectedBomRecipeIdsByProduct: { product: 'recipe' }, plannedQuantity: 5,
+  } });
+  http.onPost(path + '/material-consumption').timeoutOnce();
+  http.onPost(path + '/material-consumption').timeoutOnce();
+  http.onPost(path + '/material-consumption').reply(200, { success: true });
+  const record = jest.spyOn(processingApiClient, 'recordMaterialConsumption');
+  try {
+    const view = render(<MaterialConsumptionScreen />);
+    fireEvent.press(await view.findByText('Bag (pc)'));
+    const quantity = await view.findByPlaceholderText('materialIssue.quantity');
+    fireEvent.changeText(quantity, '3');
+    fireEvent.press(view.getByText('materialIssue.confirm'));
+    fireEvent.press(await view.findByText('common.retry'));
+    await waitFor(() => expect(http.history.post).toHaveLength(2));
+    await view.findByText('materialIssue.failed');
+    expect(record.mock.calls[1]?.[3]).toBe(record.mock.calls[0]?.[3]);
+    fireEvent.changeText(quantity, '4');
+    fireEvent.press(view.getByText('common.retry'));
+    await waitFor(() => expect(http.history.post).toHaveLength(3));
+    expect(record.mock.calls[2]?.[3]).not.toBe(record.mock.calls[1]?.[3]);
+    fireEvent.press(await view.findByText('Bag (pc)'));
+    fireEvent.changeText(await view.findByPlaceholderText('materialIssue.quantity'), '2');
+    fireEvent.press(view.getByText('materialIssue.confirm'));
+    await waitFor(() => expect(http.history.post).toHaveLength(4));
+    expect(record.mock.calls[3]?.[3]).not.toBe(record.mock.calls[2]?.[3]);
+    expect(http.history.post[0]?.headers?.['Idempotency-Key']).toBe(record.mock.calls[0]?.[3]);
   } finally {
     record.mockRestore();
     resetApiMock(http);
