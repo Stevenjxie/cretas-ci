@@ -15,6 +15,7 @@ import com.cretas.aims.service.yield.OrderCostBreakdownService;
 import com.cretas.aims.service.yield.YieldReportService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
@@ -42,11 +43,11 @@ class BatchCostFinanceContextContractTest {
         @Bean OrderCostBreakdownService costs() { return mock(OrderCostBreakdownService.class); }
         @Bean YieldReportService yield() { return mock(YieldReportService.class); }
         @Bean ProductionBatchRepository batches() { return mock(ProductionBatchRepository.class); }
-        @Bean FormalFinishedOutputScope scope() { return mock(FormalFinishedOutputScope.class); }
         @Bean ProductionBatchCostController controller(YieldReportService y, OrderCostBreakdownService c,
                 PriceMaskResolver r, ProductionBatchRepository b) { return new ProductionBatchCostController(y, c, r, b); }
     }
     @Autowired WebApplicationContext context;
+    @MockBean FormalFinishedOutputScope scope;
     @Autowired MobileService mobile;
     @Autowired UserRepository users;
     @Autowired PermissionService permissions;
