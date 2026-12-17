@@ -1188,6 +1188,11 @@ class FactoryDataPackageRestorePostgresContractTest {
                         + (scenario == CliScenario.SHARED_PRESENT ? ",('seed-two')" : ""));
             }
             if (scenario == CliScenario.FORGED_PROOF) {
+                if (postgresMajor == 13) {
+                    // Positive controls for both databases before testing the refusal.
+                    exec(targetMain, "SELECT 1");
+                    exec(targetSmartbi, "SELECT 1");
+                }
                 long before = targetSessions(cretasTarget, smartbiTarget);
                 Path forgedPackage = work.resolve("forged-export.zip");
                 forgeExternalReference(forgedPackage, packageFiles);
@@ -1507,6 +1512,18 @@ class FactoryDataPackageRestorePostgresContractTest {
     }
 
     private long targetSessions(String cretas, String smartbi) throws Exception {
+        if (serverMajor(source) == 13) {
+            Path log = Path.of(System.getenv("CRETAS_WORKFLOW_PG_OWNER_RECEIPT")).resolveSibling("postgres.log");
+            var sessions = Files.readAllLines(log).stream()
+                    .filter(line -> line.contains("connection authorized:")).toList();
+            long total = 0;
+            for (String database : List.of(cretas, smartbi)) {
+                long count = sessions.stream().filter(line -> line.contains("database=" + database)).count();
+                assertThat(count).as("logged positive control for %s", database).isPositive();
+                total += count;
+            }
+            return total;
+        }
         try (Connection conn = source.getConnection();
              var query = conn.prepareStatement("SELECT sum(sessions) FROM pg_stat_database WHERE datname IN (?, ?)")) {
             query.setString(1, cretas);

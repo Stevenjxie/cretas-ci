@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the opt-in restore cases on a fresh, owned PostgreSQL 17 cluster."""
+"""Run the opt-in restore cases on a fresh, owned PostgreSQL cluster."""
 from collections import Counter
 import json
 import os
@@ -48,8 +48,9 @@ def verify_report(path: Path) -> None:
 
 def run(pg_bin: Path, *, nightly_command=None) -> None:
     version = subprocess.check_output([pg_bin / "pg_config", "--version"], text=True).strip()
-    if not version.startswith("PostgreSQL 17."):
-        raise ValueError(f"PostgreSQL 17 is required: {version}")
+    major = os.environ.get("CRETAS_CI_PG_MAJOR", "17")
+    if major not in {"13", "17"} or not version.startswith(f"PostgreSQL {major}."):
+        raise ValueError(f"Unexpected PostgreSQL version for major {major}: {version}")
 
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -66,6 +67,12 @@ def run(pg_bin: Path, *, nightly_command=None) -> None:
             "--task-id", "factory-restore-cli", "--owner-thread-id", os.environ.get("GITHUB_RUN_ID", "local"),
         ], env=env, check=True)
         receipt = cluster / "ownership-receipt.json"
+        if major == "13":
+            # PG13 lacks pg_stat_database.sessions. Record even short-lived connections.
+            data = cluster / "data"
+            with (data / "postgresql.conf").open("a", encoding="utf-8") as config:
+                config.write("\nlog_connections=on\n")
+            subprocess.run([pg_bin / "pg_ctl", "-D", data, "reload"], check=True)
         user = json.loads(receipt.read_text(encoding="utf-8"))["databaseUser"]
         passfile = cluster / "pgpass.private"
         env.update(
@@ -84,7 +91,7 @@ def run(pg_bin: Path, *, nightly_command=None) -> None:
             "-c", "SELECT default_version FROM pg_available_extensions WHERE name = 'vector'",
         ], env=env, text=True).strip()
         if not vector:
-            raise ValueError("pgvector is unavailable on the owned PostgreSQL 17 cluster")
+            raise ValueError(f"pgvector is unavailable on the owned PostgreSQL {major} cluster")
         print(f"CLI_POSTGRES {version} pgvector={vector} auth=scram-sha-256", flush=True)
 
         if nightly_command is not None:
