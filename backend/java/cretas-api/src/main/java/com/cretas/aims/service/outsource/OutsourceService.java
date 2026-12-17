@@ -441,6 +441,7 @@ public class OutsourceService {
             throw bad(409, String.format("批次 %s 已被占用或在委外厂, 不能发出", src.getBatchNumber()),
                     "OUTSOURCE_ISSUE_BATCH_NOT_USABLE", src.getId());
         }
+        com.cretas.aims.service.gate.MaterialBatchStateGate.assertUsable(src);
     }
 
     /** 退料: 委外仓批次 → 它的原批次 (发料的精确逆操作)。 */

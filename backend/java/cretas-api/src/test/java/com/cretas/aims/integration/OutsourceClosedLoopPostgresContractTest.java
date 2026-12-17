@@ -1330,6 +1330,34 @@ class OutsourceClosedLoopPostgresContractTest {
         assertThat(status(os)).isEqualTo("INSPECTING");
     }
 
+    @Test
+    @Order(100)
+    void issueRejectsExpiredAvailableSourceAndAcceptsValidSource() {
+        batch("OS-GATE-R3", "MT-RAW", "10", "kg", "2.00");
+        jdbc.update("update material_batches set expire_date = ? where id = ?", LocalDate.now().minusDays(2), "OS-GATE-R3");
+        OrderDetail d = outsource.create(F, new CreateOrderRequest("OS-SUP", LocalDate.now().plusDays(7), "gate-r3",
+                List.of(new CreateLineRequest("WHOLE", null, null, "FINISHED", "OS-FIN", "包",
+                        new BigDecimal("10"), new BigDecimal("0.60"), null))), USER);
+        String orderId = d.id();
+        String lineId = d.lines().get(0).id();
+        outsource.release(F, orderId, USER);
+        int batchesBefore = count("select count(*) from material_batches where factory_id = ? and source_doc_type = 'OUTSOURCE_ISSUE'");
+        int movesBefore = count("select count(*) from outsource_movements where factory_id = ?");
+        assertThat(status("OS-GATE-R3")).isEqualTo("AVAILABLE");
+        assertThatThrownBy(() -> outsource.issue(F, orderId, lineId, new IssueRequest("R3-EXPIRED", null,
+                List.of(new BatchQuantity("OS-GATE-R3", BigDecimal.ONE))), USER))
+                .isInstanceOf(BusinessException.class).hasFieldOrPropertyWithValue("errorCode", "MATERIAL_BATCH_EXPIRED");
+        assertThat(current("OS-GATE-R3")).isEqualByComparingTo("10");
+        assertThat(count("select count(*) from material_batches where factory_id = ? and source_doc_type = 'OUTSOURCE_ISSUE'")).isEqualTo(batchesBefore);
+        assertThat(count("select count(*) from outsource_movements where factory_id = ?")).isEqualTo(movesBefore);
+        jdbc.update("update material_batches set expire_date = ? where id = ?", LocalDate.now().plusDays(2), "OS-GATE-R3");
+        outsource.issue(F, orderId, lineId, new IssueRequest("R3-VALID", null,
+                List.of(new BatchQuantity("OS-GATE-R3", BigDecimal.ONE))), USER);
+        assertThat(current("OS-GATE-R3")).isEqualByComparingTo("9");
+        assertThat(count("select count(*) from material_batches where factory_id = ? and source_doc_type = 'OUTSOURCE_ISSUE'")).isEqualTo(batchesBefore + 1);
+        assertThat(count("select count(*) from outsource_movements where factory_id = ?")).isEqualTo(movesBefore + 1);
+    }
+
     private void seed() {
         Supplier s = new Supplier();
         s.setId("OS-SUP");
