@@ -167,7 +167,20 @@ class ShippedGrossProfitPostgresContractTest extends ShipmentPostgresFixture {
         query(mvc, actor, "本期毛利率").andExpect(jsonPath("$.data.responseText", containsString("毛利率 76.00%")));
         verifyNoInteractions(legacyOrderFinances);
         when(permissions.hasPermission(any(User.class), eq("finance:read_write"))).thenReturn(false);
-        profitQuery(mvc, actor).andExpect(jsonPath("$.data.responseText", containsString("无法查看全厂发货毛利")));
+        String revenueOnly = profitQuery(mvc, actor)
+                .andExpect(jsonPath("$.data.responseText", containsString("发货收入 50.00")))
+                .andExpect(jsonPath("$.data.responseText", containsString("出库成本、毛利和毛利率已按权限隐藏")))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(revenueOnly).doesNotContain("38.00", "76.00", "12.00");
+        when(rowScope.recordCreatorIdsForSubject(F, actor)).thenReturn(null);
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            var restricted = new ShippedGrossProfitChatQuery(service, prices, rowScope, secrets).load(F, START, END);
+            assertThat(restricted.getRevenue()).isEqualByComparingTo("50");
+            assertThat(restricted.getCost()).isNull();
+            assertThat(restricted.getGrossProfit()).isNull();
+            assertThat(restricted.getMarginRate()).isNull();
+            assertThat(restricted.getUnavailableReason()).contains("无法查看");
+        }
         when(permissions.hasPermission(any(User.class), eq("finance:read_write"))).thenReturn(true);
         query(mvc, actor, "超期毛利").andExpect(jsonPath("$.data.responseText", containsString("请选择一年以内")));
         var foreignActor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, own.user().getId(),

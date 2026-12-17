@@ -105,7 +105,8 @@ public class ReportFinishedGoodsStockTool extends AbstractBusinessTool {
             throw new SecurityException("NO_PERMISSION");
         }
         boolean mask = prices.shouldMaskToolPrice(actor);
-        boolean maskCost = prices.shouldMaskOperationalCost();
+        boolean maskCost = prices.shouldMaskOperationalCost()
+                || !replyShowsPriceSpec(context, com.cretas.aims.security.PriceSensitive.PURCHASE);
         var products = new LinkedHashMap<Product, Summary>();
         var lots = new ArrayList<Map<String, Object>>();
         int lotsCount = 0;

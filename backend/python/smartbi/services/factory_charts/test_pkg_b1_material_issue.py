@@ -49,8 +49,27 @@ async def test_november_issue_ranking_snapshot_and_authorization(monkeypatch):
     assert '巴西/504厂牛腩' in answer and '553,779.27元' in answer
     assert '跨期物料' not in answer
     assert engine._build_dataset(dataset, SimpleNamespace(), False) == ([], [])
-    monkeypatch.setattr(blacklake_cost.cost_scope, 'resolve_cost_scope', AsyncMock(return_value=SimpleNamespace(is_full=False)))
-    assert await blacklake_cost.load_issues('factory', None, None, object()) == (None, None)
+    scope = blacklake_cost.cost_scope
+    monkeypatch.setattr(scope, 'resolve_cost_scope', AsyncMock(return_value=scope.CostScope(scope.SCOPED)))
+    hidden, gap = await blacklake_cost.load_issues('factory', None, None, object())
+    assert hidden is None and '未覆盖全部黑湖工单' in gap['missing'][0]
+
+
+@pytest.mark.asyncio
+async def test_finance_denial_reaches_both_blacklake_dashboard_gaps(monkeypatch):
+    from . import configured_source, cost_authorization
+    monkeypatch.setattr(cost_authorization, "authorize_batches",
+                        AsyncMock(side_effect=cost_authorization.CostPermissionDenied()))
+    monkeypatch.setattr(configured_source.snapshots, "load_external_production", AsyncMock(return_value=None))
+    monkeypatch.setattr(configured_source.blacklake_yield, "read", AsyncMock(return_value=None))
+    load = AsyncMock(return_value=SimpleNamespace(work_orders=[{"total_cost": 6789}]))
+    monkeypatch.setattr(blacklake_cost, "load_external_cost", load)
+    request = SimpleNamespace(start_date=date(2026, 11, 1), end_date=date(2026, 11, 30))
+    datasets, errors, gaps = await configured_source.load("factory", request, True, object())
+    assert datasets == [] and errors == []
+    assert {gap["id"] for gap in gaps if gap["missing"] == ["成本金额需财务权限，已隐藏"]} == {
+        "blacklake-material-issue.cost-authorization", "blacklake-cost.cost-authorization"}
+    load.assert_awaited_once()
 
 
 def test_incomplete_issue_amount_is_disclosed():

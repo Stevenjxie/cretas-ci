@@ -889,7 +889,7 @@ public class AIEnterpriseService {
                 == com.cretas.aims.service.reports.OperatingReportSnapshot.Status.SUCCESS) {
             consumeQuota(factoryId, getQuotaCostFromConfig(factoryId, "time_range"));
         }
-        return operatingProjection.detail(record, true);
+        return operatingProjection.detail(record, true, canViewReportCosts());
     }
 
     /**
@@ -903,6 +903,7 @@ public class AIEnterpriseService {
     public MobileDTO.AIReportListResponse getReportList(String factoryId,
                                                         MobileDTO.AIReportListRequest request, boolean canViewPrices) {
         boolean legacyContract = operatingReports.usesLegacyReportContract(factoryId);
+        boolean showCosts = canViewPrices && canViewReportCosts();
         List<AIAnalysisResult> reports;
 
         if (request.getReportType() != null) {
@@ -927,8 +928,8 @@ public class AIEnterpriseService {
                 .filter(r -> legacyContract || request.getStartDate() == null || (r.getPeriodStart() != null && !r.getPeriodStart().isBefore(request.getStartDate())))
                 .filter(r -> legacyContract || request.getEndDate() == null || (r.getPeriodEnd() != null && !r.getPeriodEnd().isAfter(request.getEndDate())))
                 .map(r -> !readableBy(reader, r) ? withheldSummary(r)
-                        : canUseLegacyReportBody(r, legacyContract, canViewPrices) ? toReportSummary(r)
-                        : operatingProjection.summary(r, canViewPrices))
+                        : canUseLegacyReportBody(r, legacyContract, showCosts) ? toReportSummary(r)
+                        : operatingProjection.summary(r, canViewPrices, showCosts))
                 .collect(Collectors.toList());
 
         return MobileDTO.AIReportListResponse.builder()
@@ -1000,8 +1001,9 @@ public class AIEnterpriseService {
                     .generatedAt(report.getCreatedAt()).expiresAt(report.getExpiresAt()).build();
         }
         // 5. 构建响应
-        return canUseLegacyReportBody(report, operatingReports.usesLegacyReportContract(factoryId), canViewPrices)
-                ? buildLegacyReportResponse(report, factoryId) : operatingProjection.detail(report, canViewPrices);
+        boolean showCosts = canViewPrices && canViewReportCosts();
+        return canUseLegacyReportBody(report, operatingReports.usesLegacyReportContract(factoryId), showCosts)
+                ? buildLegacyReportResponse(report, factoryId) : operatingProjection.detail(report, canViewPrices, showCosts);
     }
 
     /**
@@ -2520,26 +2522,23 @@ public class AIEnterpriseService {
      */
     private MobileDTO.AICostAnalysisResponse buildResponseFromCache(AIAnalysisResult cached, String factoryId) {
         if (operatingCodec.decode(cached.getAnalysisText()).isPresent()) {
-            return operatingProjection.detail(cached, operatingReadAccess.current(factoryId));
+            return operatingProjection.detail(cached, operatingReadAccess.current(factoryId), canViewReportCosts());
         }
         // Batch and range calls already checked their row scope. A tool worker has no servlet request.
-        if (isScheduledReport(cached) ? !operatingReadAccess.current(factoryId)
-                : !isManualPeriodReport(cached) && com.cretas.aims.ai.tool.OperationalCostVisibility.masked(costVisibility)) {
-            return operatingProjection.detail(cached, false);
+        if (!canViewReportCosts() || (isScheduledReport(cached) && !operatingReadAccess.current(factoryId))) {
+            return operatingProjection.detail(cached, false, false);
         }
         return buildLegacyReportResponse(cached, factoryId);
     }
 
-    private boolean canUseLegacyReportBody(AIAnalysisResult report, boolean legacyContract, boolean canViewPrices) {
-        // Structured operating snapshots always go through the caller's financial projection.
-        return legacyContract && (canViewPrices || isManualPeriodReport(report))
-                && operatingCodec.decode(report.getAnalysisText()).isEmpty();
+    public boolean canViewReportCosts() {
+        return !com.cretas.aims.ai.tool.OperationalCostVisibility.masked(costVisibility);
     }
 
-    private boolean isManualPeriodReport(AIAnalysisResult report) {
-        return !isScheduledReport(report) && report.getBatchId() == null
-                && ("weekly".equals(report.getReportType()) || "monthly".equals(report.getReportType())
-                || "daily".equals(report.getReportType()));
+    private boolean canUseLegacyReportBody(AIAnalysisResult report, boolean legacyContract, boolean showCosts) {
+        // Structured operating snapshots always go through the caller's financial projection.
+        return legacyContract && showCosts
+                && operatingCodec.decode(report.getAnalysisText()).isEmpty();
     }
 
     private MobileDTO.AICostAnalysisResponse buildLegacyReportResponse(AIAnalysisResult cached, String factoryId) {

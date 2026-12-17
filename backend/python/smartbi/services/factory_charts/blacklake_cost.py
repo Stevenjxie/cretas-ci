@@ -23,12 +23,22 @@ _LIMITS = [
 logger = logging.getLogger(__name__)
 
 
+def _hidden_gap(key, title, access):
+    if access.reason == cost_scope.REASON_DENIED:
+        message = "成本金额需财务权限，已隐藏"
+    elif access.is_unavailable:
+        message = cost_scope.UNVERIFIED_MESSAGE
+    else:
+        message = "当前成本授权未覆盖全部黑湖工单，成本金额已隐藏"
+    return {"id": key + ".cost-authorization", "source": key, "title": title, "missing": [message]}
+
+
 async def load_issues(factory_id, start, end, auth_request):
     """Expose dated issue facts only to roles with full cost access."""
     try:
         access = await cost_scope.resolve_cost_scope(auth_request, factory_id, [])
         if not access.is_full:
-            return None, None
+            return None, _hidden_gap(ISSUE_SOURCE_KEY, "黑湖领料", access)
         data = await load_external_cost(factory_id, start, end, configured_source=True)
         if not data:
             return None, None
@@ -83,7 +93,7 @@ async def load(factory_id, start, end, auth_request, *, configured_source=False)
             return None, None
         access = await cost_scope.resolve_cost_scope(auth_request, factory_id, [])
         if not access.is_full:
-            return None, None
+            return None, _hidden_gap(SOURCE_KEY, SOURCE_LABEL, access)
     except Exception:
         logger.warning("Blacklake cost chart source unavailable", exc_info=True)
         return None, {"source": "外部工单成本", "message": "暂时无法核实或读取本厂外部工单成本"}

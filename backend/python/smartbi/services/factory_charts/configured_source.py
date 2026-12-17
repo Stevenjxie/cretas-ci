@@ -35,12 +35,12 @@ async def load(factory_id, request, can_price, http_request):
         if costs is not None:
             datasets.append(costs)
         if error is not None:
-            errors.append(error)
+            (gaps if "missing" in error else errors).append(error)
         issues, error = await blacklake_cost.load_issues(factory_id, start, end, http_request)
         if issues is not None:
             datasets.append(issues)
         if error is not None:
-            errors.append(error)
+            (gaps if "missing" in error else errors).append(error)
     try:
         # Same payload and permission check as the fallback yield answer; Denied/None -> no candidate.
         reading = await blacklake_yield.read(http_request, factory_id, start, end, configured_source=True)
