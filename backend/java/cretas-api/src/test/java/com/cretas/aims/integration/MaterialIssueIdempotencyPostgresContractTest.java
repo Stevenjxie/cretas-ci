@@ -51,7 +51,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 @SpringBootTest(classes = MaterialIssueIdempotencyPostgresContractTest.Runtime.class,
         webEnvironment = SpringBootTest.WebEnvironment.NONE,
-        properties = {"spring.flyway.enabled=false", "spring.sql.init.mode=never", "spring.jpa.show-sql=false"})
+        properties = {"spring.flyway.enabled=false", "spring.sql.init.mode=never", "spring.jpa.show-sql=false",
+                "management.endpoint.health.validate-group-membership=false"})
 @ActiveProfiles("test")
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 class MaterialIssueIdempotencyPostgresContractTest {
