@@ -6,10 +6,12 @@ import { nuxtPilotStubs } from '@/components/compat/testStubs';
 const state = vi.hoisted(() => ({ get: vi.fn(), push: vi.fn() }));
 const auth = reactive({ factoryId: 'NEW-FACTORY', user: { id: 2 }, currentRole: 'factory_super_admin' });
 const route = reactive({ params: { id: '17' }, query: {} });
-const access = reactive({ canViewPrice: true, canWrite: false });
+const access = reactive({ canViewPurchasePrice: true, canViewPrice: true, canWrite: false });
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: state.push }) }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => auth }));
 vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({
+  hasFullAccess: () => false,
+  get canViewPurchasePrice() { return access.canViewPurchasePrice; },
   get canViewPrice() { return access.canViewPrice; }, canWrite: () => access.canWrite, canAccess: () => true,
 }) }));
 vi.mock('@/api/request', () => ({ get: (...args: unknown[]) => state.get(...args), post: vi.fn() }));
@@ -32,6 +34,7 @@ let costFailure: Error | null;
 const wrappers: VueWrapper[] = [];
 beforeEach(() => {
   vi.clearAllMocks(); auth.factoryId = 'NEW-FACTORY'; auth.user.id = 2; auth.currentRole = 'factory_super_admin';
+  access.canViewPurchasePrice = true;
   route.params.id = '17'; access.canViewPrice = true; access.canWrite = false; costResult = complete(); costFailure = null;
   state.get.mockImplementation((url: string) => {
     if (url.endsWith('/cost-breakdown')) return costFailure ? Promise.reject(costFailure) : Promise.resolve({ success: true, data: costResult });
@@ -112,6 +115,54 @@ it('keeps a partial known subtotal separate and translates missing evidence into
   expect(text).toContain('已归集成本（未完整）'); expect(text).toContain('30.00'); expect(text).toContain('原料单价');
   expect(text).not.toContain('SOME_NEW_CODE'); expect(wrapper.text()).not.toContain('666,666');
 });
+
+const optional = { ...complete(), calculationStatus: 'PARTIAL', totalCost: 144.66, perBoxCost: 18.08, sellablePerBoxCost: 19.99,
+  costDenominatorUnit: 'kg', missingCostItems: ['EQUIPMENT_COST:BOX-17', 'OTHER_COST:BOX-17'] };
+
+it('shows only the breakdown rate even when the batch has a different rate', async () => {
+  costResult = optional;
+  const original = { ...legacy };
+  try {
+    Object.assign(legacy, { unit: 'kg', unitCost: 18.0775, totalCost: 144.62, costIncomplete: false });
+    const wrapper = await openPage();
+    expect(wrapper.text().match(/18\.08\/kg/g)).toHaveLength(1);
+    expect(wrapper.text()).not.toContain('19.99/kg');
+    expect(card(wrapper).text()).toContain('可选项未录入');
+    expect(wrapper.text()).not.toContain('18.0775');
+  } finally {
+    Object.assign(legacy, original);
+    Reflect.deleteProperty(legacy, 'costIncomplete');
+  }
+});
+
+it.each(['quality_inspector', 'production_manager'])('hides unmasked optional amounts from %s without access', async role => {
+  auth.currentRole = role;
+  access.canViewPurchasePrice = role === 'production_manager';
+  costResult = optional;
+  const wrapper = await openPage();
+  expect(card(wrapper).text()).not.toMatch(/\d/);
+  expect(wrapper.text()).not.toMatch(/18\.08|666,?666|可选项未录入|¥0\.00/);
+});
+
+it('hides optional costs when only perBoxCost is secret', async () => {
+  costResult = { ...optional, processSecret: { hiddenFields: ['perBoxCost'] } };
+  const wrapper = await openPage();
+  expect(card(wrapper).text()).toContain('该产品工艺已设为保密，成本合计已隐藏');
+  expect(wrapper.text()).not.toMatch(/18\.08|144\.66|可选项未录入/);
+});
+
+it('never renders optional costs or a zero placeholder for masked users', async () => {
+  costResult = { ...optional, priceMasked: true };
+  const wrapper = await openPage();
+  expect(card(wrapper).text()).not.toMatch(/\d/);
+  expect(wrapper.text()).not.toMatch(/18\.08|666,?666|可选项未录入/);
+});
+
+it.each([{ perBoxCost: null }, { totalCost: -1 }, { missingCostItems: ['RAW_MATERIAL_PRICE'] }])(
+  'keeps inconsistent partial evidence unverified %o', async patch => {
+    costResult = { ...optional, ...patch };
+    expect((await openPage()).text()).toContain('待核对');
+  });
 
 it('keeps the native supplemental-costs entry available for partial equipment/other costs', async () => {
   access.canWrite = true;
