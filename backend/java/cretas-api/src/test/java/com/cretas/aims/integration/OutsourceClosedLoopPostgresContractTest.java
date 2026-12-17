@@ -1319,6 +1319,10 @@ class OutsourceClosedLoopPostgresContractTest {
         assertThat(current(os)).isEqualByComparingTo("1");
         assertThat(used("OS-GATE-R2")).isEqualByComparingTo("6");
         assertThat(jdbc.queryForObject("select count(*) from outsource_movements where line_id = ? and movement_type in ('RECEIVE','CONSUME','LOSS','MATERIAL_RETURN')", Integer.class, lineId)).isEqualTo(4);
+        assertThat(jdbc.queryForObject("select quantity from outsource_movements where line_id = ? and movement_type = 'RECEIVE'", BigDecimal.class, lineId)).isEqualByComparingTo("1");
+        assertThat(jdbc.queryForObject("select quantity from outsource_movements where line_id = ? and movement_type = 'CONSUME'", BigDecimal.class, lineId)).isEqualByComparingTo("2");
+        assertThat(jdbc.queryForObject("select quantity from outsource_movements where line_id = ? and movement_type = 'LOSS'", BigDecimal.class, lineId)).isEqualByComparingTo("3");
+        assertThat(jdbc.queryForObject("select quantity from outsource_movements where line_id = ? and movement_type = 'MATERIAL_RETURN'", BigDecimal.class, lineId)).isEqualByComparingTo("4");
         jdbc.update("update material_batches set status = 'INSPECTING' where id = ?", os);
         outsource.returnMaterial(F, orderId, lineId, new MaterialReturnRequest("R2-HELD-RETURN", null,
                 List.of(new BatchQuantity(os, BigDecimal.ONE))), USER);
