@@ -370,6 +370,11 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
     }
 
     @Test
+    void semiCostSubmitWithoutReviewerRunsPostedShipmentCheck() {
+        postedSemiFinishedOutputWithUnknownCostCanStopWithoutReplayingInventory();
+    }
+
+    @Test
     void postedSemiFinishedOutputWithUnknownCostCanStopWithoutReplayingInventory() {
         Fixture f = postedStockPlan(false, Map.of("finishedQuantity", 0), F);
         String anchor = WipInventoryService.clerkSemiAnchor(f.planId(), "SFI-1");
