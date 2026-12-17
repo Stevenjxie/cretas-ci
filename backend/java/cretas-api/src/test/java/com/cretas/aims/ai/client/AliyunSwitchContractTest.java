@@ -207,7 +207,7 @@ class AliyunSwitchContractTest {
             client.chatForAnalysis(job, "sys", "other", null);
 
             assertThat(reads).hasSize(3);
-            assertThat(reads.get(0)).isGreaterThanOrEqualTo(40_000);
+            assertThat(reads.get(0)).isGreaterThanOrEqualTo(115_000);
             assertThat(reads.subList(1, 3)).containsExactly(30_000, 30_000);
             var scheduled = mapper.readTree(server.takeRequest().getBody().readUtf8());
             assertThat(scheduled.path("caller").asText()).isEqualTo("llm.report");

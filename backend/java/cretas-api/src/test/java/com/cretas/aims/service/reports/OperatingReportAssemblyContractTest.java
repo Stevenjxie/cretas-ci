@@ -67,7 +67,7 @@ class OperatingReportAssemblyContractTest {
         assertNull(metric(snapshot,"margin.revenue").detail(),"毛利不是可调的明细路由, 不挂引用");
         assertNull(metric(snapshot,"aging.total").detail(),"账龄是当前时点数据, 历史报告不得指向今天的明细");
         // 给模型的快照剥掉 detail (previousValue 保留), 落库快照不受影响
-        var forModel=snapshot.withoutDetails();
+        var forModel=new OperatingReportCodec(new com.fasterxml.jackson.databind.ObjectMapper()).modelInput(snapshot).snapshot();
         assertNull(metric(forModel,"sales.taxed").detail());
         assertEquals(new BigDecimal("100"),metric(forModel,"sales.taxed").previousValue());
         assertEquals("sales-preset/salesperson-performance",metric(snapshot,"sales.taxed").detail().endpoint());

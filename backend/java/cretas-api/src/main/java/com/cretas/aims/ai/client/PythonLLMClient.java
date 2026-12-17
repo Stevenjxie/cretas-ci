@@ -63,10 +63,9 @@ public class PythonLLMClient implements RoutedLlmClient {
     private final String baseUrl;
     private final OkHttpClient httpClient;
     private final OkHttpClient analysisHttpClient;
-    // Same default and override as the router's non-stream INSIGHTS chain.
-    private static final int INSIGHTS_SECONDS = 40;
-    @Value("${LLM_LOCAL_27B_INSIGHTS_TIMEOUT_S:" + INSIGHTS_SECONDS + "}")
-    private double insightsSeconds = INSIGHTS_SECONDS;
+    // The router gives a scheduled report one 90 s attempt inside a 115 s chain (llm/api/endpoints.py).
+    // Outwait the chain, so a busy model is reported as busy and the report is retried the same evening.
+    private static final int AUTOMATIC_REPORT_SECONDS = 115;
     private final OkHttpClient visionHttpClient;
     private final ObjectMapper objectMapper;
 
@@ -910,7 +909,7 @@ public class PythonLLMClient implements RoutedLlmClient {
                 : identity == null ? httpClient : analysisHttpClient;
         if (body instanceof LlmRequest req && Boolean.TRUE.equals(req.automatic_report)) {
             // Leave room for the HTTP round trip without changing the shared analysis client.
-            long budgetMs = (long) Math.ceil(Math.max(INSIGHTS_SECONDS, insightsSeconds) * 1000);
+            long budgetMs = AUTOMATIC_REPORT_SECONDS * 1000L;
             transport = transport.newBuilder()
                     .readTimeout(Math.max(transport.readTimeoutMillis(), budgetMs + transport.connectTimeoutMillis()),
                             TimeUnit.MILLISECONDS)
