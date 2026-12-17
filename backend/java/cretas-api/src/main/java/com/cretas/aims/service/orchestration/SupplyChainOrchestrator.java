@@ -79,6 +79,8 @@ public class SupplyChainOrchestrator {
     private final ProcurementSuggestionService procurementSuggestionService;
     private final ProductionPlanRepository productionPlanRepository;
     private final ProductionBatchRepository productionBatchRepository;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.production.CompletionInspectionGuard completionInspectionGuard;
     private final FinishedGoodsBatchRepository finishedGoodsBatchRepository;
 
     @Autowired(required = false)
@@ -1215,7 +1217,7 @@ public class SupplyChainOrchestrator {
                 .countByProductionPlanIdAndStatusNot(batch.getProductionPlanId(), ProductionBatchStatus.COMPLETED);
 
         boolean planJustCompleted = false;
-        if (incompleteBatches == 0 && settlementMode) {
+        if (incompleteBatches == 0 && (settlementMode || completionInspectionGuard.blocksAutomaticCompletion(batch.getFactoryId(), plan))) {
             // 纪律排查 A7: 本厂要求完工先结单 —— 批次全部完工也不替结单把计划改成完工, 计划保持原状态等「核对结单」
             // (结单会把计划改成完工、入成品库并发完工事件)。⛔ 不在这里自己改 COMPLETED。
             log.info("批次全部完工, 本厂要求先结单, 计划不自动完工: PP={}, actualQty={}",

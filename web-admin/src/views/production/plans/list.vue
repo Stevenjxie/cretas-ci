@@ -2962,7 +2962,7 @@ async function submitComplete() {
         cancelButtonText: t('production.inspectionConfirm.inspectFirst'),
         distinguishCancelAndClose: true,
       }),
-      () => goToPendingInspections(path => router.push(path)),
+      ids => goToPendingInspections(path => router.push(path), ids),
     );
     if (!response) return;
     if (response.success) {

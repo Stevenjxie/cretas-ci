@@ -36,6 +36,7 @@ class PlanUpdateInspectionContractTest {
         product.setName("测试产品");
         product.setInspectionRequired(true);
         when(products.findByIdAndFactoryId("product", "F006")).thenReturn(Optional.of(product));
+        when(batches.findByFactoryIdAndProductionPlanId("F006", "P1")).thenReturn(java.util.List.of(new com.cretas.aims.entity.ProductionBatch()));
         var dto = new ProductionPlanDTO();
         dto.setPlanNumber("P1");
         when(service.getProductionPlanById("F006", "P1")).thenReturn(dto);

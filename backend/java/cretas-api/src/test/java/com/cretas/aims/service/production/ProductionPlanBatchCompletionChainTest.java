@@ -216,6 +216,7 @@ class ProductionPlanBatchCompletionChainTest {
         ProductType product = new ProductType();
         product.setInspectionRequired(true);
         when(productTypeRepository.findByIdAndFactoryId(PRODUCT_TYPE_ID, FACTORY_ID)).thenReturn(Optional.of(product));
+        when(productionBatchRepository.findByFactoryIdAndProductionPlanId(FACTORY_ID, PLAN_ID)).thenReturn(java.util.List.of(new ProductionBatch()));
         var thresholds = org.mockito.Mockito.mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
         when(thresholds.getString(any(), any(), any())).thenReturn("REMIND");
         ReflectionTestUtils.setField(service, "completionInspectionGuard",

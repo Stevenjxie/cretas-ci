@@ -341,6 +341,7 @@ class ProductionPlanSettlementTest {
         var product = new com.cretas.aims.entity.ProductType();
         product.setInspectionRequired(true);
         when(productTypeRepository.findByIdAndFactoryId("PT-1", FACTORY_ID)).thenReturn(Optional.of(product));
+        when(productionBatchRepository.findByFactoryIdAndProductionPlanId(FACTORY_ID, PLAN_ID)).thenReturn(java.util.List.of(new com.cretas.aims.entity.ProductionBatch()));
         var thresholds = org.mockito.Mockito.mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
         when(thresholds.getString(any(), any(), any())).thenReturn("REMIND", "BLOCK");
         ReflectionTestUtils.setField(service, "completionInspectionGuard",
@@ -1108,6 +1109,8 @@ class ProductionPlanSettlementTest {
     @Test
     @DisplayName("同一幂等键重复提交返回原结单")
     void settleProduction_sameIdempotency_returnsExistingSettlement() {
+        var inspectionGuard = mock(CompletionInspectionGuard.class);
+        ReflectionTestUtils.setField(service, "completionInspectionGuard", inspectionGuard);
         when(productionPlanRepository.findByIdAndFactoryId(PLAN_ID, FACTORY_ID)).thenReturn(Optional.of(plan()));
         when(productionPlanRepository.findByIdForUpdate(PLAN_ID)).thenReturn(Optional.of(plan()));
         ProductionSettlement existing = new ProductionSettlement();
@@ -1129,10 +1132,23 @@ class ProductionPlanSettlementTest {
         assertTrue(response.getWarnings().get(0).contains("已提交过"));
         var confirmedRetry = baseRequest(); confirmedRetry.setConfirm(true);
         assertEquals("settlement-1", service.settleProduction(FACTORY_ID, PLAN_ID, confirmedRetry, 10L).getSettlementId());
+        verifyNoInteractions(inspectionGuard);
         org.mockito.Mockito.verifyNoInteractions(customerSuppliedSettlementCoverageGuard);
         verify(materialBatchRepository, never()).save(any());
         verify(productionSettlementConsumptionRepository, never()).saveAll(any());
         verify(productionSettlementRepository, never()).save(any());
+    }
+
+    @Test
+    void alreadySettledTakesPrecedenceOverInspectionWarning() {
+        var inspectionGuard = mock(CompletionInspectionGuard.class);
+        ReflectionTestUtils.setField(service, "completionInspectionGuard", inspectionGuard);
+        when(productionPlanRepository.findByIdAndFactoryId(PLAN_ID, FACTORY_ID)).thenReturn(Optional.of(plan()));
+        when(productionSettlementRepository.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(FACTORY_ID, PLAN_ID))
+                .thenReturn(Optional.of(new ProductionSettlement()));
+        var ex = assertThrows(BusinessException.class, () -> service.settleProduction(FACTORY_ID, PLAN_ID, baseRequest(), 10L));
+        assertEquals("PRODUCTION_ALREADY_SETTLED", ex.getErrorCode());
+        verifyNoInteractions(inspectionGuard);
     }
 
     @Test

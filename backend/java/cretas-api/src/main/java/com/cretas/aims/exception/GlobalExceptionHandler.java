@@ -270,7 +270,8 @@ public class GlobalExceptionHandler {
                 || "COMPLETION_UNINSPECTED_BLOCKED".equals(e.getErrorCode())) {
             ((ApiResponse<Object>) body).setData(java.util.Map.of(
                     "requiresConfirmation", "COMPLETION_UNINSPECTED_CONFIRM_REQUIRED".equals(e.getErrorCode()),
-                    "uninspectedProducts", e.getUninspectedProducts()));
+                    "uninspectedProducts", e.getUninspectedProducts(),
+                    "productionBatchIds", e.getProductionBatchIds()));
         }
         // Map business code to HTTP status. Default 400 for unknown / 4xx-validation paths.
         HttpStatus status = switch (code) {

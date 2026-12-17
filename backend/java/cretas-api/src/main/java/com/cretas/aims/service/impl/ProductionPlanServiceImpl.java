@@ -225,7 +225,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.quality.release.QcInspectionPolicy qcInspectionPolicy;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     private com.cretas.aims.service.production.CompletionInspectionGuard completionInspectionGuard;
 
     /** B325: 召回关联批加量后仍可能进可售/可恢复的状态 (作废 REVERSED 与已隔离 DEFECTIVE 不动)。 */

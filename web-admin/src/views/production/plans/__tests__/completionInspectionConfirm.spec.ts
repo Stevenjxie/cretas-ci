@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { goToPendingInspections, submitWithInspectionConfirmation } from '../completionInspectionConfirm';
 
-const warning = { status: 409, message: 'backend warning', data: { requiresConfirmation: true } };
+const warning = { status: 409, message: 'backend warning', data: { requiresConfirmation: true, productionBatchIds: [42, 43] } };
 const payload = { idempotencyKey: 'same-key', confirm: true, quantity: 12 };
 const inspectFirst = vi.fn();
 
@@ -25,8 +25,8 @@ describe('inspection confirmation on completion', () => {
   it('opens the existing inspection list when inspect first is selected', async () => {
     const push = vi.fn();
     const submit = vi.fn().mockRejectedValue(warning);
-    await submitWithInspectionConfirmation(payload, submit, vi.fn().mockRejectedValue('cancel'), () => goToPendingInspections(push));
-    expect(push).toHaveBeenCalledWith('/quality/release');
+    await submitWithInspectionConfirmation(payload, submit, vi.fn().mockRejectedValue('cancel'), ids => goToPendingInspections(push, ids));
+    expect(push).toHaveBeenCalledWith('/quality/inspections?batchId=42');
     expect(submit).toHaveBeenCalledOnce();
   });
   it.each([{ status: 409, message: 'blocked', data: {} }, { status: 500, message: 'server error' }])(

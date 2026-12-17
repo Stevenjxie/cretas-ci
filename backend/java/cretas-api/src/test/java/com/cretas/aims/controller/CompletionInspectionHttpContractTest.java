@@ -49,7 +49,8 @@ class CompletionInspectionHttpContractTest {
         when(mobile.getUserFromToken(anyString())).thenReturn(user);
         ProductType product = new ProductType(); product.setInspectionRequired(true); product.setName("测试产品");
         when(products.findByIdAndFactoryId("p", "F")).thenReturn(Optional.of(product));
-        when(batches.findByFactoryIdAndProductionPlanId("F", "plan")).thenReturn(List.of());
+        var batch = new com.cretas.aims.entity.ProductionBatch(); batch.setId(42L);
+        when(batches.findByFactoryIdAndProductionPlanId("F", "plan")).thenReturn(List.of(batch));
         mode = new AtomicReference<>("REMIND");
         when(thresholds.getString(anyString(), anyString(), anyString())).thenAnswer(i -> mode.get());
         CompletionInspectionGuard guard = new CompletionInspectionGuard(products, batches, thresholds);
@@ -68,6 +69,7 @@ class CompletionInspectionHttpContractTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.errorCode").value("COMPLETION_UNINSPECTED_CONFIRM_REQUIRED"))
                 .andExpect(jsonPath("$.data.requiresConfirmation").value(true))
+                .andExpect(jsonPath("$.data.productionBatchIds[0]").value(42))
                 .andExpect(jsonPath("$.data.uninspectedProducts[0].productTypeId").value("p"))
                 .andExpect(jsonPath("$.data.uninspectedProducts[0].name").value("测试产品"))
                 .andExpect(jsonPath("$.message").value("这一单还没质检（待检：测试产品），结单后成品是待检，质检放行后才能发货"));
