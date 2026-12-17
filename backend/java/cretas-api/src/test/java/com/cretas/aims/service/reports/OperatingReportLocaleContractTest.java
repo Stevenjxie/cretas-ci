@@ -152,17 +152,17 @@ class OperatingReportLocaleContractTest {
             List<String> refs = List.of("sales.taxed");
             var partial = reply(fixture, List.of(Map.of("text", good, "refs", refs), Map.of("text", bad, "refs", refs),
                     Map.of("text", good, "refs", refs), Map.of("text", bad, "refs", refs), Map.of("text", good, "refs", refs)));
-            String shown = projection.detail(partial, true).getReportAnalysis();
+            String shown = projection.detail(partial, true, true).getReportAnalysis();
             String notice = notices.get(fixture.language());
             assertEquals(1, shown.lines().filter(notice::equals).count(), shown);
             assertFalse(shown.contains(fixture.badNumber()), shown);
             assertTrue(new PDFTextStripper().getText(PDDocument.load(new OperatingReportExporter()
                     .pdf(shown, fixture.title(), fixture.language()))).replaceAll("\\s+", "").contains(notice.replace(" ", "")));
-            assertFalse(projection.detail(partial, false).getAnalysis().contains(notice));
+            assertFalse(projection.detail(partial, false, false).getAnalysis().contains(notice));
 
             var complete = generate(fixture, good, refs);
             String words = notice.substring(notice.startsWith("有") ? 4 : 0, notice.length() - 3);
-            assertFalse(projection.detail(complete, true).getReportAnalysis().contains(words), "no notice when nothing was left out");
+            assertFalse(projection.detail(complete, true, true).getReportAnalysis().contains(words), "no notice when nothing was left out");
             assertFalse(complete.getAnalysisText().contains("omittedConclusions"));
         }
     }
