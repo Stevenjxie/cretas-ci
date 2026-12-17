@@ -130,14 +130,14 @@ class OperatingReportEgressRedactionTest {
         assertThat(prompt.getAllValues()).hasSize(2);
         String first = prompt.getAllValues().getFirst();
         String retry = prompt.getAllValues().getLast();
-        assertThat(first).doesNotContain("\"id\":\"aging\"");
+        assertThat(first).doesNotContain("\"aging.", "应收账龄与坏账风险");
         assertThat(retry).startsWith(first);
         // The system and retry digests are unchanged from main. The user-prompt digest includes the projected snapshot.
         assertAll(
                 () -> assertEquals("54aefa0f6af71c62bc16690bd49e153b6c54c1c633050fbdf38dcc6911307161",
                         sha256(system.getAllValues().getFirst()), "first system prompt"),
                 () -> assertEquals(system.getAllValues().getFirst(), system.getAllValues().getLast(), "retry system prompt"),
-                () -> assertEquals("54a8fb79ca294e306cffa272569f71718ce90e68d5b0520a217965df21abd69d",
+                () -> assertEquals("eec96b6fbda6ab984d22ffc79be0b2bf892ff5cca5f897d5b0d0bd2c9f5828a2",
                         sha256(first), "first user prompt"),
                 () -> assertEquals("6821b3a40d55b7a037fff65000c796fbb44350c9f4ee70f814fef96f5f72257b",
                         sha256(retry.substring(first.length())), "retry suffix")

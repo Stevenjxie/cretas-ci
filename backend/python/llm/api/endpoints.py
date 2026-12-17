@@ -69,6 +69,12 @@ class LLMRequest(BaseModel):
     automatic_report: bool = False
 
 
+# One local attempt for the scheduled operating report. The 27B reads about 110 and writes
+# about 17 tokens a second, so a normal report needs roughly 55 s. Java outwaits the whole chain
+# (PythonLLMClient.AUTOMATIC_REPORT_SECONDS).
+AUTOMATIC_REPORT_TIMEOUT_S = 90.0
+
+
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 _VALID_SLOTS = {s.value: s for s in SLOT}
@@ -224,7 +230,8 @@ async def chat(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
         raise HTTPException(status_code=400, detail="SOP vision requires the vision slot")
     if visual and not _egress_factory():
         return _missing_visual_factory()
-    # Only the scheduled operating report gets the local non-stream INSIGHTS budget.
+    report_timeout = None
+    # Only the scheduled operating report gets the longer local budget.
     if slot is SLOT.CHAT and req.caller == "llm.report" and req.automatic_report and not visual:
         from aliyun_switch import aliyun_enabled
         if not aliyun_enabled():
@@ -232,6 +239,7 @@ async def chat(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
             if local_27b_has_waiters():
                 return _unavailable(LocalModelBusy(SLOT.INSIGHTS.value, ["scheduled report yielded"]))
             slot = SLOT.INSIGHTS
+            report_timeout = AUTOMATIC_REPORT_TIMEOUT_S
     with llm_caller_context(req.caller or "llm_api.chat"), nullcontext() if visual else utterance_egress():
         try:
             if sop_vision:
@@ -240,6 +248,8 @@ async def chat(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
                     slot, payload, chain=["aliyun_a_vl", "aliyun_c_vl"],
                     timeout=VL_ATTEMPT_TIMEOUT_S, total_timeout=VL_TOTAL_TIMEOUT_S,
                 )
+            if report_timeout is not None:
+                return await call_chain(slot, payload, timeout=report_timeout)
             return await call_chain(slot, payload)
         except (AliyunDisabledError, LocalModelBusy) as exc:
             return _unavailable(exc)

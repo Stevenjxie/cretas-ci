@@ -108,9 +108,10 @@ public class OperatingReportGenerator {
                     .map(source->new OperatingReportSnapshot.SourceReceipt(source.endpoint(),null,source.basis())).toList();
             OperatingReportSnapshot promptSnapshot=assembler.assemble(new OperatingReportAssembler.Input(input.type(),input.start(),input.end(),
                     null,promptReceipts,input.sales(),input.previous(),input.lastYear(),input.region(),promptHigh,promptLow,
-                    input.aging(),input.income(),input.inventory(),input.inventoryCostCoverage())).withoutDetails();
+                    input.aging(),input.income(),input.inventory(),input.inventoryCostCoverage()));
             if (!collectedLedger) promptSnapshot = OperatingReportProjection.withoutLedger(promptSnapshot);
-            final OperatingReportSnapshot modelSnapshot = promptSnapshot;
+            var modelInput = codec.modelInput(promptSnapshot);
+            final OperatingReportSnapshot modelSnapshot = modelInput.snapshot();
             stage=OperatingReportSnapshot.Failure.MODEL_UNAVAILABLE;
             String system = message(language, "prompt.system", language);
             String prompt = message(language, "prompt.user");
@@ -120,7 +121,8 @@ public class OperatingReportGenerator {
             system = AiOutputLanguage.prompt(system, language);
             if(config!=null)prompt+=message(language, "prompt.focus")+config.getPromptTemplate()+"\n";
             if(excludedRows>0)prompt+="产品毛利与毛利汇总"+com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope.note(excludedProducts)+"\n";
-            prompt+=message(language, "prompt.snapshot")+"\n"+codec.encode(promptSnapshot);
+            if(modelInput.partial())prompt+=message(language, "prompt.partial")+"\n";
+            prompt+=message(language, "prompt.snapshot")+"\n"+modelInput.json();
             // 快照里的指标标签 / 工厂关注方向可能带客户、人名、保密产品名: 换代号再发, 脱敏不了按模型不可用记失败
             var redacted=llmEgressGuard.textsWithRecord(EGRESS_SITE,context.factoryId(),promptSnapshot,java.util.Map.of(),java.util.List.of(system,prompt));
             if(redacted.refused())throw new IllegalStateException("Operating report prompt could not be redacted");
@@ -129,7 +131,7 @@ public class OperatingReportGenerator {
             List<OperatingReportSnapshot.Insight> insights;
             if (automatic) {
                 var identity = PythonAnalysisIdentity.forJob(context.factoryId());
-                insights = resultCache == null ? requestInsights(identity, redacted, promptSnapshot, language)
+                insights = resultCache == null ? requestInsights(identity, redacted, modelSnapshot, language)
                         : resultCache.reuse("operating-report", identity,
                                 List.of(system, prompt, redacted.text(0), redacted.text(1), message(language, "prompt.retry", language)),
                                 new TypeReference<List<OperatingReportSnapshot.Insight>>() {},

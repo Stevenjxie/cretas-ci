@@ -112,7 +112,7 @@ def test_empty_chain(nodes, monkeypatch, path):
 
 
 @pytest.mark.parametrize("caller,automatic,expected", [
-    ("llm.report", True, 40),
+    ("llm.report", True, 90),
     ("llm.report", False, 15),
     ("llm.chat", True, 15),
     ("llm.chat", False, 15),

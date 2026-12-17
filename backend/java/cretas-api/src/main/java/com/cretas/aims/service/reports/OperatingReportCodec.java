@@ -24,6 +24,10 @@ public class OperatingReportCodec {
         catch (Exception exception) { throw new IllegalStateException("Operating report encoding failed"); }
     }
 
+    OperatingReportModelInput modelInput(OperatingReportSnapshot snapshot) {
+        return OperatingReportModelInput.of(snapshot, mapper);
+    }
+
     public Optional<OperatingReportSnapshot> decode(String stored) {
         if (stored == null || !stored.stripLeading().startsWith("{")) return Optional.empty();
         try {
