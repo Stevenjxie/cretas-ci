@@ -48,7 +48,7 @@ export function MaterialConsumptionScreen() {
   const [state, setState] = useState<'loading' | 'ready' | 'error' | 'sending' | 'failed'>('loading');
   const request = useRef(0);
   const sending = useRef(false);
-  const submissionKey = useRef<string>();
+  const submissionKey = useRef<string | undefined>(undefined);
   const lot = lots.find(item => item.id === selected);
   const value = Number(quantity.replace(',', '.'));
   const invalid = !/^\d+([.,]\d+)?$/.test(quantity) || !Number.isFinite(value) || value <= 0;
