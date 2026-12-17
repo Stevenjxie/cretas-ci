@@ -858,8 +858,12 @@ const plannedQuantityDisplay = computed(() => {
 });
 const efficiencyDisplay = computed(() =>
   isCrossUnit.value ? t('production.batches_detail.text_3b1bb2554794') : formatPercent(completionRatioPercent(batch.value)));
-const costEvidenceState = computed(() => batchCostState(costBatchMatches.value ? batchCost.value : null, batchCostLoading.value, batchCostError.value));
-const costAmountsVisible = computed(() => costEvidenceState.value === 'COMPLETE' || costEvidenceState.value === 'PARTIAL');
+const costEvidenceState = computed(() => batchCostState(
+  costBatchMatches.value ? batchCost.value : null, batchCostLoading.value, batchCostError.value,
+  authStore, permissionStore,
+));
+const optionalMissing = computed(() => costEvidenceState.value === 'OPTIONAL_MISSING');
+const costAmountsVisible = computed(() => optionalMissing.value || costEvidenceState.value === 'COMPLETE' || costEvidenceState.value === 'PARTIAL');
 // 补录入口的资格与“完整金额可展示”是两件事：PARTIAL/UNVERIFIED 且服务明确缺少
 // 设备/其他成本时，允许有价格权限的本批次生产负责人打开原生 dialog 补齐；金额展示仍由
 // batchCostState 严格门控，不在这里伪造 COMPLETE 或成本数值。
@@ -867,7 +871,7 @@ const costSupplementalEditable = computed(() => {
   const evidence = batchCost.value;
   if (!evidence || evidence.priceMasked === true || !costBatchMatches.value) return false;
   if (costEvidenceState.value === 'COMPLETE') return true;
-  if (!['PARTIAL', 'UNVERIFIED'].includes(String(costEvidenceState.value))) return false;
+  if (!['PARTIAL', 'UNVERIFIED', 'OPTIONAL_MISSING'].includes(String(costEvidenceState.value))) return false;
   const missing = evidence.missingCostItems || [];
   return missing.some((item) => ['EQUIPMENT_COST', 'OTHER_COST'].includes(item.split(':')[0] || ''))
     || (evidence.calculationStatus === 'PARTIAL' && (evidence.equipmentCost == null || evidence.otherCost == null));
@@ -1124,6 +1128,7 @@ function goToReversalList() {
         <div v-if="canViewPrice" class="kpi-card">
           <div class="kpi-label">{{ unitCostLabel }}</div>
           <div class="kpi-value">{{ unitCostDisplay }}</div>
+          <div v-if="optionalMissing" class="cost-partial-note">{{ t('production.batches_detail.optionalMissing') }} {{ missingCostLabels.join(', ') }}</div>
         </div>
       </div>
 
@@ -1240,10 +1245,13 @@ function goToReversalList() {
               <CompatDescriptionsItem :label="t('production.batches_detail.label_d91321cafd0f')">{{ formatCost(displayOtherCost) }}</CompatDescriptionsItem>
               <CompatDescriptionsItem v-if="closedLoopCost?.semiFeedCost != null" :label="t('production.batches_detail.label_753c885972a7')">{{ formatCost(closedLoopCost.semiFeedCost) }}</CompatDescriptionsItem>
               <CompatDescriptionsItem :label="totalCostLabel"><span class="cost-total">{{ formatCost(displayTotalCost) }}</span></CompatDescriptionsItem>
-              <CompatDescriptionsItem :label="unitCostLabel">{{ formatCost(displayUnitCost) }}/{{ displayCostUnit }}</CompatDescriptionsItem>
+              <CompatDescriptionsItem v-if="!optionalMissing" :label="unitCostLabel">{{ formatCost(displayUnitCost) }}/{{ displayCostUnit }}</CompatDescriptionsItem>
               <CompatDescriptionsItem :label="t('production.batches_detail.label_619011e8557a')">{{ formatCost(closedLoopCost?.byproductCredit) }}</CompatDescriptionsItem>
-              <CompatDescriptionsItem :label="sellableUnitCostLabel">{{ formatCost(closedLoopCost?.sellablePerBoxCost) }}/{{ displayCostUnit }}</CompatDescriptionsItem>
+              <CompatDescriptionsItem v-if="!optionalMissing" :label="sellableUnitCostLabel">{{ formatCost(closedLoopCost?.sellablePerBoxCost) }}/{{ displayCostUnit }}</CompatDescriptionsItem>
             </CompatDescriptions>
+            <div v-if="optionalMissing" class="cost-partial-note">
+              {{ t('production.batches_detail.optionalMissing') }} {{ missingCostLabels.join(', ') }}
+            </div>
             <div v-if="costIsPartial" class="cost-partial-note">{{ t('production.batches_detail.text_4b38cae8e24b') }}{{ missingCostLabels.length ? missingCostLabels.join('、') : t('production.batches_detail.text_b56a19f52d36') }}{{ t('production.batches_detail.text_d5b9af53bec0') }}</div>
             <CompatText type="info" size="small">{{ t('production.batches_detail.text_a4afab89f187') }}</CompatText>
           </template>
