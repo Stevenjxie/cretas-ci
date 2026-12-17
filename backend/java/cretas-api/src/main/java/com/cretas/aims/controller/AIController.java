@@ -407,7 +407,7 @@ public class AIController {
     /**
      * 生成新报告（手动触发）
      */
-    @RequirePermission(value = {"analytics:read_write"}, alsoAny = {"finance:read_write"})
+    @RequirePermission({"analytics:read_write"})
     @PostMapping("/reports/generate")
     @Operation(summary = "生成AI报告",
                description = "手动触发生成AI分析报告（周报/月报等）")
@@ -427,6 +427,10 @@ public class AIController {
             return ApiResponse.success(aiEnterpriseService.generateOperatingReport(factoryId, reportActor, request));
         }
 
+        // The remaining branches generate unstructured cost analyses, with no sales-only projection.
+        if (!aiEnterpriseService.canViewReportCosts()) {
+            throw new BusinessException(403, com.cretas.aims.ai.tool.OperationalCostVisibility.notice());
+        }
         Long userId = mobileService.getUserFromToken(token).getId();
         log.info("生成AI报告: factoryId={}, userId={}, reportType={}",
                 factoryId, userId, request.getReportType());

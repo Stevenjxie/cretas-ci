@@ -115,7 +115,7 @@ class OperatingReportFreeNarrativeExportContractTest {
         AIAnalysisResult report = AIAnalysisResult.builder().factoryId("SYNTHETIC").reportType("monthly").analysisText(codec.encode(snap)).build();
         report.setId(1L);
         // standalone scope: 无保密产品 → 不遮; 这里只验证不遮时照常显示 (阳性对照), 遮蔽路径由 OperatingReportSecretMaskContractTest 的同款装置覆盖
-        assertTrue(projection.detail(report, true).getReportAnalysis().contains("秘制酱利润很好"));
+        assertTrue(projection.detail(report, true, true).getReportAnalysis().contains("秘制酱利润很好"));
     }
 
     @Test void zeroOrderDayStatesNoOrdersInsteadOfMissingData() {

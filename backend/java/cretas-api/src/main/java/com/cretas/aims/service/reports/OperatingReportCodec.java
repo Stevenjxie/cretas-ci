@@ -207,6 +207,7 @@ public class OperatingReportCodec {
 
     /** 工艺保密遮挡标记 (与其他页面「已保密」一致): 值为 null 且缺失原因是它, 正文显示「已保密」而不是「数据缺失」。 */
     public static final String PROCESS_SECRET_MASK = "已保密";
+    static final String COST_HIDDEN = "成本及毛利已按权限隐藏";
     /** 与保密产品同计划联产的普通产品: 成本与保密产品分摊, 单独给会泄露 —— 中性措辞, 不打「保密」标签。 */
     public static final String CO_PRODUCT_MASK = "不可单独计算";
 
@@ -226,7 +227,8 @@ public class OperatingReportCodec {
                     .append(label(OperatingReportOutputText.sectionBasis(section, language))).append("\n\n");
             for (OperatingReportSnapshot.Metric metric : section.metrics()) {
                 text.append("- ").append(label(OperatingReportOutputText.metricLabel(metric, language))).append(message(language, "colon"));
-                if (metric.value() == null && PROCESS_SECRET_MASK.equals(metric.missingReason())) text.append(known(language, PROCESS_SECRET_MASK));
+                if (metric.value() == null && COST_HIDDEN.equals(metric.missingReason())) text.append(known(language, COST_HIDDEN));
+                else if (metric.value() == null && PROCESS_SECRET_MASK.equals(metric.missingReason())) text.append(known(language, PROCESS_SECRET_MASK));
                 else if (metric.value() == null && CO_PRODUCT_MASK.equals(metric.missingReason())) text.append(known(language, CO_PRODUCT_MASK));
                 else if (metric.value() == null) text.append(message(language, "missing", label(known(language, metric.missingReason()))));
                 else text.append(label(formatValue(metric)));
@@ -236,7 +238,8 @@ public class OperatingReportCodec {
                     text.append(message(language, "separator")).append(label(known(language, metric.missingReason())));
                 text.append('\n');
             }
-            if (section.metrics().isEmpty()) text.append("- ").append(message(language, "emptySection")).append('\n');
+            if (section.metrics().isEmpty() && !COST_HIDDEN.equals(section.basis()))
+                text.append("- ").append(message(language, "emptySection")).append('\n');
             text.append('\n');
         }
         text.append("## ").append(message(language, "sources")).append('\n');
@@ -350,7 +353,8 @@ public class OperatingReportCodec {
             out.add(total + older + message(language, "clauseEnd") + actionText(OperatingReportSnapshot.Action.FOLLOW_UP_COLLECTION));
         }
         var cost = metrics.get("margin.cost");
-        if (cost != null && cost.value() == null && !PROCESS_SECRET_MASK.equals(cost.missingReason()) && !CO_PRODUCT_MASK.equals(cost.missingReason())) {
+        if (cost != null && cost.value() == null && !COST_HIDDEN.equals(cost.missingReason())
+                && !PROCESS_SECRET_MASK.equals(cost.missingReason()) && !CO_PRODUCT_MASK.equals(cost.missingReason())) {
             out.add(message(language, "costMissing")
                     + actionText(OperatingReportSnapshot.Action.VERIFY_COST));
         } else if (cost != null && cost.coverage() != null && cost.coverage().compareTo(java.math.BigDecimal.ONE) < 0) {

@@ -44,6 +44,7 @@ UNVERIFIED_MESSAGE = "成本授权暂时无法确认，成本金额已隐藏"
 
 REASON_NOT_RUN = "成本授权未执行，成本金额已隐藏"
 REASON_FAILED = "成本授权失败，成本金额已隐藏"
+REASON_DENIED = "当前账号无权查看成本金额"
 
 
 def _raw(product_id: Any) -> Optional[str]:
@@ -128,7 +129,7 @@ class CostScopeResolver:
                 authority = await cost_authorization.authorize_batches(
                     self._request, self._factory_id, pending)
             except cost_authorization.CostPermissionDenied:
-                self._failure = "当前账号无权查看成本金额"
+                self._failure = REASON_DENIED
                 return unavailable(self._failure)
             except cost_authorization.CostAuthorizationError:
                 self._failure = REASON_FAILED

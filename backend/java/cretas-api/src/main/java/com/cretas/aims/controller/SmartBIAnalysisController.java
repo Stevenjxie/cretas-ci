@@ -316,8 +316,14 @@ public class SmartBIAnalysisController {
 
     private NLQueryResponse projectAnswer(String factoryId, NLQueryResponse answer, String toolName) {
         if (answer != null && "report_shipped_gross_profit".equals(toolName)) {
-            return insightPrices != null && insightPrices.currentFinance(factoryId)
-                    ? answer : DashboardPriceProjection.restrict(answer);
+            if (insightPrices != null && insightPrices.currentFinance(factoryId)) return answer;
+            if (insightPrices == null || !insightPrices.currentShippedRevenue(factoryId)) {
+                return DashboardPriceProjection.restrict(answer);
+            }
+            // ShippedGrossProfitChatQuery renders the projected DTO. Do not forward raw tool
+            // data, charts or a second unprojected message to a revenue-only reader.
+            return NLQueryResponse.builder().intent(answer.getIntent()).intentCode(answer.getIntentCode())
+                    .responseText(answer.getResponseText()).build();
         }
         if (answer != null && answer.getIntentCode() != null && java.util.Set.of("INCOME_STATEMENT_QUERY", "BALANCE_SHEET_QUERY",
                 "CASHFLOW_STATEMENT_QUERY").contains(answer.getIntentCode())) {

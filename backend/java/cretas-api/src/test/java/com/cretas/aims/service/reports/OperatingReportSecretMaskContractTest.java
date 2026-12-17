@@ -76,6 +76,7 @@ class OperatingReportSecretMaskContractTest {
         ReflectionTestUtils.setField(service, "analysisResultRepository", results);
         ReflectionTestUtils.setField(service, "operatingReports", operating);
         ReflectionTestUtils.setField(service, "operatingProjection", projection);
+        ReflectionTestUtils.setField(service, "costVisibility", mock(com.cretas.aims.security.PriceMaskResolver.class));
         ReflectionTestUtils.setField(service, "operatingCodec", codec);
         return service;
     }
@@ -140,7 +141,7 @@ class OperatingReportSecretMaskContractTest {
         OperatingReportProjection projection = new OperatingReportProjection(codec);
         ReflectionTestUtils.setField(projection, "secretScope", unprotectedScope());
         try (var ignored = as(sameFactoryUser())) {
-            assertThat(projection.detail(storedReport(), true).getReportAnalysis()).contains("2222.22")
+            assertThat(projection.detail(storedReport(), true, true).getReportAnalysis()).contains("2222.22")
                     .doesNotContain(OperatingReportCodec.PROCESS_SECRET_MASK);
         }
     }
@@ -214,7 +215,7 @@ class OperatingReportSecretMaskContractTest {
         ReflectionTestUtils.setField(projection, "secretScope", scope(java.util.Set.of(SECRET), List.of(coPlan)));
         String text;
         try (var ignored = as(sameFactoryUser())) {
-            text = projection.detail(storedReport(), true).getReportAnalysis();
+            text = projection.detail(storedReport(), true, true).getReportAnalysis();
         }
         assertThat(text).contains("普通乙 毛利：" + OperatingReportCodec.CO_PRODUCT_MASK)
                 .doesNotContain("普通乙 毛利：" + OperatingReportCodec.PROCESS_SECRET_MASK)

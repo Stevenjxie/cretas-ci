@@ -230,9 +230,38 @@ class FinishedGoodsStockPostgresContractTest {
     }
 
     private String call(boolean stream, String role) throws Exception {
+        return call(stream, role, false);
+    }
+
+    @Test
+    @Transactional
+    void revokedPurchasePriceHidesFinanceCostButKeepsSellingPriceAndQuantity() throws Exception {
+        modules.deleteAll();
+        setRole("finance_manager");
+        String wire = call(false, "finance_manager", true);
+        assertThat(wire).doesNotContain("4321.98").contains("当前权限下不显示成本金额", "8765.43");
+        var lots = json.readTree(wire).findValue("lots");
+        assertThat(lots.size()).isEqualTo(3);
+        for (var lot : lots) {
+            assertThat(lot.path("unitCost").isNull()).isTrue();
+            assertThat(lot.path("availableQuantity").isNumber()).isTrue();
+        }
+    }
+
+    private String call(boolean stream, String role, boolean revokePurchase) throws Exception {
         var permissions = new PermissionServiceImpl();
         setField(permissions,"factoryConfigRepo",modules);
         setField(permissions,"platformRepo",platform);
+        if (revokePurchase) {
+            var thresholds = org.mockito.Mockito.mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+            org.mockito.Mockito.when(thresholds.getString(org.mockito.Mockito.eq("F006"),
+                    org.mockito.Mockito.eq(com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW),
+                    org.mockito.Mockito.any())).thenReturn("procurement_manager");
+            setField(permissions, "thresholdResolver", thresholds);
+            var user = users.findById(862L).orElseThrow();
+            assertThat(permissions.hasPermission(user, "finance:read_write")).isTrue();
+            assertThat(permissions.hasPermission(user, "procurement:purchase_price:view")).isFalse();
+        }
         var guard = new ToolRbacGuard();
         var advice = new PriceFieldResponseAdvice();
         for (Object target : List.of(guard,advice)) {
@@ -275,7 +304,7 @@ class FinishedGoodsStockPostgresContractTest {
                         assertThat(lot.path("unitPrice").isNull()).as("unitPrice before serialization")
                                 .isEqualTo(!Set.of("production_manager", "finance_manager").contains(role));
                         assertThat(lot.path("unitCost").isNull()).as("unitCost before serialization")
-                                .isEqualTo(!role.equals("finance_manager"));
+                                .isEqualTo(revokePurchase || !role.equals("finance_manager"));
                     }
                 }
             }
