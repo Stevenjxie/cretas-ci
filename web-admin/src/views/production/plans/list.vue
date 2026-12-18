@@ -18,6 +18,7 @@ import { useRouter, useRoute } from 'vue-router';
 import { isTourFrame } from '@/demo/tour/frame';
 import { pickSettlementEligibleWarehouses, summarizeStockByWarehouse } from './rawWarehousePicker';
 import { applyPickedMaterialBatchToLine, rawConsumptionDisplayLabel } from './settlementRawBatchDisplay';
+import { goToPendingInspections, INSPECTION_CONFIRM_CODE, submitWithInspectionConfirmation } from './completionInspectionConfirm';
 import UpstreamMissingHint from '@/components/common/UpstreamMissingHint.vue';
 import { useCreateAndReturn } from '@/composables/useCreateAndReturn';
 import { useAuthStore } from '@/store/modules/auth';
@@ -2951,10 +2952,19 @@ async function submitComplete() {
                   headcount: Number(completeForm.value.workerCount || 1),
                 }],
         };
-    const response = await post(
-      `/${factoryId.value}/production-plans/${completeRow.value.id}/settle`,
+    const url = `/${factoryId.value}/production-plans/${completeRow.value.id}/settle`;
+    const response = await submitWithInspectionConfirmation(
       payload,
+      (body) => post(url, body, { _handledErrorCodes: [INSPECTION_CONFIRM_CODE] }),
+      (message) => ElMessageBox.confirm(message, t('production.inspectionConfirm.title'), {
+        type: 'warning',
+        confirmButtonText: t('production.inspectionConfirm.continue'),
+        cancelButtonText: t('production.inspectionConfirm.inspectFirst'),
+        distinguishCancelAndClose: true,
+      }),
+      ids => goToPendingInspections(path => router.push(path), ids),
     );
+    if (!response) return;
     if (response.success) {
       completedHolds.value = heldBatches(response);
       ElMessage.success(response.message || t('production.plans_list.message_ae2de9f9d059'));
@@ -2965,6 +2975,10 @@ async function submitComplete() {
       ElMessage({ message: response.message || t('production.plans_list.text_3d94fb969542'), type: 'error', duration: 0, showClose: true });
     }
   } catch (error: unknown) {
+    if ((error as { code?: string })?.code === INSPECTION_CONFIRM_CODE) {
+      ElMessage({ message: (error as Error).message, type: 'error', duration: 0, showClose: true });
+      return;
+    }
     if (error !== 'cancel') console.error('[提交失败]', error);
     handleCatchError(error, t('production.plans_list.text_9d87b42b6955'));
   } finally {

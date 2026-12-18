@@ -524,7 +524,8 @@ public class ProductionPlanController {
         Object rawReason = body.get("overPlanReason");
         String overPlanReason = rawReason != null ? rawReason.toString() : null;
         ProductionPlanDTO plan = productionPlanService.completeProduction(
-                factoryId, planId, actualQuantity, userId, overPlanReason);
+                factoryId, planId, actualQuantity, userId, overPlanReason,
+                Boolean.TRUE.equals(body.get("confirmUninspected")));
         var result = ApiResponse.success("生产已完成", plan);
         return finishedGoodsFeedback == null ? result : finishedGoodsFeedback.completed(result, factoryId, planId);
     }

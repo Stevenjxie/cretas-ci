@@ -236,6 +236,10 @@ public interface ProductionPlanService {
     ProductionPlanDTO completeProduction(String factoryId, String planId,
                                          BigDecimal actualQuantity, Long completedBy, String overPlanReason);
 
+    ProductionPlanDTO completeProduction(String factoryId, String planId,
+                                         BigDecimal actualQuantity, Long completedBy, String overPlanReason,
+                                         boolean confirmUninspected);
+
     ProductionSettlementResponse settleProduction(String factoryId, String planId,
                                                   ProductionSettlementRequest request, Long settledBy);
 

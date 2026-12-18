@@ -55,6 +55,7 @@ class SupplyChainOrchestratorSettlementGuardTest {
     @Mock private ProductTypeRepository productTypeRepository;
     @Mock private WarehouseResolver warehouseResolver;
     @Mock private org.springframework.transaction.PlatformTransactionManager transactionManager;
+    @Mock private com.cretas.aims.service.production.CompletionInspectionGuard completionInspectionGuard;
 
     @InjectMocks
     private SupplyChainOrchestrator orchestrator;
@@ -62,6 +63,25 @@ class SupplyChainOrchestratorSettlementGuardTest {
     @BeforeEach
     void injectFieldDependencies() {
         ReflectionTestUtils.setField(orchestrator, "warehouseResolver", warehouseResolver);
+        ReflectionTestUtils.setField(orchestrator, "completionInspectionGuard", completionInspectionGuard);
+    }
+
+    @Test
+    void blockInspectionPreventsAutomaticPlanCompletion() {
+        ProductionBatch batch = completedBatch(203L, "F001");
+        var plan = planWithLastBatch(batch);
+        plan.setProductTypeId(batch.getProductTypeId());
+        discipline(SWITCH_OFF);
+        var product = new com.cretas.aims.entity.ProductType(); product.setInspectionRequired(true);
+        when(productTypeRepository.findByIdAndFactoryId(batch.getProductTypeId(), "F001")).thenReturn(Optional.of(product));
+        when(productionBatchRepository.findByFactoryIdAndProductionPlanId("F001", plan.getId())).thenReturn(java.util.List.of(batch));
+        var thresholds = org.mockito.Mockito.mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+        when(thresholds.getString(anyString(), anyString(), anyString())).thenReturn("BLOCK");
+        ReflectionTestUtils.setField(orchestrator, "completionInspectionGuard",
+                new com.cretas.aims.service.production.CompletionInspectionGuard(productTypeRepository, productionBatchRepository, thresholds));
+        orchestrator.onBatchCompleted(new BatchCompletedEvent(this, batch));
+        assertThat(plan.getStatus()).isEqualTo(ProductionPlanStatus.IN_PROGRESS);
+        verify(applicationEventPublisher, never()).publishEvent(any(com.cretas.aims.event.ProductionCompletedEvent.class));
     }
 
     @Test

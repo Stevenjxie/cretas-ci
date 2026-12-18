@@ -208,6 +208,29 @@ class ProductionPlanBatchCompletionChainTest {
     // ==================== GAP 6: completeProduction 级联批次 ====================
 
     @Test
+    void uninspectedCompletionRequiresConfirmationBeforeAnyWrite() {
+        ProductionPlan plan = inProgressPlan();
+        when(productionPlanRepository.lockStatusForUpdate(PLAN_ID, FACTORY_ID)).thenReturn(Optional.of(plan.getStatus().name()));
+        when(productionPlanRepository.findByIdAndFactoryId(PLAN_ID, FACTORY_ID)).thenReturn(Optional.of(plan));
+        when(productionPlanRepository.save(any(ProductionPlan.class))).thenAnswer(inv -> inv.getArgument(0));
+        ProductType product = new ProductType();
+        product.setInspectionRequired(true);
+        when(productTypeRepository.findByIdAndFactoryId(PRODUCT_TYPE_ID, FACTORY_ID)).thenReturn(Optional.of(product));
+        when(productionBatchRepository.findByFactoryIdAndProductionPlanId(FACTORY_ID, PLAN_ID)).thenReturn(java.util.List.of(new ProductionBatch()));
+        var thresholds = org.mockito.Mockito.mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+        when(thresholds.getString(any(), any(), any())).thenReturn("REMIND");
+        ReflectionTestUtils.setField(service, "completionInspectionGuard",
+                new CompletionInspectionGuard(productTypeRepository, productionBatchRepository, thresholds));
+        var ex = assertThrows(com.cretas.aims.exception.BusinessException.class,
+                () -> service.completeProduction(FACTORY_ID, PLAN_ID, new BigDecimal("180"), 1309L, null, false));
+        assertEquals("COMPLETION_UNINSPECTED_CONFIRM_REQUIRED", ex.getErrorCode());
+        verify(productionPlanRepository, never()).save(any());
+        assertEquals(ProductionPlanStatus.IN_PROGRESS, plan.getStatus());
+        service.completeProduction(FACTORY_ID, PLAN_ID, new BigDecimal("180"), 1309L, null, true);
+        assertEquals(ProductionPlanStatus.COMPLETED, plan.getStatus());
+    }
+
+    @Test
     @DisplayName("计划完成: 关联 IN_PROGRESS 批次 → COMPLETED + goodQuantity=actualQuantity + 发 BatchCompletedEvent")
     void completeProduction_linkedBatch_completesAndPublishesEvent() {
         ProductionPlan plan = inProgressPlan();

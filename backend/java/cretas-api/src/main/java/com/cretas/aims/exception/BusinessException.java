@@ -20,6 +20,18 @@ public class BusinessException extends RuntimeException {
      * Example: "请先点'分配批次'再发货" / "请先处理或撤销已有的发票申请".
      */
     private String actionHint;
+    private java.util.List<java.util.Map<String, String>> uninspectedProducts = java.util.List.of();
+    private java.util.List<Long> productionBatchIds = java.util.List.of();
+    public java.util.List<Long> getProductionBatchIds() { return productionBatchIds; }
+    public BusinessException withProductionBatchIds(java.util.List<Long> ids) {
+        this.productionBatchIds = java.util.List.copyOf(ids);
+        return this;
+    }
+    public java.util.List<java.util.Map<String, String>> getUninspectedProducts() { return uninspectedProducts; }
+    public BusinessException withUninspectedProducts(java.util.List<java.util.Map<String, String>> products) {
+        this.uninspectedProducts = java.util.List.copyOf(products);
+        return this;
+    }
 
     private java.util.List<com.cretas.aims.dto.inventory.HeldBatchNotice> heldBatches = java.util.List.of();
     public java.util.List<com.cretas.aims.dto.inventory.HeldBatchNotice> getHeldBatches() { return heldBatches; }
