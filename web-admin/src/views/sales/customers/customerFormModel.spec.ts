@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   countFilledCustomerAdvancedFields,
+  customerArchiveStatus,
   customerTypeLabel,
   isCustomerAdvancedField,
   isSupportedCustomerPhone,
@@ -10,6 +11,21 @@ import {
 } from './customerFormModel';
 
 describe('customer progressive-disclosure form model', () => {
+  it('keeps disabled records disabled when only CRM lifecycle changes', () => {
+    const row = { name: '客户A', isActive: false, customerStatus: 'LEAD' };
+    const payload = normalizeCustomerPayload({
+      ...row, status: customerArchiveStatus(row), customerStatus: 'RECOVERED',
+    }, []);
+    expect(payload).toMatchObject({ status: 'INACTIVE', customerStatus: 'RECOVERED' });
+    expect(customerArchiveStatus({ isActive: true })).toBe('ACTIVE');
+    expect(customerArchiveStatus({ status: 'INACTIVE' })).toBe('INACTIVE');
+    expect(customerArchiveStatus({ status: 'ACTIVE' })).toBe('ACTIVE');
+    expect(customerArchiveStatus({ status: 'ACTIVE', isActive: false })).toBe('INACTIVE');
+    expect(customerArchiveStatus({ customerStatus: 'RECOVERED' })).toBe('');
+    const source = readFileSync(resolve(__dirname, 'list.vue'), 'utf8');
+    expect(source.slice(source.indexOf('function handleEdit'))).toContain('status: customerArchiveStatus(row)');
+  });
+
   it('accepts mobile, landline with extension and international phones', () => {
     expect(isSupportedCustomerPhone('13800138000')).toBe(true);
     expect(isSupportedCustomerPhone('021-12345678 转 806')).toBe(true);
