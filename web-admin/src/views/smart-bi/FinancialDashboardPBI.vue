@@ -106,12 +106,14 @@ function currentQuery(): DashboardQuery {
     period: periodSelection.value,
   };
 }
-function restoreLastApplied() {
+function restoreLastApplied(options: { preserveSource?: boolean } = {}) {
   const applied = queryHistory.lastApplied();
   if (!applied) return;
-  uploadId.value = applied.uploadId;
-  uploadIdInput.value = applied.uploadIdInput;
-  isInDemoMode.value = applied.demo;
+  if (!options.preserveSource) {
+    uploadId.value = applied.uploadId;
+    uploadIdInput.value = applied.uploadIdInput;
+    isInDemoMode.value = applied.demo;
+  }
   slicerFilters.value = applied.slicers;
   periodSelection.value = applied.period;
 }
@@ -155,6 +157,14 @@ function selectUpload(id: number | null) {
   uploadId.value = id;
   uploadIdInput.value = '';
   isInDemoMode.value = false;
+  dashboardResponse.value = null;
+  availableDimensions.value = [];
+  analysisByType.value = {};
+  analysisExpandedByType.value = {};
+  analysisLoadingByType.value = {};
+  conclusionsText.value = '';
+  followUpsByType.value = {};
+  dataVersion.bump();
 }
 
 // follow-up (fu2): 餐饮租户在 PBI 看板(dashboard)子页 → 自动渲染 Gold 财务全量视图
@@ -693,12 +703,12 @@ async function generate(useDemo?: boolean) {
       // 只给当前查看的图自动生成 AI 分析 (其余图点「AI分析」再生成), 避免一次触发几十个请求
       if (viewMode.value === 'tab') nextTick(() => requestAnalysis(activeTab.value));
     } else {
-      restoreLastApplied();
+      restoreLastApplied({ preserveSource: true });
       ElMessage({ message: resp.error || resp.message || '图表生成失败，请检查数据源', type: 'error', duration: 0, showClose: true });
     }
   } catch (err) {
     console.error('generate failed:', err);
-    restoreLastApplied();
+    restoreLastApplied({ preserveSource: true });
     // 后端给的原因 (如「未找到数据源 / 无权访问其他工厂的数据」) 原样显示, 错误提示不自动消失
     const serverMessage = (err as { serverMessage?: string } | null)?.serverMessage;
     ElMessage({ message: serverMessage || '请求失败，请稍后重试', type: 'error', duration: 0, showClose: true });

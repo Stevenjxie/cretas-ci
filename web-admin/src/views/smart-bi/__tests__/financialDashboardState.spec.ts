@@ -269,8 +269,8 @@ describe('看板组件接上了失败回滚 (源码断言)', () => {
   it('接口返回失败和请求抛错两条路都退回', () => {
     const elseBranch = body.slice(body.indexOf('} else {'), body.indexOf('} catch (err) {'));
     const catchBranch = body.slice(body.indexOf('} catch (err) {'), body.indexOf('} finally {'));
-    expect(elseBranch).toContain('restoreLastApplied()');
-    expect(catchBranch).toContain('restoreLastApplied()');
+    expect(elseBranch).toContain('restoreLastApplied({ preserveSource: true })');
+    expect(catchBranch).toContain('restoreLastApplied({ preserveSource: true })');
   });
 });
 
@@ -319,7 +319,14 @@ describe('PPT/PDF 导出带上页面上的规则结论', () => {
     expect(generate).toContain('uploadId.value ?? (uploadIdInput.value ? parseInt(');
     expect(generate).toMatch(/if \(resp\.success\) \{(?:\s*\/\/[^\n]*)*\s*uploadId\.value = useDemo \? null : id;/);
     expect(generate.match(/uploadId\.value\s*=/g)).toHaveLength(1);
-    expect(generate).toContain('restoreLastApplied();');
+    expect(generate).toContain('restoreLastApplied({ preserveSource: true });');
+  });
+
+  it('clears the prior snapshot before switching source', () => {
+    const src = readFileSync(resolve(__dirname, '../FinancialDashboardPBI.vue'), 'utf8');
+    expect(src).toContain('dashboardResponse.value = null;');
+    expect(src).toContain('analysisByType.value = {};');
+    expect(src).toContain('if (!options.preserveSource)');
   });
 });
 
