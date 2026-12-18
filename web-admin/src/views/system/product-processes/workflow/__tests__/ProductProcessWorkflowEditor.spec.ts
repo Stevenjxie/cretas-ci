@@ -530,7 +530,7 @@ describe('ProductProcessWorkflowEditor process branch integration', () => {
       expect(brine?.data).toMatchObject({ skuId: 'RM-BRINE', bound: true, baseUnit: 'kg' });
     });
 
-    it('previews only the temperature value and preserves the applied parameter identity', async () => {
+    it.each([{}, { unit: '  ' }, { min: '', max: ' ' }])('previews only the temperature value and preserves the applied parameter identity with %j', async fields => {
       const loaded = luWorkflow();
       const process = loaded.data.nodes.find(node => node.kind === 'PROCESS')!;
       Object.assign(process.data, {
@@ -543,7 +543,7 @@ describe('ProductProcessWorkflowEditor process branch integration', () => {
       const reply = partialSpecReply();
       Object.assign(reply.data.diffs[0].params.spec.steps[0], {
         costAllocationMethod: 'WEIGHT',
-        processParams: [{ label: 'Temperature', standardValue: 82, min: null, max: null }],
+        processParams: [{ label: 'Temperature', standardValue: 82, min: null, max: null, ...fields }],
       });
       apiMocks.post.mockResolvedValue(reply);
       const wrapper = await mountEditorWrapper(false, true);
