@@ -68,3 +68,10 @@ export function normalizeCustomerPayload(
 export function isCustomerAdvancedField(field: string): boolean {
   return (CUSTOMER_ADVANCED_FIELDS as readonly string[]).includes(field);
 }
+
+// The list API can return only isActive. Never infer activation from a CRM stage.
+export function customerArchiveStatus(row: Record<string, unknown>): 'ACTIVE' | 'INACTIVE' | '' {
+  if (row.isActive === false || row.status === 'INACTIVE') return 'INACTIVE';
+  if (row.isActive === true || row.status === 'ACTIVE') return 'ACTIVE';
+  return '';
+}
