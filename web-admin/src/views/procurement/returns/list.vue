@@ -10,6 +10,7 @@
  *   才能交仓管完成 / 出货。
  *
  * 采购退货单来源:
+ *   - 采购订单详情中选择已收货的物料申请退货。
  *   - 采购入库异常 (procurement/exceptions/list.vue) 选 "退货(拒收,退回供应商)" = RETURN_OVER 决策
  *     → 后端 PurchaseExceptionServiceImpl.decideException 自动创建 PURCHASE_RETURN ReturnOrder (DRAFT)。
  *   - 本页负责后续 提交 → 业务审批 → 财务审批 → 完成 的状态推进。
@@ -219,7 +220,10 @@ function doReject(row: ReturnOrder) {
   runAction(row, '驳回', `确认驳回采购退货单「${row.returnNumber}」？`, rejectReturnOrder);
 }
 function doComplete(row: ReturnOrder) {
-  runAction(row, '完成', `确认完成采购退货单「${row.returnNumber}」并交仓管出货？`, completeReturnOrder);
+  const message = row.withGoods === false
+    ? t('common.returnNavigation.confirmRefund', { number: row.returnNumber })
+    : t('common.returnNavigation.confirmShipment', { number: row.returnNumber });
+  runAction(row, '完成', message, completeReturnOrder);
 }
 </script>
 
@@ -238,7 +242,7 @@ function doComplete(row: ReturnOrder) {
       icon="i-lucide-info"
       class="mb-3"
       title="采购退货流程"
-      description="采购退货单来自「采购管理 → 入库异常」选「退货(拒收,退回供应商)」自动生成。退货跟资金相关，需走 提交 → 业务审批 → 财务审批 → 完成，财务审批通过后才能交仓管出货。"
+      :description="t('common.returnNavigation.guidance')"
     />
 
     <section class="cs-card">
@@ -286,7 +290,7 @@ function doComplete(row: ReturnOrder) {
             </template>
             <!-- FINANCE_APPROVED → 完成 (采购写权限) -->
             <template v-else-if="row.original.status === 'FINANCE_APPROVED' && canProcurementWrite">
-              <UButton size="xs" variant="link" :loading="submitting" @click="doComplete(row.original)">完成出货</UButton>
+              <UButton size="xs" variant="link" :loading="submitting" @click="doComplete(row.original)">{{ row.original.withGoods === false ? t('common.returnNavigation.finishRefund') : t('common.returnNavigation.finishShipment') }}</UButton>
             </template>
             <span v-else class="muted">—</span>
           </div>
