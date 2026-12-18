@@ -7,6 +7,7 @@ import axios, { AxiosInstance, AxiosError, InternalAxiosRequestConfig, AxiosRequ
 import { languageHeader, requestLanguage } from '@/i18n/network';
 import { i18n } from '@/i18n';
 import { ApiResponse, ApiError } from '@/types/api';
+import { businessErrorMessage, isKnownBusinessErrorCode } from '@/utils/businessErrorMessage';
 import type { ApiData } from '@/types/api';
 import { markClientErrorReported, reportClientError, reportRequestFailure } from '@/utils/clientErrorReporter';
 import { currentActionId } from '@/utils/activityTracker';
@@ -409,17 +410,25 @@ request.interceptors.response.use(
           });
         }
         const failureMessage = aiFailureMessage(data) ?? data.message;
+        const nestedFailure = data.data && typeof data.data === 'object'
+          ? data.data as { errorCode?: unknown; code?: unknown }
+          : undefined;
+        const failureResponseCode = rich.errorCode ?? nestedFailure?.errorCode ?? data.code ?? nestedFailure?.code;
+        const failureCode = typeof failureResponseCode === 'string' ? failureResponseCode : null;
+        const localizedFailureMessage = isKnownBusinessErrorCode(failureCode)
+          ? businessErrorMessage(failureCode, failureMessage, t) ?? failureMessage
+          : failureMessage;
         if (!cfg._silent) {
-          showRichError(failureMessage || t('errors.operation_failed'), {
-            actionHint: rich.actionHint,
+          showRichError(localizedFailureMessage || t('errors.operation_failed'), {
+            actionHint: localizedFailureMessage !== failureMessage ? undefined : rich.actionHint,
             severity: rich.severity,
             hintTarget: rich.hintTarget,
             gateDiagnoses: extractGateDiagnoses(data.data),
           });
         }
         return rejectReportedApiError(new ApiError(
-          failureMessage,
-          rich.errorCode || data.code,
+          localizedFailureMessage,
+          failureCode || failureResponseCode,
           undefined,
           rich.actionHint,
           data.data,
@@ -755,14 +764,24 @@ request.interceptors.response.use(
     //     /finance/payable, /finance/invoices/request, /finance/payments/record, etc.)
     //     all use this path — unaffected by this narrowing.
     const rich = (error.response?.data as unknown as Record<string, string | null>) || {};
+    const nestedResponse = error.response?.data?.data && typeof error.response.data.data === 'object'
+      ? error.response.data.data as { errorCode?: unknown; code?: unknown }
+      : undefined;
+    const responseCode = rich.errorCode ?? nestedResponse?.errorCode
+      ?? error.response?.data?.code ?? nestedResponse?.code;
+    const businessCode = typeof responseCode === 'string' ? responseCode : null;
+    const localizedBusinessMessage = status === 409 && isKnownBusinessErrorCode(businessCode)
+      ? businessErrorMessage(businessCode, message, t)
+      : null;
+    const displayedMessage = localizedBusinessMessage ?? message;
     const isVanillaOptimisticLock = status === 409 && rich.errorCode === 'OPTIMISTIC_LOCK_CONFLICT';
     const isCallerHandledConflict = status === 409
       && typeof rich.errorCode === 'string'
       && originalRequest._handledErrorCodes?.includes(rich.errorCode) === true;
     // Allow callers to suppress error toast via _silent config flag
     if (!originalRequest._silent && !isVanillaOptimisticLock && !isCallerHandledConflict) {
-      showRichError(message, {
-        actionHint: rich.actionHint,
+      showRichError(displayedMessage, {
+        actionHint: localizedBusinessMessage ? undefined : rich.actionHint,
         severity: rich.severity,
         hintTarget: rich.hintTarget,
         gateDiagnoses: extractGateDiagnoses(error.response?.data?.data),
@@ -770,10 +789,10 @@ request.interceptors.response.use(
     }
 
     const rejection = new ApiError(
-      message,
-      rich.errorCode || error.response?.data?.code,
+      displayedMessage,
+      localizedBusinessMessage ? businessCode : responseCode as string | undefined,
       status,
-      rich.actionHint || null,
+      localizedBusinessMessage ? null : rich.actionHint || null,
       error.response?.data?.data,
     );
     if (Array.isArray(rich.heldBatches)) Object.assign(rejection, { heldBatches: rich.heldBatches });
