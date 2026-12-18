@@ -102,6 +102,21 @@ function Read-Card($Card) {
     $spec
 }
 
+function Get-DispatchModel($Spec, $Models) {
+    # 只接受已登记的分工名。红线执行始终使用独立档位，复审走只读角色。
+    if ($Spec.tier -cnotin @('routine', 'redline')) { throw '未知任务档位' }
+    $model = $Models[$Spec.tier]
+    if ($Spec.Contains('organizer_profile')) {
+        $profile = $Spec.organizer_profile
+        if ($profile -isnot [string] -or $profile -cnotin $Models.organizers.Keys) {
+            throw '未知 organizer_profile'
+        }
+        if ($Spec.tier -ceq 'routine') { $model = $Models.organizers[$profile] }
+    }
+    if (!$model.model -or !$model.effort) { throw '缺少派工模型或推理档位' }
+    $model
+}
+
 function Test-PathGlob([string]$Path, [string]$Glob) {
     $pattern = [regex]::Escape($Glob).Replace('\*\*/', '(?:.*/)?').Replace('\*\*', '.*')
     $pattern = $pattern.Replace('\*', '[^/]*').Replace('\?', '[^/]')

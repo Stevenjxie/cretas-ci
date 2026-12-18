@@ -478,7 +478,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/security/PriceFieldRespons
 backend/java/cretas-api/src/test/java/com/cretas/aims/security/PriceMaskResolverTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/security/PriceSensitiveJacksonModifierTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/security/Sp9Sp10CostMaskingIT.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/AIAnalysisServiceProcessSecretPromptTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/AIEnterpriseServiceStreamEgressTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/AIEnterpriseServiceStreamTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/AIEnterpriseServiceTenantForwardingTest.java
@@ -1035,11 +1034,9 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/report/impl/KpiMet
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/report/impl/OeeAvailabilityNoRuntimeTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/report/impl/OeeQualityFromReportedGoodTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/report/impl/ProductionReportInventoryNullTypeTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/report/impl/ProductionReportProcessSecretPromptTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/report/impl/QualityReportNoSamplesTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/report/impl/RateWithZeroDenominatorTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/reports/OperatingReportGrossMarginDiscountPercentTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/reports/OperatingReportProcessSecretPromptTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/restock/RestockBoardServiceTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/restock/RestockUnitConverterTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/restock/WarehouseRestockBoardServiceTest.java
