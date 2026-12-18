@@ -1,9 +1,5 @@
 package com.cretas.aims.service.arena;
 
-import com.alibaba.dashscope.aigc.generation.Generation;
-import com.alibaba.dashscope.aigc.generation.GenerationOutput;
-import com.alibaba.dashscope.aigc.generation.GenerationResult;
-import com.alibaba.dashscope.common.Message;
 import com.cretas.aims.config.ArenaRLConfig;
 import com.cretas.aims.dto.arena.ComparisonRubric;
 import com.cretas.aims.dto.arena.MatchResult;
@@ -11,7 +7,7 @@ import com.cretas.aims.dto.arena.TournamentResult;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.service.arena.impl.ArenaRLTournamentServiceImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.junit.jupiter.api.BeforeEach;
+import com.cretas.aims.ai.client.PythonLLMClient;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -48,7 +44,7 @@ class ArenaRLTournamentServiceTest {
     private ArenaRLConfig config;
 
     @Mock
-    private Generation generation;
+    private PythonLLMClient pythonLLMClient;
 
     @Spy
     private ObjectMapper objectMapper = new ObjectMapper();
@@ -57,42 +53,6 @@ class ArenaRLTournamentServiceTest {
     private ArenaRLTournamentServiceImpl tournamentService;
 
     private static final String TEST_USER_INPUT = "查询今天的生产批次状态";
-
-    @BeforeEach
-    void setUp() {
-        // 设置默认配置
-        ArenaRLConfig.IntentDisambiguationConfig intentConfig = new ArenaRLConfig.IntentDisambiguationConfig();
-        intentConfig.setEnabled(true);
-        intentConfig.setAmbiguityThreshold(0.15);
-        intentConfig.setMinTriggerConfidence(0.85);
-        intentConfig.setMaxCandidates(4);
-
-        ArenaRLConfig.ToolSelectionConfig toolConfig = new ArenaRLConfig.ToolSelectionConfig();
-        toolConfig.setEnabled(true);
-        toolConfig.setAmbiguityThreshold(0.10);
-        toolConfig.setMinTriggerSimilarity(0.80);
-        toolConfig.setMaxCandidates(4);
-
-        ArenaRLConfig.LlmConfig llmConfig = new ArenaRLConfig.LlmConfig();
-        llmConfig.setBidirectionalComparison(false); // 简化测试
-        llmConfig.setComparisonTimeoutMs(5000);
-        llmConfig.setTemperature(0.3);
-        llmConfig.setMaxResponseTokens(500);
-
-        ArenaRLConfig.PerformanceConfig perfConfig = new ArenaRLConfig.PerformanceConfig();
-        perfConfig.setTotalTimeoutMs(15000);
-        perfConfig.setMaxLlmCalls(10);
-        perfConfig.setCacheEnabled(false);
-
-        when(config.isIntentDisambiguationEnabled()).thenReturn(true);
-        when(config.isToolSelectionEnabled()).thenReturn(true);
-        when(config.getIntentDisambiguation()).thenReturn(intentConfig);
-        when(config.getToolSelection()).thenReturn(toolConfig);
-        when(config.getLlmConfig()).thenReturn(llmConfig);
-        when(config.getPerformanceConfig()).thenReturn(perfConfig);
-        when(config.getIntentMaxCandidates()).thenReturn(4);
-        when(config.getToolMaxCandidates()).thenReturn(4);
-    }
 
     // ==================== 触发条件测试 ====================
 
@@ -109,6 +69,7 @@ class ArenaRLTournamentServiceTest {
         when(config.shouldTriggerIntentTournament(0.72, 0.68)).thenReturn(true);
 
         // When
+        when(config.isIntentDisambiguationEnabled()).thenReturn(true);
         boolean result = tournamentService.shouldTriggerIntentTournament(candidates);
 
         // Then
@@ -127,6 +88,7 @@ class ArenaRLTournamentServiceTest {
         when(config.shouldTriggerIntentTournament(0.92, 0.65)).thenReturn(false);
 
         // When
+        when(config.isIntentDisambiguationEnabled()).thenReturn(true);
         boolean result = tournamentService.shouldTriggerIntentTournament(candidates);
 
         // Then
@@ -145,6 +107,7 @@ class ArenaRLTournamentServiceTest {
         when(config.shouldTriggerIntentTournament(0.75, 0.50)).thenReturn(false);
 
         // When
+        when(config.isIntentDisambiguationEnabled()).thenReturn(true);
         boolean result = tournamentService.shouldTriggerIntentTournament(candidates);
 
         // Then
@@ -160,6 +123,7 @@ class ArenaRLTournamentServiceTest {
         );
 
         // When
+        when(config.isIntentDisambiguationEnabled()).thenReturn(true);
         boolean result = tournamentService.shouldTriggerIntentTournament(candidates);
 
         // Then
@@ -170,6 +134,7 @@ class ArenaRLTournamentServiceTest {
     @DisplayName("shouldTriggerIntentTournament - 空列表不应触发锦标赛")
     void shouldTriggerIntentTournament_EmptyList_ShouldNotTrigger() {
         // When
+        when(config.isIntentDisambiguationEnabled()).thenReturn(true);
         boolean result = tournamentService.shouldTriggerIntentTournament(Collections.emptyList());
 
         // Then
@@ -180,6 +145,7 @@ class ArenaRLTournamentServiceTest {
     @DisplayName("shouldTriggerIntentTournament - null不应触发锦标赛")
     void shouldTriggerIntentTournament_Null_ShouldNotTrigger() {
         // When
+        when(config.isIntentDisambiguationEnabled()).thenReturn(true);
         boolean result = tournamentService.shouldTriggerIntentTournament(null);
 
         // Then
@@ -200,6 +166,7 @@ class ArenaRLTournamentServiceTest {
         when(config.shouldTriggerToolTournament(0.75, 0.72)).thenReturn(true);
 
         // When
+        when(config.isToolSelectionEnabled()).thenReturn(true);
         boolean result = tournamentService.shouldTriggerToolTournament(candidates);
 
         // Then

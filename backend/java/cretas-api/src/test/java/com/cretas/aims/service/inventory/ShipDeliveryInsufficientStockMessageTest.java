@@ -11,6 +11,7 @@ import com.cretas.aims.repository.inventory.SalesDeliveryItemRepository;
 import com.cretas.aims.repository.inventory.SalesDeliveryRecordRepository;
 import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import com.cretas.aims.repository.sales.SalesDeliveryItemBatchAllocationRepository;
+import com.cretas.aims.service.factory.WarehouseResolver;
 import com.cretas.aims.service.inventory.impl.SalesServiceImpl;
 import com.cretas.aims.service.sales.impl.SalesDeliveryBatchAllocationServiceImpl;
 import org.junit.jupiter.api.Assertions;
@@ -27,6 +28,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -64,6 +66,7 @@ class ShipDeliveryInsufficientStockMessageTest {
     @Mock private SalesDeliveryItemBatchAllocationRepository allocations;
     @Mock private SalesDeliveryItemRepository items;
     @Mock private FinishedGoodsBatchRepository batches;
+    @Mock private WarehouseResolver warehouses;
     @Mock private ProductTypeRepository products;
     @Mock private FgReservationLedgerService reservationLedger;
 
@@ -74,7 +77,7 @@ class ShipDeliveryInsufficientStockMessageTest {
         service = new SalesServiceImpl(salesOrderRepository, null, deliveryRecordRepository,
                 null, null, null, null, null);
         var batchAllocationService = new SalesDeliveryBatchAllocationServiceImpl(allocations, items, batches,
-                null, products, salesOrderRepository, reservationLedger, deliveryRecordRepository);
+                warehouses, products, salesOrderRepository, reservationLedger, deliveryRecordRepository);
         ReflectionTestUtils.setField(service, "batchAllocationService", batchAllocationService);
         // lockDeliveryForMutation 先查 findByIdAndFactoryIdForUpdate (行锁), Mockito 对未
         // stub 的 Optional 返回方法给的是 Optional.empty() 而不是 null —— 源码里那句「Mockito
@@ -108,6 +111,8 @@ class ShipDeliveryInsufficientStockMessageTest {
     }
 
     private void stubInsufficientStock(SalesDeliveryRecord record) {
+        // 有可发仓库，但既没有可分配批次，也没有被质检扣留的库存。
+        when(warehouses.salesShipmentWarehouseIds("F006", null)).thenReturn(Set.of("wh-fg"));
         when(deliveryRecordRepository.findById("S-255")).thenReturn(Optional.of(record));
         when(items.findById(255L)).thenReturn(Optional.of(record.getItems().getFirst()));
         SalesOrder order = new SalesOrder();

@@ -115,3 +115,6 @@ ClerkProcessEntryIntegrationTest
 TransferReceiveActualQuantityTest
 # Batch cost finance permission HTTP context
 BatchCostFinanceContextContractTest
+# B824: 发货缺货提示和不良批次分配拦截。
+ShipDeliveryInsufficientStockMessageTest
+SalesDeliveryBatchAllocationServiceWarehouseTest

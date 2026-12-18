@@ -874,7 +874,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/SalesSer
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/SalesServiceImplTaxAmountSp4Test.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/SalesServiceImplTaxRateInheritanceSp4Test.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/SalesShipmentExpiryTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/ShipDeliveryInsufficientStockMessageTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/TollDeliveryPrefillOwnershipIntegrationTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/TransferMaterialPackagingConversionTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/inventory/TransferServiceImplDedupTest.java
@@ -1052,7 +1051,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/rules/RuleViolatio
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/rules/aop/RuleEvaluateAspectTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/rules/impl/RuleEngineImplTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/sales/impl/SalesDeliveryBatchAllocationExpiryTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/sales/impl/SalesDeliveryBatchAllocationServiceWarehouseTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/scale/ProtocolMatcherTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/scale/parser/FrameParserTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/scheduling/daily/DailyCapacityEngineTest.java
