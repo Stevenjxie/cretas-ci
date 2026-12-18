@@ -94,7 +94,7 @@ public class SupplierMaterialPurchaseSpecServiceImpl implements SupplierMaterial
         boolean activeNameExists = repository.findByFactoryIdAndSupplierMaterialIdAndActiveTrue(factoryId, relationId)
                 .stream().anyMatch(existing -> name.equals(existing.getName()));
         if (activeNameExists) {
-            throw new BusinessException(409, "该供应关系下已存在同名采购包装规格").withHintTarget("name");
+            throw new BusinessException(409, "该供应关系下已存在同名采购包装规格").withHint("请更换规格名称或启用已有规格").withHintTarget("name");
         }
         var archived = repository.findByIdentityIncludingArchived(factoryId, relationId, name);
         if (archived.isPresent() && (archived.get().isDeleted()

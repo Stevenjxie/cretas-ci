@@ -639,9 +639,8 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
                         throw salesReturnEvidenceError("销售退货缺少可核验的实际发货单据身份",
                                 "请使用真实 SHIPPED/DELIVERED 发货单后再登记退货");
                     }
-                    if (normalizeAtCreate || excludedReturnOrderId != null) {
-                        item.setUnitPrice(nativePrice);
-                    }
+                    // Recall supplies a stock quantity but still needs the verified stock-unit price.
+                    item.setUnitPrice(nativePrice);
                     if (packagedAmountsByLine != null && (packagedRecallReturn || normalizeAtCreate)) {
                         // Tax must use the quantity in the original sales unit.  For an
                         // ordinary packaged return this is the partial request quantity,

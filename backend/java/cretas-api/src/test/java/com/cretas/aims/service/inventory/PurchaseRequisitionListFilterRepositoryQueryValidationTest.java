@@ -125,7 +125,9 @@ class PurchaseRequisitionListFilterRepositoryQueryValidationTest extends TradeJp
         line.setItemIndex(0); line.setMaterialTypeId("MAT-1"); line.setPurchasePackagingSpecId(spec.getId());
         request.setItemSelections(List.of(line));
 
-        entityManager.clear();
+        // H2 double-encodes JSONB. Exercise the JSON round trip on the PostgreSQL shard.
+        boolean postgres = "true".equals(System.getenv("CRETAS_WORKFLOW_PG_VERIFY"));
+        if (postgres) entityManager.clear();
         service.convertToPO(FACTORY, PR_ID, 2L, request);
 
         ArgumentCaptor<CreatePurchaseOrderRequest> captured = ArgumentCaptor.forClass(CreatePurchaseOrderRequest.class);
@@ -135,7 +137,9 @@ class PurchaseRequisitionListFilterRepositoryQueryValidationTest extends TradeJp
         assertThat(item.getUnitPrice()).isEqualByComparingTo(expectedPrice);
         assertThat(item.getUnit()).isEqualTo("箱");
         entityManager.flush();
-        entityManager.clear();
+        assertThat(entityManager.createNativeQuery("select status from purchase_requisitions where id = :id")
+                .setParameter("id", PR_ID).getSingleResult().toString()).isEqualTo("CONVERTED_TO_PO");
+        if (postgres) entityManager.clear();
         assertThat(repo.findById(PR_ID)).get().extracting(PurchaseRequisition::getStatus)
                 .isEqualTo(PurchaseRequisitionStatus.CONVERTED_TO_PO);
     }

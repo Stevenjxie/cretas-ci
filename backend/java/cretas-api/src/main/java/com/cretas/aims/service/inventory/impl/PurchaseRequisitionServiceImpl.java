@@ -451,24 +451,24 @@ public class PurchaseRequisitionServiceImpl implements PurchaseRequisitionServic
                 }
                 SupplierMaterialPurchaseSpec spec = purchaseSpecRepository
                         .findByIdAndFactoryId(selection.getPurchasePackagingSpecId(), factoryId)
-                        .orElseThrow(() -> new BusinessException(409, "采购包装规格不存在或不属于当前工厂")
+                        .orElseThrow(() -> new BusinessException(409, "采购包装规格不存在或不属于当前工厂").withHint("请重新选择当前工厂的有效采购规格")
                                 .withCode("PURCHASE_PACKAGING_SPEC_IDENTITY_MISMATCH")
                                 .withHintTarget("purchasePackagingSpecId"));
                 String selectedRelationId = selection.getSupplierMaterialId();
                 if (selectedRelationId != null && !selectedRelationId.isBlank()
                         && !selectedRelationId.equals(spec.getSupplierMaterialId())) {
-                    throw new BusinessException(409, "供应关系与采购包装规格不匹配")
+                    throw new BusinessException(409, "供应关系与采购包装规格不匹配").withHint("请先选择供应商，再选择该供应关系的采购规格")
                             .withCode("SUPPLIER_MATERIAL_IDENTITY_MISMATCH");
                 }
                 if (!materialTypeId.equals(spec.getMaterialTypeId())) {
-                    throw new BusinessException(409, "采购包装规格与请购物料不匹配")
+                    throw new BusinessException(409, "采购包装规格与请购物料不匹配").withHint("请为该请购物料重新选择采购规格")
                             .withCode("PURCHASE_PACKAGING_SPEC_IDENTITY_MISMATCH");
                 }
                 dto.setSupplierMaterialId(spec.getSupplierMaterialId());
                 dto.setPurchasePackagingSpecId(selection.getPurchasePackagingSpecId());
                 dto.setMaterialPackagingSpecId(selection.getMaterialPackagingSpecId());
                 if (!Boolean.TRUE.equals(spec.getActive())) {
-                    throw new BusinessException(409, "采购包装规格已停用或与供应关系不匹配")
+                    throw new BusinessException(409, "采购包装规格已停用或与供应关系不匹配").withHint("请刷新后选择启用的采购包装规格")
                             .withCode("PURCHASE_PACKAGING_SPEC_INACTIVE")
                             .withHintTarget("purchasePackagingSpecId");
                 }
@@ -481,19 +481,19 @@ public class PurchaseRequisitionServiceImpl implements PurchaseRequisitionServic
                 boolean baseUnit = equivalentUnit(factoryId, quantityUnit, spec.getInventoryBaseUnit());
                 boolean packageUnit = equivalentUnit(factoryId, quantityUnit, spec.getPurchasePackageUnit());
                 if (!baseUnit && !packageUnit) {
-                    throw new BusinessException(409, "请购数量单位与当前采购包装规格不匹配")
+                    throw new BusinessException(409, "请购数量单位与当前采购包装规格不匹配").withHint("请选择与请购数量单位一致的包装或基本单位")
                             .withCode("PURCHASE_REQUISITION_UNIT_MISMATCH");
                 }
                 BigDecimal factor = spec.getConversionFactor();
                 if (factor == null || factor.signum() <= 0) {
-                    throw new BusinessException(409, "采购包装规格缺少有效换算系数")
+                    throw new BusinessException(409, "采购包装规格缺少有效换算系数").withHint("请在供应关系中维护大于零的换算系数")
                             .withCode("PURCHASE_PACKAGING_SPEC_INVALID");
                 }
                 try {
                     dto.setQuantity(quantity.divide(packageUnit ? BigDecimal.ONE : factor, 4,
                             java.math.RoundingMode.UNNECESSARY));
                 } catch (ArithmeticException ex) {
-                    throw new BusinessException(409, "请购数量不能按包装规格精确换算，不能安全转单")
+                    throw new BusinessException(409, "请购数量不能按包装规格精确换算，不能安全转单").withHint("请选择可整除的包装规格，或调整请购数量后重新审批")
                             .withCode("PURCHASE_REQUISITION_QUANTITY_NOT_EXACT");
                 }
                 if (dto.getUnitPrice() != null) {
@@ -501,14 +501,14 @@ public class PurchaseRequisitionServiceImpl implements PurchaseRequisitionServic
                     if (priceUnit == null || priceUnit.isBlank()) priceUnit = quantityUnit;
                     boolean packagePrice = equivalentUnit(factoryId, priceUnit, spec.getPurchasePackageUnit());
                     if (!packagePrice && !equivalentUnit(factoryId, priceUnit, spec.getInventoryBaseUnit())) {
-                        throw new BusinessException(409, "请购计价单位与当前采购包装规格不匹配")
+                        throw new BusinessException(409, "请购计价单位与当前采购包装规格不匹配").withHint("请核对请购计价单位和采购包装规格")
                                 .withCode("PURCHASE_REQUISITION_PRICE_UNIT_MISMATCH");
                     }
                     try {
                         dto.setUnitPrice(dto.getUnitPrice().multiply(packagePrice ? BigDecimal.ONE : factor)
                                 .setScale(4, java.math.RoundingMode.UNNECESSARY));
                     } catch (ArithmeticException ex) {
-                        throw new BusinessException(409, "请购单价换算后超过采购金额精度，不能安全转单")
+                        throw new BusinessException(409, "请购单价换算后超过采购金额精度，不能安全转单").withHint("请选择可精确计价的包装规格，或调整请购单价后重新审批")
                                 .withCode("PURCHASE_REQUISITION_PRICE_NOT_EXACT");
                     }
                 }

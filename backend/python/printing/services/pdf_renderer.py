@@ -24,7 +24,7 @@ _CHINESE_FONT: Optional[str] = None  # cached after first registration
 def _register_chinese_font() -> str:
     """注册中文字体 — 与 smartbi/services/pdf_generator.py 模式一致.
 
-    返回字体名 (如 'ChineseFont' 或 'Helvetica' fallback).
+    返回字体名 (如 'ChineseFont' 或 'STSong-Light' fallback).
     """
     global _CHINESE_FONT
     if _CHINESE_FONT is not None:
@@ -49,8 +49,11 @@ def _register_chinese_font() -> str:
             return _CHINESE_FONT
         except Exception:
             continue
-    logger.warning("无中文字体可用, 中文将显示为 □ — 部署机器请安装 wqy-zenhei 或 Noto-CJK")
-    _CHINESE_FONT = "Helvetica"
+    # Helvetica replaces Chinese with squares. Preserve Unicode for CJK-capable PDF readers.
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+    pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+    logger.warning("未找到可嵌入的中文字体，使用 STSong-Light，阅读器需支持中文字体")
+    _CHINESE_FONT = "STSong-Light"
     return _CHINESE_FONT
 
 

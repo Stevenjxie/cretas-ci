@@ -50,6 +50,7 @@ class PurchaseRequisitionResubmitContractTest {
     @Autowired PurchaseRequisitionServiceImpl service;
     @Autowired PurchaseRequisitionRepository repo;
     @MockBean PurchaseService purchaseService;
+    @MockBean com.cretas.aims.service.unit.UnitContractService unitContractService;
     @Autowired jakarta.persistence.EntityManager em;
 
     private static Map<String, Object> line(String qty) {

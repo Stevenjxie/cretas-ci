@@ -67,3 +67,16 @@ def test_sales_order_preserves_mask_and_repeats_table_header_across_pages():
     text = "\n".join(page.extract_text() or "" for page in reader.pages)
     assert text.count("产品") >= len(reader.pages)
     assert "—" in text
+
+
+def test_sales_order_without_installed_cjk_font(monkeypatch):
+    from printing.services import pdf_renderer
+    from reportlab.pdfbase import ttfonts
+
+    def missing_font(*args, **kwargs):
+        raise OSError("no system font")
+
+    monkeypatch.setattr(ttfonts, "TTFont", missing_font)
+    monkeypatch.setattr(pdf_renderer, "_CHINESE_FONT", None)
+    test_sales_order_uses_raw_java_amount_fields_and_escapes_text()
+    test_sales_order_preserves_mask_and_repeats_table_header_across_pages()

@@ -437,7 +437,9 @@ public class QualityInspectionServiceImpl implements QualityInspectionService {
                 || numberChanged(incoming.getPassCount(), existing.getPassCount())
                 || numberChanged(incoming.getFailCount(), existing.getFailCount())
                 || numberChanged(incoming.getPassRate(), existing.getPassRate())
-                || (incoming.getSampleUnit() != null && !incoming.getSampleUnit().equalsIgnoreCase(existing.getSampleUnit()));
+                || (incoming.getSampleUnit() != null && !java.util.Objects.equals(
+                    com.cretas.aims.service.quality.QualitySampleRules.normalizeUnit(incoming.getSampleUnit()),
+                    com.cretas.aims.service.quality.QualitySampleRules.normalizeUnit(existing.getSampleUnit())));
         boolean notesRewritten = incoming.getNotes() != null && existing.getNotes() != null
                 && !incoming.getNotes().startsWith(existing.getNotes());
         return decisionChanged || notesRewritten;

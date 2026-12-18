@@ -97,6 +97,7 @@ class PurchaseRequisitionResubmitConcurrencyPostgresContractTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired DataSource dataSource;
     @MockBean PurchaseService purchaseService;
+    @MockBean com.cretas.aims.service.unit.UnitContractService unitContractService;
 
     @BeforeEach
     void setUp() {
