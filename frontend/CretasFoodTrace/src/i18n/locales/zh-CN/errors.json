@@ -84,6 +84,11 @@
     "scannerFailedDescription": "无法识别二维码，请重试"
   },
   "business": {
+    "bomPackagingRequired": "成品尚未配置包材关系，请先添加包材。",
+    "bomSkuNetContentRequired": "SKU 尚未配置有效净含量，不能创建或激活 BOM。",
+    "materialBatch": {
+      "in_stock": "物料批次当前为库存中状态。", "available": "物料批次当前可用。", "fresh": "物料批次当前为鲜品状态。", "frozen": "物料批次当前为冻品状态。", "depleted": "物料批次已耗尽。", "used_up": "物料批次已用完。", "expired": "物料批次已过期。", "inspecting": "物料批次正在质检。", "scrapped": "物料批次已报废。", "reserved": "物料批次已预留。", "producing_reserved": "物料批次已被生产预留。", "defective": "物料批次为不良品。"
+    },
     "batchNotFound": "批次不存在",
     "batchNotFoundDescription": "无法找到指定的批次信息",
     "inspectionFailed": "检验失败",
