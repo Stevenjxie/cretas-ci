@@ -149,7 +149,11 @@ class ApiClient {
             ? businessErrorMessage(semanticCode, backendMessage)
             : null;
           error.errorCode = typeof errorCode === 'string' ? errorCode : undefined;
-          error.message = localizedMessage || backendMessage;
+          if (localizedMessage) {
+            error.message = localizedMessage;
+          } else {
+            error.message = backendMessage;
+          }
           const hint = error.response?.data?.actionHint;
           if (!localizedMessage && typeof hint === 'string' && hint.trim() !== '') {
             error.actionHint = hint;
