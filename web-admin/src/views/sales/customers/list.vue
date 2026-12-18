@@ -25,6 +25,7 @@ import {
   countFilledCustomerAdvancedFields,
   customerTypeLabel,
   isCustomerAdvancedField,
+  customerArchiveStatus,
   isSupportedCustomerPhone,
   normalizeCustomerPayload,
 } from './customerFormModel';
@@ -402,7 +403,7 @@ function handleEdit(row: TableRow) {
     type: row.type || '',
     industry: row.industry || '',
     notes: row.notes || '',
-    status: (row.status as string) || 'ACTIVE',  // T10
+    status: customerArchiveStatus(row),
     // Sprint 4 W2 S-CRM-FULL-1
     customerStatus: (row.customerStatus as CustomerStatusValue) || '',
     importance: (row.importance as CustomerImportanceValue) || '',
@@ -607,8 +608,8 @@ async function handleDelete(row: TableRow) {
         </CompatTableColumn>
         <CompatTableColumn prop="status" :label="t('sales.customers_list.label_f4f0ead1116b')" width="80" align="center">
           <template #default="{ row }">
-            <CompatTag :type="(row.status === 'ACTIVE' || row.isActive === true) ? 'success' : 'info'" size="small">
-              {{ (row.status === 'ACTIVE' || row.isActive === true) ? t('sales.customers_list.text_0149d010d8ea') : t('sales.customers_list.text_a8c3698b5b8c') }}
+            <CompatTag :type="customerArchiveStatus(row) === 'ACTIVE' ? 'success' : 'info'" size="small">
+              {{ customerArchiveStatus(row) === 'ACTIVE' ? t('sales.customers_list.text_0149d010d8ea') : t('sales.customers_list.text_a8c3698b5b8c') }}
             </CompatTag>
           </template>
         </CompatTableColumn>
