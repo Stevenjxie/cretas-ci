@@ -150,6 +150,7 @@ describe('SeasoningBindingDialog', () => {
         },
       },
     });
+    expect(wrapper.find('[data-testid="seasoning-dosage-unit"]').exists()).toBe(false);
     wrapper.findAllComponents({ name: 'ElSelect' })[0].vm.$emit('update:modelValue', 'M1');
     await flushPromises();
 

@@ -58,7 +58,7 @@ describe('409 without actionHint no longer goes silent', () => {
       adapter: rejecting409({ message }),
     } as never);
 
-    await expect(promise).rejects.toBeTruthy();
+    await expect(promise).rejects.toMatchObject({ code: 409 });
     await waitForSurface(() => elementMocks.message.mock.calls.length > 0);
 
     // 阴性对照: 没有 actionHint 就不应该走富通知那条路径 (showRichError 的
@@ -105,6 +105,30 @@ describe('409 without actionHint no longer goes silent', () => {
     expect(elementMocks.message).not.toHaveBeenCalled();
     expect(elementMocks.notification).not.toHaveBeenCalled();
   });
+
+  it('maps BOM 409 by nested errorCode, not numeric HTTP code, without leaking Chinese hint in English', async () => {
+    setExplicitLocale('en-US');
+    try {
+      const promise = request.post('/F006/bom-recipes', {}, {
+        adapter: rejecting409({
+          message: '成品尚未配置任何包材关系',
+          actionHint: '请先配置包材后重试',
+          errorCode: null,
+          nestedErrorCode: 'BOM_PACKAGING_REQUIRED',
+        }),
+      } as never);
+
+      await expect(promise).rejects.toMatchObject({ code: 'BOM_PACKAGING_REQUIRED' });
+      await waitForSurface(() => elementMocks.notification.mock.calls.length > 0 || elementMocks.message.mock.calls.length > 0);
+      const message = elementMocks.notification.mock.lastCall?.[0]?.message
+        ?? elementMocks.message.mock.lastCall?.[0]?.message;
+      expect(message).toMatch(/packaging/i);
+      expect(message).not.toMatch(/[\p{Script=Han}]/u);
+      expect(message).not.toContain('请先配置包材');
+    } finally {
+      setExplicitLocale(undefined);
+    }
+  });
 });
 
 function rejecting409(opts: {
@@ -112,6 +136,7 @@ function rejecting409(opts: {
   actionHint?: string | null;
   hintTarget?: string | null;
   errorCode?: string | null;
+  nestedErrorCode?: string | null;
 }): AxiosAdapter {
   return async (config) => {
     const response: AxiosResponse = {
@@ -127,7 +152,7 @@ function rejecting409(opts: {
         actionHint: opts.actionHint ?? null,
         severity: 'warning',
         hintTarget: opts.hintTarget ?? null,
-        data: null,
+        data: opts.nestedErrorCode ? { errorCode: opts.nestedErrorCode } : null,
       },
     };
     throw new AxiosError('Request failed', 'ERR_BAD_REQUEST', config, undefined, response);

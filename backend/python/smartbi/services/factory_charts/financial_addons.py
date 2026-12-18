@@ -111,6 +111,25 @@ def _gap(cid, title, *missing):
     return {'id': cid, 'title': title, 'missing': list(missing)}
 
 
+def _cash_scope(present, metadata=None):
+    """Annotate category coverage for the selected period, without claiming
+    every month contains every activity or that the statement is reconciled.
+    """
+    expected = ('经营活动', '投资活动', '筹资活动')
+    available = set(present)
+    present = tuple(name for name in expected if name in available)
+    complete = len(present) == len(expected)
+    scope_label = ('所选区间覆盖经营/投资/筹资现金流' if complete else
+                   f'所选区间仅覆盖：{"、".join(present)}；不代表完整现金流')
+    result = dict(metadata or {})
+    result.setdefault('cashFlowScope', 'complete' if complete else 'partial')
+    result.setdefault('cashFlowScopeBasis', 'selected_period_category_coverage')
+    result.setdefault('cashFlowCategoriesPresent', list(present))
+    result.setdefault('cashFlowCategoriesMissing', [name for name in expected if name not in present])
+    result.setdefault('cashFlowScopeLabel', scope_label)
+    return result, complete
+
+
 def _cash(frame, source, request, gaps):
     item = _col(frame, ('现金流活动', '现金流项目', 'activity'))
     amount = _col(frame, ('现金流金额', 'posted_amount', 'amount'))
@@ -132,8 +151,11 @@ def _cash(frame, source, request, gaps):
     work[item] = labels.str.strip().map(lambda x: aliases.get(x,x))
     by_item = work.assign(_v=vals).groupby(item, sort=True)['_v'].sum()
     points = [(name,float(by_item[name])) for name in ('经营活动','投资活动','筹资活动') if name in by_item.index]
-    candidate = _candidate('finance.cash_flow_waterfall', '现金流量瀑布图', 'cash_flow_waterfall', points, '元', source,
-                       reason='现金流科目、金额、期间和人民币口径均由来源明细证明', dimension='现金流科目')
+    metadata, complete = _cash_scope(by_item.index)
+    scope_suffix = '' if complete else '（部分范围）'
+    candidate = _candidate('finance.cash_flow_waterfall', f'现金流量瀑布图{scope_suffix}', 'cash_flow_waterfall', points, '元', source,
+                       reason='现金流科目、金额、期间和人民币口径均由来源明细证明；' + metadata['cashFlowScopeLabel'], dimension='现金流科目')
+    candidate['metadata'] = {**(candidate.get('metadata') or {}), **metadata}
     running = 0.0
     offset, bars = [], []
     for _, value in points:
@@ -168,8 +190,11 @@ def _cash_trend(frame, source, request, gaps):
     work[item] = work[item].astype(str).str.strip().map(lambda x: aliases.get(x,x))
     work['_month'] = work['_period_date'].dt.to_period('M').astype(str)
     points = [(str(k),float(v)) for k,v in work.groupby('_month',sort=True)['_v'].sum().items()]
-    candidate = _candidate('finance.cashflow_trend', '现金流趋势分析', 'cashflow_trend', points, '元', source,
-                       reason='按日期汇总真实现金流金额；缺期不补零')
+    metadata, complete = _cash_scope(work[item])
+    scope_suffix = '' if complete else '（部分范围）'
+    candidate = _candidate('finance.cashflow_trend', f'现金流趋势分析{scope_suffix}', 'cashflow_trend', points, '元', source,
+                       reason='按日期汇总真实现金流金额；缺期不补零；' + metadata['cashFlowScopeLabel'])
+    candidate['metadata'] = {**(candidate.get('metadata') or {}), **metadata}
     candidate['metric'] = '现金流净额'
     labels = pd.period_range(points[0][0],points[-1][0],freq='M').astype(str).tolist()
     if len(labels)>120:

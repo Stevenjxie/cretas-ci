@@ -84,6 +84,11 @@
     "scannerFailedDescription": "Unable to recognize QR code. Please try again."
   },
   "business": {
+    "bomPackagingRequired": "Add packaging materials before continuing.",
+    "bomSkuNetContentRequired": "Configure a valid SKU net content before creating or activating the BOM.",
+    "materialBatch": {
+      "in_stock": "The material batch is in stock.", "available": "The material batch is available.", "fresh": "The material batch is fresh.", "frozen": "The material batch is frozen.", "depleted": "The material batch is depleted.", "used_up": "The material batch has been used up.", "expired": "The material batch is expired.", "inspecting": "The material batch is under inspection.", "scrapped": "The material batch is scrapped.", "reserved": "The material batch is reserved.", "producing_reserved": "The material batch is reserved for production.", "defective": "The material batch is defective."
+    },
     "batchNotFound": "Batch Not Found",
     "batchNotFoundDescription": "Unable to find the specified batch information",
     "inspectionFailed": "Inspection Failed",

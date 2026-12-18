@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
-# GUARDS=scripts/ci/reap-orphan-testenvs.sh
+# GUARDS=scripts/ci/reap-orphan-testenvs.sh,.github/workflows/reap-orphan-testenvs.yml
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
+workflow="$root/.github/workflows/reap-orphan-testenvs.yml"
+grep -Eq '^  workflow_dispatch:' "$workflow"
+grep -Fq 'bash scripts/ci/reap-orphan-testenvs.sh --status' "$workflow"
+if grep -Eq '^[[:space:]]*(schedule|cron):|--kill|--min-age-hours' "$workflow"; then
+  echo 'Retired reaper must never schedule work or request process cleanup' >&2
+  exit 1
+fi
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
 for name in ssh ps psql kill pkill; do

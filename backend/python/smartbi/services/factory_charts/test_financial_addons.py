@@ -69,11 +69,47 @@ def test_cash_waterfall_offsets_and_unknown_activity_are_provable():
     assert option['series'][0]['data'] == [0.0, 60.0]
     assert [row['value'] for row in waterfall['tableData']] == [100,-40]
     assert waterfall['kpis'][-1]['value'] == '60.00'
+    assert waterfall['metadata'] == {
+        'cashFlowScope': 'partial',
+        'cashFlowScopeBasis': 'selected_period_category_coverage',
+        'cashFlowCategoriesPresent': ['经营活动', '投资活动'],
+        'cashFlowCategoriesMissing': ['筹资活动'],
+        'cashFlowScopeLabel': '所选区间仅覆盖：经营活动、投资活动；不代表完整现金流',
+    }
+    assert '部分范围' in waterfall['title']
 
     false_cash = dataset([{'日期': '2026-01', '现金流活动': '营业收入', '现金流金额': 100}])
     candidates, gaps = build(false_cash, req(period_type='year'), True)
     assert not any(c['id'].startswith('finance.cash') for c in candidates)
     assert any('明确' in m for g in gaps for m in g['missing'])
+
+
+def test_cash_scope_marks_complete_when_all_three_activities_are_present():
+    ds = dataset([{'日期': '2026-01', '现金流活动': '经营活动', '现金流金额': 100},
+                  {'日期': '2026-02', '现金流活动': '投资活动', '现金流金额': -40},
+                  {'日期': '2026-03', '现金流活动': '筹资活动', '现金流金额': 20}])
+    candidates, _ = build(ds, req(), True)
+    waterfall = next(c for c in candidates if c['id'] == 'finance.cash_flow_waterfall')
+    trend = next(c for c in candidates if c['id'] == 'finance.cashflow_trend')
+    for chart in (waterfall, trend):
+        assert chart['metadata']['cashFlowScope'] == 'complete'
+        assert chart['metadata']['cashFlowCategoriesPresent'] == ['经营活动', '投资活动', '筹资活动']
+        assert chart['metadata']['cashFlowCategoriesMissing'] == []
+        assert chart['metadata']['cashFlowScopeBasis'] == 'selected_period_category_coverage'
+        assert chart['metadata']['cashFlowScopeLabel'] == '所选区间覆盖经营/投资/筹资现金流'
+        assert chart['title'] in {'现金流量瀑布图', '现金流趋势分析'}
+
+
+def test_cash_scope_metadata_survives_recommendation_response_shape():
+    ds = dataset([{'日期': '2026-01', '现金流活动': '经营活动', '现金流金额': 100}])
+    from . import engine
+    ds.source = 'cashflow · QA'
+    candidates, _ = engine.build([ds], req(), True)
+    recommendation = next(item for item in candidates
+                          if item['id'].endswith('finance.cash_flow_waterfall'))
+    assert recommendation['title'] == '现金流量瀑布图（部分范围）'
+    assert recommendation['metadata']['cashFlowScope'] == 'partial'
+    assert recommendation['metadata']['cashFlowScopeBasis'] == 'selected_period_category_coverage'
 
 
 def test_budget_overspend_and_margin_dimensions_keep_direction_and_units():
