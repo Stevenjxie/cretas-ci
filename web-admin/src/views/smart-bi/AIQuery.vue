@@ -1584,6 +1584,7 @@ async function tryJavaIntentChat(
       let preview: any = null;
 
       const toolData = res.resultData?.data;
+      let productData: unknown = toolData;
       // Java is now the single frontend entry. It may internally route boss-facing
       // action questions to Python owner-action sections and return their payload
       // directly as resultData.
@@ -1709,6 +1710,10 @@ async function tryJavaIntentChat(
             const parsed = JSON.parse(rawMsg.substring(jsonStart));
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const inner: any = parsed.data?.data ?? parsed.data ?? parsed;
+            if (res.intentCode === 'PRODUCT_TYPE_QUERY' && productData == null) {
+              productData = inner;
+              displayMessage = t('common.ask.handled');
+            }
             if (typeof inner?.download_url === 'string') downloadUrl = inner.download_url;
             if (inner?.summary && typeof inner.summary === 'object') summary = inner.summary;
             if (inner?.preview && typeof inner.preview === 'object') preview = inner.preview;
@@ -1729,6 +1734,26 @@ async function tryJavaIntentChat(
           } catch {
             // Not JSON or malformed — keep raw message
           }
+        }
+      }
+
+      if (res.intentCode === 'PRODUCT_TYPE_QUERY' && !isOwnerActionResponse) {
+        const products = Array.isArray(productData) ? productData
+          : productData && typeof productData === 'object' && 'content' in productData
+            ? productData.content : undefined;
+        if (Array.isArray(products) && products.every(p => typeof p?.name === 'string')) {
+          // The catalog DTO also contains internal notes and costs. Only export the public list fields.
+          const name = t('common.entity_fields.name.label_4198a6b3c066');
+          const code = t('common.entity_fields.code.label_c178e46fea14');
+          const unit = t('common.entity_fields.unit.label_80b19d68b149');
+          msg.table = {
+            columns: [name, code, unit],
+            data: products.map(p => ({
+              [name]: p.name,
+              [code]: typeof p.code === 'string' ? p.code : '',
+              [unit]: typeof p.unit === 'string' ? p.unit : '',
+            })),
+          };
         }
       }
 

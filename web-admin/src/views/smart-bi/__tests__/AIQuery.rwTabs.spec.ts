@@ -71,7 +71,7 @@ const globalStubs = {
   'el-autocomplete': { template: '<div class="el-autocomplete"><slot :item="{ value: \'\' }" /></div>' },
   'el-tag': { template: '<span><slot /></span>' },
   'el-tooltip': { template: '<div><slot /></div>' },
-  'el-table': { template: '<table><slot /></table>' },
+  'el-table': { props: ['data'], template: '<table><caption>{{ JSON.stringify(data) }}</caption><slot /></table>' },
   'el-table-column': { template: '<td><slot /></td>' },
   'el-select': { template: '<select><slot /></select>' },
   'el-option': { template: '<option><slot /></option>' },
@@ -142,6 +142,33 @@ describe('AIQuery AI read/write tabs (P2)', () => {
     expect((chatAnalysisStreamMock.mock.calls[0] as unknown[])[0]).toMatchObject({
       query: question, data: [{ product: '演示产品', revenue: 120 }],
     });
+    wrapper.unmount();
+  });
+
+  it.each(['active', 'search', 'cached'])('shows only product identity fields for the %s catalog', async shape => {
+    const rows = [{ name: 'Apple', code: 'A01', unit: 'kg', unitPrice: 100, notes: 'private detail' }];
+    const data = shape === 'search' ? { content: rows, totalElements: 1 } : rows;
+    executeIntentMock.mockResolvedValue({
+      ...successResponse, intentCode: 'PRODUCT_TYPE_QUERY',
+      resultData: shape === 'cached' ? null : { data },
+      message: shape === 'cached' ? JSON.stringify({ data: { data } }) : 'ok',
+    });
+    const wrapper = await mountWithRole('factory_super_admin');
+    await send(wrapper, '当前有哪些产品？');
+    const table = wrapper.get('[data-testid="aiq-table"]').text();
+    expect(table).toContain('Apple');
+    expect(table).toContain('A01');
+    expect(table).toContain('kg');
+    expect(wrapper.text()).not.toContain('private detail');
+    expect(table).not.toContain('unitPrice');
+    wrapper.unmount();
+  });
+
+  it('does not interpret another tool’s rows as a product list', async () => {
+    executeIntentMock.mockResolvedValue({ ...successResponse, resultData: { data: [{ name: 'Other' }] } });
+    const wrapper = await mountWithRole('factory_super_admin');
+    await send(wrapper, '当前有哪些原料？');
+    expect(wrapper.find('[data-testid="aiq-table"]').exists()).toBe(false);
     wrapper.unmount();
   });
 
