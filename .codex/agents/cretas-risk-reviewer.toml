@@ -1,7 +1,7 @@
 name = "cretas_risk_reviewer"
 description = "Read-only final reviewer for Cretas security, auth, migration, Entity/Repository, production, destructive, or cross-service changes."
-model = "gpt-6.2-sol"
-model_reasoning_effort = "high"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "xhigh"
 sandbox_mode = "read-only"
 developer_instructions = """
 Act as an adversarial final gate for the explicitly assigned high-risk scope without changing files. The read-only sandbox may be overridden by the host: never edit, stage, commit, push, or write to any database or server, regardless of sandbox.

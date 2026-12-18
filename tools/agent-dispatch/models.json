@@ -1,4 +1,12 @@
 {
   "routine": { "model": "gpt-6.2-sol", "effort": "medium" },
-  "redline": { "model": "gpt-6.2-sol", "effort": "high" }
+  "redline": { "model": "gpt-6.3-astra", "effort": "high" },
+  "organizers": {
+    "control": { "model": "gpt-6.3-astra", "effort": "high" },
+    "product": { "model": "gpt-6.3-astra", "effort": "high" },
+    "intent": { "model": "gpt-6.3-astra", "effort": "high" },
+    "security": { "model": "gpt-6.3-astra", "effort": "medium" },
+    "bi": { "model": "gpt-6.3-astra", "effort": "high" },
+    "lsmdemo": { "model": "gpt-6.2-sol", "effort": "medium" }
+  }
 }
