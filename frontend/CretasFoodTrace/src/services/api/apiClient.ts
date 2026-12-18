@@ -5,6 +5,7 @@ import { useAuthStore } from '../../store/authStore';
 import { logger } from '../../utils/logger';
 import { currentActionId } from '../activityTracker';
 import { appAlert } from '../../components/ui/AppDialog';
+import { businessErrorMessage, isKnownBusinessErrorCode } from '../../utils/businessErrorMessage';
 import { timeLimitWarningOf } from '../../utils/processTimeLimit';
 
 // 创建ApiClient专用logger
@@ -136,9 +137,25 @@ class ApiClient {
         //    否则会把「连不上」说成一句业务话术。
         const backendMessage = error.response?.data?.message;
         if (typeof backendMessage === 'string' && backendMessage.trim() !== '') {
-          error.message = backendMessage;
+          const payload = error.response?.data as {
+            errorCode?: unknown; code?: unknown;
+            data?: { errorCode?: unknown; code?: unknown; message?: unknown };
+          };
+          // Prefer the semantic errorCode; numeric HTTP 409 is not a business code.
+          const errorCode = payload.errorCode ?? payload.data?.errorCode
+            ?? (typeof payload.code === 'string' ? payload.code : payload.data?.code);
+          const semanticCode = typeof errorCode === 'string' ? errorCode : null;
+          const localizedMessage = isKnownBusinessErrorCode(semanticCode)
+            ? businessErrorMessage(semanticCode, backendMessage)
+            : null;
+          error.errorCode = typeof errorCode === 'string' ? errorCode : undefined;
+          if (localizedMessage) {
+            error.message = localizedMessage;
+          } else {
+            error.message = backendMessage;
+          }
           const hint = error.response?.data?.actionHint;
-          if (typeof hint === 'string' && hint.trim() !== '') {
+          if (!localizedMessage && typeof hint === 'string' && hint.trim() !== '') {
             error.actionHint = hint;
             error.message = `${backendMessage}\n\n${hint}`;
           }
