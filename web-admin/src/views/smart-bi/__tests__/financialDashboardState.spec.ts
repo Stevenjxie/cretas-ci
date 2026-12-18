@@ -308,6 +308,19 @@ describe('PPT/PDF 导出带上页面上的规则结论', () => {
     expect(call).toContain('headline: dashboardResponse.value?.headline ?? null');
     expect(call).toContain('findings: dashboardResponse.value?.findings ?? null');
   });
+
+  it('binds PDF and chart insight to the upload applied on success only', () => {
+    const src = readFileSync(resolve(__dirname, '../FinancialDashboardPBI.vue'), 'utf8');
+    const pdf = src.split('await exportPDF({')[1].split('});')[0];
+    const chart = src.split('function buildFinanceChartWithMeta(')[1].split('\n}')[0];
+    const generate = src.split('async function generate(')[1].split('\n}')[0];
+    expect(pdf).toContain('upload_id: uploadId.value ?? undefined');
+    expect(chart).toContain('uploadId: uploadId.value ?? undefined');
+    expect(generate).toContain('uploadId.value ?? (uploadIdInput.value ? parseInt(');
+    expect(generate).toMatch(/if \(resp\.success\) \{(?:\s*\/\/[^\n]*)*\s*uploadId\.value = useDemo \? null : id;/);
+    expect(generate.match(/uploadId\.value\s*=/g)).toHaveLength(1);
+    expect(generate).toContain('restoreLastApplied();');
+  });
 });
 
 describe('看板列出了业务单元分析 (源码断言)', () => {

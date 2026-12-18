@@ -222,6 +222,8 @@ export interface ExcelExportRequest {
 export interface PDFExportRequest {
   headline?: DashboardHeadline | null;
   findings?: DashboardResponse['findings'];
+  /** Source upload used to produce the dashboard; retained for PDF provenance. */
+  upload_id?: number;
   chart_images: Record<string, string>;
   analysis_results: Record<string, string>;
   company_name?: string;

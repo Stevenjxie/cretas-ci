@@ -461,6 +461,7 @@ function buildFinanceChartWithMeta(chartType: string): ChartWithMeta | null {
 
   return {
     chartType: mapping.chartType,
+    uploadId: uploadId.value ?? undefined,
     title: result.title,
     meta: chartType === 'cashflow_trend'
       ? { ...mapping.meta, seriesMetric: '净现金流', unit: cashflowUnit }
@@ -632,6 +633,10 @@ async function generate(useDemo?: boolean) {
     // Bug #2: bail if the component unmounted while the request was in flight
     if (isComponentUnmounted) return;
     if (resp.success) {
+      // Commit the ID actually used by the successful request. This matters
+      // when the source came from uploadIdInput: exports and chart insight
+      // must describe the loaded response, never a stale/unapplied input.
+      uploadId.value = useDemo ? null : id;
       dashboardResponse.value = resp;
       queryHistory.commit(currentQuery());
       // Fix 72: Extract available filter dimensions from response
@@ -832,6 +837,7 @@ async function handleExportPDF() {
     await advanceExportStep();
     exportStageText.value = '正在生成PDF报告...';
     const blob = await exportPDF({
+      upload_id: uploadId.value ?? undefined,
       chart_images: chartImages,
       analysis_results: analysisResults,
       headline: dashboardResponse.value?.headline ?? null,
