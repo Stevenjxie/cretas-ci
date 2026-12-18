@@ -92,7 +92,8 @@ describe('real mounted production plan page customer wiring', () => {
     vm.completeForm.laborDeferredReason = 'work log pending';
     await vm.submitComplete();
     expect(mocks.post).toHaveBeenCalledWith('/F006/production-plans/plan-i18n/settle',
-      expect.objectContaining({ manualOverride: true, manualOverrideReason: original }));
+      expect.objectContaining({ manualOverride: true, manualOverrideReason: original }),
+      { _handledErrorCodes: ['COMPLETION_UNINSPECTED_CONFIRM_REQUIRED'] });
     page.unmount();
   });
   it('does not request the roster even when UI module access is granted; other production loads still run', async () => {

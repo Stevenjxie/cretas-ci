@@ -135,6 +135,7 @@ class ClerkSemiAnchorCollisionPostgresContractTest {
         registry.add("spring.jpa.database-platform", () -> "org.hibernate.dialect.PostgreSQLDialect");
     }
 
+    @MockBean com.cretas.aims.service.production.CompletionInspectionGuard completionInspectionGuard;
     @MockBean ProductionPlanMapper planMapper;
     @MockBean SchedulingService schedulingService;
     @MockBean ExcelUtil excelUtil;

@@ -272,6 +272,7 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         return System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", "");
     }
 
+    @MockBean com.cretas.aims.service.production.CompletionInspectionGuard completionInspectionGuard;
     @MockBean WarehouseLocationCatalog locationCatalog;
     @MockBean SalesOrderSuppliedMaterialRequirementService suppliedMaterials;
     @MockBean OperationalQuoteOrderGuard quoteGuard;

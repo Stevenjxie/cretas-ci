@@ -1,4 +1,7 @@
 {
+  "production.inspectionConfirm.title": "Promemoria controllo qualità",
+  "production.inspectionConfirm.continue": "Completa comunque",
+  "production.inspectionConfirm.inspectFirst": "Esegui prima il controllo",
   "production.product.notesMasked": "Note protette dal segreto di processo. Non hai il permesso di visualizzarle o modificarle.",
   "production.product.notesPlaceholder": "Inserisci le note",
   "production.productCost.title": "Costi per prodotto",

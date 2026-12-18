@@ -148,10 +148,12 @@ class ProductionCompletedActorPropagationTest {
         @Mock private FactorySettingsRepository factorySettingsRepository;
         @Mock private LinkArrayService linkArrayService;
 
+        @Mock private com.cretas.aims.service.production.CompletionInspectionGuard completionInspectionGuard;
         @InjectMocks
         private SupplyChainOrchestrator orchestrator;
 
         private ProductionBatch driveBatchCompletion(Long supervisorId, Long createdBy) {
+            ReflectionTestUtils.setField(orchestrator, "completionInspectionGuard", completionInspectionGuard);
             ReflectionTestUtils.setField(orchestrator, "warehouseResolver", warehouseResolver);
             // 纪律排查 A7: 这里测的是「不要求先结单」的工厂批次完工时自动建成品 / 结束计划, 显式配成开关关
             ReflectionTestUtils.setField(orchestrator, "disciplinePolicy", com.cretas.aims.service.discipline.DisciplineFixtures.policy(java.util.Map.of(

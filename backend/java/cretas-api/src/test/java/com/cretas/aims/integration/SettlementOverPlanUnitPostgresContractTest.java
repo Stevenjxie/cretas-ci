@@ -94,7 +94,8 @@ class SettlementOverPlanUnitPostgresContractTest {
     @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({FinishedGoodsRecallGuard.class,
+    @Import({FinishedGoodsRecallGuard.class, com.cretas.aims.service.quality.release.QcInspectionPolicy.class,
+            com.cretas.aims.service.production.CompletionInspectionGuard.class,
             ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class, SecondaryPlanFeedService.class,
             SettlementSemiStockingService.class, FinishedGoodsFeedServiceImpl.class,
             CustomerSuppliedSettlementCoverageGuard.class, UnitContractServiceImpl.class})
@@ -122,6 +123,9 @@ class SettlementOverPlanUnitPostgresContractTest {
     @MockBean com.cretas.aims.service.finance.ProductionCostConsistency productionCostConsistency;
     @MockBean com.cretas.aims.service.finance.ReturnedCostSynchronizationService returnedCostSynchronizationService;
     @MockBean PermissionService permissionService;
+    @MockBean com.cretas.aims.service.canvas.ThresholdResolverService thresholds;
+    @MockBean com.cretas.aims.service.discipline.FactoryDisciplinePolicy disciplinePolicy;
+    @MockBean com.cretas.aims.service.factory.WarehouseResolver warehouseResolver;
     @MockBean UserRepository userRepository;
 
     @Autowired JdbcTemplate jdbc;
@@ -131,6 +135,7 @@ class SettlementOverPlanUnitPostgresContractTest {
     @Autowired ProductionBatchRepository batches;
     @Autowired ProcessSheetRowRepository rows;
     @Autowired ProductTypeRepository productTypes;
+    @Autowired com.cretas.aims.repository.canvas.FactoryThresholdRepository thresholdRepository;
 
     private TransactionTemplate tx;
 
@@ -231,6 +236,88 @@ class SettlementOverPlanUnitPostgresContractTest {
 
     private static boolean hasIssue(ProductionSettlementPrefillResponse prefill, String code) {
         return prefill.getAudit().getIssues().stream().anyMatch(i -> code.equals(i.getCode()));
+    }
+
+    @Test
+    void realFactoryThresholdIsolationAndConfirmedReceipt() {
+        String planId = fixture("3", "袋", "3", "袋", "100");
+        String productName = jdbc.queryForObject("select name from product_types where id = (select product_type_id from production_plans where id = ?)", String.class, planId);
+        jdbc.update("update product_types set inspection_required = true where id = (select product_type_id from production_plans where id = ?)", planId);
+        String key = com.cretas.aims.service.canvas.ThresholdKeys.PRODUCTION_COMPLETION_UNINSPECTED_MODE;
+        jdbc.update("insert into factory_thresholds (id, factory_id, threshold_key, category, value_type, threshold_value, default_value, enabled, version, created_at, updated_at) values (?, ?, ?, 'PRODUCTION', 'STRING', 'BLOCK', 'REMIND', true, 0, now(), now())", UUID.randomUUID(), "OTHER-" + planId, key);
+        var resolver = new com.cretas.aims.service.canvas.impl.ThresholdResolverServiceImpl(thresholdRepository);
+        when(thresholds.getString(anyString(), anyString(), anyString())).thenAnswer(i -> resolver.getString(i.getArgument(0), i.getArgument(1), i.getArgument(2)));
+        assertThat(resolver.getString("OTHER-" + planId, key, "REMIND")).isEqualTo("BLOCK");
+        assertThat(resolver.getString(F, key, "REMIND")).isEqualTo("REMIND");
+        String otherPlan = fixture("3", "袋", "3", "袋", "100");
+        String otherFactory = "OTHER-" + planId;
+        jdbc.update("update product_types set factory_id = ?, inspection_required = true where id = (select product_type_id from production_plans where id = ?)", otherFactory, otherPlan);
+        jdbc.update("update production_plans set factory_id = ? where id = ?", otherFactory, otherPlan);
+        jdbc.update("update production_batches set factory_id = ? where production_plan_id = ?", otherFactory, otherPlan);
+        assertThatThrownBy(() -> planService.completeProduction(otherFactory, otherPlan, new BigDecimal("3"), OPERATOR, null, true))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo("COMPLETION_UNINSPECTED_BLOCKED"));
+        assertThat(statusOf(otherPlan)).isEqualTo("IN_PROGRESS");
+        var request = confirm("k-" + planId, null);
+        assertThatThrownBy(() -> planService.settleProduction(F, planId, request, OPERATOR))
+                .isInstanceOfSatisfying(BusinessException.class, e -> { assertThat(e.getErrorCode()).isEqualTo("COMPLETION_UNINSPECTED_CONFIRM_REQUIRED"); assertThat(e.getMessage()).contains(productName); assertThat(e.getUninspectedProducts().get(0).get("name")).isEqualTo(productName); });
+        assertThat(settlementsOf(planId)).isZero();
+        assertThat(statusOf(planId)).isEqualTo("IN_PROGRESS");
+        assertThat(jdbc.queryForObject("select count(*) from finished_goods_batches where production_plan_id = ?", Integer.class, planId)).isZero();
+        request.setConfirmUninspected(true);
+        planService.settleProduction(F, planId, request, OPERATOR);
+        assertThat(statusOf(planId)).isEqualTo("COMPLETED");
+        assertThat(settlementsOf(planId)).isEqualTo(1);
+        when(warehouseResolver.resolveFinishedGoodsId(anyString())).thenReturn("WH");
+        var receipt = new com.cretas.aims.dto.production.ProductionWarehouseReceiptRequest();
+        receipt.setIdempotencyKey("receipt-" + planId);
+        receipt.setReceivedQuantity(new BigDecimal("3"));
+        receipt.setQuantityUnit("袋");
+        planService.confirmWarehouseReceipt(F, planId, receipt, OPERATOR);
+        assertThat(jdbc.queryForList("select status from finished_goods_batches where production_plan_id = ?", String.class, planId)).containsExactly("PENDING_INSPECTION");
+    }
+
+    @Test
+    void uninspectedSettlementWarnsThenConfirmsAndBlockNeverWrites() {
+        String planId = fixture("0.3", "kg", "3", "袋", "100");
+        jdbc.update("update product_types set inspection_required = true where id = (select product_type_id from production_plans where id = ?)", planId);
+        when(thresholds.getString(anyString(), anyString(), anyString())).thenReturn("REMIND");
+        var request = confirm("k-" + planId, null);
+        assertThatThrownBy(() -> planService.settleProduction(F, planId, request, OPERATOR))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode())
+                        .isEqualTo("COMPLETION_UNINSPECTED_CONFIRM_REQUIRED"));
+        assertThat(settlementsOf(planId)).isZero();
+        assertThat(statusOf(planId)).isEqualTo("IN_PROGRESS");
+        when(thresholds.getString(anyString(), anyString(), anyString())).thenReturn("BLOCK");
+        request.setConfirmUninspected(true);
+        assertThatThrownBy(() -> planService.settleProduction(F, planId, request, OPERATOR))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode())
+                        .isEqualTo("COMPLETION_UNINSPECTED_BLOCKED"));
+        assertThat(settlementsOf(planId)).isZero();
+        assertThat(statusOf(planId)).isEqualTo("IN_PROGRESS");
+        when(thresholds.getString(anyString(), anyString(), anyString())).thenReturn("REMIND");
+        planService.settleProduction(F, planId, request, OPERATOR);
+        assertThat(settlementsOf(planId)).isEqualTo(1);
+        assertThat(statusOf(planId)).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    void directCompletionWarnsAndBlocksBeforeWritingThenCompletesWhenConfirmed() {
+        String planId = fixture("3", "袋", "3", "袋", "100");
+        when(planMapper.toDTO(any(ProductionPlan.class))).thenReturn(new com.cretas.aims.dto.production.ProductionPlanDTO());
+        jdbc.update("update product_types set inspection_required = true where id = (select product_type_id from production_plans where id = ?)", planId);
+        when(thresholds.getString(anyString(), anyString(), anyString())).thenReturn("REMIND");
+        assertThatThrownBy(() -> planService.completeProduction(F, planId, new BigDecimal("3"), OPERATOR, null, false))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode())
+                        .isEqualTo("COMPLETION_UNINSPECTED_CONFIRM_REQUIRED"));
+        assertThat(statusOf(planId)).isEqualTo("IN_PROGRESS");
+        when(thresholds.getString(anyString(), anyString(), anyString())).thenReturn("BLOCK");
+        assertThatThrownBy(() -> planService.completeProduction(F, planId, new BigDecimal("3"), OPERATOR, null, true))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode())
+                        .isEqualTo("COMPLETION_UNINSPECTED_BLOCKED"));
+        assertThat(statusOf(planId)).isEqualTo("IN_PROGRESS");
+        when(thresholds.getString(anyString(), anyString(), anyString())).thenReturn("REMIND");
+        planService.completeProduction(F, planId, new BigDecimal("3"), OPERATOR, null, true);
+        assertThat(statusOf(planId)).isEqualTo("COMPLETED");
     }
 
     @Test

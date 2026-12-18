@@ -225,6 +225,9 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.quality.release.QcInspectionPolicy qcInspectionPolicy;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.production.CompletionInspectionGuard completionInspectionGuard;
+
     /** B325: 召回关联批加量后仍可能进可售/可恢复的状态 (作废 REVERSED 与已隔离 DEFECTIVE 不动)。 */
     private static boolean restorableStatus(String status) {
         return FinishedGoodsBatch.Status.AVAILABLE.equals(status)
@@ -4045,6 +4048,14 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     public ProductionPlanDTO completeProduction(String factoryId, String planId,
                                                 BigDecimal actualQuantity, Long completedBy,
                                                 String overPlanReason) {
+        return completeProduction(factoryId, planId, actualQuantity, completedBy, overPlanReason, false);
+    }
+
+    @Override
+    @Transactional
+    public ProductionPlanDTO completeProduction(String factoryId, String planId,
+                                                BigDecimal actualQuantity, Long completedBy,
+                                                String overPlanReason, boolean confirmUninspected) {
         ProductionPlan plan = productionPlanRepository.lockStatusForUpdate(planId, factoryId)
                 .flatMap(status -> productionPlanRepository.findByIdAndFactoryId(planId, factoryId))
                 .orElseThrow(() -> new ResourceNotFoundException("生产计划", "id", planId));
@@ -4078,6 +4089,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                     .withHintTarget("超产原因");
         }
 
+        if (completionInspectionGuard != null) completionInspectionGuard.check(factoryId, plan, confirmUninspected);
         runConfiguredValidation(factoryId, "COMPLETE", java.util.Map.of(
             "planId", planId,
             "actualQuantity", actualQuantity != null ? actualQuantity : java.math.BigDecimal.ZERO));
@@ -4234,6 +4246,8 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                             .withHint("请刷新生产计划列表查看最新状态")
                             .withHintTarget("核对结单");
                 });
+
+        if (completionInspectionGuard != null) completionInspectionGuard.check(factoryId, plan, request.isConfirmUninspected());
 
         if (productionReportCorrectionService != null) {
             productionReportCorrectionService.assertNoPendingForPlan(factoryId, planId);

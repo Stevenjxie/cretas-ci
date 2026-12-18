@@ -75,7 +75,7 @@ class PlanAndBatchCompletionNeedsActualQuantityContractTest {
 
         verify(planService).completeProduction(eq("F006"), eq("PP-1"),
                 org.mockito.ArgumentMatchers.argThat(q -> q != null && q.compareTo(new BigDecimal("92")) == 0),
-                eq(7L), isNull());
+                eq(7L), isNull(), eq(false));
     }
 
     @Test
@@ -85,7 +85,7 @@ class PlanAndBatchCompletionNeedsActualQuantityContractTest {
 
         verify(planService, never()).completeProduction(eq("F006"), eq("PP-1"),
                 org.mockito.ArgumentMatchers.argThat(q -> q != null && q.compareTo(new BigDecimal("100")) == 0),
-                any(), any());
+                any(), any(), eq(false));
     }
 
     @Test
