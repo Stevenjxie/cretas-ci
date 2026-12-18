@@ -951,6 +951,8 @@ function handleSizeChange(size: number) {
 }
 
 function resetForm() {
+  formData.inventoryWarningThreshold = undefined;
+  formData.minimumOrderQuantity = undefined;
   formData.id = '';
   formData.code = '';
   formData.name = '';
