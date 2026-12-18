@@ -19,6 +19,7 @@ import com.cretas.aims.entity.enums.FactoryUserRole;
 import com.cretas.aims.entity.intent.IntentPreviewToken.TokenStatus;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.entity.crew.DigitalCrewDelegationLock;
 import com.cretas.aims.repository.crew.DigitalCrewDelegationLockRepository;
@@ -299,11 +300,16 @@ public class DigitalCrewService {
     public AskView ask(String factoryId, Actor actor, String memberKey, String text, String sessionId) {
         Member member = requireEnabledMember(factoryId, memberKey);
         String input = text == null ? "" : text.strip();
-        if (input.isEmpty()) throw new BusinessException(400, "先说要办什么或查什么");
+        if (input.isEmpty()) throw new BusinessException(400, prompt("先说要办什么或查什么",
+                "Enter a task or question first.", "Inserisci prima un’attività o una domanda."));
         if (input.length() > INPUT_MAX || input.chars().anyMatch(Character::isISOControl)) {
-            throw new BusinessException(400, "一句话最多 " + INPUT_MAX + " 个字，且不能含控制字符");
+            throw new BusinessException(400, prompt("一句话最多 " + INPUT_MAX + " 个字，且不能含控制字符",
+                    "Use at most " + INPUT_MAX + " characters and no control characters.",
+                    "Usa al massimo " + INPUT_MAX + " caratteri, senza caratteri di controllo."));
         }
-        if (!actor.factoryUser()) throw new BusinessException(403, "平台账号不能以工厂身份和数字员工对话");
+        if (!actor.factoryUser()) throw new BusinessException(403, prompt("平台账号不能以工厂身份和数字员工对话",
+                "Platform accounts cannot chat on behalf of a factory.",
+                "Gli account della piattaforma non possono chattare per conto di una fabbrica."));
         String pack = capabilityPack(factoryId, actor, input);
 
         IntentExecuteRequest req = IntentExecuteRequest.builder()
@@ -311,7 +317,9 @@ public class DigitalCrewService {
                 .intentCode(DigitalCrewCatalog.quickIntentFor(memberKey, input).orElse(null))
                 .mode("READ").build();
         IntentExecuteResponse resp = intents.execute(factoryId, req, actor.id(), actor.role());
-        if (resp == null) throw new BusinessException(502, "没有收到识别结果，没有执行任何写操作，请重试");
+        if (resp == null) throw new BusinessException(502, prompt("没有收到识别结果，没有执行任何写操作，请重试",
+                "No result was received. No changes were made. Please try again.",
+                "Nessun risultato ricevuto. Nessuna modifica effettuata. Riprova."));
         com.cretas.aims.service.execution.CustomerTextSanitizer.sanitize(resp);
 
         AIIntentConfig intent = resp.getIntentCode() == null ? null
@@ -331,9 +339,13 @@ public class DigitalCrewService {
             }
             String owner = DigitalCrewCatalog.ownerOf(module).map(Member::key).orElse(null);
             String ownerName = owner == null ? "其他岗位" : DigitalCrewCatalog.member(owner).map(Member::name).orElse(owner);
+            String target = owner == null ? prompt(ownerName, "the appropriate role", "il ruolo competente")
+                    : localizedMemberName(owner, ownerName);
             return new AskView("OUT_OF_SCOPE", memberKey, resp.getStatus(),
-                    "这件事（" + nz(resp.getIntentName(), resp.getIntentCode()) + "）不归" + member.name() + "管，请找「"
-                            + ownerName + "」。这次没有查数据，也没有执行任何写操作。",
+                    prompt("这件事（" + nz(resp.getIntentName(), resp.getIntentCode()) + "）不归" + member.name() + "管，请找「"
+                                    + ownerName + "」。这次没有查数据，也没有执行任何写操作。",
+                            "This task is outside my scope. Contact " + target + ". No data was queried or changed.",
+                            "Questa attività non è di mia competenza. Contatta " + target + ". Nessun dato è stato consultato o modificato."),
                     resp.getIntentCode(), resp.getIntentName(), pack, owner, null, List.of(), resp.getSessionId());
         }
 
@@ -346,14 +358,18 @@ public class DigitalCrewService {
         if (writeBlocked || deniedWrite) {
             if (requiredPermission == null || requiredPermission.isBlank()) {
                 return new AskView("REFUSED", memberKey, resp.getStatus(),
-                        "这件事是写操作，但系统里没有登记谁有权确认，所以不交办。没有执行任何写操作。",
+                        prompt("这件事是写操作，但系统里没有登记谁有权确认，所以不交办。没有执行任何写操作。",
+                                "This change cannot be delegated because no approver is registered. No changes were made.",
+                                "La modifica non può essere delegata perché non è stato indicato chi può confermarla. Nessuna modifica effettuata."),
                         resp.getIntentCode(), resp.getIntentName(), pack, null, null, List.of(), resp.getSessionId());
             }
             if (!isWriteLevel(requiredPermission) && hasReadLevelCode(requiredPermission)) {
                 // 读写混合码 (如请假提交 hr:read,hr:read_write): 本人有读权限就能办的个人自助操作, 不代办 (#1816 L2)
                 return new AskView("REFUSED", memberKey, resp.getStatus(),
-                        "这件事（" + nz(resp.getIntentName(), resp.getIntentCode()) + "）是个人自助操作，请自己办，数字班组不代办。"
-                                + "没有执行任何写操作。",
+                        prompt("这件事（" + nz(resp.getIntentName(), resp.getIntentCode()) + "）是个人自助操作，请自己办，数字班组不代办。"
+                                        + "没有执行任何写操作。",
+                                "You must complete this task yourself. No changes were made.",
+                                "Devi svolgere questa attività personalmente. Nessuna modifica effettuata."),
                         resp.getIntentCode(), resp.getIntentName(), pack, null, null, List.of(), resp.getSessionId());
             }
             if (!isWriteLevel(requiredPermission) || module == null) {
@@ -361,8 +377,10 @@ public class DigitalCrewService {
                 log.warn("数字班组不交办: 写意图登记的权限不是写级或认不出模块, intent={}, requiredPermission={}, module={}",
                         resp.getIntentCode(), requiredPermission, module);
                 return new AskView("REFUSED", memberKey, resp.getStatus(),
-                        "这件事（" + nz(resp.getIntentName(), "该操作") + "）是写操作，但系统里登记的确认权限不对，"
-                                + "没法判断谁有权确认，所以不交办。没有执行任何写操作。请管理员检查这项意图的写权限登记。",
+                        prompt("这件事（" + nz(resp.getIntentName(), "该操作") + "）是写操作，但系统里登记的确认权限不对，"
+                                        + "没法判断谁有权确认，所以不交办。没有执行任何写操作。请管理员检查这项意图的写权限登记。",
+                                "Invalid approval permissions prevent delegation. No changes were made. Ask an administrator to check the write permissions.",
+                                "I permessi di conferma non sono validi. Attività non delegata e nessuna modifica effettuata. Chiedi a un amministratore di verificare i permessi di scrittura."),
                         resp.getIntentCode(), resp.getIntentName(), pack, null, null, List.of(), resp.getSessionId());
             }
             // 所有成员一致 (B668): 写工具没有安全预览 ⇒ 交办了也永远确认不了, 当场拒收并指给该去的工作台
@@ -378,10 +396,12 @@ public class DigitalCrewService {
             var refusal = disabledPaymentRefusal(factoryId, intent, memberKey, resp, pack);
             if (refusal.isPresent()) return refusal.get();
             ItemView item = delegate(factoryId, actor, member, input, intent, requiredPermission, module);
-            String who = deniedWrite ? "你没有这项写权限，" : "";
+            String who = deniedWrite ? prompt("你没有这项写权限，", "You lack write permission. ", "Non hai il permesso di scrittura. ") : "";
             return new AskView("DELEGATED", memberKey, resp.getStatus(),
-                    who + member.name() + "把这件事整理好了，记为「已交办」，放进「待办 › 等我确认」。"
-                            + "有权限的人先看改前改后的预览、再确认才会执行。现在没有执行任何写操作，也不扣额度。",
+                    who + prompt(member.name() + "把这件事整理好了，记为「已交办」，放进「待办 › 等我确认」。"
+                                    + "有权限的人先看改前改后的预览、再确认才会执行。现在没有执行任何写操作，也不扣额度。",
+                            "Task delegated and awaiting confirmation in To-do. An authorized person must review and confirm the changes first. No changes were made or quota used.",
+                            "Attività delegata, in attesa di conferma tra le cose da fare. Una persona autorizzata deve prima verificare e confermare le modifiche. Nessuna modifica effettuata o quota consumata."),
                     resp.getIntentCode(), resp.getIntentName(), pack, null, item, List.of(), resp.getSessionId());
         }
 
@@ -808,6 +828,14 @@ public class DigitalCrewService {
                 "member", memberKey == null ? nz(member, "") : texts.text(memberKey),
                 "destination", texts.text(DigitalCrewCatalog.destinationKey(w.getIntentCode(), w.getRequiredPermission(),
                         memberModule, w.getMemberKey())));
+    }
+
+    private static String prompt(String zh, String en, String it) {
+        return switch (RequestLocaleContext.currentLanguage()) {
+            case "en-US" -> en;
+            case "it-IT" -> it;
+            default -> zh;
+        };
     }
 
     private static String localizedMemberName(String memberKey, String fallback) {
