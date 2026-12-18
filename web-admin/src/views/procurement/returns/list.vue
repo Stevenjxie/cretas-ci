@@ -114,7 +114,7 @@ function formatDateTime(dt: string | null | undefined): string {
 const route = useRoute();
 const router = useRouter();
 const { t } = useT();
-const documentId = computed(() => typeof route.query.documentId === 'string' ? route.query.documentId : '');
+const documentId = computed(() => typeof route?.query?.documentId === 'string' ? route.query.documentId : '');
 let loadSequence = 0;
 watch([factoryId, documentId], () => {
   tableData.value = [];

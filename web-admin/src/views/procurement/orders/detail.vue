@@ -333,12 +333,7 @@ async function loadReceiveSequence() {
   const isCurrentRequest = () => requestKey === receiveSequenceRequestKey
     && requestedFactoryId === factoryId.value
     && requestedOrderId === orderId.value;
-  if (!permissionStore.canAccess('procurement')) {
-    receiveSequence.value = [];
-    receiveSequenceError.value = true;
-    receiveSequenceLoading.value = false;
-    return;
-  }
+  // The order detail route already requires procurement access. Handle API denial below.
   receiveSequenceLoading.value = true;
   receiveSequenceError.value = false;
   try {

@@ -845,7 +845,7 @@
   "sales.shipments_list.label_21bb69ccca2d": "Storico delle spedizioni manuali (sola lettura)",
   "sales.shipments_list.label_f6ef92f88142": "Registri ufficiali delle spedizioni",
   "sales.shipments_list.text_adada1b9e718": "Storico spedizioni",
-  "sales.orderDelivery.logisticsSf": "SF Express",
+  "sales.orderDelivery.logisticsSf": "Corriere SF Express",
   "sales.orderDelivery.otherCompany": "Altro",
   "sales.customer_detail_groups.contact": "Record di contatto",
   "sales.customer_detail_groups.documents": "Documenti aziendali",
@@ -864,7 +864,7 @@
   "sales.customer_industry.new_placeholder": "Inserisci un nuovo settore",
   "sales.customer_industry.create": "Aggiungi",
   "sales.customer_industry.disable": "Disattiva",
-  "sales.customer_industry.enable": "Attiva",
+  "sales.customer_industry.enable": "Abilitare",
   "sales.customer_industry.legacy": " (storico)",
   "sales.customer_industry.disabled": "Questo settore è disattivato. Scegli un altro settore.",
   "sales.customer_industry.exists": "Questo settore esiste già."

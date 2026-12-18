@@ -133,7 +133,9 @@ describe('采购订单详情页按「财务视角」裁剪 (owner 2026-08-20)', 
     for (const field of ['seq:', 'receiveId:', 'receiveNumber:', 'receiveDate:', 'createdAt:', 'items:']) {
       expect(receiveApiSource).toContain(field);
     }
-    expect(source).toContain("permissionStore.canAccess('procurement')");
+    const routes = readFileSync(resolve(process.cwd(), 'src/router/index.ts'), 'utf8');
+    expect(routes).toMatch(/name: 'ProcurementOrderDetail',[^}]+requiresAuth: true,[^}]+module: 'procurement'/);
+    expect(source).toMatch(/getOrderReceiveSequence\(requestedFactoryId, requestedOrderId\)[\s\S]*?catch[^{]*\{[^}]*receiveSequence\.value = \[\];[^}]*receiveSequenceError\.value = true/);
     expect(source).toContain('receiveSequenceError.value = true');
     expect(source).toContain('requestKey === receiveSequenceRequestKey');
     expect(source).toContain('requestedFactoryId === factoryId.value');
