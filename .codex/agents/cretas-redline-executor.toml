@@ -1,6 +1,6 @@
 name = "cretas_redline_executor"
 description = "Implementation worker for Cretas permissions, accounting, inventory, migration/Entity/Repository changes, or bugs whose cause is still unknown."
-model = "gpt-6.2-sol"
+model = "gpt-6.3-astra"
 model_reasoning_effort = "high"
 sandbox_mode = "workspace-write"
 developer_instructions = """
