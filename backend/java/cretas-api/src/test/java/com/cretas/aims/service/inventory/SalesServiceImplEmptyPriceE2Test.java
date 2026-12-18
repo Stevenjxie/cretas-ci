@@ -1,5 +1,6 @@
 package com.cretas.aims.service.inventory;
 
+import com.cretas.aims.dto.inventory.UpdateSalesOrderRequest;
 import com.cretas.aims.entity.Customer;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.config.ApprovalChainConfig.DecisionType;
@@ -23,6 +24,7 @@ import com.cretas.aims.service.factory.WarehouseResolver;
 import com.cretas.aims.service.finance.ArApService;
 import com.cretas.aims.service.ApprovalWorkflowService;
 import com.cretas.aims.service.inventory.impl.SalesServiceImpl;
+import com.cretas.aims.engine.ValidationRuleEvaluator;
 import com.cretas.aims.service.workflow.WorkflowEngineService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
@@ -87,6 +89,7 @@ class SalesServiceImplEmptyPriceE2Test {
     @Mock Query                         nativeQuery;
     @Mock WorkflowEngineService         workflowEngine;
     @Mock ApprovalWorkflowService       approvalWorkflowService;
+    @Mock ValidationRuleEvaluator       validationRuleEvaluator;
 
     SalesServiceImpl salesService;
 
@@ -114,6 +117,7 @@ class SalesServiceImplEmptyPriceE2Test {
         ReflectionTestUtils.setField(salesService, "entityManager", entityManager);
         ReflectionTestUtils.setField(salesService, "workflowEngine", workflowEngine);
         ReflectionTestUtils.setField(salesService, "approvalWorkflowService", approvalWorkflowService);
+        ReflectionTestUtils.setField(salesService, "validationRuleEvaluator", validationRuleEvaluator);
         ApprovalWorkflow activeWorkflow = ApprovalWorkflow.builder()
                 .id("wf-sales")
                 .factoryId(FACTORY_ID)
@@ -390,6 +394,69 @@ class SalesServiceImplEmptyPriceE2Test {
         assertThat(result.getFinanceReviewedBy())
                 .as("还没人审就写了审核人 —— 那是把「待审」伪装成「已审」")
                 .isNull();
+    }
+
+    @Test
+    @DisplayName("E2-09: 财务驳回订单编辑后重新提审 → 保留审批留痕且回到待审核")
+    void rejectedOrder_updateThenResubmit_preservesAuditAndApprovalChain() {
+        SalesOrder order = stubConfirmedOrder("SO-E2-009", new BigDecimal("5000"));
+        order.setStatus(SalesOrderStatus.FINANCE_REJECTED);
+        order.setFinanceReviewedBy(77L);
+        order.setFinanceReviewNotes("单价需补充说明");
+        when(salesOrderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
+        when(salesOrderItemRepository.findBySalesOrderId(ORDER_ID)).thenReturn(List.of());
+        List<SalesOrderItem> persistedItems = new java.util.ArrayList<>();
+        when(salesOrderItemRepository.saveAll(anyList())).thenAnswer(invocation -> {
+            persistedItems.clear();
+            persistedItems.addAll(invocation.getArgument(0));
+            return invocation.getArgument(0);
+        });
+        when(salesOrderRepository.save(any(SalesOrder.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        UpdateSalesOrderRequest update = new UpdateSalesOrderRequest();
+        update.setProcessingMode(SalesProcessingMode.STANDARD_SALE);
+        update.setMaterialSupplyMode(MaterialSupplyMode.FACTORY_SUPPLIED);
+        com.cretas.aims.dto.inventory.CreateSalesOrderRequest.SalesOrderItemDTO item =
+                new com.cretas.aims.dto.inventory.CreateSalesOrderRequest.SalesOrderItemDTO();
+        item.setProductTypeId(PRODUCT_TYPE_ID);
+        item.setProductName("猪舌");
+        item.setQuantity(new BigDecimal("100"));
+        item.setUnit("kg");
+        item.setUnitPrice(new BigDecimal("50.00"));
+        update.setItems(List.of(item));
+
+        SalesOrder edited = salesService.updateSalesOrder(FACTORY_ID, ORDER_ID, update);
+
+        assertThat(edited.getStatus()).isEqualTo(SalesOrderStatus.FINANCE_REJECTED);
+        assertThat(edited.getFinanceReviewedBy()).isEqualTo(77L);
+        assertThat(edited.getFinanceReviewNotes()).isEqualTo("单价需补充说明");
+        // 驳回状态只放宽状态机闸；UPDATE 的其它动态校验仍必须执行。
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<java.util.Map<String, Object>> validationContext =
+                org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+        verify(validationRuleEvaluator).validate(eq(FACTORY_ID), eq("sales_order"), eq("UPDATE"),
+                validationContext.capture(), eq(java.util.Set.of("DRAFT_ONLY_EDIT")));
+        assertThat(validationContext.getValue().get("status"))
+                .isEqualTo(SalesOrderStatus.FINANCE_REJECTED.name());
+        // 重新提审必须读取更新后持久化的行项目，不能用空列表模拟数据库。
+        when(salesOrderItemRepository.findBySalesOrderId(ORDER_ID)).thenReturn(persistedItems);
+
+        ApprovalWorkflowInstance running = new ApprovalWorkflowInstance();
+        running.setStatus(ApprovalWorkflowInstance.InstanceStatus.RUNNING);
+        when(salesOrderRepository.findByIdAndFactoryIdForUpdate(ORDER_ID, FACTORY_ID))
+                .thenReturn(Optional.of(edited));
+        when(workflowEngine.startWorkflowIfConfigured(
+                eq(FACTORY_ID), eq("SALES_ORDER"), eq(ORDER_ID), any(), eq(USER_ID)))
+                .thenReturn(Optional.of(running));
+
+        SalesOrder resubmitted = salesService.submitForFinanceReview(FACTORY_ID, ORDER_ID, USER_ID);
+
+        assertThat(resubmitted.getStatus()).isEqualTo(SalesOrderStatus.PENDING_FINANCE_REVIEW);
+        // 重新进入待审后，当前审核人/时间必须清空，避免把上一轮驳回人伪装成当前审批人；
+        // 历史驳回意见仍由审批实例/审计日志保留。
+        assertThat(resubmitted.getFinanceReviewedBy()).isNull();
+        verify(workflowEngine).startWorkflowIfConfigured(
+                eq(FACTORY_ID), eq("SALES_ORDER"), eq(ORDER_ID), any(), eq(USER_ID));
     }
 
     /** 两条 E2-07 共用: 一张 CONFIRMED、单价齐全的订单。 */

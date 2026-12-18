@@ -35,6 +35,35 @@ class ProductProcessWorkflowValidatorContractTest {
     }
 
     @Test
+    void draftAllowsCycleOnlyThroughExplicitDefectiveReturnMaterial() {
+        ProductProcessWorkflowDTO definition = validMultiInputDefinition();
+        ProductProcessWorkflowDTO.Node rework = node(definition, "semi");
+        rework.getData().put("isDefective", true);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> ports = (List<Map<String, Object>>)
+                node(definition, "process").getData().get("ports");
+        ports.add(port("rework-in", "INPUT", "semi", "SEMI_FINISHED", 2));
+        definition.getEdges().add(edge("e4", "semi", "output", "process", "rework-in"));
+
+        assertDoesNotThrow(() -> validator.validateForDraft(definition));
+    }
+
+    @Test
+    void draftStillRejectsUnmarkedMaterialCycle() {
+        ProductProcessWorkflowDTO definition = validMultiInputDefinition();
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> ports = (List<Map<String, Object>>)
+                node(definition, "process").getData().get("ports");
+        ports.add(port("cycle-in", "INPUT", "semi", "SEMI_FINISHED", 2));
+        definition.getEdges().add(edge("e4", "semi", "output", "process", "cycle-in"));
+
+        BusinessException error = assertThrows(
+                BusinessException.class, () -> validator.validateForDraft(definition));
+        assertEquals("PRODUCT_PROCESS_WORKFLOW_INVALID", error.getErrorCode());
+        assertTrue(error.getMessage().contains("不能形成回路"), error.getMessage());
+    }
+
+    @Test
     void draftRejectsFractionalNegativeAndDuplicateOrdinals() {
         for (Object ordinal : List.of(-1, 0.5D)) {
             ProductProcessWorkflowDTO definition = validMultiInputDefinition();

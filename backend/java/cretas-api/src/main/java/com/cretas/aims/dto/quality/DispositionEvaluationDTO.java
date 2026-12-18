@@ -100,6 +100,7 @@ public class DispositionEvaluationDTO {
         private String inspectionResult;
         private String qualityGrade;
         private BigDecimal sampleSize;
+        private String sampleUnit;
         private BigDecimal passCount;
         private BigDecimal failCount;
     }

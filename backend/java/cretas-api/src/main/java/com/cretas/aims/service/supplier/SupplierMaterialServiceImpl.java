@@ -8,6 +8,7 @@ import com.cretas.aims.entity.SupplierMaterial;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.RawMaterialTypeRepository;
 import com.cretas.aims.repository.SupplierMaterialRepository;
+import com.cretas.aims.repository.SupplierMaterialPurchaseSpecRepository;
 import com.cretas.aims.repository.SupplierRepository;
 import com.cretas.aims.service.unit.CanonicalUnit;
 import com.cretas.aims.service.unit.UnitContractService;
@@ -43,6 +44,7 @@ public class SupplierMaterialServiceImpl implements SupplierMaterialService {
     private final SupplierMaterialRepository repository;
     private final SupplierRepository supplierRepository;
     private final RawMaterialTypeRepository materialRepository;
+    private final SupplierMaterialPurchaseSpecRepository purchaseSpecRepository;
     private final UnitContractService unitContractService;
     private final MaterialReferenceWriteGuard materialReferenceWriteGuard;
 
@@ -68,6 +70,15 @@ public class SupplierMaterialServiceImpl implements SupplierMaterialService {
             throw new BusinessException(409, "该供应商与物料的供应关系已存在").withHintTarget("materialTypeId");
         }
         requireCreationPrice(request);
+        var archived = repository.findIdentityIncludingArchived(factoryId, supplierId, request.getMaterialTypeId());
+        if (archived.isPresent() && archived.get().isDeleted()) {
+            SupplierMaterial relation = archived.get();
+            relation.restore();
+            relation.setActive(request.getActive() == null || request.getActive());
+            apply(relation, request, material);
+            enforcePreferred(factoryId, relation);
+            return toDto(repository.saveAndFlush(relation));
+        }
         SupplierMaterial relation = new SupplierMaterial();
         relation.setFactoryId(factoryId); relation.setSupplierId(supplierId);
         relation.setMaterialTypeId(material.getId()); relation.setActive(request.getActive() == null || request.getActive());
@@ -101,6 +112,21 @@ public class SupplierMaterialServiceImpl implements SupplierMaterialService {
         if (!Boolean.TRUE.equals(relation.getActive())) return toDto(relation);
         relation.setActive(false); relation.setPreferred(false);
         return toDto(repository.save(relation));
+    }
+
+    @Override @Transactional
+    public SupplierMaterialDTO archive(String factoryId, String supplierId, String relationId, Long version) {
+        SupplierMaterial relation = ownedRelation(factoryId, supplierId, relationId);
+        if (version != null && !version.equals(relation.getVersion())) {
+            throw new ObjectOptimisticLockingFailureException(SupplierMaterial.class, relationId);
+        }
+        relation.softDelete();
+        relation.setActive(false);
+        relation.setPreferred(false);
+        var specs = purchaseSpecRepository.findByFactoryIdAndSupplierMaterialIdAndActiveTrue(factoryId, relationId);
+        specs.forEach(spec -> { spec.setActive(false); spec.setDefaultSpec(false); });
+        purchaseSpecRepository.saveAll(specs);
+        return toDto(repository.saveAndFlush(relation));
     }
 
     private void enforcePreferred(String factoryId, SupplierMaterial target) {

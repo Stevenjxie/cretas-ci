@@ -41,7 +41,6 @@ import { useRoute } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get, post, put, del } from '@/api/request';
-import { listSystemUnits, type SystemUnit } from '@/api/systemUnits';
 
 import { Plus, Edit, Delete as DeleteIcon, Search, Refresh, Lock, View } from '@element-plus/icons-vue';
 import { formatAmount } from '@/utils/tableFormatters';
@@ -49,6 +48,7 @@ import { bigCategoryOf, MATERIAL_CATEGORY_ENUM_VALUES, MATERIAL_STORAGE_TYPE_ENU
 import { getWarehouseLayout } from '@/api/warehouseLayout';
 import { sameUnit } from '@/utils/unitPricing';
 import { localizedUnit } from '@/utils/localizedUnit';
+import { listSystemUnits, type SystemUnit } from '@/api/systemUnits';
 import { purchaseUnitSelectionReason, resolvePurchaseUnits } from '@/utils/purchaseUnitContract';
 import { handleCatchError } from '@/utils/errorToast';
 import ConceptDisambiguationAlert from '@/components/common/ConceptDisambiguationAlert.vue';
@@ -142,6 +142,9 @@ const selectedClassificationId = computed(() =>
 interface DictItem { enumCode: string; enumLabel: string; sortOrder: number }
 const storageTypeOptions = ref<DictItem[]>([]);
 
+// 包装单位目录从 loadDictionaries 载入；下拉选项在包装规则声明后按计数单位过滤。
+const packagingUnitCatalog = ref<SystemUnit[]>([]);
+
 onMounted(async () => {
   const keyword = route.query.keyword;
   if (typeof keyword === 'string' && keyword.trim()) {
@@ -160,6 +163,13 @@ async function loadDictionaries() {
     // ⛔ 不再静默吞掉: 字典挂了和字典为空以前长得一模一样(都是空下拉),
     // 2026-08-28 就是这么让「必填字段没有可选项」在生产上活了下来。
     console.warn('储存类型字典加载失败, 回落到平台内置值 + 本厂储存区域', e);
+  }
+  try {
+    const units = await listSystemUnits(factoryId.value, 'PURCHASE_QUANTITY');
+    packagingUnitCatalog.value = units.data || [];
+  } catch (e) {
+    console.warn('包装单位字典加载失败，包装换算下拉将为空', e);
+    packagingUnitCatalog.value = [];
   }
   try {
     const layout = await getWarehouseLayout(factoryId.value);
@@ -361,6 +371,30 @@ function blankPackagingRule(index = 0): MaterialPackagingRule {
 }
 
 const packagingRules = ref<MaterialPackagingRule[]>([blankPackagingRule()]);
+
+// 包装换算的左侧是「箱/袋/包/桶/筐」这类计数/包装单位，不应把厘米、千米等
+// 长度单位混进来。仍从平台单位字典读取，因此各工厂维护的自定义包装单位也能用。
+// 当前编辑中的历史单位会在 computed 中保留，避免旧数据打开后变成空选择。
+const packagingUnitOptions = computed<SystemUnit[]>(() => {
+  const current = packagingRules.value
+    .map((rule) => rule.packageUnit?.trim())
+    .filter(Boolean);
+  const countUnits = packagingUnitCatalog.value.filter((unit) => {
+    const category = String(unit.category || '').trim().toUpperCase();
+    return unit.isActive !== false && (category === 'COUNT' || category === 'PACKAGE');
+  });
+  const seen = new Set(countUnits.map((unit) => unit.unitCode));
+  for (const value of current) {
+    const existing = packagingUnitCatalog.value.find((unit) =>
+      unit.unitCode === value || unit.unitName === value || unit.unitSymbol === value,
+    );
+    if (existing && !seen.has(existing.unitCode)) {
+      countUnits.push(existing);
+      seen.add(existing.unitCode);
+    }
+  }
+  return countUnits;
+});
 /** 保存时发现的不完整行: 下标 → 原因, 显示在那一行下面 (D-S2-12) */
 const packagingRuleErrors = ref<Record<number, string>>({});
 
@@ -1896,7 +1930,7 @@ function handleSizeChange(size: number) {
                 <UnitSelect
                   v-model="rule.packageUnit"
                   :factory-id="factoryId"
-                  usage-scope="PURCHASE_QUANTITY"
+                  :options="packagingUnitOptions"
                   :placeholder="t('warehouse.material_types_list.placeholder_4ca0a07cb6f2')"
                   class="spec-unit-select"
                 />

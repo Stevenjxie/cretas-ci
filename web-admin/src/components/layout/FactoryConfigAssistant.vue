@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import request from '@/api/request';
 import { useT } from '@/i18n-pilot/useT';
 import { setFactoryLocale } from '@/i18n/preferences';
@@ -30,6 +30,60 @@ const input = ref('');
 const message = ref('');
 const card = ref<Preview>();
 const receipt = ref<Readback & { contract: Contract }>();
+const launcherPosition = ref<{ left: number; top: number }>();
+const dragState = ref<{ pointerId: number; startX: number; startY: number; left: number; top: number; moved: boolean }>();
+
+const launcherStyle = computed(() => launcherPosition.value
+  ? { left: `${launcherPosition.value.left}px`, top: `${launcherPosition.value.top}px`, right: 'auto', bottom: 'auto' }
+  : undefined);
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), Math.max(min, max));
+}
+
+function startLauncherDrag(event: PointerEvent): void {
+  const target = event.currentTarget;
+  if (!(target instanceof HTMLElement)) return;
+  const rect = target.getBoundingClientRect();
+  dragState.value = {
+    pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
+    left: rect.left, top: rect.top, moved: false,
+  };
+  target.setPointerCapture(event.pointerId);
+}
+
+function moveLauncher(event: PointerEvent): void {
+  const state = dragState.value;
+  if (!state || state.pointerId !== event.pointerId) return;
+  const dx = event.clientX - state.startX;
+  const dy = event.clientY - state.startY;
+  if (Math.abs(dx) > 4 || Math.abs(dy) > 4) state.moved = true;
+  if (!state.moved) return;
+  const target = event.currentTarget;
+  const width = target instanceof HTMLElement ? target.offsetWidth : 160;
+  const height = target instanceof HTMLElement ? target.offsetHeight : 40;
+  launcherPosition.value = {
+    left: clamp(state.left + dx, 8, window.innerWidth - width - 8),
+    top: clamp(state.top + dy, 8, window.innerHeight - height - 8),
+  };
+  event.preventDefault();
+}
+
+function finishLauncherDrag(event: PointerEvent): void {
+  const state = dragState.value;
+  if (!state || state.pointerId !== event.pointerId) return;
+  const target = event.currentTarget;
+  if (target instanceof HTMLElement && target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
+  // A pointer-up is followed by click for a button; keep a moved launcher from
+  // accidentally opening the drawer while it is being repositioned.
+  if (state.moved) window.setTimeout(() => { if (dragState.value === state) dragState.value = undefined; }, 0);
+  else dragState.value = undefined;
+}
+
+function openLauncher(): void {
+  if (dragState.value?.moved) return;
+  open.value = true;
+}
 
 onMounted(async () => {
   try {
@@ -134,7 +188,13 @@ function display(value: Value | undefined): string | undefined {
 
 <template>
   <template v-if="enabled">
-    <el-button class="config-assistant-launch" type="primary" @click="open = true">{{ t('common.factoryConfigAssistant.title') }}</el-button>
+    <el-button class="config-assistant-launch" type="primary" :style="launcherStyle"
+      :aria-label="t('common.factoryConfigAssistant.title')"
+      :title="t('common.factoryConfigAssistant.dragHint')"
+      @click="openLauncher" @pointerdown="startLauncherDrag" @pointermove="moveLauncher"
+      @pointerup="finishLauncherDrag" @pointercancel="finishLauncherDrag">
+      {{ t('common.factoryConfigAssistant.title') }}
+    </el-button>
     <el-drawer v-model="open" :title="t('common.factoryConfigAssistant.title')" size="min(420px, 100vw)" :close-on-click-modal="false">
       <form class="config-assistant-form" @submit.prevent="preview">
         <label for="factory-config-utterance">{{ t('common.factoryConfigAssistant.prompt') }}</label>
@@ -166,8 +226,14 @@ function display(value: Value | undefined): string | undefined {
 .config-assistant-launch {
   position: fixed;
   right: 24px;
-  bottom: 84px;
+  /* Keep the launcher below the content action rail.  The previous 84px
+   * offset landed directly on bottom-row buttons (for example 过账). */
+  bottom: max(20px, env(safe-area-inset-bottom));
   z-index: 100;
+}
+/* The optional customer-service bubble owns the same lower-right corner. */
+.config-assistant-launch:has(+ .inline-cs) {
+  bottom: max(84px, calc(64px + env(safe-area-inset-bottom)));
 }
 /* The query page can scroll past any fixed launcher, including its input. */
 @media (max-width: 768px) {

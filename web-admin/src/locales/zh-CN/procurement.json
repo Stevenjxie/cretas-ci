@@ -363,5 +363,10 @@
   "procurement.priceEntry.standardRequired": "请填写第 {row} 行标准价",
   "procurement.priceEntry.nameExample": "例如：采购标准价",
   "procurement.priceEntry.effectiveFrom": "生效日期",
-  "procurement.priceEntry.effectiveTo": "失效日期"
+  "procurement.priceEntry.effectiveTo": "失效日期",
+  "procurement.requisitions_detail.purchase_spec_label": "采购包装规格",
+  "procurement.requisitions_detail.purchase_spec_placeholder": "请选择具体规格",
+  "procurement.requisitions_detail.purchase_spec_fallback": "未配置包装规格，将按基本单位采购",
+  "procurement.requisitions_detail.purchase_spec_load_failed": "包装规格加载失败，请重试",
+  "procurement.requisitions_detail.purchase_spec_required": "请为配置了采购包装规格的明细选择具体规格"
 }

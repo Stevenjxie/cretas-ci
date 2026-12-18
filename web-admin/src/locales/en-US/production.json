@@ -3793,5 +3793,7 @@
   "production.product_processes.text_753d8bb0da99": "Copy failed",
   "production.product_processes.text_27aa44b5035f": "Copied {0} production steps",
   "production.product_processes.text_55bf161cae0a": "finished product",
-  "production.product_processes.text_e63280c7ebcc": "Raw material"
+  "production.product_processes.text_e63280c7ebcc": "Raw material",
+  "production.workflow_seasoning.auxiliary_dosage_aria": "Auxiliary material input quantity",
+  "production.workflow_seasoning.archive_unit_prefix": "Master-data unit: "
 }

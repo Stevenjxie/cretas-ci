@@ -5073,8 +5073,20 @@ function attachInputBinding(process: Node, material: Node): boolean {
   if (data.ports.some((p) => p.direction === 'INPUT' && p.materialNodeId === material.id)) return false;
   const inputCount = data.ports.filter((p) => p.direction === 'INPUT').length;
   const portId = `input:${nextGraphIdSeed()}`;
-  const unit = String((material.data as { baseUnit?: string })?.baseUnit || data.inputUnit);
-  data.ports = [...data.ports, { id: portId, direction: 'INPUT', materialNodeId: material.id, unit, ordinal: inputCount }];
+  const materialData = material.data as { baseUnit?: string; kind?: Exclude<ProductProcessNodeKind, 'PROCESS'> };
+  const unit = String(materialData?.baseUnit || data.inputUnit);
+  // Keep the port's material kind in sync with the Cell.  This is especially
+  // important for a defective/rework output connected back into a later
+  // process: the edge alone is not enough for the persistence/runtime
+  // validators to identify the input as a semi-finished material.
+  data.ports = [...data.ports, {
+    id: portId,
+    direction: 'INPUT',
+    materialNodeId: material.id,
+    materialKind: materialData?.kind,
+    unit,
+    ordinal: inputCount,
+  }];
   flowEdges.value.push(flowEdge(material.id, 'output', process.id, portId));
   return true;
 }

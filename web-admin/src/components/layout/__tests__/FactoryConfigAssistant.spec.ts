@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { h } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import FactoryConfigAssistant from '../FactoryConfigAssistant.vue';
+import assistantSource from '../FactoryConfigAssistant.vue?raw';
 
 const { get, post, setFactoryLocale } = vi.hoisted(() => ({
   get: vi.fn(), post: vi.fn(), setFactoryLocale: vi.fn(),
@@ -51,6 +52,19 @@ function previewResponse(token: string, previous: string, proposed: string) {
 
 describe('factory configuration assistant', () => {
   beforeEach(() => vi.resetAllMocks());
+
+  it('does not reserve the action-row offset used by the old overlapping launcher', () => {
+    expect(assistantSource).toContain('bottom: max(20px, env(safe-area-inset-bottom));');
+    expect(assistantSource).toContain('.config-assistant-launch:has(+ .inline-cs)');
+  });
+
+  it('offers an explicit drag escape hatch for small windows and right-corner actions', () => {
+    expect(assistantSource).toContain('@pointerdown="startLauncherDrag"');
+    expect(assistantSource).toContain('@pointermove="moveLauncher"');
+    expect(assistantSource).toContain('@pointerup="finishLauncherDrag"');
+    expect(assistantSource).toContain('window.innerWidth - width - 8');
+    expect(assistantSource).toContain('if (dragState.value?.moved) return;');
+  });
 
   it('stays closed when the factory flag is off', async () => {
     get.mockResolvedValue({ data: { enabled: false } });

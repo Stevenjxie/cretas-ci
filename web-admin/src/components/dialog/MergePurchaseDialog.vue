@@ -173,6 +173,7 @@ const suppliersLoading = ref(false);
 const packagingByMaterial = ref<Record<string, MaterialPackagingHierarchy>>({});
 const factoryToday = () =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+import { isValidDateValue } from '@/views/procurement/orders/orderEntryValidation';
 const orderDateStr = ref(factoryToday());
 const expectedDeliveryDate = ref('');
 const remark = ref('');
@@ -444,6 +445,10 @@ async function handleConfirm() {
       localize('common.mergepurchasedialog.text_f028821aaee2'),
       { type: 'info', confirmButtonText: localize('common.mergepurchasedialog.text_fac2a67ad878') }
     );
+    return;
+  }
+  if (!isValidDateValue(orderDateStr.value, true) || !isValidDateValue(expectedDeliveryDate.value, false)) {
+    ElMessage.warning(localize('common.mergepurchasedialog.text_purchase_date_invalid_sys1218'));
     return;
   }
   // 防呆 Rule 1: 提交前先把边界说清楚, 不要等后端 4xx 回来才告诉用户。
@@ -732,10 +737,10 @@ function handleClose() {
           </el-select>
         </el-form-item>
         <el-form-item :label="localize('common.mergepurchasedialog.label_c0fe7b93ff48')" style="flex: 1">
-          <el-input v-model="orderDateStr" type="date" size="small" />
+          <el-input v-model="orderDateStr" type="date" min="0001-01-01" max="9999-12-31" size="small" />
         </el-form-item>
         <el-form-item :label="localize('common.mergepurchasedialog.label_d57fee96cba3')" style="flex: 1">
-          <el-input v-model="expectedDeliveryDate" type="date" size="small" />
+          <el-input v-model="expectedDeliveryDate" type="date" min="0001-01-01" max="9999-12-31" size="small" />
         </el-form-item>
         <el-form-item :label="localize('common.mergepurchasedialog.label_daede9881787')" style="flex: 2">
           <el-input

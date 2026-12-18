@@ -15,6 +15,12 @@ describe('调拨新建小屏工作区', () => {
     expect(detailRoute).toBeGreaterThan(newRoute);
     expect(routerSource).toContain("name: 'TransferCreate'");
     expect(transferSource).toContain("router.push({ name: 'TransferCreate', query: { _task: crypto.randomUUID() } })");
+    expect(transferSource).toContain("const productionPlanId = computed(() =>");
+    expect(transferSource).toContain("/bom/tree/${encodeURIComponent(productTypeId)}");
+    expect(transferSource).toContain('applyProductionPlanRequirements');
+    expect(transferSource).toContain("t('common.transfer.productionPlanLoading_sys1218')");
+    expect(transferSource).toContain("t('common.transfer.productionPlanMissingStock_sys1218'");
+    expect(transferSource).toContain('productionPlanMissingMaterials');
     expect(transferSource).toContain('<section v-else-if="isCreateWorkspace" class="create-workspace"');
     expect(transferSource).not.toContain('<el-dialog');
   });

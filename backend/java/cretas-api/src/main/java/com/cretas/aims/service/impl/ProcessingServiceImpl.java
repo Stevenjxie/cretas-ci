@@ -1286,6 +1286,8 @@ public class ProcessingServiceImpl implements ProcessingService {
         List<com.cretas.aims.dto.quality.DynamicQualityInspectionRequest.Answer> answers = request.getAnswers();
         if (answers == null) throw new BusinessException(400, "质检项目不能为空");
         BigDecimal sampleSize = request.getSampleSize() == null ? BigDecimal.ONE : request.getSampleSize();
+        String dynamicSampleUnit = com.cretas.aims.service.quality.QualitySampleRules.normalizeUnit(request.getSampleUnit());
+        com.cretas.aims.service.quality.QualitySampleRules.validateAmount(sampleSize, "sampleSize", dynamicSampleUnit);
         if (sampleSize.compareTo(BigDecimal.ONE) != 0) {
             throw new BusinessException(400, "当前质检表只支持单组抽样，抽样数量必须为 1")
                     .withHint("按一组样本填写全部质检项目").withHintTarget("抽样数量");
@@ -1403,7 +1405,9 @@ public class ProcessingServiceImpl implements ProcessingService {
         BigDecimal passes = sampleSize.subtract(failures);
         QualityInspection inspection = new QualityInspection();
         inspection.setFactoryId(factoryId); inspection.setProductionBatchId(batch.getId()); inspection.setInspectorId(inspectorId);
-        inspection.setInspectionDate(LocalDate.now()); inspection.setSampleSize(sampleSize); inspection.setFailCount(failures);
+        inspection.setInspectionDate(LocalDate.now()); inspection.setSampleSize(sampleSize);
+        inspection.setSampleUnit(dynamicSampleUnit);
+        inspection.setFailCount(failures);
         inspection.setPassCount(passes); inspection.setPassRate(passes.multiply(BigDecimal.valueOf(100)).divide(passes.add(failures).max(BigDecimal.ONE), 2, RoundingMode.HALF_UP));
         // 整张结论: 有判整张 FAIL 的项 ⇒ FAIL (走隔离 + 处置复核, 不变); 只有交质量经理决定的项不合格 ⇒ 条件合格,
         // 不隔离成品, 记录里标出这些项。⛔ 已判不合格 (处置锁定中) 的批次不会被这条条件合格改回去 ——
@@ -1529,6 +1533,12 @@ public class ProcessingServiceImpl implements ProcessingService {
     }
 
     @Override
+    public List<InspectionStageService.InspectionObject> findInspectionObjects(
+            String factoryId, String stage, String type, String keyword) {
+        return inspectionStages.findCandidates(factoryId, stage, type, keyword);
+    }
+
+    @Override
     @Transactional
     public Map<String, Object> submitInspection(String factoryId, String batchId, Map<String, Object> inspection) {
         log.info("提交质检记录: factoryId={}, batchId={}", factoryId, batchId);
@@ -1547,6 +1557,10 @@ public class ProcessingServiceImpl implements ProcessingService {
         BigDecimal sampleSize = inspectionQuantity(inspection.get("sampleSize"));
         BigDecimal passCount = inspectionQuantity(inspection.get("passCount"));
         BigDecimal failCount = inspectionQuantity(inspection.get("failCount"));
+        String sampleUnit = com.cretas.aims.service.quality.QualitySampleRules.normalizeUnit(inspection.get("sampleUnit"));
+        com.cretas.aims.service.quality.QualitySampleRules.validateAmount(sampleSize, "sampleSize", sampleUnit);
+        com.cretas.aims.service.quality.QualitySampleRules.validateAmount(passCount, "passCount", sampleUnit);
+        com.cretas.aims.service.quality.QualitySampleRules.validateAmount(failCount, "failCount", sampleUnit);
         if (sampleSize.compareTo(BigDecimal.ZERO) <= 0) {
             throw new com.cretas.aims.exception.BusinessException("抽样数量必须大于 0");
         }
@@ -1615,6 +1629,7 @@ public class ProcessingServiceImpl implements ProcessingService {
                 Long.valueOf(inspection.get("inspectorId").toString()) : null);
         qualityInspection.setInspectionDate(LocalDate.now());
         qualityInspection.setSampleSize(sampleSize);
+        qualityInspection.setSampleUnit(sampleUnit);
         qualityInspection.setPassCount(passCount);
         qualityInspection.setFailCount(failCount);
         qualityInspection.setPassRate(passRate);
@@ -1647,6 +1662,7 @@ public class ProcessingServiceImpl implements ProcessingService {
             throw InspectionStageService.invalid("quantity");
         }
     }
+
 
     /**
      * Issue #813 fix B (2026-05-17) — 校验用户填的 result 与计算 passRate 不冲突.
@@ -2523,6 +2539,7 @@ public class ProcessingServiceImpl implements ProcessingService {
             qualityDetail.put("inspectionId", inspection.getId());
             qualityDetail.put("inspectionDate", inspection.getInspectionDate());
             qualityDetail.put("sampleSize", inspection.getSampleSize());
+            qualityDetail.put("sampleUnit", inspection.getSampleUnit());
             qualityDetail.put("passCount", inspection.getPassCount());
             qualityDetail.put("failCount", inspection.getFailCount());
             qualityDetail.put("passRate", inspection.getPassRate());
@@ -3617,6 +3634,7 @@ public class ProcessingServiceImpl implements ProcessingService {
         map.put("inspectorName", resolveInspectorName(inspection.getInspectorId()));
         map.put("inspectionDate", inspection.getInspectionDate());
         map.put("sampleSize", inspection.getSampleSize());
+        map.put("sampleUnit", inspection.getSampleUnit());
         map.put("passCount", inspection.getPassCount());
         map.put("failCount", inspection.getFailCount());
         map.put("passRate", inspection.getPassRate());

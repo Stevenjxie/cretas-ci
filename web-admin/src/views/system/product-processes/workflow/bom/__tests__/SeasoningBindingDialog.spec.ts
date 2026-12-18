@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SeasoningBindingDialog from '../SeasoningBindingDialog.vue';
+import { i18n } from '@/i18n';
 
 const createBinding = vi.fn();
 const convertUnit = vi.fn();
@@ -157,7 +158,9 @@ describe('SeasoningBindingDialog', () => {
     }));
     expect(wrapper.findComponent({ name: 'ElInputNumber' }).props('modelValue')).toBe(2);
     expect(wrapper.text()).toContain('本工序每投入 1 kg');
-    expect(wrapper.get('[data-testid="seasoning-dosage-unit"]').text()).toBe('斤');
+    expect(wrapper.get('[data-testid="seasoning-dosage-unit"]').text()).toBe(
+      `${i18n.global.t('production.workflow_seasoning.archive_unit_prefix')}斤`,
+    );
     wrapper.findComponent({ name: 'ElInputNumber' }).vm.$emit('update:modelValue', 1);
     await wrapper.findAll('button').find((button) => button.text().includes('保存到本工序'))?.trigger('click');
     await flushPromises();

@@ -9,31 +9,31 @@
     :overlay="false"
     :dismissible="false"
     side="right"
-    title="供应商详情"
-    description="供应商详情"
+    :title="t('supplier.drawer.title')"
+    :description="t('supplier.drawer.title')"
     :ui="slideUi"
     @update:open="onOpenChange"
   >
     <template #title>
       <span class="drawer-title">
         <UBadge v-if="detail?.shortName" color="primary" variant="outline" class="short-name-tag">{{ detail.shortName }}</UBadge>
-        {{ detail?.name || supplier?.name || '供应商详情' }}
+        {{ detail?.name || supplier?.name || t('supplier.drawer.title') }}
       </span>
     </template>
     <template #description>
       <span class="drawer-meta">
         {{ detail?.supplierCode || detail?.code || '-' }}
-        <UBadge :color="isActive ? 'success' : 'neutral'" variant="soft">{{ isActive ? '合作中' : '暂停合作' }}</UBadge>
-        <UBadge v-if="detail && !supplierProfileComplete(detail)" color="warning" variant="soft">资料不完整</UBadge>
+        <UBadge :color="isActive ? 'success' : 'neutral'" variant="soft">{{ isActive ? t('supplier.status.active') : t('supplier.status.inactive') }}</UBadge>
+        <UBadge v-if="detail && !supplierProfileComplete(detail)" color="warning" variant="soft">{{ t('supplier.profile.incomplete') }}</UBadge>
       </span>
     </template>
     <template #actions>
       <div class="header-actions">
-        <UButton data-test="supplier-supply-impact" color="neutral" variant="outline" size="sm" @click="impactVisible = true">影响分析</UButton>
+        <UButton data-test="supplier-supply-impact" color="neutral" variant="outline" size="sm" @click="impactVisible = true">{{ t('supplier.action.impact') }}</UButton>
         <template v-if="canWrite">
-          <UButton v-if="!editing" color="neutral" variant="outline" size="sm" @click="startEdit">编辑资料</UButton>
+          <UButton v-if="!editing" color="neutral" variant="outline" size="sm" @click="startEdit">{{ t('supplier.action.editProfile') }}</UButton>
           <UButton v-if="!editing" :color="isActive ? 'warning' : 'success'" variant="soft" size="sm" @click="changeStatus">
-            {{ isActive ? '暂停合作' : '恢复合作' }}
+            {{ isActive ? t('supplier.action.pause') : t('supplier.action.resume') }}
           </UButton>
         </template>
       </div>
@@ -50,7 +50,7 @@
             color="warning"
             variant="subtle"
             icon="i-lucide-triangle-alert"
-            title="资料不完整：历史数据可继续查看，编辑保存时必须补齐联系人、电话和地址。"
+            :title="t('supplier.profile.incompleteHelp')"
           />
           <UForm
             v-if="editing"
@@ -60,32 +60,32 @@
             class="profile-form"
             @submit="saveProfile"
           >
-            <UFormField label="供应商名称" name="name" required><UInput v-model="form.name" :maxlength="200" class="w-full" /></UFormField>
-            <UFormField label="简称" name="shortName" help="留空时下拉显示全称。同一工厂内简称不能重复。">
-              <UInput v-model="form.shortName" :maxlength="50" placeholder="选填，下拉里优先显示，例如「飞熊」" class="w-full" />
+            <UFormField :label="t('supplier.field.name')" name="name" required><UInput v-model="form.name" :maxlength="200" class="w-full" /></UFormField>
+            <UFormField :label="t('supplier.field.shortName')" name="shortName" :help="t('supplier.profile.shortNameHelp')">
+              <UInput v-model="form.shortName" :maxlength="50" :placeholder="t('supplier.profile.shortNamePlaceholder')" class="w-full" />
             </UFormField>
-            <UFormField label="联系人" name="contactPerson" required><UInput v-model="form.contactPerson" :maxlength="100" class="w-full" /></UFormField>
-            <UFormField label="联系电话" name="phone" required><UInput v-model="form.phone" :maxlength="40" class="w-full" /></UFormField>
-            <UFormField label="地址" name="address" required><UTextarea v-model="form.address" :maxlength="500" :rows="2" class="w-full" /></UFormField>
-            <UFormField label="邮箱" name="email"><UInput v-model="form.email" :maxlength="100" class="w-full" /></UFormField>
-            <UFormField label="银行账户" name="bankAccount"><UInput v-model="form.bankAccount" :maxlength="100" class="w-full" /></UFormField>
-            <UFormField label="税号" name="taxNumber"><UInput v-model="form.taxNumber" :maxlength="50" class="w-full" /></UFormField>
-            <UFormField label="备注" name="notes"><UTextarea v-model="form.notes" :maxlength="5000" :rows="2" class="w-full" /></UFormField>
+            <UFormField :label="t('supplier.field.contact')" name="contactPerson" required><UInput v-model="form.contactPerson" :maxlength="100" class="w-full" /></UFormField>
+            <UFormField :label="t('supplier.field.phone')" name="phone" required><UInput v-model="form.phone" :maxlength="40" class="w-full" /></UFormField>
+            <UFormField :label="t('supplier.field.address')" name="address" required><UTextarea v-model="form.address" :maxlength="500" :rows="2" class="w-full" /></UFormField>
+            <UFormField :label="t('supplier.field.email')" name="email"><UInput v-model="form.email" :maxlength="100" class="w-full" /></UFormField>
+            <UFormField :label="t('supplier.field.bankAccount')" name="bankAccount"><UInput v-model="form.bankAccount" :maxlength="100" class="w-full" /></UFormField>
+            <UFormField :label="t('supplier.field.taxNumber')" name="taxNumber"><UInput v-model="form.taxNumber" :maxlength="50" class="w-full" /></UFormField>
+            <UFormField :label="t('supplier.field.notes')" name="notes"><UTextarea v-model="form.notes" :maxlength="5000" :rows="2" class="w-full" /></UFormField>
             <div class="edit-actions">
-              <UButton color="neutral" variant="outline" @click="cancelEdit">取消</UButton>
-              <UButton type="submit" :loading="saving">保存资料</UButton>
+              <UButton color="neutral" variant="outline" @click="cancelEdit">{{ t('common.action.cancel') }}</UButton>
+              <UButton type="submit" :loading="saving">{{ t('supplier.action.saveProfile') }}</UButton>
             </div>
           </UForm>
           <dl v-else class="info-grid" data-testid="supplier-profile-info">
-            <div><dt>供应商名称</dt><dd>{{ detail.name || '资料不完整' }}</dd></div>
-            <div><dt>简称</dt><dd>{{ detail.shortName || '未设置（下拉里显示全称）' }}</dd></div>
-            <div><dt>联系人</dt><dd>{{ detail.contactPerson || '资料不完整' }}</dd></div>
-            <div><dt>联系电话</dt><dd>{{ detail.phone || detail.contactPhone || '资料不完整' }}</dd></div>
+            <div><dt>{{ t('supplier.field.name') }}</dt><dd>{{ detail.name || t('supplier.profile.incomplete') }}</dd></div>
+            <div><dt>{{ t('supplier.field.shortName') }}</dt><dd>{{ detail.shortName || t('supplier.profile.shortNameUnset') }}</dd></div>
+            <div><dt>{{ t('supplier.field.contact') }}</dt><dd>{{ detail.contactPerson || t('supplier.profile.incomplete') }}</dd></div>
+            <div><dt>{{ t('supplier.field.phone') }}</dt><dd>{{ detail.phone || detail.contactPhone || t('supplier.profile.incomplete') }}</dd></div>
             <div><dt>邮箱</dt><dd>{{ detail.email || '-' }}</dd></div>
             <div><dt>银行账户</dt><dd>{{ detail.bankAccount || '-' }}</dd></div>
-            <div class="wide"><dt>地址</dt><dd>{{ detail.address || '资料不完整' }}</dd></div>
-            <div><dt>税号</dt><dd>{{ detail.taxNumber || detail.taxId || '-' }}</dd></div>
-            <div class="wide"><dt>备注</dt><dd>{{ detail.notes || '-' }}</dd></div>
+            <div class="wide"><dt>{{ t('supplier.field.address') }}</dt><dd>{{ detail.address || t('supplier.profile.incomplete') }}</dd></div>
+            <div><dt>{{ t('supplier.field.taxNumber') }}</dt><dd>{{ detail.taxNumber || detail.taxId || '-' }}</dd></div>
+            <div class="wide"><dt>{{ t('supplier.field.notes') }}</dt><dd>{{ detail.notes || '-' }}</dd></div>
           </dl>
         </template>
 
@@ -106,21 +106,21 @@
             color="warning"
             variant="subtle"
             icon="i-lucide-triangle-alert"
-            title="供应商已暂停合作，供应原料关系仅可查看；恢复合作后才能新增或修改。"
+            :title="t('supplier.relation.inactiveHelp')"
             class="relation-status-alert"
           />
           <div class="tab-toolbar">
-            <span>独立供应关系主数据；采购历史在“采购记录”中展示。</span>
+            <span>{{ t('supplier.relation.toolbarHelp') }}</span>
             <UButton
               v-if="canWrite"
               color="neutral"
               variant="outline"
               :disabled="!isActive"
               @click="openRelationCreate"
-            >管理供应原料</UButton>
+            >{{ t('supplier.action.manageMaterials') }}</UButton>
           </div>
           <UTable :data="materialRelations" :columns="relationColumns" class="cs-table" data-testid="supplier-material-relations">
-            <template #empty>暂无供应原料关系</template>
+            <template #empty>{{ t('supplier.relation.empty') }}</template>
             <template #material-cell="{ row }">
               <div>{{ row.original.materialName || row.original.materialTypeId }}</div>
               <small class="muted">{{ row.original.materialCode || row.original.materialTypeId }}</small>
@@ -142,15 +142,15 @@
                 title="这条关系是在「含税/未税」区分之前录入的，无法确定该价格是含税还是未税；编辑并填写含税价即可确认。"
               >
                 {{ row.original.currency || 'CNY' }} {{ Number(row.original.defaultPurchasePrice).toFixed(2) }}/{{ localizedUnit(row.original.purchaseUnit) }}
-                · 基准未知
+                · {{ t('supplier.price.unknownBasis') }}
               </span>
-              <span v-else>未设置</span>
+              <span v-else>{{ t('supplier.price.unset') }}</span>
             </template>
             <template #moq-cell="{ row }">{{ row.original.minOrderQuantity ?? '-' }} {{ localizedUnit(row.original.purchaseUnit) }}</template>
             <template #lead-cell="{ row }">{{ row.original.leadTimeDays == null ? '-' : `${row.original.leadTimeDays}天` }}</template>
             <template #state-cell="{ row }">
               <UBadge :color="row.original.active === false ? 'neutral' : 'success'" variant="soft">
-                {{ row.original.active === false ? '已停用' : row.original.preferred ? '首选' : '启用' }}
+                {{ row.original.active === false ? t('supplier.status.stopped') : row.original.preferred ? t('supplier.status.preferred') : t('supplier.status.enabled') }}
               </UBadge>
             </template>
             <!-- 🔒 缺陷 16: 「采购规格」/「编辑」两个按钮 -> 一个动作。
@@ -160,36 +160,36 @@
             <template #actions-cell="{ row }">
               <div class="row-actions">
                 <UButton size="xs" variant="link" @click="openRelationEdit(row.original)">
-                  {{ canWrite && isActive ? '编辑' : '查看' }}
+                  {{ canWrite && isActive ? t('common.action.edit') : t('common.action.view') }}
                 </UButton>
-                <UButton v-if="canWrite && isActive && row.original.active !== false" size="xs" variant="link" color="warning" @click="removeRelation(row.original)">停用</UButton>
+                <UButton v-if="canWrite && isActive && row.original.active !== false" size="xs" variant="link" color="error" @click="removeRelation(row.original)">{{ t('supplier.action.delete') }}</UButton>
               </div>
             </template>
           </UTable>
         </template>
 
         <template #prices>
-          <UEmpty icon="i-lucide-receipt-text" description="当前后端未提供独立供应商报价台账；历史价格仍保留在采购单据中。" />
+          <UEmpty icon="i-lucide-receipt-text" :description="t('supplier.price.ledgerUnavailable')" />
         </template>
 
         <template #purchases>
           <UTable :data="history" :columns="historyColumns" class="cs-table" data-testid="supplier-purchase-history">
-            <template #empty>暂无采购记录摘要</template>
+            <template #empty>{{ t('supplier.purchase.empty') }}</template>
           </UTable>
         </template>
 
         <template #payables>
           <dl class="info-grid" data-testid="supplier-payables-info">
-            <div><dt>采购单数</dt><dd>{{ detail.totalOrders ?? '-' }}</dd></div>
-            <div><dt>最近采购</dt><dd>{{ detail.lastOrderDate || '-' }}</dd></div>
-            <div><dt>累计采购金额</dt><dd>{{ formatMoney(detail.totalAmount) }}</dd></div>
-            <div><dt>当前应付余额</dt><dd>{{ formatMoney(detail.currentBalance) }}</dd></div>
+            <div><dt>{{ t('supplier.payables.orderCount') }}</dt><dd>{{ detail.totalOrders ?? '-' }}</dd></div>
+            <div><dt>{{ t('supplier.payables.lastPurchase') }}</dt><dd>{{ detail.lastOrderDate || '-' }}</dd></div>
+            <div><dt>{{ t('supplier.payables.totalAmount') }}</dt><dd>{{ formatMoney(detail.totalAmount) }}</dd></div>
+            <div><dt>{{ t('supplier.payables.balance') }}</dt><dd>{{ formatMoney(detail.currentBalance) }}</dd></div>
           </dl>
         </template>
 
         <template #changes>
           <UTimeline v-if="changeItems.length" :items="changeItems" :default-value="changeItems.length - 1" />
-          <UEmpty v-else icon="i-lucide-history" description="暂无可展示的变更记录" />
+          <UEmpty v-else icon="i-lucide-history" :description="t('supplier.changes.empty')" />
         </template>
       </UTabs>
     </template>
@@ -219,20 +219,30 @@
   >
     <template #body>
       <div class="relation-form">
-        <UFormField label="物料" required>
+            <UFormField :label="t('supplier.field.material')" required>
           <USelectMenu
             :model-value="relationForm.materialTypeId || undefined"
             :items="materialItems"
             value-key="value"
-            placeholder="请选择物料"
-            :search-input="{ placeholder: '搜索…' }"
+            :placeholder="t('supplier.field.materialPlaceholder')"
+            :search-input="{ placeholder: t('supplier.field.searchPlaceholder') }"
             :disabled="Boolean(relationEditingId) || !relationWritable"
             class="w-full"
             @update:model-value="onMaterialPick"
           />
+          <UAlert
+            v-if="relationMaterial?.materialReferencePrice != null"
+            :ui="alertUi"
+            class="material-reference-price"
+            color="info"
+            variant="subtle"
+            icon="i-lucide-info"
+            :title="t('supplier.referencePrice.title', { price: relationMaterial.materialReferencePrice, unit: localizedUnit(relationMaterial.materialReferencePriceUnit || relationMaterial.unit) || t('supplier.unit.base') })"
+            :description="t('supplier.referencePrice.description')"
+          />
         </UFormField>
-        <UFormField label="供应商料号"><UInput v-model="relationForm.supplierMaterialCode" :maxlength="100" :disabled="!relationWritable" class="w-full" /></UFormField>
-        <UFormField label="采购单位" required help="采购订单将沿用该单位；系统内部保存标准单位代码，页面只显示中文业务单位。">
+        <UFormField :label="t('supplier.field.supplierMaterialCode')"><UInput v-model="relationForm.supplierMaterialCode" :maxlength="100" :disabled="!relationWritable" class="w-full" /></UFormField>
+        <UFormField :label="t('supplier.field.purchaseUnit')" required :help="t('supplier.field.purchaseUnitHelp')">
           <SupplierUnitSelect
             v-model="relationForm.purchaseUnit"
             :options="relationPurchaseUnitOptions"
@@ -254,7 +264,7 @@
         <UFormField
           :label="isExemptMaterial(relationMaterial) ? `免税采购价（元/${localizedUnit(relationForm.purchaseUnit) || '采购单位'}）` : `含税默认采购价（元/${localizedUnit(relationForm.purchaseUnit) || '采购单位'}）`"
         >
-          <UInputNumber v-model="relationForm.taxIncludedDefaultPurchasePrice" :step-snapping="false" :min="0" :format-options="PRICE_FORMAT" :increment="false" :decrement="false" class="w-full" :disabled="!relationWritable" />
+          <UInputNumber v-model="relationForm.taxIncludedDefaultPurchasePrice" :step-snapping="false" :min="0" :format-options="PRICE_FORMAT" :increment="false" :decrement="false" class="w-full" :disabled="!relationWritable" @update:model-value="onRelationPriceInput" />
           <!-- 形态 B⁵ 第二次打在同一句 hint 上: 缺陷 17 改过一次(价格从选填变必填),
                owner 2026-09-02 改判 A(一律必填、存量也要补)之后又得改一次。
                ⛔ 删掉一条承诺就要在同一个 commit 里删掉它的描述 —— 过期的描述比没有描述更糟,
@@ -284,29 +294,31 @@
           ⚠️ 这条关系是在「含税/未税」区分之前录入的，存量价格 {{ relationForm.defaultPurchasePrice }} 的基准未知。
           填写含税价即可确认；在此之前它不会被用来自动带价。
         </div>
-        <UFormField label="最小起订量"><UInputNumber v-model="relationForm.minOrderQuantity" :step-snapping="false" :min="0.0001" :format-options="PRICE_FORMAT" :increment="false" :decrement="false" class="w-full" :disabled="!relationWritable" /></UFormField>
-        <UFormField label="交期（天）"><UInputNumber v-model="relationForm.leadTimeDays" :step-snapping="false" :min="0" :format-options="INT_FORMAT" :increment="false" :decrement="false" class="w-full" :disabled="!relationWritable" /></UFormField>
-        <UFormField label="首选供应商"><USwitch v-model="relationForm.preferred" :disabled="!relationWritable" /></UFormField>
-        <UFormField label="关系启用"><USwitch v-model="relationForm.active" :disabled="!relationWritable" /></UFormField>
+        <UFormField :label="t('supplier.field.minimumOrder')"><UInputNumber v-model="relationForm.minOrderQuantity" :step-snapping="false" :min="0.0001" :format-options="PRICE_FORMAT" :increment="false" :decrement="false" class="w-full" :disabled="!relationWritable" /></UFormField>
+        <UFormField :label="t('supplier.field.leadTime')"><UInputNumber v-model="relationForm.leadTimeDays" :step-snapping="false" :min="0" :format-options="INT_FORMAT" :increment="false" :decrement="false" class="w-full" :disabled="!relationWritable" /></UFormField>
+        <UFormField :label="t('supplier.field.preferred')"><USwitch v-model="relationForm.preferred" :disabled="!relationWritable" /></UFormField>
+        <UFormField :label="t('supplier.field.relationActive')"><USwitch v-model="relationForm.active" :disabled="!relationWritable" /></UFormField>
       </div>
 
       <!-- 新增: 关系还不存在, 规格只给"顺手加一个"的轻量入口。 -->
       <template v-if="!relationEditingId">
-        <USeparator class="my-4" :label="`采购规格（选填，不填按 ${localizedUnit(relationForm.purchaseUnit) || '库存基本单位'} 直采）`" />
+        <USeparator class="my-4" :label="t('supplier.spec.optionalDirect', { unit: localizedUnit(relationForm.purchaseUnit) || t('supplier.unit.base') })" />
         <div v-if="!inlineSpecEnabled" class="inline-spec-toggle">
-          <UButton color="neutral" variant="outline" icon="i-lucide-plus" @click="inlineSpecEnabled = true">顺手新增一个采购规格（例如「10kg/箱」）</UButton>
+          <UButton color="neutral" variant="outline" icon="i-lucide-plus" @click="inlineSpecEnabled = true">{{ t('supplier.spec.addInline') }}</UButton>
         </div>
         <template v-else>
           <div class="relation-form inline-spec-form">
-            <UFormField label="规格名称" required><UInput v-model="inlineSpecForm.name" :maxlength="100" placeholder="例如 10kg/箱" class="w-full" /></UFormField>
             <UFormField label="采购包装单位" required>
-              <SupplierUnitSelect v-model="inlineSpecForm.purchasePackageUnit" :options="purchaseUnitOptions" />
+              <SupplierUnitSelect v-model="inlineSpecForm.purchasePackageUnit" :options="purchaseUnitOptions" @update:model-value="onInlineSpecShapeChange" />
             </UFormField>
             <UFormField label="换算系数" required :help="`1 ${localizedUnit(inlineSpecForm.purchasePackageUnit)} = ${inlineSpecForm.factor || '?'} ${localizedUnit(relationForm.purchaseUnit) || '库存基本单位'}`">
-              <UInputNumber v-model="inlineSpecForm.factor" :step-snapping="false" :min="0.0001" :format-options="PRICE_FORMAT" :increment="false" :decrement="false" class="w-full" />
+              <UInputNumber v-model="inlineSpecForm.factor" :step-snapping="false" :min="0.0001" :format-options="PRICE_FORMAT" :increment="false" :decrement="false" class="w-full" @update:model-value="onInlineSpecShapeChange" />
+            </UFormField>
+            <UFormField label="规格名称" required help="根据换算系数、库存单位和采购包装单位自动生成">
+              <UInput :model-value="inlineSpecName" disabled class="w-full" />
             </UFormField>
             <UFormField :label="isExemptMaterial(relationMaterial) ? `免税报价（元/${localizedUnit(inlineSpecForm.purchasePackageUnit) || '采购包装单位'}）` : `含税报价（元/${localizedUnit(inlineSpecForm.purchasePackageUnit) || '采购包装单位'}）`">
-              <UInputNumber v-model="inlineSpecForm.taxIncludedQuotedPrice" :step-snapping="false" :min="0" :format-options="PRICE_FORMAT" :increment="false" :decrement="false" class="w-full" />
+              <UInputNumber :model-value="inlineSpecQuotedPrice" :step-snapping="false" :min="0" :format-options="PRICE_FORMAT" :increment="false" :decrement="false" class="w-full" disabled />
             </UFormField>
             <UFormField
               v-if="inlineSpecDerivedUntaxed != null"
@@ -324,7 +336,7 @@
 
       <!-- 编辑/查看: 已有关系, 展示完整的采购规格列表 + 增改停用(原 specDialogVisible 内容)。 -->
       <template v-else>
-        <USeparator class="my-4" label="采购规格" />
+        <USeparator class="my-4" :label="t('supplier.spec.title')" />
         <UAlert :ui="alertUi"
           color="info"
           variant="subtle"
@@ -371,15 +383,17 @@
           <template v-else>
             <USeparator class="my-4" :label="specEditingId ? '编辑规格' : '新增规格'" />
             <div class="relation-form">
-              <UFormField label="规格名称" required><UInput v-model="specForm.name" :maxlength="100" placeholder="例如 10kg/箱" class="w-full" /></UFormField>
               <UFormField label="采购包装单位" required>
-                <SupplierUnitSelect v-model="specForm.purchasePackageUnit" :options="purchaseUnitOptions" />
+                <SupplierUnitSelect v-model="specForm.purchasePackageUnit" :options="purchaseUnitOptions" @update:model-value="onSpecShapeChange" />
               </UFormField>
               <UFormField label="换算系数" required :help="`1 ${localizedUnit(specForm.purchasePackageUnit)} = ${specForm.factor || '?'} ${localizedUnit(specRelation?.baseUnit)}`">
-                <UInputNumber v-model="specForm.factor" :step-snapping="false" :min="0.0001" :format-options="PRICE_FORMAT" :increment="false" :decrement="false" class="w-full" />
+                <UInputNumber v-model="specForm.factor" :step-snapping="false" :min="0.0001" :format-options="PRICE_FORMAT" :increment="false" :decrement="false" class="w-full" @update:model-value="onSpecShapeChange" />
+              </UFormField>
+              <UFormField label="规格名称" required help="根据换算系数、库存单位和采购包装单位自动生成">
+                <UInput :model-value="specName" disabled class="w-full" />
               </UFormField>
               <UFormField :label="isExemptMaterial(specMaterial) ? `免税报价（元/${localizedUnit(specForm.purchasePackageUnit) || '采购包装单位'}）` : `含税报价（元/${localizedUnit(specForm.purchasePackageUnit) || '采购包装单位'}）`">
-                <UInputNumber v-model="specForm.taxIncludedQuotedPrice" :step-snapping="false" :min="0" :format-options="PRICE_FORMAT" :increment="false" :decrement="false" class="w-full" />
+                <UInputNumber :model-value="specQuotedPrice" :step-snapping="false" :min="0" :format-options="PRICE_FORMAT" :increment="false" :decrement="false" class="w-full" disabled />
               </UFormField>
               <UFormField
                 v-if="specDerivedUntaxed != null"
@@ -431,6 +445,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
+import { useT } from '@/i18n-pilot/useT';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { CsTableColumn as TableColumn, CsTabItem as TabsItem } from '@/types/csTable';
 import { get } from '@/api/request';
@@ -444,6 +459,7 @@ import {
   createSupplierMaterial,
   updateSupplierMaterial,
   deleteSupplierMaterial,
+  archiveSupplierMaterial,
   listSupplierPurchaseSpecs,
   createSupplierPurchaseSpec,
   updateSupplierPurchaseSpec,
@@ -468,6 +484,12 @@ import { toSupplierHistoryViewRow, type SupplierHistoryApiRow, type SupplierHist
 import { alertUi, modalUi, slideUi } from './supplierOverlayUi';
 
 const impactVisible = ref(false);
+const { t: translate } = useT();
+// Supplier copy is registered in the common catalog; keep the local call sites concise.
+const t = (key: string, values?: Record<string, unknown>) => translate(
+  key.startsWith('supplier.') ? `common.${key}` : key,
+  values,
+);
 
 const props = defineProps<{
   modelValue: boolean;
@@ -491,6 +513,7 @@ const materialRelations = ref<SupplierMaterialRelation[]>([]);
 const materialOptions = ref<Array<{
   id: string; name: string; code?: string | null; unit?: string | null;
   taxRate?: string | null; taxTreatment?: string | null;
+  materialReferencePrice?: number | null; materialReferencePriceUnit?: string | null;
 }>>([]);
 const allUnitOptions = ref<SystemUnit[]>([]);
 const purchaseUnitOptions = ref<SystemUnit[]>([]);
@@ -510,6 +533,8 @@ const inlineSpecForm = reactive<{ name: string; purchasePackageUnit: string; fac
 const specRelation = ref<SupplierMaterialRelation | null>(null);
 const purchaseSpecs = ref<SupplierPurchaseSpec[]>([]);
 const specEditingId = ref('');
+const specAutoName = ref(true);
+const specAutoPrice = ref(true);
 const specSaving = ref(false);
 const specToStop = ref<SupplierPurchaseSpec | null>(null);
 const specStopping = ref(false);
@@ -634,7 +659,31 @@ const specMaterial = computed(
 const inlineSpecDerivedUntaxed = computed(
   () => derivedUntaxed(inlineSpecForm.taxIncludedQuotedPrice, relationMaterial.value));
 const specDerivedUntaxed = computed(
-  () => derivedUntaxed(specForm.taxIncludedQuotedPrice, specMaterial.value));
+  () => derivedUntaxed(specQuotedPrice.value, specMaterial.value));
+const inlineSpecName = computed(() => generatedSpecName(
+  inlineSpecForm.factor,
+  relationForm.purchaseUnit,
+  inlineSpecForm.purchasePackageUnit,
+) || inlineSpecForm.name);
+const specName = computed(() => generatedSpecName(
+  specForm.factor,
+  specRelation.value?.baseUnit || specForm.inventoryBaseUnit,
+  specForm.purchasePackageUnit,
+) && specAutoName.value ? generatedSpecName(
+  specForm.factor,
+  specRelation.value?.baseUnit || specForm.inventoryBaseUnit,
+  specForm.purchasePackageUnit,
+) : specForm.name);
+const specQuotedPrice = computed(() => {
+  const base = Number(relationForm.taxIncludedDefaultPurchasePrice);
+  const factor = Number(specForm.factor);
+  return specAutoPrice.value && base > 0 && factor > 0 ? base * factor : specForm.taxIncludedQuotedPrice;
+});
+const inlineSpecQuotedPrice = computed(() => {
+  const base = Number(relationForm.taxIncludedDefaultPurchasePrice);
+  const factor = Number(inlineSpecForm.factor);
+  return base > 0 && factor > 0 ? base * factor : inlineSpecForm.taxIncludedQuotedPrice;
+});
 const relationUnitResolution = computed(() => resolvePurchaseUnits(
   relationMaterial.value?.unit,
   allUnitOptions.value,
@@ -831,6 +880,37 @@ function onMaterialPick(value: string | undefined): void {
   onRelationMaterialChange(relationForm.materialTypeId);
 }
 
+function generatedSpecName(factor: number | null | undefined, baseUnit: string | null | undefined, packageUnit: string | null | undefined): string {
+  const amount = Number(factor);
+  if (!(amount > 0) || !baseUnit || !packageUnit) return '';
+  return `${amount} ${localizedUnit(baseUnit) || baseUnit}/${localizedUnit(packageUnit) || packageUnit}`;
+}
+
+function onInlineSpecShapeChange(): void {
+  inlineSpecForm.name = inlineSpecName.value;
+  const base = Number(relationForm.taxIncludedDefaultPurchasePrice);
+  const factor = Number(inlineSpecForm.factor);
+  if (base > 0 && factor > 0) inlineSpecForm.taxIncludedQuotedPrice = base * factor;
+}
+
+function onRelationPriceInput(): void {
+  onInlineSpecShapeChange();
+  onSpecShapeChange();
+}
+
+function onSpecShapeChange(): void {
+  specAutoName.value = true;
+  specAutoPrice.value = true;
+  specForm.name = generatedSpecName(
+    specForm.factor,
+    specRelation.value?.baseUnit || specForm.inventoryBaseUnit,
+    specForm.purchasePackageUnit,
+  );
+  const base = Number(relationForm.taxIncludedDefaultPurchasePrice);
+  const factor = Number(specForm.factor);
+  if (base > 0 && factor > 0) specForm.taxIncludedQuotedPrice = base * factor;
+}
+
 function onRelationMaterialChange(materialTypeId: string): void {
   if (relationEditingId.value) return;
   const material = materialOptions.value.find((row) => row.id === materialTypeId);
@@ -924,11 +1004,11 @@ async function saveRelation(): Promise<void> {
       // 🔒 缺陷 16 phase 1: minOrderQuantity/leadTimeDays 已从规格 payload 移除 ——
       // 起订量/交期只在供应关系层(payload 之上的 relationForm)录入一次。
       const specPayload: SupplierPurchaseSpecPayload = {
-        name: inlineSpecForm.name.trim(),
+        name: inlineSpecName.value.trim(),
         purchasePackageUnit: inlineSpecForm.purchasePackageUnit,
         inventoryBaseUnit: savedRelation.baseUnit || payload.purchaseUnit,
         factor: Number(inlineSpecForm.factor),
-        taxIncludedQuotedPrice: inlineSpecForm.taxIncludedQuotedPrice,
+        taxIncludedQuotedPrice: inlineSpecQuotedPrice.value,
         currency: payload.currency,
         defaultSpec: true,
         active: true,
@@ -946,10 +1026,10 @@ async function saveRelation(): Promise<void> {
 async function removeRelation(row: SupplierMaterialRelation): Promise<void> {
   if (!detail.value) return;
   if (!isActive.value) return void ElMessage.warning('供应商已暂停合作，不能修改供应原料关系');
-  await ElMessageBox.confirm('确定停用此供应原料关系吗？历史采购记录不会删除，后续可编辑恢复。', '停用关系', { type: 'warning' });
-  await deleteSupplierMaterial(props.factoryId, detail.value.id, row.id, row.version);
+  await ElMessageBox.confirm(t('supplier.delete.confirm'), t('supplier.delete.title'), { type: 'warning' });
+  await archiveSupplierMaterial(props.factoryId, detail.value.id, row.id, row.version);
   materialRelations.value = await listSupplierMaterials(props.factoryId, detail.value.id);
-  ElMessage.success('供应原料关系已停用');
+  ElMessage.success(t('supplier.delete.success'));
 }
 
 // 🔒 缺陷 16: openSpecManager() 已删 —— 它做的事(加载规格列表 + 重置规格子表单 +
@@ -963,6 +1043,8 @@ function resetSpecForm(): void {
     name: '', purchasePackageUnit: '', inventoryBaseUnit: specRelation.value?.baseUnit || '', factor: 1, quotedPrice: null, taxIncludedQuotedPrice: null, currency: 'CNY',
     defaultSpec: false, active: true, version: undefined,
   });
+  specAutoName.value = true;
+  specAutoPrice.value = true;
 }
 
 function editPurchaseSpec(row: SupplierPurchaseSpec): void {
@@ -981,6 +1063,9 @@ function editPurchaseSpec(row: SupplierPurchaseSpec): void {
     active: row.active !== false,
     version: row.version ?? undefined,
   });
+  // 历史规格可能有人工维护的名称和报价；打开编辑时原样保留，只有用户改变包装单位/换算系数后才自动预填。
+  specAutoName.value = false;
+  specAutoPrice.value = false;
   // 编辑既有规格: 记下打开时的报价, 没动就不拦。
 }
 
@@ -992,11 +1077,12 @@ async function savePurchaseSpec(): Promise<void> {
   if (!(Number(specForm.factor) > 0)) return void ElMessage.warning('换算系数必须大于 0');
   // 缺陷 17 ③: 独立规格的未税报价(编辑路径)。新增必填; 编辑只在动过时才校验。
   // 缺陷 17-A ③: 与 ① 同一条规则 —— 新增与编辑一律必填。
-  const problem = priceProblem(specForm.taxIncludedQuotedPrice);
+  const problem = priceProblem(specQuotedPrice.value);
   if (problem) return void ElMessage.warning(`含税报价：${problem}`);
   const payload: SupplierPurchaseSpecPayload = {
     ...specForm,
-    name: specForm.name.trim(),
+    name: specName.value.trim(),
+    taxIncludedQuotedPrice: specQuotedPrice.value,
     inventoryBaseUnit: specRelation.value.baseUnit || specForm.inventoryBaseUnit,
     currency: specForm.currency.trim().toUpperCase(),
   };

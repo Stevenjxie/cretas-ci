@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import OrderQuantityField from '@/views/procurement/orders/OrderQuantityField.vue';
-import { confirmPastDelivery, quantityIsValid } from '@/views/procurement/orders/orderEntryValidation';
+import { confirmPastDelivery, quantityIsValid, isValidDateValue } from '@/views/procurement/orders/orderEntryValidation';
 import { CompatDialog } from '@/components/compat';
 
 import { CompatAlert, CompatButton, CompatInput, CompatInputNumber, CompatRadio, CompatRadioGroup, CompatTag, CompatTooltip } from '@/components/compat';
@@ -165,8 +165,12 @@ async function openReturnDialog(row: TableRow): Promise<void> {
     ElMessage({ type: 'error', message: error instanceof Error ? error.message : t('procurement.orders_list.text_5b9046857f7c'), duration: 0, showClose: true });
   }
 }
-function handleReturnSuccess(): void {
+function handleReturnSuccess(created?: { id: string }): void {
   closeReturnSource();
+  if (created?.id) {
+    void router.push({ name: 'PurchaseReturns', query: { documentId: created.id } });
+    return;
+  }
   void loadData();
 }
 
@@ -1097,6 +1101,10 @@ async function handleCreate() {
   }
   submitting.value = true;
   try {
+    if (!isValidDateValue(form.value.expectedDeliveryDate, false)) {
+      ElMessage.warning(t('common.mergepurchasedialog.text_purchase_date_invalid_sys1218'));
+      return;
+    }
     if (!await confirmPastDelivery(form.value.expectedDeliveryDate, ElMessageBox.confirm)) return;
     // W-12 fix (Round 15): previously relatedSalesOrderId was stripped from payload
     // and only embedded as "[关联销售订单: SO-XXX]" in remark. Now that the backend has
@@ -1582,6 +1590,9 @@ async function handleAiFill(params: TableRow) {
             <span class="data-count">{{ t('procurement.orders_list.text_76e547a8fa54') }} {{ pagination.total }} {{ t('procurement.orders_list.text_6016bf63b0ff') }}</span>
           </div>
           <div class="header-right">
+            <UButton color="neutral" variant="outline" @click="router.push({ name: 'PurchaseReturns' })">
+              {{ t('common.create_return.text_efbdd19252f4') }}
+            </UButton>
             <UButton v-if="canWrite" color="success" icon="i-lucide-message-circle" @click="aiEntryVisible = true">
               {{ t('procurement.orders_list.action_43f57b81b263') }}
             </UButton>
@@ -1846,7 +1857,7 @@ async function handleAiFill(params: TableRow) {
           </CompatSelect>
         </CompatFormItem>
         <CompatFormItem :label="t('procurement.orders_list.label_d57fee96cba3')">
-          <CompatDatePicker v-model="form.expectedDeliveryDate" type="date" value-format="YYYY-MM-DD" />
+          <UInput v-model="form.expectedDeliveryDate" type="date" min="0001-01-01" max="9999-12-31" />
         </CompatFormItem>
         <CompatFormItem :label="t('procurement.orders_list.label_a9d0edf1196c')">
           <CompatInput

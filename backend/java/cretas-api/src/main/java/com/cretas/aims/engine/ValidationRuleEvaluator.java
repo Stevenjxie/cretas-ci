@@ -30,6 +30,17 @@ public class ValidationRuleEvaluator {
 
     public List<String> validate(String factoryId, String moduleCode, String operation,
                                   Map<String, Object> context) {
+        return validate(factoryId, moduleCode, operation, context, java.util.Set.of());
+    }
+
+    /**
+     * Evaluates all configured rules, with a narrowly-scoped allowance for a
+     * global built-in rule. Tenant-owned rules are never skipped, even when
+     * they happen to reuse the same rule code.
+     */
+    public List<String> validate(String factoryId, String moduleCode, String operation,
+                                  Map<String, Object> context,
+                                  java.util.Set<String> ignoredGlobalRuleCodes) {
         List<FactoryValidationRule> rules = ruleRepo
                 .findByFactoryIdAndModuleCodeAndOperationAndEnabledTrueOrderBySortOrder(
                         factoryId, moduleCode, operation);
@@ -75,6 +86,11 @@ public class ValidationRuleEvaluator {
 
         List<String> warnings = new ArrayList<>();
         for (FactoryValidationRule rule : rules) {
+            if (rule.getFactoryId() == null
+                    && ignoredGlobalRuleCodes != null
+                    && ignoredGlobalRuleCodes.contains(rule.getRuleCode())) {
+                continue;
+            }
             boolean conditionMet = spelEvaluator.evaluateCondition(rule.getCondition(), enrichedContext);
             if (conditionMet) {
                 switch (rule.getSeverity()) {

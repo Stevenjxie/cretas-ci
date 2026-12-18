@@ -46,10 +46,11 @@ class QualityDerivedReadGateContractTest {
             // Only batch-number presence (found / missing) is returned; no inspection record is exposed.
             "/quality/inspections/batch-no-check", "presence only",
             // Submission-form helpers: stricter gate (quality:read_write only), pinned below, not weakened.
+            "/quality/inspection-objects", "stricter: read_write only",
             "/quality/inspection-object", "stricter: read_write only",
             "/quality/inspection-material-batches", "stricter: read_write only");
     private static final Set<String> PROCESSING_STRICTER_WRITE_ONLY = Set.of(
-            "/quality/inspection-object", "/quality/inspection-material-batches");
+            "/quality/inspection-object", "/quality/inspection-objects", "/quality/inspection-material-batches");
 
     /** QualityDispositionController GETs that deliberately stay open, with the reason. */
     private static final Map<String, String> DISPOSITION_EXCLUDED = Map.of(

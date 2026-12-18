@@ -27,3 +27,20 @@ export async function confirmPastDelivery(date: string | null | undefined, confi
     return false;
   }
 }
+
+/**
+ * HTML date 控件通常会返回 YYYY-MM-DD，但手工粘贴/浏览器兼容模式仍可能
+ * 把 6 位年份送进模型。提交前显式校验格式及日历日期，避免采购单落入
+ * 无法排序/筛选的日期值。
+ */
+export function isValidDateValue(value: string | null | undefined, required: boolean): boolean {
+  if (!value?.trim()) return !required;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  if (year === 0) return false;
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  return date.getUTCFullYear() === year
+    && date.getUTCMonth() === month - 1
+    && date.getUTCDate() === day;
+}

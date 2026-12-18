@@ -378,13 +378,21 @@ void _avoidUnusedWarning;
 
 <style scoped>
 .form { display: flex; flex-direction: column; gap: var(--cs-space-3); }
-.item-row { display: flex; gap: var(--cs-space-2); align-items: center; }
+.item-row {
+  /* Keep the header and every data row on one shared track definition.
+     Flex items were allowed to shrink independently (especially the select
+     wrappers), so the labels drifted away from their inputs at narrow modal
+     widths. Grid makes each column's start/end boundary identical. */
+  display: grid;
+  grid-template-columns: minmax(180px, 240px) minmax(110px, 130px) minmax(90px, 120px) minmax(160px, 1fr) 60px;
+  gap: var(--cs-space-2);
+  align-items: center;
+}
+.item-row > * { min-width: 0; width: 100%; }
+.item-row > .c-act { width: 60px; justify-self: center; }
 .item-header { font-size: var(--cs-font-small); font-weight: 500; color: var(--cs-muted); }
-.c-material { width: 240px; flex: none; }
-.c-qty { width: 130px; flex: none; }
-.c-unit { width: 120px; flex: none; }
-.c-remark { flex: 1; min-width: 160px; }
-.c-act { width: 60px; flex: none; }
+.c-material, .c-qty, .c-unit, .c-remark, .c-act { min-width: 0; }
+.c-act { width: 60px; }
 .hint { font-size: var(--cs-font-small); color: var(--cs-muted); margin-top: var(--cs-space-1); }
 .req-star { color: var(--cs-danger); margin-right: var(--cs-space-1); }
 </style>

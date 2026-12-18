@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import io
 import logging
+from decimal import Decimal, InvalidOperation
+from html import escape
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
@@ -22,7 +24,7 @@ _CHINESE_FONT: Optional[str] = None  # cached after first registration
 def _register_chinese_font() -> str:
     """注册中文字体 — 与 smartbi/services/pdf_generator.py 模式一致.
 
-    返回字体名 (如 'ChineseFont' 或 'Helvetica' fallback).
+    返回字体名 (如 'ChineseFont' 或 'STSong-Light' fallback).
     """
     global _CHINESE_FONT
     if _CHINESE_FONT is not None:
@@ -47,8 +49,11 @@ def _register_chinese_font() -> str:
             return _CHINESE_FONT
         except Exception:
             continue
-    logger.warning("无中文字体可用, 中文将显示为 □ — 部署机器请安装 wqy-zenhei 或 Noto-CJK")
-    _CHINESE_FONT = "Helvetica"
+    # Helvetica replaces Chinese with squares. Preserve Unicode for CJK-capable PDF readers.
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+    pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+    logger.warning("未找到可嵌入的中文字体，使用 STSong-Light，阅读器需支持中文字体")
+    _CHINESE_FONT = "STSong-Light"
     return _CHINESE_FONT
 
 
@@ -91,6 +96,115 @@ def _fmt_qty(v: Any) -> str:
         return f"{float(v):,.2f}"
     except (TypeError, ValueError):
         return str(v)
+
+
+def _sales_text(value: Any) -> str:
+    """Return a safe display value for the sales-order template.
+
+    Java sends raw fields to this renderer.  In particular, values may contain
+    user supplied markup or the em-dash price mask, so never pass them directly
+    to a ReportLab Paragraph as markup.
+    """
+    if value is None or value == "":
+        return "-"
+    return str(value)
+
+
+def _sales_money(value: Any) -> str:
+    """Format a Java decimal string without a float round-trip.
+
+    ``—`` is an intentional price mask and must remain a mask.  Invalid input
+    is shown as-is rather than being silently converted into a misleading 0.
+    """
+    if value == "—":
+        return "—"
+    if value is None or value == "":
+        return "-"
+    try:
+        amount = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return _sales_text(value)
+    return f"¥{amount:,.2f}"
+
+
+def _sales_paragraph(value: Any, style: Any) -> Any:
+    """Create an escaped, wrapping cell for the sales-order PDF."""
+    from reportlab.platypus import Paragraph
+
+    return Paragraph(escape(_sales_text(value)), style)
+
+
+def _sales_order_table(data: dict, styles: dict[str, Any]) -> Any:
+    """Build the sales-order table from Java's raw item contract."""
+    from reportlab.lib import colors
+    from reportlab.lib.units import cm
+    from reportlab.platypus import Paragraph, Table, TableStyle
+
+    cell_style = styles["small"].clone("SalesOrderCell", fontSize=8.5, leading=10)
+    header_style = cell_style.clone("SalesOrderHeader", textColor=colors.HexColor("#1f2937"))
+    columns = [
+        ("产品", "name", "LEFT"),
+        ("规格", "spec", "LEFT"),
+        ("数量", "qty", "RIGHT"),
+        ("单位", "unit", "CENTER"),
+        ("单价", "unitPrice", "RIGHT"),
+        ("小计", "subtotal", "RIGHT"),
+    ]
+    rows = [[Paragraph(escape(label), header_style) for label, _, _ in columns]]
+    for item in data.get("items") or []:
+        rows.append([
+            _sales_paragraph(item.get(key), cell_style)
+            if key not in {"unitPrice", "subtotal"}
+            else _sales_paragraph(_sales_money(item.get(key)), cell_style)
+            for _, key, _ in columns
+        ])
+    table = Table(rows, colWidths=(4.0 * cm, 3.4 * cm, 2.0 * cm, 1.8 * cm, 3.0 * cm, 3.0 * cm),
+                  repeatRows=1, splitByRow=1)
+    commands: list[tuple] = [
+        ("FONT", (0, 0), (-1, -1), styles["font"], 8.5),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f3f4f6")),
+        ("LINEBELOW", (0, 0), (-1, 0), 0.5, colors.HexColor("#9ca3af")),
+        ("GRID", (0, 1), (-1, -1), 0.25, colors.HexColor("#e5e7eb")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]
+    for column, (_, _, alignment) in enumerate(columns):
+        commands.append(("ALIGN", (column, 0), (column, -1), alignment))
+    table.setStyle(TableStyle(commands))
+    return table
+
+
+def _sales_order_header(data: dict, font: str) -> Any:
+    """Wrapping key/value header for long customer and order identifiers."""
+    from reportlab.lib import colors
+    from reportlab.lib.units import cm
+    from reportlab.platypus import Table, TableStyle
+
+    style = _get_styles()["small"].clone("SalesOrderHeaderValue", fontSize=9, leading=11,
+                                           textColor=colors.HexColor("#1f2937"))
+    label_style = _get_styles()["small"].clone("SalesOrderHeaderLabel", fontSize=9, leading=11)
+    pairs = [
+        ("订单号", data.get("orderNumber")),
+        ("下单日期", data.get("orderDate")),
+        ("客户", data.get("customerName")),
+        ("销售员", data.get("salesperson")),
+        ("总金额", _sales_money(data.get("totalAmount"))),
+    ]
+    table = Table([[_sales_paragraph(label, label_style), _sales_paragraph(value, style)]
+                   for label, value in pairs], colWidths=(3.0 * cm, 13.5 * cm))
+    table.setStyle(TableStyle([
+        ("FONT", (0, 0), (-1, -1), font, 9),
+        ("TEXTCOLOR", (0, 0), (0, -1), colors.HexColor("#6b7280")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LINEBELOW", (0, 0), (-1, -1), 0.25, colors.HexColor("#e5e7eb")),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    return table
 
 
 def _build_qr_image(content: str, size_cm: float = 2.5) -> Any:
@@ -180,25 +294,14 @@ def render_sales_order(data: dict) -> bytes:
     story: list[Any] = [
         Paragraph(data.get("factoryName") or "白垩纪食品", s["small"]),
         Paragraph("销售订单 · Sales Order", s["title"]),
-        _kv_table([
-            ("订单号", data.get("orderNumber", "-")),
-            ("下单日期", data.get("orderDate", "-")),
-            ("客户", data.get("customerName", "-")),
-            ("销售员", data.get("salesperson", "-")),
-            ("总金额", _fmt_money(data.get("totalAmount"))),
-        ], s["font"]),
+        _sales_order_header(data, s["font"]),
         Spacer(1, 0.5 * cm),
         Paragraph("订单明细", s["h2"]),
-        _render_items_table(
-            data.get("items") or [],
-            [("产品", "name", "LEFT"), ("规格", "spec", "LEFT"),
-             ("数量", "qty", "RIGHT"), ("单位", "unit", "CENTER"),
-             ("单价", "unitPriceFormatted", "RIGHT"), ("小计", "subtotalFormatted", "RIGHT")],
-            s["font"],
-        ),
+        _sales_order_table(data, s),
     ]
     if data.get("remark"):
-        story.extend([Spacer(1, 0.5 * cm), Paragraph("备注", s["h2"]), Paragraph(str(data["remark"]), s["body"])])
+        story.extend([Spacer(1, 0.5 * cm), Paragraph("备注", s["h2"]),
+                      _sales_paragraph(data["remark"], s["body"])])
     doc.build(story)
     return buffer.getvalue()
 

@@ -7,6 +7,7 @@ import com.cretas.aims.entity.SupplierMaterial;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.RawMaterialTypeRepository;
 import com.cretas.aims.repository.SupplierMaterialRepository;
+import com.cretas.aims.repository.SupplierMaterialPurchaseSpecRepository;
 import com.cretas.aims.repository.SupplierRepository;
 import com.cretas.aims.service.unit.CanonicalUnit;
 import com.cretas.aims.service.unit.UnitContractService;
@@ -22,6 +23,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.util.Optional;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -35,12 +37,13 @@ class SupplierMaterialServiceImplTest {
     @Mock RawMaterialTypeRepository materialRepository;
     @Mock UnitContractService unitContractService;
     @Mock MaterialReferenceWriteGuard materialReferenceWriteGuard;
+    @Mock SupplierMaterialPurchaseSpecRepository purchaseSpecRepository;
     SupplierMaterialServiceImpl service;
 
     @BeforeEach
     void setUp() {
         service = new SupplierMaterialServiceImpl(repository, supplierRepository, materialRepository,
-                unitContractService, materialReferenceWriteGuard);
+                purchaseSpecRepository, unitContractService, materialReferenceWriteGuard);
     }
 
     @Test
@@ -133,6 +136,47 @@ class SupplierMaterialServiceImplTest {
 
         assertThat(result).isNotNull();
         verify(repository).saveAndFlush(any(SupplierMaterial.class));
+    }
+
+    @Test
+    @DisplayName("删除供应关系使用软删除并保留历史字段，不伪装成停用")
+    void deactivatesRelationWithoutOverwritingHistory() {
+        SupplierMaterial relation = existingRelationWithoutPrice();
+        relation.setActive(true);
+        relation.setPreferred(true);
+        relation.setSupplierMaterialCode("LEGACY-CODE");
+        relation.setDefaultPurchasePrice(new BigDecimal("50.000000"));
+
+        when(repository.save(relation)).thenReturn(relation);
+        var result = service.deactivate("F006", "sup", "rel", null);
+
+        assertThat(result.getActive()).isFalse();
+        assertThat(result.getPreferred()).isFalse();
+        assertThat(result.getSupplierMaterialCode()).isEqualTo("LEGACY-CODE");
+        assertThat(result.getDefaultPurchasePrice()).isEqualByComparingTo("50.000000");
+        verify(repository).save(relation);
+    }
+
+    @Test
+    @DisplayName("归档供应关系显式写入 deleted_at 并保留历史字段")
+    void archivesRelationWithExplicitSoftDelete() {
+        SupplierMaterial relation = existingRelationWithoutPrice();
+        relation.setActive(true);
+        relation.setPreferred(true);
+        relation.setSupplierMaterialCode("LEGACY-CODE");
+        relation.setDefaultPurchasePrice(new BigDecimal("50.000000"));
+        when(purchaseSpecRepository.findByFactoryIdAndSupplierMaterialIdAndActiveTrue("F006", "rel"))
+                .thenReturn(List.of());
+
+        when(repository.saveAndFlush(relation)).thenReturn(relation);
+        var result = service.archive("F006", "sup", "rel", null);
+
+        assertThat(result.getActive()).isFalse();
+        assertThat(result.getPreferred()).isFalse();
+        assertThat(relation.getDeletedAt()).isNotNull();
+        assertThat(result.getSupplierMaterialCode()).isEqualTo("LEGACY-CODE");
+        assertThat(result.getDefaultPurchasePrice()).isEqualByComparingTo("50.000000");
+        verify(repository).saveAndFlush(relation);
     }
 
     @Test

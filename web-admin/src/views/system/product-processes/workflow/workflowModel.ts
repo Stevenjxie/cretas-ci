@@ -979,11 +979,31 @@ function nodeName(node: ProductProcessWorkflowNode): string {
   return String(node.data.processName || node.data.name || node.id);
 }
 
+/** Only an explicitly declared flagged-material INPUT return edge is exempt
+ * from the ordinary DAG check. The production edge creating that material is
+ * still part of the graph; by-products and unmarked materials remain ordinary
+ * DAG edges. */
+function isControlledReturnEdge(
+  edge: ProductProcessWorkflowDefinition['edges'][number],
+  nodesById: Map<string, ProductProcessWorkflowNode>,
+): boolean {
+  const source = nodesById.get(edge.source);
+  const target = nodesById.get(edge.target);
+  if (!source || target?.kind !== 'PROCESS' || source.kind === 'PROCESS') return false;
+  if (source.data.isDefective !== true && source.data.isRework !== true) return false;
+  const ports = Array.isArray(target.data.ports) ? target.data.ports : [];
+  return ports.some((port) => port.direction === 'INPUT'
+    && port.materialNodeId === source.id
+    && port.id === edge.targetHandle);
+}
+
 function hasCycle(definition: ProductProcessWorkflowDefinition): boolean {
   const indegree = new Map(definition.nodes.map((node) => [node.id, 0]));
   const outgoing = new Map<string, string[]>();
+  const nodesById = new Map(definition.nodes.map((node) => [node.id, node]));
   definition.edges.forEach((edge) => {
     if (!indegree.has(edge.source) || !indegree.has(edge.target)) return;
+    if (isControlledReturnEdge(edge, nodesById)) return;
     indegree.set(edge.target, (indegree.get(edge.target) ?? 0) + 1);
     outgoing.set(edge.source, [...(outgoing.get(edge.source) ?? []), edge.target]);
   });

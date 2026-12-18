@@ -35,11 +35,17 @@ describe('production plan list information architecture', () => {
     expect(operations).toContain('command="copy"');
     expect(source).toContain('void handleEditPlan(row);');
     expect(source).toContain('void handleCopyPlan(row);');
+    expect(source).toContain("name: 'TransferCreate'");
+    expect(source).toContain('productionPlanId: String(row.id)');
+    expect(source).not.toContain('/generate-transfer`');
     expect(operations).not.toMatch(/生产操作<(el-icon|span|CompatIcon)/);
     expect(operations).not.toMatch(/生产单据<(el-icon|span|CompatIcon)/);
     expect(operations).not.toMatch(/追溯与核算<(el-icon|span|CompatIcon)/);
     expect(operations).not.toMatch(/>查看详情<\/(el-button|UButton|CompatButton)>/);
     expect(operations).not.toContain('RowActionMenu');
+    // SYS1218-17: teleported UDropdownMenu must sit above the table rows.
+    expect(source).toContain('body > [data-reka-popper-content-wrapper]');
+    expect(source).toContain('z-index: 2000 !important');
     expect(operations).not.toMatch(/>确认入库<\/(el-button|UButton|CompatButton)>/);
     expect(source).toContain("return canWrite.value && isUnfinishedStatus(String(row.status || ''))");
   });

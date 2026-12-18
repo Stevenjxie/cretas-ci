@@ -12,6 +12,8 @@ public class DynamicQualityInspectionRequest {
     private String inspectionObjectType;
     private String inspectionObjectId;
     private BigDecimal sampleSize;
+    /** 抽样量单位；历史客户端不传时保持兼容。 */
+    private String sampleUnit;
     private List<Answer> answers;
     private String notes;
 

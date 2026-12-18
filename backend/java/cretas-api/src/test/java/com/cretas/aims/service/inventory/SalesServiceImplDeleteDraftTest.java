@@ -170,6 +170,23 @@ class SalesServiceImplDeleteDraftTest {
     }
 
     @Test
+    @DisplayName("财务驳回订单 → 可撤销且保留父子行软删除")
+    void deleteDraft_financeRejectedStatus_softDeletesOrder() {
+        SalesOrder order = makeOrder(FACTORY_ID, SalesOrderStatus.FINANCE_REJECTED);
+        when(salesOrderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
+
+        assertThatThrownBy(() -> salesService.deleteDraft(FACTORY_ID, ORDER_ID, USER_ID))
+                .isInstanceOf(BusinessException.class);
+        verify(salesOrderRepository, never()).save(any());
+        salesService.deleteDraftOrRejected(FACTORY_ID, ORDER_ID, USER_ID);
+
+        verify(suppliedMaterialRequirementService).softDeleteForDraftOrder(order);
+        verify(salesOrderRepository).save(order);
+        verify(salesOrderRepository, never()).delete(any());
+        org.assertj.core.api.Assertions.assertThat(order.getDeletedAt()).isNotNull();
+    }
+
+    @Test
     @DisplayName("factoryId 隔离 — 跨工厂访问 → 抛 BusinessException(403)，delete 不被调用")
     void deleteDraft_wrongFactory_throws403_noDelete() {
         SalesOrder order = makeOrder("OTHER_FACTORY", SalesOrderStatus.DRAFT);

@@ -107,6 +107,7 @@ public class ProductProcessWorkflowRuntimeCompiler {
                     processData,
                     nodesById,
                     parsedExecutionData.materialNodes(),
+                    definition.getEdges(),
                     ports);
         }
 
@@ -534,8 +535,12 @@ public class ProductProcessWorkflowRuntimeCompiler {
     private List<String> topologicalNodeIds(ProductProcessWorkflowDTO definition) {
         Map<String, Integer> indegree = new HashMap<>();
         Map<String, List<String>> outgoing = new HashMap<>();
+        Map<String, ProductProcessWorkflowDTO.Node> nodesById = indexNodes(definition);
         definition.getNodes().forEach(node -> indegree.put(node.getId(), 0));
         for (ProductProcessWorkflowDTO.Edge edge : definition.getEdges()) {
+            if (WorkflowControlledReturnEdges.isClosedReturn(edge, nodesById, definition.getEdges())) {
+                continue;
+            }
             indegree.merge(edge.getTarget(), 1, Integer::sum);
             outgoing.computeIfAbsent(edge.getSource(), ignored -> new ArrayList<>())
                     .add(edge.getTarget());
@@ -576,6 +581,7 @@ public class ProductProcessWorkflowRuntimeCompiler {
             ProcessNodeData processData,
             Map<String, ProductProcessWorkflowDTO.Node> nodesById,
             Map<String, MaterialNodeData> materialNodes,
+            List<ProductProcessWorkflowDTO.Edge> edges,
             List<CompiledProductProcessWorkflow.CompiledPort> result) {
         ConversionRule conversionRule = processData.conversionRule() == null
                 ? new ConversionRule(null, null)
@@ -615,7 +621,11 @@ public class ProductProcessWorkflowRuntimeCompiler {
                     declaredPort.conversionRefId(),
                     declaredPort.conversionVersion(),
                     null,
-                    selectionGroup == null || "ALL_REQUIRED".equals(selectionGroup.mode()),
+                    (selectionGroup == null || "ALL_REQUIRED".equals(selectionGroup.mode()))
+                            && !("INPUT".equals(declaredPort.direction())
+                            && edges.stream().anyMatch(edge -> workflowNodeId.equals(edge.getTarget())
+                                    && declaredPort.id().equals(edge.getTargetHandle())
+                                    && WorkflowControlledReturnEdges.isClosedReturn(edge, nodesById, edges))),
                     conversionRule.mode(),
                     conversionRule.expression(),
                     declaredPort.standardQuantity(),

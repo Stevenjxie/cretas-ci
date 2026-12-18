@@ -25,6 +25,7 @@ import com.cretas.aims.repository.inventory.ReturnOrderRepository;
 import com.cretas.aims.repository.inventory.SalesDeliveryRecordRepository;
 import com.cretas.aims.repository.inventory.SalesOrderItemRepository;
 import com.cretas.aims.repository.sales.SalesDeliveryItemBatchAllocationRepository;
+import com.cretas.aims.repository.lineage.BatchLineageEdgeRepository;
 import com.cretas.aims.service.factory.WarehouseResolver;
 import com.cretas.aims.service.finance.ArApService;
 import com.cretas.aims.service.unit.UnitContractService;
@@ -96,8 +97,10 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
     @Mock private Query rowLockQuery;
     @Mock private com.cretas.aims.service.finance.AccountingPeriodService accountingPeriodService;
     @Mock private SalesOrderItemRepository salesOrderItemRepository;
+    @Mock private com.cretas.aims.repository.inventory.SalesOrderRepository salesOrderRepository;
     @Mock private SalesDeliveryRecordRepository salesDeliveryRecordRepository;
     @Mock private SalesDeliveryItemBatchAllocationRepository salesDeliveryItemBatchAllocationRepository;
+    @Mock private BatchLineageEdgeRepository shipmentLineage;
     @Mock private VoucherService voucherService;
 
     private ReturnOrderServiceImpl service;
@@ -137,6 +140,7 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
         ReflectionTestUtils.setField(service, "salesDeliveryRecordRepository", salesDeliveryRecordRepository);
         ReflectionTestUtils.setField(service, "salesDeliveryItemBatchAllocationRepository",
                 salesDeliveryItemBatchAllocationRepository);
+        ReflectionTestUtils.setField(service, "shipmentLineage", shipmentLineage);
         ReflectionTestUtils.setField(service, "voucherService", voucherService);
         when(entityManager.createNativeQuery(anyString())).thenReturn(rowLockQuery);
         when(rowLockQuery.setParameter(anyString(), any())).thenReturn(rowLockQuery);
@@ -345,6 +349,171 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
             items.forEach(item -> saved.add(item));
             return saved.size() == 1
                     && "FG-001".equals(saved.get(0).getSourceFinishedGoodsBatchId());
+        }));
+    }
+
+    @Test
+    @DisplayName("真实发货包装快照: 2 箱按 1 箱=10kg 换算后按源批次容量核验, 不再误报单位不一致")
+    void packagedShipmentUsesImmutableFactorForReturnCapacity() {
+        String product = "PT-PACKAGED";
+        String batchId = "FG-PACKAGED";
+        String batchNumber = "SRC-PACKAGED";
+        SalesOrderItem orderLine = new SalesOrderItem();
+        orderLine.setId(11L);
+        orderLine.setProductTypeId(product);
+        orderLine.setUnit("箱");
+        orderLine.setUnitPrice(new BigDecimal("100.00"));
+        orderLine.setQuotedGrossUnitPrice(new BigDecimal("113.00"));
+        orderLine.setTaxRate(new BigDecimal("13"));
+        when(salesOrderItemRepository.findBySalesOrderIdAndSalesOrderFactoryId("SO-001", FACTORY))
+                .thenReturn(List.of(orderLine));
+
+        SalesDeliveryItem deliveryItem = new SalesDeliveryItem();
+        deliveryItem.setId(21L);
+        deliveryItem.setDeliveryRecordId("DEL-PACKAGED");
+        deliveryItem.setSalesOrderItemId(11L);
+        deliveryItem.setProductTypeId(product);
+        deliveryItem.setUnit("箱");
+        // Creation must retain the real shipment-price evidence; the service
+        // deliberately does not silently substitute an order price here.
+        deliveryItem.setUnitPrice(new BigDecimal("100.00"));
+        deliveryItem.setPackagingUnit("箱");
+        deliveryItem.setPackagingBaseUnit("kg");
+        deliveryItem.setPackagingFactor(new BigDecimal("10"));
+        deliveryItem.setDeliveredQuantity(new BigDecimal("2"));
+        SalesDeliveryRecord delivery = new SalesDeliveryRecord();
+        delivery.setId("DEL-PACKAGED");
+        delivery.setFactoryId(FACTORY);
+        delivery.setSalesOrderId("SO-001");
+        delivery.setStatus(SalesDeliveryStatus.SHIPPED);
+        delivery.setItems(List.of(deliveryItem));
+        when(salesDeliveryRecordRepository.findByFactoryIdAndSalesOrderId(FACTORY, "SO-001"))
+                .thenReturn(List.of(delivery));
+
+        SalesDeliveryItemBatchAllocation allocation = allocation(batchId, batchNumber, "箱", "2");
+        allocation.setDeliveryItemId("21");
+        when(salesDeliveryItemBatchAllocationRepository.findByFactoryIdAndDeliveryItemId(FACTORY, "21"))
+                .thenReturn(List.of(allocation));
+        FinishedGoodsBatch source = sourceBatch(batchNumber, product, "kg");
+        source.setId(batchId);
+        when(finishedGoodsBatchRepository.findByIdAndFactoryIdForUpdate(batchId, FACTORY))
+                .thenReturn(Optional.of(source));
+        when(shipmentLineage.findMatchingEdges(anyString(), anyString(), anyString(), anyString(),
+                anyString(), anyString())).thenReturn(List.of());
+        ReturnOrder prior = new ReturnOrder();
+        prior.setId("RO-PRIOR-PACKAGED");
+        prior.setStatus(ReturnOrderStatus.COMPLETED);
+        prior.setWithGoods(true);
+        ReturnOrderItem priorItem = new ReturnOrderItem();
+        priorItem.setProductTypeId(product);
+        priorItem.setBatchNumber(batchNumber);
+        priorItem.setQuantity(new BigDecimal("10")); // already normalized to kg
+        prior.setItems(List.of(priorItem));
+        when(returnOrderRepository.findByFactoryIdAndReturnTypeAndSourceOrderIdOrderByCreatedAtDesc(
+                FACTORY, ReturnType.SALES_RETURN, "SO-001")).thenReturn(List.of(prior));
+
+        ReturnOrder created = service.createReturnOrder(FACTORY,
+                createSalesReturnRequest(product, new BigDecimal("1"), batchNumber), APPROVER);
+
+        assertThat(created).isNotNull();
+        verify(returnOrderItemRepository).saveAll(argThat(items -> {
+            ReturnOrderItem saved = items.iterator().next();
+            return saved.getQuantity().compareTo(new BigDecimal("10")) == 0
+                    && saved.getUnitPrice().compareTo(new BigDecimal("10")) == 0
+                    && saved.getLineAmount().compareTo(new BigDecimal("100")) == 0
+                    && saved.getSourceFinishedGoodsBatchId().equals(batchId);
+        }));
+        assertThat(created.getTaxAmount()).isEqualByComparingTo("13.00");
+    }
+
+    @Test
+    @DisplayName("普通包装退货允许混合多行: 包装行按比例归一, 原生行不换算, 净额和税额逐行合计")
+    void mixedPackagedAndNativeLinesAreValidatedAndTaxedPerLine() {
+        String packagedProduct = "PT-MIX-BOX";
+        String nativeProduct = "PT-MIX-KG";
+        SalesOrderItem packagedOrderLine = new SalesOrderItem();
+        packagedOrderLine.setId(31L);
+        packagedOrderLine.setProductTypeId(packagedProduct);
+        packagedOrderLine.setUnit("箱");
+        packagedOrderLine.setUnitPrice(new BigDecimal("100"));
+        packagedOrderLine.setQuotedGrossUnitPrice(new BigDecimal("113"));
+        packagedOrderLine.setTaxRate(new BigDecimal("13"));
+        SalesOrderItem nativeOrderLine = new SalesOrderItem();
+        nativeOrderLine.setId(32L);
+        nativeOrderLine.setProductTypeId(nativeProduct);
+        nativeOrderLine.setUnit("kg");
+        nativeOrderLine.setUnitPrice(new BigDecimal("20"));
+        nativeOrderLine.setTaxRate(new BigDecimal("5"));
+        when(salesOrderItemRepository.findBySalesOrderIdAndSalesOrderFactoryId("SO-001", FACTORY))
+                .thenReturn(List.of(packagedOrderLine, nativeOrderLine));
+        var sourceOrder = new com.cretas.aims.entity.inventory.SalesOrder();
+        ReflectionTestUtils.setField(service, "salesOrderRepository", salesOrderRepository);
+        sourceOrder.setCustomerId("CUST-001");
+        sourceOrder.setItems(List.of(packagedOrderLine, nativeOrderLine));
+        when(salesOrderRepository.findByIdAndFactoryId("SO-001", FACTORY)).thenReturn(Optional.of(sourceOrder));
+
+        SalesDeliveryItem packagedDelivery = new SalesDeliveryItem();
+        packagedDelivery.setId(31L);
+        packagedDelivery.setDeliveryRecordId("DEL-MIX");
+        packagedDelivery.setSalesOrderItemId(31L);
+        packagedDelivery.setProductTypeId(packagedProduct);
+        packagedDelivery.setUnit("箱");
+        packagedDelivery.setUnitPrice(new BigDecimal("100"));
+        packagedDelivery.setPackagingUnit("箱");
+        packagedDelivery.setPackagingBaseUnit("kg");
+        packagedDelivery.setPackagingFactor(new BigDecimal("10"));
+        packagedDelivery.setDeliveredQuantity(new BigDecimal("2"));
+        SalesDeliveryItem nativeDelivery = new SalesDeliveryItem();
+        nativeDelivery.setId(32L);
+        nativeDelivery.setDeliveryRecordId("DEL-MIX");
+        nativeDelivery.setSalesOrderItemId(32L);
+        nativeDelivery.setProductTypeId(nativeProduct);
+        nativeDelivery.setUnit("kg");
+        nativeDelivery.setUnitPrice(new BigDecimal("20"));
+        nativeDelivery.setDeliveredQuantity(new BigDecimal("4"));
+        SalesDeliveryRecord delivery = new SalesDeliveryRecord();
+        delivery.setId("DEL-MIX");
+        delivery.setFactoryId(FACTORY);
+        delivery.setSalesOrderId("SO-001");
+        delivery.setStatus(SalesDeliveryStatus.SHIPPED);
+        delivery.setItems(List.of(packagedDelivery, nativeDelivery));
+        when(salesDeliveryRecordRepository.findByFactoryIdAndSalesOrderId(FACTORY, "SO-001"))
+                .thenReturn(List.of(delivery));
+
+        SalesDeliveryItemBatchAllocation packagedAllocation = allocation("FG-MIX-BOX", "SRC-MIX-BOX", "箱", "2");
+        packagedAllocation.setDeliveryItemId("31");
+        SalesDeliveryItemBatchAllocation nativeAllocation = allocation("FG-MIX-KG", "SRC-MIX-KG", "kg", "4");
+        nativeAllocation.setDeliveryItemId("32");
+        when(salesDeliveryItemBatchAllocationRepository.findByFactoryIdAndDeliveryItemId(FACTORY, "31"))
+                .thenReturn(List.of(packagedAllocation));
+        when(salesDeliveryItemBatchAllocationRepository.findByFactoryIdAndDeliveryItemId(FACTORY, "32"))
+                .thenReturn(List.of(nativeAllocation));
+        FinishedGoodsBatch packagedSource = sourceBatch("SRC-MIX-BOX", packagedProduct, "kg");
+        packagedSource.setId("FG-MIX-BOX");
+        FinishedGoodsBatch nativeSource = sourceBatch("SRC-MIX-KG", nativeProduct, "kg");
+        nativeSource.setId("FG-MIX-KG");
+        when(finishedGoodsBatchRepository.findByIdAndFactoryIdForUpdate("FG-MIX-BOX", FACTORY))
+                .thenReturn(Optional.of(packagedSource));
+        when(finishedGoodsBatchRepository.findByIdAndFactoryIdForUpdate("FG-MIX-KG", FACTORY))
+                .thenReturn(Optional.of(nativeSource));
+        when(shipmentLineage.findMatchingEdges(anyString(), anyString(), anyString(), anyString(),
+                anyString(), anyString())).thenReturn(List.of());
+        when(returnOrderRepository.findByFactoryIdAndReturnTypeAndSourceOrderIdOrderByCreatedAtDesc(
+                FACTORY, ReturnType.SALES_RETURN, "SO-001")).thenReturn(List.of());
+
+        CreateReturnOrderRequest request = requestWithLines(List.of(
+                requestLine(packagedProduct, "SRC-MIX-BOX", "1"),
+                requestLine(nativeProduct, "SRC-MIX-KG", "2")));
+        ReturnOrder created = service.createReturnOrder(FACTORY, request, APPROVER);
+
+        assertThat(created.getTotalAmount()).isEqualByComparingTo("140.00");
+        assertThat(created.getTaxAmount()).isEqualByComparingTo("15.00");
+        verify(returnOrderItemRepository).saveAll(argThat(items -> {
+            List<ReturnOrderItem> saved = new ArrayList<>();
+            items.forEach(saved::add);
+            return saved.size() == 2
+                    && saved.get(0).getQuantity().compareTo(new BigDecimal("10")) == 0
+                    && saved.get(1).getQuantity().compareTo(new BigDecimal("2")) == 0;
         }));
     }
 

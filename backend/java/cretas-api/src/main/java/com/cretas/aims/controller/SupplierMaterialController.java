@@ -47,6 +47,14 @@ public class SupplierMaterialController {
         return ApiResponse.success("供应关系已停用", service.deactivate(factoryId, supplierId, relationId, version));
     }
 
+    @RequirePermission({"procurement:read_write", "finance:read_write"})
+    @PostMapping("/suppliers/{supplierId}/materials/{relationId}/archive")
+    public ApiResponse<SupplierMaterialDTO> archive(@PathVariable String factoryId, @PathVariable String supplierId,
+                                                     @PathVariable String relationId,
+                                                     @RequestParam(required = false) Long version) {
+        return ApiResponse.success("供应关系已归档（历史数据已保留）", service.archive(factoryId, supplierId, relationId, version));
+    }
+
     @GetMapping("/suppliers/{supplierId}/materials/{relationId}/purchase-specs")
     public ApiResponse<List<SupplierMaterialPurchaseSpecDTO>> listPurchaseSpecs(
             @PathVariable String factoryId, @PathVariable String supplierId, @PathVariable String relationId) {

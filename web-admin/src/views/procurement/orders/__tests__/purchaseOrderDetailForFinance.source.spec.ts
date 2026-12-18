@@ -15,6 +15,10 @@ import { describe, expect, it } from 'vitest';
 
 const detailPath = resolve(__dirname, '..', 'detail.vue');
 const rawSource = readFileSync(detailPath, 'utf8');
+const receiveApiSource = readFileSync(
+  resolve(__dirname, '..', '..', '..', '..', 'api', 'purchaseReceive.ts'),
+  'utf8',
+);
 
 /**
  * 🔴 扫描前先剥注释。
@@ -104,16 +108,39 @@ describe('采购订单详情页按「财务视角」裁剪 (owner 2026-08-20)', 
     expect(source).not.toContain('order.receiptStatus ?');
   });
 
-  it('历史收货只留位置, ⛔ 不用本单接口硬凑', () => {
+  it('展示本采购订单的分次原材料历史收货记录', () => {
     const template = templateBlock();
-    expect(template).toContain('历史');
-    // 空态要说清「没接入」而不是「没有记录」—— 后者是假话
-    expect(template).toContain('暂未在本页展示');
-    expect(template).not.toContain('后端');
-    expect(template).not.toContain('接口');
-    expect(template).not.toContain('暂无该原料的历史收货记录');
+    expect(template).toContain("t('common.purchaseorderdetail.receive_history_title_sys1218')");
+    for (const key of ['receive_sequence_sys1218', 'receive_number_sys1218', 'receive_date_sys1218', 'receive_items_sys1218', 'receive_recorded_by_sys1218']) {
+      expect(template).toContain(`common.purchaseorderdetail.${key}`);
+    }
+    expect(source).toContain('getOrderReceiveSequence');
+    expect(source).toContain('loadReceiveSequence()');
+    expect(template).toContain('data-testid="purchase-order-receive-history"');
+    expect(template).toContain('text_purchase_receive_history_empty_sys1218');
+    expect(source).toContain('receiveSequenceError');
+    expect(source).toContain('receiveSequenceRequestKey');
+    expect(source).toContain('requestedOrderId === orderId.value');
+    expect(template).toContain('text_purchase_receive_history_failed_sys1218');
+    expect(template).toContain('receiveSequenceItems(row)');
     // ⑦ owner 说现在的行为没问题 ⇒ 这个入口保持原样
     expect(template).toContain('前往仓储收货任务');
+  });
+
+  it('使用真实采购收货接口及其分次数据结构，并防止权限失败和过期响应污染', () => {
+    expect(receiveApiSource).toContain('`/${factoryId}/purchase/orders/${orderId}/receives`');
+    expect(receiveApiSource).toContain('export interface ReceiveSequenceEntry');
+    for (const field of ['seq:', 'receiveId:', 'receiveNumber:', 'receiveDate:', 'createdAt:', 'items:']) {
+      expect(receiveApiSource).toContain(field);
+    }
+    const routes = readFileSync(resolve(process.cwd(), 'src/router/index.ts'), 'utf8');
+    expect(routes).toMatch(/name: 'ProcurementOrderDetail',[^}]+requiresAuth: true,[^}]+module: 'procurement'/);
+    expect(source).toMatch(/getOrderReceiveSequence\(requestedFactoryId, requestedOrderId\)[\s\S]*?catch[^{]*\{[^}]*receiveSequence\.value = \[\];[^}]*receiveSequenceError\.value = true/);
+    expect(source).toContain('receiveSequenceError.value = true');
+    expect(source).toContain('requestKey === receiveSequenceRequestKey');
+    expect(source).toContain('requestedFactoryId === factoryId.value');
+    expect(source).toContain('requestedOrderId === orderId.value');
+    expect(source).toMatch(/watch\(orderId,[\s\S]*loadReceiveSequence\(\)/);
   });
 
   it('页面上的状态码都喂给了对应的分域表, 没有裸用全局表', () => {

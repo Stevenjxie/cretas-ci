@@ -17,6 +17,7 @@ import { safePrint } from '@/api/printApi';
 import { useListSummary } from '@/composables/useListSummary';
 import { formatSummaryForAI } from '@/utils/aiSummaryContext';
 import type { ListSummaryRequest } from '@/types/listSummary';
+import { returnUnitOptions, type SalesReturnUnitSnapshot } from '@/views/sales/orders/salesReturnUnit';
 
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
@@ -52,6 +53,19 @@ const returnDialogItems = computed(() => {
       productTypeId: row.productTypeId ? String(row.productTypeId) : null,
       itemName: String(row.productName || '-'),
       unitPrice: knownUnitPrice(row.unitPrice),
+      unit: String(row.unit || ''),
+      unitSnapshot: {
+        sourceUnit: String(row.unit || ''),
+        baseUnit: row.baseUnit || row.inventoryBaseUnitSnapshot || row.productBaseUnit,
+        packagingSpecId: row.packagingSpecId || row.packagingSnapshotId,
+        packagingFactor: Number(row.packagingFactor ?? row.packageToBaseFactorSnapshot),
+      } satisfies SalesReturnUnitSnapshot,
+      unitOptions: returnUnitOptions({
+        sourceUnit: String(row.unit || ''),
+        baseUnit: row.baseUnit || row.inventoryBaseUnitSnapshot || row.productBaseUnit,
+        packagingSpecId: row.packagingSpecId || row.packagingSnapshotId,
+        packagingFactor: Number(row.packagingFactor ?? row.packageToBaseFactorSnapshot),
+      }),
       maxQuantity: Number(row.quantity) || 0,
       batchNumber: row.batchNumber ? String(row.batchNumber) : null,
     },

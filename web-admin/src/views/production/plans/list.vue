@@ -3993,35 +3993,14 @@ async function handleGenerateTransfer(row: TableRow) {
       t('production.plans_list.message_4712399e10b3'),
       { type: 'info', confirmButtonText: t('production.plans_list.confirmbuttontext_1ad1463fe16f'), cancelButtonText: t('production.plans_list.cancelbuttontext_2cd0f3be8738') }
     );
-    actionLoading.value = true;
-    const response = await post(`/${factoryId.value}/production-plans/${row.id}/generate-transfer`);
-    if (response.success) {
-      const count = response.data?.items?.length || 0;
-      ElMessage.success(t('production.plans_list.text_4d1f96c52be2', { value1: String(count) }));
-      if (response.data?.id) {
-        // 调拨详情的路由是 /transfer/:id (router/index.ts TransferDetail), 不是
-        // /transfer/detail/:id —— 多写一段就落到兜底 404。2026-09-03 客户实拍:
-        // 「生成调拨单生跳转失败，但是生成了」——草稿建出来了, 只有跳转死掉。
-        // 另 6 处调拨详情跳转都写的 /transfer/${id}, 只有这里漂了。
-        // 闸: __tests__/gates/routerPushPathsResolve.source.spec.ts
-        router.push(`/transfer/${response.data.id}`);
-      }
-      loadData();
-    } else {
-      const msg = response.message || t('production.plans_list.text_470f92db3d64');
-      // If the error is about missing BOM, offer to navigate to BOM config
-      if (msg.includes('BOM') || msg.includes('bom') || msg.includes('配方')) {
-        ElMessageBox.confirm(
-          t('production.plans_list.text_0b2d5e29212c', { value1: String(msg) }),
-          t('production.plans_list.message_8170af081ac5'),
-          { type: 'warning', confirmButtonText: t('production.plans_list.confirmbuttontext_59710d83f9bc'), cancelButtonText: t('production.plans_list.cancelbuttontext_2cd0f3be8738') }
-        ).then(() => {
-          router.push('/production/bom');
-        }).catch(() => { /* user cancelled */ });
-      } else {
-        ElMessage.error(msg);
-      }
-    }
+    // 调拨仓库、库存和物料明细统一由「新建调拨单」工作区维护。
+    // 旧的 generate-transfer 会默认总部→分部，无法表达本地仓间调拨，且会在
+    // 用户尚未选择仓库前直接创建草稿。带计划上下文跳转，让创建页读取当前 BOM
+    // 并预填原料，最终仍由用户确认仓库和数量后提交唯一的手工调拨草稿。
+    await router.push({ name: 'TransferCreate', query: {
+      _task: crypto.randomUUID(),
+      productionPlanId: String(row.id),
+    } });
   } catch (error: any) {
     // Interceptor already shows specific sticky toast for ApiError (request.ts).
     // Retained catch to prevent uncaught; log for debug.
@@ -7261,6 +7240,16 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
   :deep(.el-button + .el-button) {
     margin-left: 0;
   }
+}
+
+/*
+ * 生产计划行操作的「更多」菜单由 UDropdownMenu teleport 到 body。
+ * 生产表格的固定操作列会建立自己的 stacking context；默认的浮层层级
+ * 太低时，菜单虽然已经展开，却会被下一行的单元格盖住（SYS1218-17）。
+ * 提升 teleport wrapper 的层级，确保菜单始终在列表内容之上。
+ */
+:global(body > [data-reka-popper-content-wrapper]) {
+  z-index: 2000 !important;
 }
 
 .archive-center-summary {

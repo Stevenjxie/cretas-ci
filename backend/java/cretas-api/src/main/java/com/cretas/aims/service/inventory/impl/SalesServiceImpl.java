@@ -2600,8 +2600,11 @@ public class SalesServiceImpl implements SalesService {
         com.cretas.aims.dto.inventory.OrderLineQuantity.requireOrderQuantities(
                 request.getItems(), CreateSalesOrderRequest.SalesOrderItemDTO::getQuantity);
         SalesOrder order = getSalesOrderById(factoryId, orderId);
-        if (order.getStatus() != SalesOrderStatus.DRAFT) {
-            throw new BusinessException(409, "只有草稿状态的订单可以编辑")
+        // 财务驳回单是可修订的业务单据：保留原订单 ID、审批字段和审计链，
+        // 由 submitForFinanceReview 再次发起审批。履约中的其它状态仍不可编辑。
+        if (order.getStatus() != SalesOrderStatus.DRAFT
+                && order.getStatus() != SalesOrderStatus.FINANCE_REJECTED) {
+            throw new BusinessException(409, "只有草稿或财务驳回状态的订单可以编辑")
                     .withHint("请刷新订单列表查看最新状态");
         }
         // Optimistic lock: explicit compare (see CustomerServiceImpl for rationale)
@@ -2649,7 +2652,7 @@ public class SalesServiceImpl implements SalesService {
                 }
             }
         }
-        runConfiguredValidation(factoryId, "UPDATE", Map.of(
+        Map<String, Object> updateValidationContext = Map.of(
                 "itemCount", request.getItems() != null ? request.getItems().size() : 0,
                 "totalAmount", updateTotal,
                 "hasDuplicateProduct", hasDupOnUpdate,
@@ -2657,7 +2660,10 @@ public class SalesServiceImpl implements SalesService {
                 // Bug fix 2026-04-24: 全局规则 ID=1 (factory_validation_rules) 用 #status,
                 // 历史代码只传 currentStatus → #status null → null!='DRAFT' = true →
                 // 任何 SO PUT 即使 status=DRAFT 也错误抛 "只有草稿状态". 双键兼容.
-                "status", order.getStatus().name()));
+                "status", order.getStatus().name());
+        runConfiguredValidation(factoryId, "UPDATE", updateValidationContext,
+                order.getStatus() == SalesOrderStatus.FINANCE_REJECTED
+                        ? Set.of("DRAFT_ONLY_EDIT") : Set.of());
 
         if (request.getSalesperson() != null) {
             resolveSalespersonField(order, request.getSalesperson(), factoryId);
@@ -3197,12 +3203,27 @@ public class SalesServiceImpl implements SalesService {
     @Loggable(module = "SALES_ORDER", action = "DELETE", entityType = "SalesOrder",
               entityIdParam = "orderId")
     public void deleteDraft(String factoryId, String orderId, Long userId) {
+        deleteUnfulfilled(factoryId, orderId, userId, false);
+    }
+
+    @Override
+    @Transactional
+    @Loggable(module = "SALES_ORDER", action = "DELETE", entityType = "SalesOrder",
+              entityIdParam = "orderId")
+    public void deleteDraftOrRejected(String factoryId, String orderId, Long userId) {
+        deleteUnfulfilled(factoryId, orderId, userId, true);
+    }
+
+    private void deleteUnfulfilled(String factoryId, String orderId, Long userId, boolean allowRejected) {
         // getSalesOrderById 已含 404 + 403 跨工厂隔离
         SalesOrder order = getSalesOrderById(factoryId, orderId);
-        // 状态机约束: 仅 DRAFT 可删
-        if (order.getStatus() != SalesOrderStatus.DRAFT) {
+        // 状态机约束: DRAFT/FINANCE_REJECTED 可撤销。驳回单仍未进入履约，
+        // 仅做显式软删除，保留父子行和审批审计记录，不物理删除。
+        if (order.getStatus() != SalesOrderStatus.DRAFT
+                && !(allowRejected && order.getStatus() == SalesOrderStatus.FINANCE_REJECTED)) {
             throw new BusinessException(409,
-                    "仅 DRAFT 草稿状态可删除 (当前状态: " + order.getStatus().getDisplayName() + ")")
+                    (allowRejected ? "仅 DRAFT 草稿或财务驳回状态可撤销 (当前状态: " : "仅 DRAFT 草稿可撤销 (当前状态: ")
+                            + order.getStatus().getDisplayName() + ")")
                     .withHint("如需取消已确认的订单, 请使用取消操作");
         }
         // 有 sales:read_write 权限的工厂内管理员均可删除草稿 (无 creator-only 限制)。
@@ -3215,8 +3236,8 @@ public class SalesServiceImpl implements SalesService {
         }
         order.softDelete();
         salesOrderRepository.save(order);
-        log.info("删除销售订单草稿: orderId={}, orderNumber={}, operatorId={}",
-                orderId, order.getOrderNumber(), userId);
+        log.info("撤销销售订单: orderId={}, orderNumber={}, status={}, operatorId={}",
+                orderId, order.getOrderNumber(), order.getStatus(), userId);
     }
 
     /**
@@ -5189,6 +5210,21 @@ public class SalesServiceImpl implements SalesService {
 
     private void runConfiguredValidation(String factoryId, String operation, Map<String, Object> context) {
         runConfiguredValidation(factoryId, "sales_order", operation, context);
+    }
+
+    private void runConfiguredValidation(String factoryId, String operation,
+                                         Map<String, Object> context,
+                                         Set<String> ignoredGlobalRuleCodes) {
+        if (validationRuleEvaluator == null) return;
+        try {
+            validationRuleEvaluator.validate(factoryId, "sales_order", operation,
+                    context, ignoredGlobalRuleCodes);
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("Canvas validation non-blocking error for sales_order.{}: {}",
+                    operation, e.getMessage());
+        }
     }
 
     // Round 9 Fix: overload with explicit moduleCode so delivery/shipment paths can

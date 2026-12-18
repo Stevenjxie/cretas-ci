@@ -90,6 +90,7 @@ import {
   derivedUntaxedPriceOrNull,
   initialTaxIncludedUnitPrice,
 } from './salesOrderNewLineContract';
+import { returnUnitOptions, type SalesReturnUnitSnapshot } from './salesReturnUnit';
 import {
   MATERIAL_SUPPLY_MODE_OPTIONS,
   CUSTOMER_STOCK_FULFILLMENT_OPTIONS,
@@ -250,7 +251,7 @@ function rowActionsFor(row: TableRow) {
   const status = String(row.status || '').toUpperCase();
   const secondaryActions: RowAction[] = [];
 
-  if (status === 'DRAFT') {
+  if (canWrite.value && ['DRAFT', 'FINANCE_REJECTED'].includes(status)) {
     secondaryActions.push({ id: 'edit', icon: '✎', label: t('sales.orders_list.label_549bc603de67'), aiHint: '修改这张销售订单' });
   }
   if (['DRAFT', 'CONFIRMED'].includes(status) || (status === 'FINANCE_APPROVED' && canCancelApproved.value)) {
@@ -297,6 +298,19 @@ const returnDialogItems = computed(() => {
       productTypeId: it.productTypeId ? String(it.productTypeId) : null,
       itemName: String(it.productName || it.productTypeName || '-'),
       unitPrice: knownUnitPrice(it.unitPrice),
+      unit: String(it.unit || ''),
+      unitSnapshot: {
+        sourceUnit: String(it.unit || ''),
+        baseUnit: it.baseUnit || it.inventoryBaseUnitSnapshot || it.productBaseUnit,
+        packagingSpecId: it.packagingSpecId || it.packagingSnapshotId,
+        packagingFactor: Number(it.packagingFactor ?? it.packageToBaseFactorSnapshot),
+      } satisfies SalesReturnUnitSnapshot,
+      unitOptions: returnUnitOptions({
+        sourceUnit: String(it.unit || ''),
+        baseUnit: it.baseUnit || it.inventoryBaseUnitSnapshot || it.productBaseUnit,
+        packagingSpecId: it.packagingSpecId || it.packagingSnapshotId,
+        packagingFactor: Number(it.packagingFactor ?? it.packageToBaseFactorSnapshot),
+      }),
       // Cap at delivered qty (can't refund what was never shipped) — same
       // rule as detail.vue's openReturnDialog.
       maxQuantity: delivered,
@@ -325,7 +339,7 @@ function handleReturnSuccess(): void {
 function handleRowActionClick(actionId: string, row: TableRow) {
   switch (actionId) {
     case 'view-detail': goDetail(String(row.id)); break;
-    case 'edit': handleEdit(row); break;
+    case 'edit': if (canWrite.value) handleEdit(row); break;
     case 'quick-payment': handleQuickPayment(row); break;
     // T131 Part 1 — 'approve' (DRAFT→CONFIRMED) 仍走 confirm；提交 OA 审批走独立的链式/单次路径。
     case 'approve': handleAction(String(row.id), 'confirm'); break;
@@ -454,7 +468,7 @@ const batchLoading = ref(false);
 const BATCH_SUBMIT_STATUSES = ['DRAFT', 'CONFIRMED', 'FINANCE_REJECTED'];
 const BATCH_CONFIRM_STATUSES = ['DRAFT'];
 const BATCH_CANCEL_STATUSES = ['DRAFT', 'CONFIRMED'];
-const BATCH_DELETE_STATUSES = ['DRAFT'];
+const BATCH_DELETE_STATUSES = ['DRAFT', 'FINANCE_REJECTED'];
 // el-table type=selection 的 :selectable 用 (写权限 + 至少能进入某个批量操作的状态).
 function canSelectRow(row: TableRow): boolean {
   if (!canWrite.value) return false;

@@ -4,6 +4,7 @@ import com.cretas.aims.dto.ProductProcessWorkflowDTO;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.service.workflow.WorkflowActualIoSemantics;
+import com.cretas.aims.service.workflow.WorkflowControlledReturnEdges;
 import com.cretas.aims.service.workflow.WorkflowPendingConfirmations;
 import org.springframework.stereotype.Component;
 
@@ -469,8 +470,17 @@ public class ProductProcessWorkflowValidator {
             List<ProductProcessWorkflowDTO.Edge> edges) {
         Map<String, Integer> indegree = new HashMap<>();
         Map<String, List<String>> outgoing = new HashMap<>();
+        Map<String, ProductProcessWorkflowDTO.Node> nodesById = new HashMap<>();
+        nodes.forEach(node -> nodesById.put(node.getId(), node));
         nodes.forEach(node -> indegree.put(node.getId(), 0));
         for (ProductProcessWorkflowDTO.Edge edge : edges) {
+            // A flagged defective/rework material is an explicit controlled-return
+            // channel. Its return edge may point to an earlier process, while the
+            // ordinary material graph must remain a DAG. Do not weaken cycle
+            // detection for unmarked materials or by-products.
+            if (WorkflowControlledReturnEdges.isClosedReturn(edge, nodesById, edges)) {
+                continue;
+            }
             outgoing.computeIfAbsent(edge.getSource(), ignored -> new ArrayList<>()).add(edge.getTarget());
             indegree.merge(edge.getTarget(), 1, Integer::sum);
         }

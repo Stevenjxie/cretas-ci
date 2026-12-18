@@ -557,9 +557,25 @@ class BomWorkflowRevisionServiceTest {
                 () -> service.resolvePinnedGraph(FACTORY, recipe(snapshot(noRoot))));
 
         ProductProcessWorkflowDTO cycle = oneToOne();
-        cycle.getEdges().add(edge("cycle", "finished", "output", "process-1", "in-a"));
+        cycle.getNodes().stream().filter(node -> "finished".equals(node.getId()))
+                .forEach(node -> node.getData().put("isRework", true));
+        cycle.getNodes().stream().filter(node -> "process-1".equals(node.getId())).forEach(node -> {
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> ports = (List<Map<String, Object>>) node.getData().get("ports");
+            ports.add(port("rework-in", "INPUT", "finished", "FINISHED_GOOD", 1, null, null));
+        });
+        cycle.getEdges().add(edge("cycle", "finished", "output", "process-1", "rework-in"));
+        assertDoesNotThrow(() -> service.resolvePinnedGraph(FACTORY, recipe(snapshot(cycle))));
+
+        ProductProcessWorkflowDTO ordinaryCycle = oneToOne();
+        ordinaryCycle.getNodes().stream().filter(node -> "process-1".equals(node.getId())).forEach(node -> {
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> ports = (List<Map<String, Object>>) node.getData().get("ports");
+            ports.add(port("cycle-in", "INPUT", "finished", "FINISHED_GOOD", 1, null, null));
+        });
+        ordinaryCycle.getEdges().add(edge("cycle", "finished", "output", "process-1", "cycle-in"));
         assertThrows(BusinessException.class,
-                () -> service.resolvePinnedGraph(FACTORY, recipe(snapshot(cycle))));
+                () -> service.resolvePinnedGraph(FACTORY, recipe(snapshot(ordinaryCycle))));
     }
 
     /**

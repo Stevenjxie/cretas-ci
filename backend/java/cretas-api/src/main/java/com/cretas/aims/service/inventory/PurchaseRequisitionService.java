@@ -2,6 +2,7 @@ package com.cretas.aims.service.inventory;
 
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.inventory.CreatePurchaseRequisitionRequest;
+import com.cretas.aims.dto.inventory.ConvertPurchaseRequisitionRequest;
 import com.cretas.aims.entity.enums.PurchaseRequisitionStatus;
 import com.cretas.aims.entity.inventory.PurchaseOrder;
 import com.cretas.aims.entity.inventory.PurchaseRequisition;
@@ -89,6 +90,13 @@ public interface PurchaseRequisitionService {
      * @return 新创建的 PurchaseOrder
      */
     PurchaseOrder convertToPO(String factoryId, String requisitionId, Long userId, String supplierId);
+
+    /** New per-line packaging selection form; the legacy overload remains supported. */
+    default PurchaseOrder convertToPO(String factoryId, String requisitionId, Long userId,
+                                      ConvertPurchaseRequisitionRequest request) {
+        return convertToPO(factoryId, requisitionId, userId,
+                request == null ? null : request.getSupplierId());
+    }
 
     /**
      * 删除请购单草稿 — 仅 DRAFT 可删 (Bug #7 prod QA, 2026-05-20).

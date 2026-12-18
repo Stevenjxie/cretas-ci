@@ -54,3 +54,13 @@ it('requisition preserves a minus sign, prevents the request and accepts a confi
   }));
   wrapper.unmount();
 });
+
+it('uses one shared grid for the requisition header and input rows', async () => {
+  const source = await import('node:fs/promises').then(fs => fs.readFile(
+    `${process.cwd()}/src/views/procurement/requisitions/CreateRequisitionDialog.vue`, 'utf8',
+  ));
+  expect(source).toContain('grid-template-columns: minmax(180px, 240px)');
+  expect(source).toContain('.item-row > * { min-width: 0; width: 100%; }');
+  expect(source).toContain('<span class="c-material">');
+  expect(source).toContain('class="c-material"');
+});

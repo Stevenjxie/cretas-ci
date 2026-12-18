@@ -21,6 +21,7 @@ import com.cretas.aims.service.workflow.PinnedWorkflowGraph;
 import com.cretas.aims.service.workflow.WorkflowRevisionSnapshotService;
 import com.cretas.aims.service.workflow.WorkflowActualIoSemantics;
 import com.cretas.aims.service.workflow.WorkflowByproductNodes;
+import com.cretas.aims.service.workflow.WorkflowControlledReturnEdges;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -1081,6 +1082,9 @@ public class BomWorkflowRevisionService {
         Map<String, List<ProductProcessWorkflowDTO.Edge>> incoming = new HashMap<>();
         Map<String, List<ProductProcessWorkflowDTO.Edge>> outgoing = new HashMap<>();
         for (ProductProcessWorkflowDTO.Edge edge : definition.getEdges()) {
+            if (WorkflowControlledReturnEdges.isClosedReturn(edge, nodeById, definition.getEdges())) {
+                continue;
+            }
             incoming.computeIfAbsent(edge.getTarget(), ignored -> new ArrayList<>()).add(edge);
             outgoing.computeIfAbsent(edge.getSource(), ignored -> new ArrayList<>()).add(edge);
         }
@@ -1109,6 +1113,7 @@ public class BomWorkflowRevisionService {
             }
         }
         List<ProductProcessWorkflowDTO.Edge> sliceEdges = definition.getEdges().stream()
+                .filter(edge -> !WorkflowControlledReturnEdges.isClosedReturn(edge, nodeById, definition.getEdges()))
                 .filter(edge -> ancestors.contains(edge.getSource()) && ancestors.contains(edge.getTarget()))
                 .toList();
         List<ProductProcessWorkflowDTO.Node> rawRoots = ancestors.stream()
@@ -1270,8 +1275,10 @@ public class BomWorkflowRevisionService {
                 .collect(Collectors.toMap(ProductProcessWorkflowDTO.Node::getId, Function.identity(),
                         (left, right) -> left, LinkedHashMap::new));
         Map<String, List<ProductProcessWorkflowDTO.Edge>> outgoing = definition.getEdges().stream()
+                .filter(edge -> !WorkflowControlledReturnEdges.isClosedReturn(edge, nodesById, definition.getEdges()))
                 .collect(Collectors.groupingBy(ProductProcessWorkflowDTO.Edge::getSource));
         Map<String, List<ProductProcessWorkflowDTO.Edge>> incoming = definition.getEdges().stream()
+                .filter(edge -> !WorkflowControlledReturnEdges.isClosedReturn(edge, nodesById, definition.getEdges()))
                 .collect(Collectors.groupingBy(ProductProcessWorkflowDTO.Edge::getTarget));
         List<ProductProcessWorkflowDTO.Node> terminals = definition.getNodes().stream()
                 .filter(node -> "FINISHED_GOOD".equals(node.getKind()))

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useT } from '@/i18n-pilot/useT';
 import { userDisplayName } from '@/utils/userDisplayName';
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore, type ModuleName } from '@/store/modules/permission';
@@ -29,6 +29,7 @@ import { canDownloadSupplyOrder } from './purchaseOrderActionIa';
 import { buildDraftInquiryQuery } from '../inquiry-quotes/draftInquiryPrefill';
 import { purchaseTaxIncludedUnitPrice } from './purchaseOrderTaxInclusivePricing';
 import { formatPurchaseTaxRate, purchaseLineMoney, purchaseOrderMoneySummary } from './purchaseOrderMoney';
+import { getOrderReceiveSequence, type ReceiveSequenceEntry } from '@/api/purchaseReceive';
 // M-10 (2026-08-20 手动测试台账): 只借用类型做完全映射防漂移检查 (Record 要求覆盖
 // PurchaseOrderStatus 全部 11 个值), 详情页本身仍显示精确状态、不做归类, 所以不引入
 // 归类相关的常量/函数, 也不改这份 statusMap 自带的 financeReviewedBy 特判逻辑。
@@ -88,6 +89,10 @@ const order = ref<TableRow | null>(null);
 const notFound = ref(false);
 const notFoundMessage = ref('');
 const attachmentRefreshKey = ref(0);
+const receiveSequence = ref<ReceiveSequenceEntry[]>([]);
+const receiveSequenceLoading = ref(false);
+const receiveSequenceError = ref(false);
+let receiveSequenceRequestKey = 0;
 
 // 客户 2026-07-30: 单据上看不到上下游、也没有「返回原单」——「严重影响工作效率」
 // 采购单的「原单」= purchase_orders.sales_order_id 指向的销售订单 (直采单没有, 属正常)
@@ -306,11 +311,48 @@ onMounted(() => {
   loadOrder();
   loadApprovalProgress();
   loadMaterialCatalog();
+  loadReceiveSequence();
   // owner 2026-08-20: 三价对比「这个事还是蛮重要的, 如果价格有误差…」——
   // 默认展开, 所以数据要在挂载时就拉, 不能再等 collapse 的 @change 事件。
   // 仍然受 canViewPrice 约束: 没有看价权限的人整块 collapse 都不渲染。
   if (canViewPrice.value) loadPriceComparison();
 });
+
+// 详情路由会被 Vue 复用；切换订单时必须重新读取收货历史，且由请求代际闸
+// 丢弃前一订单的迟到响应。
+watch(orderId, (next, previous) => {
+  if (next && next !== previous) void loadReceiveSequence();
+});
+
+/** 采购单对应的分次原材料收货记录；空列表才显示明确空态。 */
+async function loadReceiveSequence() {
+  const requestedFactoryId = factoryId.value;
+  const requestedOrderId = orderId.value;
+  if (!requestedFactoryId || !requestedOrderId) return;
+  const requestKey = ++receiveSequenceRequestKey;
+  const isCurrentRequest = () => requestKey === receiveSequenceRequestKey
+    && requestedFactoryId === factoryId.value
+    && requestedOrderId === orderId.value;
+  // The order detail route already requires procurement access. Handle API denial below.
+  receiveSequenceLoading.value = true;
+  receiveSequenceError.value = false;
+  try {
+    const res = await getOrderReceiveSequence(requestedFactoryId, requestedOrderId);
+    if (!isCurrentRequest()) return;
+    receiveSequence.value = Array.isArray(res.data) ? res.data : [];
+  } catch {
+    if (!isCurrentRequest()) return;
+    // 403/网络失败不能伪装成真实零记录；request 层仍负责展示通用错误。
+    receiveSequence.value = [];
+    receiveSequenceError.value = true;
+  } finally {
+    if (isCurrentRequest()) receiveSequenceLoading.value = false;
+  }
+}
+
+function receiveSequenceItems(entry: ReceiveSequenceEntry): string {
+  return entry.items.map((item) => `${item.materialName} ${item.quantity} ${item.unit}`).join('；');
+}
 
 async function loadOrder() {
   if (!factoryId.value || !orderId.value) return;
@@ -765,14 +807,34 @@ async function handleDownloadSupplyOrderPdf() {
              所以这里只把位置留出来, ⛔ 不拿 by-order 那个接口硬凑一个假的"历史"——
              那会把「本单一次没收」显示成「这个原料从来没收过货」, 正好是最误导财务的读数。 -->
         <div class="section-heading">
-          <h3>{{ label('rawMaterial') }}历史{{ label('receive') }}记录</h3>
+          <h3>{{ t('common.purchaseorderdetail.receive_history_title_sys1218') }}</h3>
           <!-- 缺陷 9: 同上 —— 没有 warehouse 可达权限的角色隐藏这个入口。
                ⛔ 不删: 台账 BUG-F006-PURCHASE-WAREHOUSE-RECEIVING-BOUNDARY-001
                要求仓储角色从这里跳去收货工作台。 -->
           <el-button v-if="canReachWarehouseReceiving" type="primary" plain @click="goWarehouseReceive">前往仓储收货任务</el-button>
         </div>
+        <el-table
+          v-if="receiveSequence.length"
+          v-loading="receiveSequenceLoading"
+          :data="receiveSequence"
+          border
+          stripe
+          data-testid="purchase-order-receive-history"
+        >
+          <el-table-column prop="seq" :label="t('common.purchaseorderdetail.receive_sequence_sys1218')" width="100" align="center" />
+          <el-table-column prop="receiveNumber" :label="t('common.purchaseorderdetail.receive_number_sys1218')" min-width="180" />
+          <el-table-column prop="receiveDate" :label="t('common.purchaseorderdetail.receive_date_sys1218')" width="140" />
+          <el-table-column :label="t('common.purchaseorderdetail.receive_items_sys1218')" min-width="260">
+            <template #default="{ row }">{{ receiveSequenceItems(row) }}</template>
+          </el-table-column>
+          <el-table-column prop="createdByName" :label="t('common.purchaseorderdetail.receive_recorded_by_sys1218')" width="120" />
+        </el-table>
         <el-empty
-          description="该原料的历史收货记录暂未在本页展示，本单收货情况请以上方收货信息为准"
+          v-else
+          v-loading="receiveSequenceLoading"
+          :description="receiveSequenceError
+            ? t('common.mergepurchasedialog.text_purchase_receive_history_failed_sys1218')
+            : t('common.mergepurchasedialog.text_purchase_receive_history_empty_sys1218')"
           :image-size="60"
         />
 

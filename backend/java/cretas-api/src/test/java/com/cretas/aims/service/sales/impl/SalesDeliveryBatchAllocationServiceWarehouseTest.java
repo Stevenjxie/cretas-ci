@@ -234,8 +234,17 @@ class SalesDeliveryBatchAllocationServiceWarehouseTest {
         assertEquals(409, ex.getCode());
         assertEquals("FINISHED_GOODS_BATCH_NOT_SALEABLE", ex.getErrorCode());
         assertTrue(ex.getMessage().contains("BATCH-b-defective"));
-        assertTrue(ex.getMessage().contains("DEFECTIVE"));
-        assertTrue(ex.getMessage().contains("不可用于销售分配或仓库发货"));
+        assertEquals("BLOCKING", ex.getSeverity());
+        assertEquals("finishedGoodsBatchId", ex.getHintTarget());
+        assertTrue(ex.getMessage().contains("因不合格或退货已隔离"));
+        assertTrue(ex.getActionHint().contains("处理扣留后才能发货"));
+        assertTrue(ex.getActionHint().contains("指定其他可发批次"));
+        assertEquals(1, ex.getHeldBatches().size());
+        var held = ex.getHeldBatches().getFirst();
+        assertEquals("b-defective", held.batchId());
+        assertEquals("BATCH-b-defective", held.batchNumber());
+        assertEquals(FinishedGoodsBatch.Status.DEFECTIVE, held.status());
+        assertEquals(ex.getMessage(), held.reason());
         verify(allocationRepository, never()).deleteByFactoryIdAndDeliveryItemId(FID, ITEM_ID);
         verify(allocationRepository, never()).saveAll(anyList());
     }

@@ -534,7 +534,7 @@ public class SalesController {
     }
 
     @PutMapping("/orders/{orderId}")
-    @Operation(summary = "更新销售订单", description = "仅 DRAFT 状态可编辑")
+    @Operation(summary = "更新销售订单", description = "DRAFT 或财务驳回状态可编辑；履约中订单不可编辑")
     @RequirePermission("sales:read_write")
     public ApiResponse<SalesOrder> updateOrder(
             @PathVariable @NotBlank String factoryId,
@@ -770,20 +770,20 @@ public class SalesController {
     }
 
     /**
-     * T129: 删除草稿销售订单 (软删除).
-     * 仅 DRAFT 状态可删；其他状态返回 409。
+     * T129: 撤销销售订单 (软删除).
+     * DRAFT 或 FINANCE_REJECTED 状态可撤销；已进入履约的其它状态返回 409。
      * factoryId 隔离 + sales:read_write 权限校验。
      */
     @DeleteMapping("/orders/{orderId}")
-    @Operation(summary = "删除草稿销售订单 (软删除, 仅 DRAFT)")
+    @Operation(summary = "撤销销售订单 (软删除, 草稿/财务驳回)")
     @RequirePermission("sales:read_write")
     public ApiResponse<Void> deleteDraftOrder(
             @PathVariable @NotBlank String factoryId,
             @PathVariable @NotBlank String orderId,
             @RequestHeader("Authorization") String authorization) {
         Long userId = extractUserId(authorization);
-        log.info("删除销售订单草稿: factoryId={}, orderId={}", factoryId, orderId);
-        salesService.deleteDraft(factoryId, orderId, userId);
+        log.info("撤销销售订单: factoryId={}, orderId={}", factoryId, orderId);
+        salesService.deleteDraftOrRejected(factoryId, orderId, userId);
         return ApiResponse.success("删除成功", null);
     }
 

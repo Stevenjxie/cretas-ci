@@ -82,7 +82,12 @@ describe('raw material purchase packaging conversion', () => {
     expect(source).not.toMatch(/row\.unit\s*(?:\|\||\?\?)\s*['"]kg['"]/);
   });
 
-  it('limits packaging-unit choices to the shared purchase quantity contract', () => {
-    expect(source.match(/usage-scope="PURCHASE_QUANTITY"/g)?.length).toBeGreaterThanOrEqual(2);
+  it('limits packaging-unit choices to maintained count units, not length units', () => {
+    expect(source).toContain("listSystemUnits(factoryId.value, 'PURCHASE_QUANTITY')");
+    expect(source).toContain(':options="packagingUnitOptions"');
+    expect(source).toContain("category === 'COUNT' || category === 'PACKAGE'");
+    expect(source).toContain("unit.unitCode === value || unit.unitName === value || unit.unitSymbol === value");
+    expect(source).toContain('const current = packagingRules.value');
+    expect(source).not.toContain('usage-scope="PURCHASE_QUANTITY"\n                  :placeholder="{{');
   });
 });

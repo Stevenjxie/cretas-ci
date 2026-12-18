@@ -16,7 +16,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  */
 const api = vi.hoisted(() => ({
   getSupplier: vi.fn(), listSupplierMaterials: vi.fn(), createSupplierMaterial: vi.fn(),
-  updateSupplierMaterial: vi.fn(), deleteSupplierMaterial: vi.fn(),
+  updateSupplierMaterial: vi.fn(), deleteSupplierMaterial: vi.fn(), archiveSupplierMaterial: vi.fn(),
   listSupplierPurchaseSpecs: vi.fn(), createSupplierPurchaseSpec: vi.fn(),
   updateSupplierPurchaseSpec: vi.fn(), deleteSupplierPurchaseSpec: vi.fn(),
   updateSupplier: vi.fn(), updateSupplierStatus: vi.fn(),
@@ -26,7 +26,7 @@ const api = vi.hoisted(() => ({
 vi.mock('@/api/supplierManagement', () => ({
   getSupplier: api.getSupplier, listSupplierMaterials: api.listSupplierMaterials,
   createSupplierMaterial: api.createSupplierMaterial, updateSupplierMaterial: api.updateSupplierMaterial,
-  deleteSupplierMaterial: api.deleteSupplierMaterial, listSupplierPurchaseSpecs: api.listSupplierPurchaseSpecs,
+  deleteSupplierMaterial: api.deleteSupplierMaterial, archiveSupplierMaterial: api.archiveSupplierMaterial, listSupplierPurchaseSpecs: api.listSupplierPurchaseSpecs,
   createSupplierPurchaseSpec: api.createSupplierPurchaseSpec, updateSupplierPurchaseSpec: api.updateSupplierPurchaseSpec,
   deleteSupplierPurchaseSpec: api.deleteSupplierPurchaseSpec, updateSupplier: api.updateSupplier,
   updateSupplierStatus: api.updateSupplierStatus,
@@ -106,10 +106,10 @@ describe('缺陷 16: 供应原料关系「新增」「编辑」合并成同一�
     const labels = operationCellButtons(wrapper);
     expect(labels, '操作列没渲染出来 —— 后面的断言无从谈起').not.toEqual([]);
     expect(labels).not.toContain('采购规格');
-    expect(labels.filter((t) => t.trim() === '编辑').length,
+    expect(labels.filter((t) => t.trim() === 'common.action.edit').length,
       '应当只有一个"编辑"按钮, 不是"采购规格"+"编辑"两个').toBe(1);
-    // 停用是另一件事(缺陷 16 没有要求合并它), 原样保留。
-    expect(labels).toContain('停用');
+    // 删除关系保留历史数据，仍是独立于编辑的操作。
+    expect(labels).toContain('删除');
     wrapper.unmount();
   });
 
@@ -121,7 +121,7 @@ describe('缺陷 16: 供应原料关系「新增」「编辑」合并成同一�
       '弹窗数量不是 1 —— 说明两个弹窗没有真的合并成一个').toBe(1);
 
     const editButton = wrapper.findAll('[data-col="操作"] button')
-      .find((b) => b.text().trim() === '编辑');
+      .find((b) => b.text().trim() === 'common.action.edit');
     expect(editButton, '找不到"编辑"按钮').toBeTruthy();
 
     await editButton!.trigger('click');
@@ -149,12 +149,12 @@ describe('缺陷 16: 供应原料关系「新增」「编辑」合并成同一�
 
     const labels = operationCellButtons(wrapper);
     expect(labels).not.toContain('编辑');
-    expect(labels.filter((t) => t.trim() === '查看').length).toBe(1);
+    expect(labels.filter((t) => t.trim() === 'common.action.view').length).toBe(1);
     // 停用按钮此时不该出现(它仍然要求 canWrite && isActive)。
     expect(labels).not.toContain('停用');
 
     const viewButton = wrapper.findAll('[data-col="操作"] button')
-      .find((b) => b.text().trim() === '查看');
+      .find((b) => b.text().trim() === 'common.action.view');
     await viewButton!.trigger('click');
     await flushPromises();
 
@@ -225,7 +225,35 @@ describe('缺陷 16: 供应原料关系「新增」「编辑」合并成同一�
     await flushPromises();
 
     expect(wrapper.findAllComponents({ name: 'UModal' }).length).toBe(1);
-    expect(wrapper.find('.stub-dialog').text()).toContain('采购规格');
+    expect(wrapper.find('.stub-dialog').text()).toContain('采购规格（选填');
+    wrapper.unmount();
+  });
+
+  it('⑦ 删除供应关系使用删除契约，并保留历史记录提示', async () => {
+    const wrapper = await openWith(true);
+    const vm = wrapper.vm as unknown as {
+      removeRelation: (row: unknown) => Promise<void>;
+    };
+    await vm.removeRelation(RELATION);
+    expect(api.confirm).toHaveBeenCalledWith(
+      expect.stringContaining('历史采购记录会保留'),
+      '删除供应关系',
+      expect.any(Object),
+    );
+    expect(api.archiveSupplierMaterial).toHaveBeenCalledWith('F006', 'SUP-1', 'rel-1', 3);
+    wrapper.unmount();
+  });
+
+  it('⑧ 编辑历史规格时保留人工维护的名称和报价', async () => {
+    const wrapper = await openWith(true);
+    const vm = wrapper.vm as unknown as {
+      editPurchaseSpec: (row: unknown) => void;
+      specName: string;
+      specForm: Record<string, unknown>;
+    };
+    vm.editPurchaseSpec({ ...SPEC_ROW, name: '供应商自定义名称', taxIncludedQuotedPrice: 77 });
+    expect(vm.specName).toBe('供应商自定义名称');
+    expect(vm.specForm.taxIncludedQuotedPrice).toBe(77);
     wrapper.unmount();
   });
 });

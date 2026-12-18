@@ -563,6 +563,44 @@ describe('product process workflow model', () => {
     expect(errors.some((error) => error.code === 'CYCLE')).toBe(true);
   });
 
+  it('allows a flagged defective output to return to an earlier process', () => {
+    const definition = branchedDefinition();
+    const defective = definition.nodes.find((node) => node.id === 'cookA');
+    if (!defective) throw new Error('defective fixture is missing');
+    defective.data.isDefective = true;
+    const split = definition.nodes.find((node) => node.id === 'split');
+    if (!split || split.kind !== 'PROCESS') throw new Error('split fixture is missing');
+    split.data.ports.push({
+      id: 'return', direction: 'INPUT', materialNodeId: 'cookA', materialKind: 'SEMI_FINISHED', unit: 'kg', ordinal: 1,
+    });
+    definition.edges.push({
+      id: 'controlled-return', source: 'cookA', sourceHandle: 'output', target: 'split', targetHandle: 'return',
+    });
+
+    const errors = validateWorkflow(definition, 'publish');
+
+    expect(errors.some((error) => error.code === 'CYCLE')).toBe(false);
+  });
+
+  it('does not allow an ordinary by-product/material edge to bypass the cycle guard', () => {
+    const definition = branchedDefinition();
+    const byproduct = definition.nodes.find((node) => node.id === 'cookA');
+    if (!byproduct) throw new Error('by-product fixture is missing');
+    byproduct.data.isByproduct = true;
+    const split = definition.nodes.find((node) => node.id === 'split');
+    if (!split || split.kind !== 'PROCESS') throw new Error('split fixture is missing');
+    split.data.ports.push({
+      id: 'return', direction: 'INPUT', materialNodeId: 'cookA', materialKind: 'SEMI_FINISHED', unit: 'kg', ordinal: 1,
+    });
+    definition.edges.push({
+      id: 'ordinary-return', source: 'cookA', sourceHandle: 'output', target: 'split', targetHandle: 'return',
+    });
+
+    const errors = validateWorkflow(definition, 'publish');
+
+    expect(errors.some((error) => error.code === 'CYCLE')).toBe(true);
+  });
+
 
 
   it('publishes multi-output topology without static output roles or cost ratios', () => {

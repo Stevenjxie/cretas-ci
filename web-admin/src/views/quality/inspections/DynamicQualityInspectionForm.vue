@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CompatAlert, CompatForm, CompatFormItem, CompatInput, CompatRadioButton, CompatRadioGroup } from '@/components/compat';
+import { CompatAlert, CompatForm, CompatFormItem, CompatInput, CompatOption, CompatRadioButton, CompatRadioGroup, CompatSelect } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage } = useCompatMessages();
 import { useT } from '@/i18n-pilot/useT';
@@ -41,6 +41,7 @@ const emit = defineEmits<{
 const values = ref<Record<string, string>>({});
 const currentForm = ref<DynamicQualityForm>(props.form);
 const notes = ref('');
+const sampleUnit = ref('个');
 const submitting = ref(false);
 const error = ref('');
 const stale = ref(false);
@@ -104,6 +105,7 @@ async function submit(): Promise<void> {
       {
         standardRevision: revision.value,
         sampleSize: 1,
+        sampleUnit: sampleUnit.value,
         answers: buildDynamicAnswers(currentForm.value, values.value),
         notes: notes.value || undefined,
         ...props.stageSelection,
@@ -161,7 +163,12 @@ async function refreshStandard(): Promise<void> {
         <span class="dynamic-hint">{{ t('quality.inspections_dynamicqualityinspectionform.text_ba9fe9ae0d59') }}</span>
       </template>
     </CompatAlert>
-    <div class="sample-size-note">{{ t('quality.inspections_dynamicqualityinspectionform.text_a83d4426824e') }}</div>
+    <div class="sample-size-note">
+      {{ t('quality.inspections_dynamicqualityinspectionform.text_a83d4426824e') }}
+      <CompatSelect v-model="sampleUnit" data-testid="dynamic-inspection-sample-unit" class="sample-unit-select">
+        <CompatOption v-for="unit in ['个', '件', 'kg', 'g', 't', 'L', 'mL']" :key="unit" :value="unit" :label="unit" />
+      </CompatSelect>
+    </div>
 
     <CompatForm label-position="top" class="dynamic-fields" @submit.prevent="submit">
       <CompatFormItem
@@ -217,6 +224,7 @@ async function refreshStandard(): Promise<void> {
 .dynamic-quality-form { padding: 4px 0; }
 .dynamic-hint { display: block; margin-top: 6px; color: var(--text-color-secondary, #606266); }
 .sample-size-note { margin-top: 12px; padding: 8px 12px; color: var(--text-color-primary, #303133); background: var(--el-color-info-light-9); border-radius: 4px; font-size: 13px; }
+.sample-unit-select { width: 100px; margin-left: 8px; vertical-align: middle; }
 .dynamic-fields { margin-top: 16px; }
 .dynamic-field-meta { display: flex; gap: 12px; margin-bottom: 6px; color: var(--text-color-secondary, #909399); font-size: 12px; }
 .range-warning { margin-top: 6px; color: var(--el-color-danger); font-size: 12px; }
