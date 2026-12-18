@@ -72,6 +72,7 @@ import {
   type DashboardResponse,
   type FinancialDashboardRequest,
 } from '@/api/smartbi/financial-dashboard';
+import { getUploadHistory, type UploadHistoryItem } from '@/api/smartbi/upload';
 
 // Types from PeriodSelector
 import type { PeriodSelection } from '@/components/smartbi/PeriodSelector.vue';
@@ -128,6 +129,33 @@ const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const sectionTab = ref(resolveFinanceSection(route.query, authStore.factoryType));
 watch(() => route.query.section, () => { sectionTab.value = resolveFinanceSection(route.query, authStore.factoryType); });
+
+function uploadLabel(upload: UploadHistoryItem): string {
+  const name = upload.originalFileName || upload.fileName || '未命名文件';
+  return upload.sheetName ? `${name} · ${upload.sheetName}` : name;
+}
+
+async function loadAvailableUploads() {
+  uploadsLoading.value = true;
+  uploadsError.value = '';
+  try {
+    const result = await getUploadHistory({ status: 'COMPLETED' });
+    if (!result.success) throw new Error('数据源列表加载失败');
+    availableUploads.value = result.data.filter(item => item.id > 0);
+    if (uploadId.value && !availableUploads.value.some(item => item.id === uploadId.value)) uploadId.value = null;
+  } catch (error) {
+    availableUploads.value = [];
+    uploadsError.value = error instanceof Error ? error.message : '数据源列表加载失败';
+  } finally {
+    uploadsLoading.value = false;
+  }
+}
+
+function selectUpload(id: number | null) {
+  uploadId.value = id;
+  uploadIdInput.value = '';
+  isInDemoMode.value = false;
+}
 
 // follow-up (fu2): 餐饮租户在 PBI 看板(dashboard)子页 → 自动渲染 Gold 财务全量视图
 // (KPI 卡 + 月度营收趋势 + 门店排行 + 渠道占比), 免上传 / 免手动生成。
@@ -197,6 +225,9 @@ function clearAllAnnotations(chartType: string) {
 
 const uploadId = ref<number | null>(null);
 const uploadIdInput = ref<string>('');
+const availableUploads = ref<UploadHistoryItem[]>([]);
+const uploadsLoading = ref(false);
+const uploadsError = ref('');
 // 默认「全部历史」: type='year' + allHistory 标记 → 后端 period_type='all'
 // (不按年也不按月过滤, 即该数据源全部数据)。
 const periodSelection = ref<PeriodSelection>({
@@ -1511,6 +1542,7 @@ watch(() => charts.value.length, () => {
 // 生成看板, 免手动点「生成看板」。无数据源时保留引导空态 (PBI 看板是 upload 绑定的, 没有
 // upload_id 无法生成 — 餐饮租户默认落 gold「财务数据分析」子页, 见 financeDashboardSection.ts)。
 // Cleanup on unmount
+onMounted(loadAvailableUploads);
 onBeforeUnmount(() => {
   // Bug #2: mark unmount so in-flight generate() stops touching reactive state,
   // avoiding "canceled" console noise when the user navigates away mid-request.
@@ -1541,6 +1573,27 @@ onBeforeUnmount(() => {
       <div class="toolbar-inner">
         <div class="toolbar-left">
           <span v-if="isInDemoMode" class="data-source-tag">演示数据</span>
+          <el-select
+            v-model="uploadId"
+            clearable
+            filterable
+            size="small"
+            :loading="uploadsLoading"
+            :disabled="isGenerating"
+            placeholder="选择财务数据源"
+            aria-label="选择财务数据源"
+            data-testid="financial-upload-select"
+            style="width: 260px; margin-right: 8px"
+            @change="selectUpload"
+          >
+            <el-option
+              v-for="upload in availableUploads"
+              :key="upload.id"
+              :label="uploadLabel(upload)"
+              :value="upload.id"
+            />
+          </el-select>
+          <span v-if="uploadsError" class="data-source-error">{{ uploadsError }}</span>
           <el-popover :visible="periodPopoverOpen" placement="bottom-start" :width="440" popper-class="period-popover">
             <template #reference>
               <el-button

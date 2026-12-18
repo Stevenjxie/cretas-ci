@@ -33,4 +33,19 @@ describe('FinancialDashboardPBI', () => {
     expect(h.batchGenerate).not.toHaveBeenCalled();
     expect(view.text()).not.toContain('请选择数据源');
   });
+
+  it('loads authorized completed sources by filename without auto-selecting one', async () => {
+    localStorage.setItem('cretas_user', JSON.stringify({ factoryId: 'F006' }));
+    h.get.mockResolvedValue({ success: true, data: [{
+      id: 705, fileName: '财务报表.xlsx', originalFileName: '财务报表.xlsx', sheetName: '利润表',
+      tableType: 'FINANCE', rowCount: 12, columnCount: 4, status: 'COMPLETED', createdAt: '2026-12-18T00:00:00Z',
+    }] });
+    const view = mount(FinancialDashboardPBI, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await view.get('[data-testid="financial-upload-select"]').trigger('click');
+    await flushPromises();
+    expect(document.body.textContent).toContain('财务报表.xlsx · 利润表');
+    expect(h.batchGenerate).not.toHaveBeenCalled();
+    localStorage.removeItem('cretas_user');
+  });
 });
