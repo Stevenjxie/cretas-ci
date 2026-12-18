@@ -107,6 +107,9 @@ public interface ProductionBatchRepository extends JpaRepository<ProductionBatch
      */
     Optional<ProductionBatch> findByFactoryIdAndBatchNumber(String factoryId, String batchNumber);
 
+    org.springframework.data.domain.Page<ProductionBatch> findByFactoryIdAndBatchNumberContainingIgnoreCase(
+            String factoryId, String batchNumber, Pageable pageable);
+
     /**
      * Recall attribution needs historical producers and WIP as counterevidence. Native SQL
      * deliberately bypasses the entity's soft-delete filter while returning identity only.

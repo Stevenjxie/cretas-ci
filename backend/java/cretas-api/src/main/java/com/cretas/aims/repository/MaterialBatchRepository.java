@@ -116,6 +116,9 @@ public interface MaterialBatchRepository extends JpaRepository<MaterialBatch, St
     @EntityGraph(attributePaths = {"materialType", "supplier"})
     Page<MaterialBatch> findByFactoryId(String factoryId, Pageable pageable);
 
+    Page<MaterialBatch> findByFactoryIdAndBatchNumberContainingIgnoreCase(
+            String factoryId, String batchNumber, Pageable pageable);
+
     /**
      * 搜索原材料批次（按批次号或材料类型名称模糊匹配）
      * 

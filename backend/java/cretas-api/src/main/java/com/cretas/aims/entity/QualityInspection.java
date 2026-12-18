@@ -97,6 +97,10 @@ public class QualityInspection extends BaseEntity {
     private LocalDate inspectionDate;
     @Column(name = "sample_size", nullable = false, precision = 10, scale = 2)
     private BigDecimal sampleSize;
+
+    /** 抽样量单位（可空，兼容历史质检记录；数量、重量等均按同一单位计算）。 */
+    @Column(name = "sample_unit", length = 32)
+    private String sampleUnit;
     @Column(name = "pass_count", nullable = false, precision = 10, scale = 2)
     private BigDecimal passCount;
     @Column(name = "fail_count", nullable = false, precision = 10, scale = 2)

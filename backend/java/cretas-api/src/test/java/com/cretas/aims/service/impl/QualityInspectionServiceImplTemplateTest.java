@@ -310,4 +310,56 @@ class QualityInspectionServiceImplTemplateTest {
         assertEquals("复核备注", saved.getNotes());
         verify(qualityInspectionRepository, times(1)).save(existing);
     }
+
+    @Test
+    void updateInspection_rejectsTerminalUnitOnlyChange() {
+        QualityInspection existing = new QualityInspection();
+        existing.setId("qi-terminal-unit"); existing.setFactoryId("F001"); existing.setResult("PASS");
+        existing.setSampleSize(BigDecimal.ONE); existing.setPassCount(BigDecimal.ONE);
+        existing.setFailCount(BigDecimal.ZERO); existing.setSampleUnit("kg");
+        when(qualityInspectionRepository.findByIdAndFactoryIdForUpdate("F001", "qi-terminal-unit"))
+                .thenReturn(java.util.Optional.of(existing));
+        QualityInspection patch = new QualityInspection(); patch.setSampleUnit("g");
+        assertThrows(com.cretas.aims.exception.BusinessException.class,
+                () -> service.updateInspection("F001", "qi-terminal-unit", patch));
+        verify(qualityInspectionRepository, never()).save(any(QualityInspection.class));
+    }
+
+    @Test
+    void updateInspection_rejectsDynamicUnitOnlyChangeAndAllowsPendingLegalUnit() {
+        QualityInspection dynamic = new QualityInspection();
+        dynamic.setId("qi-dynamic-unit"); dynamic.setFactoryId("F001"); dynamic.setResult("PASS");
+        dynamic.setCustomFields(new HashMap<>(Map.of("standardBasis", "DYNAMIC_PRODUCT_BINDING")));
+        when(qualityInspectionRepository.findByIdAndFactoryIdForUpdate("F001", "qi-dynamic-unit"))
+                .thenReturn(java.util.Optional.of(dynamic));
+        QualityInspection unitPatch = new QualityInspection(); unitPatch.setSampleUnit("g");
+        assertThrows(com.cretas.aims.exception.BusinessException.class,
+                () -> service.updateInspection("F001", "qi-dynamic-unit", unitPatch));
+
+        QualityInspection pending = new QualityInspection();
+        pending.setId("qi-pending-unit"); pending.setFactoryId("F001"); pending.setResult("PENDING");
+        pending.setSampleSize(BigDecimal.ONE); pending.setPassCount(BigDecimal.ONE); pending.setFailCount(BigDecimal.ZERO);
+        when(qualityInspectionRepository.findByIdAndFactoryIdForUpdate("F001", "qi-pending-unit"))
+                .thenReturn(java.util.Optional.of(pending));
+        when(qualityInspectionRepository.save(any(QualityInspection.class))).thenAnswer(inv -> inv.getArgument(0));
+        QualityInspection pendingPatch = new QualityInspection(); pendingPatch.setSampleUnit("g");
+        assertEquals("g", service.updateInspection("F001", "qi-pending-unit", pendingPatch).getSampleUnit());
+    }
+
+    @Test
+    void updateInspection_enforcesUnitPrecisionAndIntegerCounts() {
+        QualityInspection pending = new QualityInspection();
+        pending.setId("qi-precision"); pending.setFactoryId("F001"); pending.setResult("PENDING");
+        pending.setSampleSize(BigDecimal.ONE); pending.setPassCount(BigDecimal.ONE); pending.setFailCount(BigDecimal.ZERO);
+        when(qualityInspectionRepository.findByIdAndFactoryIdForUpdate("F001", "qi-precision"))
+                .thenReturn(java.util.Optional.of(pending));
+        QualityInspection tooPrecise = new QualityInspection(); tooPrecise.setSampleUnit("kg");
+        tooPrecise.setSampleSize(new BigDecimal("1.234"));
+        assertThrows(com.cretas.aims.exception.BusinessException.class,
+                () -> service.updateInspection("F001", "qi-precision", tooPrecise));
+        QualityInspection fractionalCount = new QualityInspection(); fractionalCount.setSampleUnit("pcs");
+        fractionalCount.setSampleSize(new BigDecimal("1.5"));
+        assertThrows(com.cretas.aims.exception.BusinessException.class,
+                () -> service.updateInspection("F001", "qi-precision", fractionalCount));
+    }
 }

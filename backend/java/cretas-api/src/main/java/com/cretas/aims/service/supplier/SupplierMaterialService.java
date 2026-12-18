@@ -11,4 +11,6 @@ public interface SupplierMaterialService {
     SupplierMaterialDTO create(String factoryId, String supplierId, SupplierMaterialRequest request);
     SupplierMaterialDTO update(String factoryId, String supplierId, String relationId, SupplierMaterialRequest request);
     SupplierMaterialDTO deactivate(String factoryId, String supplierId, String relationId, Long version);
+    /** Archive the relationship while retaining its historical row and purchase specs. */
+    SupplierMaterialDTO archive(String factoryId, String supplierId, String relationId, Long version);
 }

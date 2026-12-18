@@ -169,6 +169,40 @@ class QualityInspectionAdminListPostgresRepositoryQueryValidationTest {
     }
 
     @Test
+    void sampleUnitRoundTripsThroughRealJpaAndRemainsTenantScoped() {
+        QualityInspection inspection = repository.findById("QI000001-AAAA").orElseThrow();
+        inspection.setSampleUnit("kg");
+        repository.saveAndFlush(inspection);
+        entityManager.clear();
+
+        assertThat(repository.findById("QI000001-AAAA").orElseThrow().getSampleUnit()).isEqualTo("kg");
+        assertThat(repository.searchForAdminList(OTHER_FACTORY, null, null, null, null,
+                null, null, PAGE).getContent()).allMatch(row -> OTHER_FACTORY.equals(row.getFactoryId()));
+    }
+
+    @Test
+    void inspectionObjectCandidatesFilterByFactoryAndStage() {
+        var stages = new com.cretas.aims.service.quality.InspectionStageService(
+                productionBatches, materialBatches, finishedGoods, deliveries, checkItems);
+        assertThat(stages.findCandidates(FACTORY, "IN_PROCESS", "PRODUCTION_BATCH", "PB-QI-001"))
+                .extracting(com.cretas.aims.service.quality.InspectionStageService.InspectionObject::number)
+                .contains("PB-QI-001");
+        assertThat(stages.findCandidates(FACTORY, "IN_PROCESS", "PRODUCTION_BATCH", "OTHER")).isEmpty();
+        assertThat(stages.findCandidates(FACTORY, "OUTBOUND", "SALES_DELIVERY", null)).isEmpty();
+    }
+
+    @Test
+    void inspectionObjectKeywordIsAppliedBeforeHundredRowPage() {
+        for (int i = 0; i < 109; i++) batch(FACTORY, "RECENT-" + i);
+        batch(FACTORY, "TARGET-OLD");
+        var stages = new com.cretas.aims.service.quality.InspectionStageService(
+                productionBatches, materialBatches, finishedGoods, deliveries, checkItems);
+        assertThat(stages.findCandidates(FACTORY, "IN_PROCESS", "PRODUCTION_BATCH", "TARGET-OLD"))
+                .extracting(com.cretas.aims.service.quality.InspectionStageService.InspectionObject::number)
+                .containsExactly("TARGET-OLD");
+    }
+
+    @Test
     void keywordMatchesInspectionIdPrefixOrBatchNumberContains() {
         assertThat(repository.searchForAdminList(FACTORY, null, null, null, null, "qi000002", null, PAGE)
                 .getContent()).extracting(QualityInspection::getId).containsExactly("QI000002-BBBB");

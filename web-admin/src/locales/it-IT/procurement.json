@@ -363,5 +363,10 @@
   "procurement.priceEntry.standardRequired": "Inserisci il prezzo standard alla riga {row}",
   "procurement.priceEntry.nameExample": "Esempio: prezzi di acquisto standard",
   "procurement.priceEntry.effectiveFrom": "Data di decorrenza",
-  "procurement.priceEntry.effectiveTo": "Data di scadenza"
+  "procurement.priceEntry.effectiveTo": "Data di scadenza",
+  "procurement.requisitions_detail.purchase_spec_label": "Formato di confezionamento d'acquisto",
+  "procurement.requisitions_detail.purchase_spec_placeholder": "Seleziona un formato",
+  "procurement.requisitions_detail.purchase_spec_fallback": "Nessun formato di confezionamento; acquisto nell'unità di base",
+  "procurement.requisitions_detail.purchase_spec_load_failed": "Impossibile caricare i formati di confezionamento. Riprova.",
+  "procurement.requisitions_detail.purchase_spec_required": "Seleziona un formato di confezionamento per ogni riga configurata"
 }

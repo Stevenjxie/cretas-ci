@@ -17,7 +17,9 @@
  * 复用 returnOrder.ts API client (后端 ReturnOrderController, returnType=PURCHASE_RETURN 过滤),
  * 不重建退货实体。销售退货另有 sales/returns/list.vue (returnType=SALES_RETURN)。
  */
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { useT } from '@/i18n-pilot/useT';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import { badgeColor } from '@/utils/csBadge';
@@ -25,6 +27,7 @@ import { displayName } from './returnDisplay';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import {
+  getReturnOrder,
   listReturnOrders,
   submitReturnOrder,
   approveReturnOrder,
@@ -108,26 +111,51 @@ function formatDateTime(dt: string | null | undefined): string {
   });
 }
 
-onMounted(() => loadData());
+const route = useRoute();
+const router = useRouter();
+const { t } = useT();
+const documentId = computed(() => typeof route.query.documentId === 'string' ? route.query.documentId : '');
+let loadSequence = 0;
+watch([factoryId, documentId], () => {
+  tableData.value = [];
+  pagination.value = { page: 1, size: 10, total: 0 };
+  void loadData();
+}, { immediate: true });
 
 async function loadData() {
-  if (!factoryId.value) return;
-  loading.value = true;
+  const sequence = ++loadSequence;
+  const factory = factoryId.value;
+  loading.value = Boolean(factory);
+  if (!factory) return;
   try {
-    const page = await listReturnOrders(factoryId.value, {
+    if (documentId.value) {
+      const id = documentId.value;
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error(t('common.returnNavigation.unavailable'));
+      const order = await getReturnOrder(factory, id);
+      if (sequence !== loadSequence) return;
+      if (order.factoryId !== factory || order.id !== id || order.returnType !== 'PURCHASE_RETURN') {
+        throw new Error(t('common.returnNavigation.unavailable'));
+      }
+      tableData.value = [order];
+      pagination.value.total = 1;
+      return;
+    }
+    const page = await listReturnOrders(factory, {
       returnType: 'PURCHASE_RETURN',
       status: filterStatus.value || undefined,
       page: pagination.value.page,
       size: pagination.value.size,
     });
+    if (sequence !== loadSequence) return;
     tableData.value = page.content;
     pagination.value.total = page.totalElements;
   } catch (err: unknown) {
+    if (sequence !== loadSequence) return;
     const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
       || (err as Error)?.message || '加载采购退货单失败';
     ElMessage({ message: msg, type: 'error', duration: 0, showClose: true });
   } finally {
-    loading.value = false;
+    if (sequence === loadSequence) loading.value = false;
   }
 }
 
@@ -215,8 +243,9 @@ function doComplete(row: ReturnOrder) {
 
     <section class="cs-card">
       <div class="cs-card-head">
-        <USelect v-model="statusSelect" :items="statusItems" placeholder="状态筛选" class="w-48" @update:model-value="handleSearch" />
-        <UButton icon="i-lucide-search" @click="handleSearch">查询</UButton>
+        <UButton v-if="documentId" variant="outline" @click="router.replace({ name: 'PurchaseReturns' })">{{ t('common.returnNavigation.all') }}</UButton>
+        <USelect v-else v-model="statusSelect" :items="statusItems" placeholder="状态筛选" class="w-48" @update:model-value="handleSearch" />
+        <UButton v-if="!documentId" icon="i-lucide-search" @click="handleSearch">查询</UButton>
         <UButton icon="i-lucide-refresh-cw" color="neutral" variant="outline" :loading="loading" @click="loadData">刷新</UButton>
       </div>
 

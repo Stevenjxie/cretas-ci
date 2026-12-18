@@ -21,6 +21,9 @@ public interface FinishedGoodsBatchRepository extends JpaRepository<FinishedGood
 
     Page<FinishedGoodsBatch> findByFactoryIdOrderByCreatedAtDesc(String factoryId, Pageable pageable);
 
+    Page<FinishedGoodsBatch> findByFactoryIdAndBatchNumberContainingIgnoreCaseOrderByCreatedAtDesc(
+            String factoryId, String batchNumber, Pageable pageable);
+
     /** Quantity-amount ledger scope: finished goods ownership is the batch creator. */
     Page<FinishedGoodsBatch> findByFactoryIdAndCreatedByInOrderByCreatedAtDesc(
             String factoryId, java.util.Collection<Long> owners, Pageable pageable);

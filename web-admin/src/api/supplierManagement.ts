@@ -495,6 +495,18 @@ export async function deleteSupplierMaterial(
   });
 }
 
+/** Archive a supplier-material relation while retaining its history/specifications. */
+export async function archiveSupplierMaterial(
+  factoryId: string,
+  supplierId: string,
+  relationId: string,
+  version?: number | null,
+): Promise<void> {
+  await request.post(`/${factoryId}/suppliers/${supplierId}/materials/${relationId}/archive`, null, {
+    params: version == null ? undefined : { version },
+  });
+}
+
 function supplierPurchaseSpecsPath(factoryId: string, supplierId: string, relationId: string): string {
   return `/${factoryId}/suppliers/${supplierId}/materials/${relationId}/purchase-specs`;
 }

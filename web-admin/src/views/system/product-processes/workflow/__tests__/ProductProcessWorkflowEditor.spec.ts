@@ -6,6 +6,7 @@ import ProductProcessWorkflowEditor from '../ProductProcessWorkflowEditor.vue';
 import WorkProcessAIChatPanel from '@/views/system/components/WorkProcessAIChatPanel.vue';
 import { BOM_OVERLAY_PREFIX, isBomOverlayNode, stripBomOverlay, stripBomOverlayEdges } from '../bomOverlay';
 import type { ProductProcessWorkflowDefinition } from '../types';
+import { validateWorkflow } from '../workflowModel';
 import { previewWorkflowAiDefinitions } from '../workflowAiPreview';
 
 await loadLocaleModule('production');
@@ -140,6 +141,9 @@ interface EditorVm {
   handleAutoLayout: () => Promise<void>;
   onViewportChangeEnd: (viewport: { x: number; y: number; zoom: number }) => void;
   onNodeDrag: (event: { nodes?: Array<{ id: string; position: { x: number; y: number } }> }) => void;
+  onConnect: (connection: {
+    source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null;
+  }) => void;
   focusHoverIds: Set<string> | null;
   reworkTargetCountFor: (nodeId: string) => number;
   chooseSpecialOutput: (kind: 'byproduct' | 'defective' | 'rework') => void;
@@ -1598,6 +1602,28 @@ describe('ProductProcessWorkflowEditor process branch integration', () => {
       process.position.y + 320,
     ]);
     expect(addedMaterials.every((material) => material.position.y % 16 === 0)).toBe(true);
+  });
+
+  it('connects a defective output back to the process and keeps the persisted port marker aligned', async () => {
+    const vm = await mountEditor();
+    vm.openAddProcess('raw');
+    vm.selectedWorkProcessId = 'WP-PACK';
+    vm.confirmAddProcess();
+    const process = vm.flowNodes.find((node) => node.data.kind === 'PROCESS');
+    if (!process) throw new Error('Expected process node');
+
+    vm.specialOutputTargetProcessId = process.id;
+    vm.chooseSpecialOutput('defective');
+    const defective = vm.flowNodes.find((node) => node.data.isDefective === true);
+    if (!defective) throw new Error('Expected defective output node');
+
+    vm.onConnect({ source: defective.id, target: process.id, sourceHandle: 'output', targetHandle: 'input' });
+
+    expect(process.data.ports?.find((port) => port.direction === 'INPUT' && port.materialNodeId === defective.id)).toMatchObject({
+      direction: 'INPUT', materialNodeId: defective.id, materialKind: 'SEMI_FINISHED', unit: 'kg',
+    });
+    expect(vm.flowEdges.some((edge) => edge.source === defective.id && edge.target === process.id)).toBe(true);
+    expect(validateWorkflow(vm.currentDefinition(), 'draft').some((error) => error.code === 'CYCLE')).toBe(false);
   });
 
   // BOM 浮层的业务数据仍是只读投影，但布局位置允许用户调整。拖动不能把 Workflow

@@ -107,6 +107,12 @@ export interface PurchaseOrderSummary {
   factoryId: string;
 }
 
+export interface ConvertRequisitionLineSelection {
+  itemIndex: number;
+  materialTypeId: string;
+  purchasePackagingSpecId: string;
+}
+
 // ============================================================================
 // API 方法 — baseURL = /api/mobile (request.ts:109)
 // ============================================================================
@@ -229,10 +235,11 @@ export function convertToPO(
   factoryId: string,
   requisitionId: string,
   supplierId: string,
+  itemSelections?: ConvertRequisitionLineSelection[],
 ): Promise<ApiResponse<PurchaseOrderSummary>> {
   return post<PurchaseOrderSummary>(
     `/${factoryId}/purchase-requisitions/${requisitionId}/convert-to-po`,
-    { supplierId },
+    { supplierId, ...(itemSelections ? { itemSelections } : {}) },
   );
 }
 

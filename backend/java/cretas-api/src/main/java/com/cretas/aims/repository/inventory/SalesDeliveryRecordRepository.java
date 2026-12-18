@@ -29,6 +29,9 @@ public interface SalesDeliveryRecordRepository extends JpaRepository<SalesDelive
 
     Page<SalesDeliveryRecord> findByFactoryIdOrderByCreatedAtDesc(String factoryId, Pageable pageable);
 
+    Page<SalesDeliveryRecord> findByFactoryIdAndDeliveryNumberContainingIgnoreCaseOrderByCreatedAtDesc(
+            String factoryId, String deliveryNumber, Pageable pageable);
+
     List<SalesDeliveryRecord> findBySalesOrderId(String salesOrderId);
 
     List<SalesDeliveryRecord> findByFactoryIdAndSalesOrderId(String factoryId, String salesOrderId);

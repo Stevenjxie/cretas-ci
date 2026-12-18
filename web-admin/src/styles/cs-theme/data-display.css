@@ -19,7 +19,19 @@ html:root .el-table {
   font-size: var(--cs-font);
 }
 html:root .el-table th.el-table__cell { background: var(--cs-surface-subtle); color: var(--cs-muted); font-weight: 500; }
-html:root .el-table th.el-table__cell > .cell { font-weight: 600; line-height: 20px; white-space: nowrap; }
+/* Headers share one readable contract: CJK labels wrap at characters, while
+ * long English / mixed identifier labels may break at any safe boundary. */
+html:root .el-table th.el-table__cell > .cell {
+  box-sizing: border-box;
+  min-width: 0;
+  font-weight: 600;
+  line-height: 20px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
 html:root .el-table th.el-table__cell > .cell, html:root .el-table td.el-table__cell > .cell { font-size: var(--cs-font); }
 html:root .el-table .el-table__cell { padding: 0; height: var(--cs-row-height); }
 html:root .el-table .cell { padding: 10px 12px; line-height: 24px; }

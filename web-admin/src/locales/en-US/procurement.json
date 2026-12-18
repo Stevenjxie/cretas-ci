@@ -363,5 +363,10 @@
   "procurement.priceEntry.standardRequired": "Enter the standard price on line {row}",
   "procurement.priceEntry.nameExample": "Example: Standard purchase prices",
   "procurement.priceEntry.effectiveFrom": "Effective date",
-  "procurement.priceEntry.effectiveTo": "Expiration date"
+  "procurement.priceEntry.effectiveTo": "Expiration date",
+  "procurement.requisitions_detail.purchase_spec_label": "Purchase packaging specification",
+  "procurement.requisitions_detail.purchase_spec_placeholder": "Select a specific specification",
+  "procurement.requisitions_detail.purchase_spec_fallback": "No packaging specification; purchase in the base unit",
+  "procurement.requisitions_detail.purchase_spec_load_failed": "Failed to load packaging specifications. Try again.",
+  "procurement.requisitions_detail.purchase_spec_required": "Select a specification for every line with configured packaging specifications"
 }

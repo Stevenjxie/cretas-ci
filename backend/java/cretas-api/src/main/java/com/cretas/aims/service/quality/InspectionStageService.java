@@ -13,6 +13,8 @@ import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.repository.inventory.SalesDeliveryRecordRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -74,6 +76,29 @@ public class InspectionStageService {
         return matches.stream()
                 .map(row -> new InspectionObject(InspectionObjectType.MATERIAL_BATCH, row.getId(), row.getBatchNumber()))
                 .toList();
+    }
+
+    /** 返回质检新建表的可选关联对象，按工厂隔离且最多返回最近 100 条。 */
+    public List<InspectionObject> findCandidates(String factoryId, String rawStage, String rawType, String rawKeyword) {
+        InspectionStage stage = parseStage(rawStage);
+        InspectionObjectType type = parse(InspectionObjectType.class, rawType, "object");
+        if (!accepts(stage, type)) throw invalid("object");
+        String keyword = value(rawKeyword);
+        var page = PageRequest.of(0, 100, Sort.by(Sort.Direction.DESC, "createdAt"));
+        return switch (type) {
+            case PRODUCTION_BATCH -> (keyword.isEmpty() ? productionBatches.findByFactoryId(factoryId, page)
+                    : productionBatches.findByFactoryIdAndBatchNumberContainingIgnoreCase(factoryId, keyword, page)).stream()
+                    .map(InspectionStageService::productionObject).toList();
+            case MATERIAL_BATCH -> (keyword.isEmpty() ? materialBatches.findByFactoryId(factoryId, page)
+                    : materialBatches.findByFactoryIdAndBatchNumberContainingIgnoreCase(factoryId, keyword, page)).stream()
+                    .map(row -> new InspectionObject(type, row.getId(), row.getBatchNumber())).toList();
+            case FINISHED_GOODS_BATCH -> (keyword.isEmpty() ? finishedGoods.findByFactoryIdOrderByCreatedAtDesc(factoryId, page)
+                    : finishedGoods.findByFactoryIdAndBatchNumberContainingIgnoreCaseOrderByCreatedAtDesc(factoryId, keyword, page)).stream()
+                    .map(row -> new InspectionObject(type, row.getId(), row.getBatchNumber())).toList();
+            case SALES_DELIVERY -> (keyword.isEmpty() ? deliveries.findByFactoryIdOrderByCreatedAtDesc(factoryId, page)
+                    : deliveries.findByFactoryIdAndDeliveryNumberContainingIgnoreCaseOrderByCreatedAtDesc(factoryId, keyword, page)).stream()
+                    .map(row -> new InspectionObject(type, row.getId(), row.getDeliveryNumber())).toList();
+        };
     }
 
     public InspectionObject resolve(String factoryId, InspectionStage stage, Object rawType, Object rawId) {

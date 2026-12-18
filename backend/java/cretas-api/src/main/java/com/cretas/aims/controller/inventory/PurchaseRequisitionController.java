@@ -4,6 +4,7 @@ import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.inventory.CreatePurchaseRequisitionRequest;
+import com.cretas.aims.dto.inventory.ConvertPurchaseRequisitionRequest;
 import com.cretas.aims.entity.enums.PurchaseRequisitionStatus;
 import com.cretas.aims.entity.inventory.PurchaseOrder;
 import com.cretas.aims.entity.inventory.PurchaseRequisition;
@@ -18,6 +19,7 @@ import jakarta.validation.constraints.NotBlank;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
+import jakarta.validation.Valid;
 
 import java.util.Map;
 
@@ -166,11 +168,10 @@ public class PurchaseRequisitionController {
             @PathVariable @NotBlank String factoryId,
             @PathVariable @NotBlank String id,
             @RequestHeader("Authorization") String authorization,
-            @RequestBody Map<String, String> body) {
+            @Valid @RequestBody(required = false) ConvertPurchaseRequisitionRequest body) {
         Long userId = extractUserId(authorization);
-        String supplierId = body == null ? null : body.get("supplierId");
         return ApiResponse.success("转 PO 成功",
-                requisitionService.convertToPO(factoryId, id, userId, supplierId));
+                requisitionService.convertToPO(factoryId, id, userId, body));
     }
 
     /**

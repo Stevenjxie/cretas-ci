@@ -472,6 +472,14 @@ public class ProcessingController {
     }
 
     @RequirePermission({"quality:read_write"})
+    @GetMapping("/quality/inspection-objects")
+    public ApiResponse<List<InspectionStageService.InspectionObject>> findInspectionObjects(
+            @PathVariable String factoryId, @RequestParam String stage, @RequestParam String type,
+            @RequestParam(required = false) String keyword) {
+        return ApiResponse.success(processingService.findInspectionObjects(factoryId, stage, type, keyword));
+    }
+
+    @RequirePermission({"quality:read_write"})
     @PostMapping("/batches/{batchId}/quality-inspections")
     public ApiResponse<Map<String, Object>> submitDynamicInspection(
             @PathVariable String factoryId, @PathVariable String batchId,
@@ -642,6 +650,7 @@ public class ProcessingController {
                         .passRate(inspection.getPassRate())
                         .defectRate(inspection.getDefectRate())
                         .sampleSize(inspection.getSampleSize())
+                        .sampleUnit(inspection.getSampleUnit())
                         .passCount(inspection.getPassCount())
                         .failCount(inspection.getFailCount())
                         .inspectionResult(inspection.getResult())

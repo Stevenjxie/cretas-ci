@@ -8,6 +8,7 @@ import { get } from '@/api/request';
 import { convertUnit } from '@/api/unitContract';
 import { canonicalUnitCode, displayUnit } from '@/utils/unitPricing';
 import { localizedUnit } from '@/utils/localizedUnit';
+import { i18n } from '@/i18n';
 import { findDuplicateBinding } from './seasoningModel';
 
 export interface SeasoningMaterialOption {
@@ -385,13 +386,14 @@ async function refreshSelectedMaterialPrice() {
           <div class="dosage-contract__input">
             <el-input-number
               v-model="dosageDisplayValue"
+              :aria-label="i18n.global.t('production.workflow_seasoning.auxiliary_dosage_aria')"
               :disabled="materialUnitLoading || Boolean(materialUnitError)"
               :min="0"
               :precision="4"
               :controls="false"
             />
             <span class="dosage-contract__unit" data-testid="seasoning-dosage-unit">
-              {{ materialUnitLoading ? '读取中…' : businessUnitLabel(dosageUnit) }}
+              {{ materialUnitLoading ? '读取中…' : `${i18n.global.t('production.workflow_seasoning.archive_unit_prefix')}${businessUnitLabel(dosageUnit)}` }}
             </span>
           </div>
         </div>

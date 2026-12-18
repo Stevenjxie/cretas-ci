@@ -117,8 +117,10 @@ describe('追溯进入既有质检页面', () => {
     inputs[1].vm.$emit('update:modelValue', 5);
     inputs[2].vm.$emit('update:modelValue', 0);
     const selects = wrapper.findAllComponents({ name: 'CompatSelect' });
-    expect(selects[selects.length - 2].props('disabled')).toBe(true);
-    selects[selects.length - 1].vm.$emit('update:modelValue', 'PASS');
+    expect(selects.some(select => select.props('modelValue') === '个')).toBe(true);
+    const resultSelect = selects.find(select => select.props('modelValue') === '');
+    expect(resultSelect).toBeTruthy();
+    resultSelect!.vm.$emit('update:modelValue', 'PASS');
     await clickText(wrapper, '确定');
     expect(state.post).toHaveBeenCalledWith('/VISION-ENTRY-A/processing/quality/inspections?batchId=8', expect.objectContaining({ sampleSize: 5, passCount: 5, failCount: 0, result: 'PASS', customFields: {} }));
     expect(state.post.mock.calls[0][1]).not.toHaveProperty('inspectorId');

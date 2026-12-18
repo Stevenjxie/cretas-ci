@@ -16,13 +16,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 const result: ReturnOrder = { id: 'return', factoryId: 'factory', returnNumber: 'RT-ONCE', returnType: 'PURCHASE_RETURN', status: 'DRAFT', counterpartyId: 'supplier', returnDate: '2026-10-16', withGoods: true, createdBy: 1 };
-async function dialog(maxQuantity = 10, selectQuality = true) {
-  const wrapper = mount(CreateReturnOrderDialog, { attachTo: document.body, props: { modelValue: true, factoryId: 'factory', returnType: 'PURCHASE_RETURN', sourceOrderId: 'po', counterpartyId: 'supplier', items: [{ materialTypeId: 'flour', itemName: '面粉', unit: 'kg', unitPrice: 5, maxQuantity }] }, global: { plugins: [ElementPlus] } });
+async function dialog(maxQuantity = 10, selectQuality = true, returnType: 'PURCHASE_RETURN' | 'SALES_RETURN' = 'PURCHASE_RETURN') {
+  const wrapper = mount(CreateReturnOrderDialog, { attachTo: document.body, props: { modelValue: true, factoryId: 'factory', returnType, sourceOrderId: 'po', counterpartyId: 'supplier', items: [{ materialTypeId: 'flour', productTypeId: 'product', itemName: '面粉', unit: 'kg', unitPrice: 5, maxQuantity }] }, global: { plugins: [ElementPlus] } });
   cleanup.push(() => wrapper.unmount()); await flushPromises();
   const element = document.querySelector<HTMLElement>('.el-dialog')!;
   element.querySelector<HTMLElement>('.el-select__wrapper')!.click(); await flushPromises();
   if (selectQuality) {
-    [...document.querySelectorAll<HTMLElement>('.el-select-dropdown__item')].find(x => x.textContent === '质量问题')!.click();
+    const reasonLabel = returnType === 'PURCHASE_RETURN' ? '供应商质量问题' : '质量问题';
+    [...document.querySelectorAll<HTMLElement>('.el-select-dropdown__item')].find(x => x.textContent === reasonLabel)!.click();
     await flushPromises();
   }
   const submit = () => [...element.querySelectorAll<HTMLButtonElement>('button')].find(x => x.textContent?.trim() === '提交退货申请')!;
@@ -69,11 +70,11 @@ describe('return reasons after switching the mounted dialog to Italian', () => {
     ['Altro', '外箱标签不一致'],
   ])('submits the original value for %s', async (label, reason) => {
     vi.mocked(createReturnOrder).mockResolvedValue(result);
-    const { element } = await dialog(10, false);
-    expect(element.textContent).toContain('申请采购退货');
+    const { element } = await dialog(10, false, 'SALES_RETURN');
+    expect(element.textContent).toContain('申请销售退货');
     setExplicitLocale('it-IT');
     await flushPromises();
-    expect(element.textContent).toContain('Richiesta di Reso da acquisto');
+    expect(element.textContent).toContain('Richiesta di Reso di vendita');
     const option = [...document.querySelectorAll<HTMLElement>('.el-select-dropdown__item')]
       .find(item => item.textContent === label);
     expect(option).toBeDefined();
@@ -91,7 +92,7 @@ describe('return reasons after switching the mounted dialog to Italian', () => {
     submit!.click();
     await flushPromises();
     expect(createReturnOrder).toHaveBeenCalledWith('factory', expect.objectContaining({
-      returnType: 'PURCHASE_RETURN',
+      returnType: 'SALES_RETURN',
       reason,
       items: [expect.objectContaining({ materialTypeId: 'flour', quantity: 10, unitPrice: 5 })],
     }));

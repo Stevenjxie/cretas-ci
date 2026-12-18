@@ -237,6 +237,34 @@ class SupplierMaterialReferenceWritePostgresContractTest {
     }
 
     @org.junit.jupiter.api.Test
+    void archiveKeepsHistoryDisablesSpecsAndControlledRebindRestoresSameRelation() {
+        Fixture f = seed();
+        String relationId = service.create(f.factory, f.supplier, request(f.material)).getId();
+        String specId = purchaseSpecs.create(f.factory, f.supplier, relationId, purchaseSpecRequest()).getId();
+
+        service.archive(f.factory, f.supplier, relationId, null);
+
+        assertThat(jdbc.queryForObject("SELECT deleted_at IS NOT NULL FROM supplier_materials WHERE id=?",
+                Boolean.class, relationId)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT active FROM supplier_material_purchase_specs WHERE id=?",
+                Boolean.class, specId)).isFalse();
+
+        var rebound = service.create(f.factory, f.supplier, request(f.material));
+        assertThat(rebound.getId()).isEqualTo(relationId);
+        assertThat(jdbc.queryForObject("SELECT deleted_at IS NULL FROM supplier_materials WHERE id=?",
+                Boolean.class, relationId)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT active FROM supplier_material_purchase_specs WHERE id=?",
+                Boolean.class, specId)).isFalse();
+
+        var restoredSpec = purchaseSpecs.create(f.factory, f.supplier, relationId, purchaseSpecRequest());
+        assertThat(restoredSpec.getId()).isEqualTo(specId);
+        assertThat(jdbc.queryForObject("SELECT deleted_at IS NULL FROM supplier_material_purchase_specs WHERE id=?",
+                Boolean.class, specId)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT active FROM supplier_material_purchase_specs WHERE id=?",
+                Boolean.class, specId)).isTrue();
+    }
+
+    @org.junit.jupiter.api.Test
     void purchaseSpecRejectsParentRedirectAfterRawLockWithoutWritingSpec() {
         Fixture f = seed();
         String relationId = service.create(f.factory, f.supplier, request(f.material)).getId();

@@ -210,15 +210,18 @@ public interface SalesService {
     SalesOrder copySalesOrder(String factoryId, String sourceOrderId, Long userId);
 
     /**
-     * 删除草稿销售订单 (软删除, 仅 DRAFT 状态).
+     * 撤销销售订单 (软删除, DRAFT 或 FINANCE_REJECTED 状态).
      *
      * <p>触发 @SQLDelete 设 deleted_at — 订单在所有 @Where 查询中消失。
      * factoryId 隔离通过 getSalesOrderById(403) 保证。
      * 权限: sales:read_write (与 createSalesOrder 一致, MVP 无 creator-only 限制)。
      *
      * @throws com.cretas.aims.exception.ResourceNotFoundException 订单不存在
-     * @throws com.cretas.aims.exception.BusinessException 403 跨工厂 / 409 非 DRAFT 状态
+     * @throws com.cretas.aims.exception.BusinessException 403 跨工厂 / 409 不可撤销状态
      */
+    void deleteDraftOrRejected(String factoryId, String orderId, Long userId);
+
+    /** Draft-only contract used by the confirmed AI action. */
     void deleteDraft(String factoryId, String orderId, Long userId);
 
     // ==================== 发货/出库 ====================

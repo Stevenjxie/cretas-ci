@@ -10,6 +10,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get, post, put, del } from '@/api/request';
+import { createEnum, listEnums, resolveEnum, updateEnum, type EnumDictionary } from '@/api/enumDictionary';
 
 import { Plus, Search, Refresh } from '@element-plus/icons-vue';
 import type { CompatFormInstance as FormInstance } from '@/components/compat';
@@ -56,6 +57,15 @@ import {
 
 const { t, zh } = useT();
 
+// 行业采用有限选项；历史自由输入值继续作为兼容选项显示，避免编辑时丢失。
+const CUSTOMER_INDUSTRY_OPTIONS = [
+  { value: '餐饮', get label() { return t('sales.customer_industry.options.restaurant'); } },
+  { value: '食品加工', get label() { return t('sales.customer_industry.options.food_processing'); } },
+  { value: '食品批发零售', get label() { return t('sales.customer_industry.options.food_wholesale_retail'); } },
+  { value: '商超便利', get label() { return t('sales.customer_industry.options.supermarket_convenience'); } },
+  { value: '团餐/学校', get label() { return t('sales.customer_industry.options.catering_school'); } },
+  { value: '其他', get label() { return t('sales.customer_industry.options.other'); } },
+] as const;
 // 客户扩展字段 — 添加新字段只需在此数组加一行
 const customerExtendedFields = computed<FieldConfig[]>(() => [
   { key: 'taxNumber', label: t('sales.customers_list.label_d83963e77003'), type: 'text', group: zh('sales.customers_list.text_2b9c04a3e38b'), groupLabel: t('sales.customers_list.text_2b9c04a3e38b'), order: 1 },
@@ -75,6 +85,104 @@ const route = useRoute();
 const factoryId = computed(() => authStore.factoryId);
 const canWrite = computed(() => permissionStore.canWrite('sales'));
 
+const CUSTOMER_INDUSTRY_CATEGORY = 'CUSTOMER_INDUSTRY';
+const originalIndustry = ref('');
+const industryDictionary = ref<EnumDictionary[]>([]);
+const canManageIndustry = computed(() => ['factory_super_admin', 'permission_admin'].includes(permissionStore.currentRole));
+const industryOptions = computed(() => {
+  const configured = industryDictionary.value
+    .filter((option) => option.enabled)
+    .sort((a, b) => a.displayOrder - b.displayOrder || a.code.localeCompare(b.code))
+    .map((option) => ({ value: option.label, label: option.label }));
+  // Defaults are only shown when no same-label dictionary row exists. A disabled
+  // same-label row therefore correctly removes the default from new-customer choices.
+  const configuredLabels = new Set(industryDictionary.value.map((option) => option.label));
+  const defaults = (canManageIndustry.value ? CUSTOMER_INDUSTRY_OPTIONS : [])
+    .filter((option) => !configuredLabels.has(option.value))
+    .map((option) => ({ value: option.value, label: option.label }));
+  return [...configured, ...defaults];
+});
+const industryOptionsForForm = computed(() => {
+  const options = [...industryOptions.value];
+  const current = String(formData.industry || '').trim();
+  if (dialogMode.value !== 'add' && current && !options.some((option) => option.value === current)) {
+    options.push({ value: current, label: `${current}${t('sales.customer_industry.legacy')}` });
+  }
+  return options;
+});
+
+async function loadIndustryDictionary(): Promise<void> {
+  if (!factoryId.value) return;
+  try {
+    industryDictionary.value = canManageIndustry.value
+      ? await listEnums(factoryId.value, CUSTOMER_INDUSTRY_CATEGORY)
+      : await resolveEnum(factoryId.value, CUSTOMER_INDUSTRY_CATEGORY);
+  } catch (error) {
+    industryDictionary.value = [];
+    console.error('加载客户行业字典失败:', error);
+  }
+}
+
+function industryCode(label: string): string {
+  const suffix = Array.from(label.trim()).map((char) => (char.codePointAt(0) || 0).toString(16)).join('_');
+  return `INDUSTRY_${suffix}`.slice(0, 50).toUpperCase();
+}
+
+async function ensureCustomerIndustryOption(value: unknown, creatingCustomer: boolean): Promise<boolean> {
+  const label = String(value ?? '').trim();
+  if (!label || !canManageIndustry.value || (!creatingCustomer && label === originalIndustry.value)) return true;
+  const existing = industryDictionary.value.find((option) => option.label === label);
+  if (existing?.enabled) return true;
+  if (existing) {
+    ElMessage.error(t('sales.customer_industry.disabled'));
+    return false;
+  }
+  try {
+    await createEnum(factoryId.value, {
+      category: CUSTOMER_INDUSTRY_CATEGORY,
+      code: industryCode(label),
+      label,
+      displayOrder: industryDictionary.value.length,
+      enabled: true,
+    });
+    await loadIndustryDictionary();
+    return true;
+  } catch (error) {
+    console.error('保存客户行业选项失败:', error);
+    return false;
+  }
+}
+
+const industrySettingsVisible = ref(false);
+const industryNewLabel = ref('');
+function openIndustrySettings(): void {
+  industrySettingsVisible.value = true;
+  void loadIndustryDictionary();
+}
+async function createIndustryFromSettings(): Promise<void> {
+  const label = industryNewLabel.value.trim();
+  if (!label) return;
+  if (industryDictionary.value.some((option) => option.label === label)) {
+    ElMessage.warning(t('sales.customer_industry.exists'));
+    return;
+  }
+  try {
+    await createEnum(factoryId.value, { category: CUSTOMER_INDUSTRY_CATEGORY, code: industryCode(label), label, displayOrder: industryDictionary.value.length, enabled: true });
+    industryNewLabel.value = '';
+    await loadIndustryDictionary();
+  } catch (error) {
+    console.error('创建客户行业选项失败:', error);
+  }
+}
+async function toggleIndustry(option: EnumDictionary): Promise<void> {
+  try {
+    await updateEnum(factoryId.value, option.id, { enabled: !option.enabled, version: option.version });
+    await loadIndustryDictionary();
+  } catch (error) {
+    console.error('更新客户行业选项失败:', error);
+  }
+}
+
 const loading = ref(false);
 const tableData = ref<TableRow[]>([]);
 const pagination = ref({ page: Math.max(1, Number(route.query.page) || 1), size: Math.max(1, Number(route.query.size) || 10), total: 0 });
@@ -87,6 +195,7 @@ const filterCustomerType = ref(String(route.query.customerType || ''));
 const advancedFiltersVisible = ref(Boolean(filterCustomerStatus.value || filterImportance.value || filterSource.value));
 
 onMounted(async () => {
+  await loadIndustryDictionary();
   await loadData();
   const scrollY = Math.max(0, Number(route.query.scrollY) || 0);
   if (scrollY) {
@@ -255,6 +364,7 @@ const dialogTitle = computed(() => {
 const isViewMode = computed(() => dialogMode.value === 'view');
 
 function handleAdd() {
+  originalIndustry.value = '';
   dialogMode.value = 'add';
   Object.assign(
     formData,
@@ -278,6 +388,7 @@ async function handleView(row: TableRow) {
 }
 
 function handleEdit(row: TableRow) {
+  originalIndustry.value = String(row.industry || '').trim();
   dialogMode.value = 'edit';
   Object.assign(formData, {
     id: row.id,
@@ -329,6 +440,7 @@ async function handleSubmit() {
       formData as TableRow,
       customerExtendedFields.value.map((field) => field.key),
     );
+    if (!(await ensureCustomerIndustryOption(payload.industry, dialogMode.value === 'add'))) return;
     let res;
     if (dialogMode.value === 'add') {
       res = await post(`/${factoryId.value}/customers`, payload);
@@ -631,9 +743,23 @@ async function handleDelete(row: TableRow) {
           <UInput v-model="formData.email" :placeholder="t('sales.customers_list.placeholder_59c9ed95eb06')" />
         </CompatFormItem>
         <CompatFormItem :label="t('sales.customers_list.label_2ec94bbf93f3')" prop="industry">
-          <UInput v-model="formData.industry" :placeholder="t('sales.customers_list.placeholder_2dc8d7fee7d8')" />
+          <div class="industry-field">
+            <CompatSelect
+              v-model="formData.industry"
+              clearable
+              filterable
+              :allow-create="canManageIndustry"
+              default-first-option
+              style="flex: 1"
+              :placeholder="t('sales.customers_list.placeholder_2dc8d7fee7d8')"
+            >
+              <CompatOption v-for="option in industryOptionsForForm" :key="option.value" :label="option.label" :value="option.value" />
+            </CompatSelect>
+            <UButton v-if="canManageIndustry" variant="link" color="primary" class="industry-settings" @click="openIndustrySettings">{{ t('sales.customer_industry.manage') }}</UButton>
+          </div>
         </CompatFormItem>
 
+        <template v-if="dialogMode !== 'add'">
         <CompatDivider content-position="left">{{ t('sales.customers_list.text_6c78a119cf0b') }}</CompatDivider>
         <CompatFormItem :label="t('sales.customers_list.label_9ebe1ab0d17f')" prop="customerStatus">
           <CompatSelect v-model="formData.customerStatus" :placeholder="t('sales.customers_list.placeholder_d9b44d079200')" style="width: 100%">
@@ -674,6 +800,7 @@ async function handleDelete(row: TableRow) {
             style="width: 100%"
           />
         </CompatFormItem>
+        </template>
 
         <!-- Sprint 4 W2 S-INVOICE-CLIENT-1 — 客户级开票默认 (Option 3 三层链第 1 层, R3 dropdown) -->
         <CompatDivider content-position="left">{{ t('sales.customers_list.text_530cefad1504') }}</CompatDivider>
@@ -740,6 +867,19 @@ async function handleDelete(row: TableRow) {
         <UButton color="neutral" variant="outline" @click="dialogVisible = false">{{ isViewMode ? t('sales.customers_list.text_3fd47edce45b') : t('sales.customers_list.text_2cd0f3be8738') }}</UButton>
         <UButton v-if="!isViewMode" color="primary" :loading="submitting" @click="handleSubmit">{{ t('sales.customers_list.action_fac2a67ad878') }}</UButton>
       </template>
+    </CompatDialog>
+
+    <CompatDialog v-model="industrySettingsVisible" :title="t('sales.customer_industry.manage')" width="min(520px, calc(100vw - 24px))">
+      <div class="industry-settings-panel">
+        <div class="industry-create-row">
+          <CompatInput v-model="industryNewLabel" :placeholder="t('sales.customer_industry.new_placeholder')" @keyup.enter="createIndustryFromSettings" />
+          <CompatButton type="primary" @click="createIndustryFromSettings">{{ t('sales.customer_industry.create') }}</CompatButton>
+        </div>
+        <div v-for="option in industryDictionary" :key="option.id" class="industry-option-row">
+          <span>{{ option.label }}</span>
+          <CompatButton size="small" @click="toggleIndustry(option)">{{ option.enabled ? t('sales.customer_industry.disable') : t('sales.customer_industry.enable') }}</CompatButton>
+        </div>
+      </div>
     </CompatDialog>
   </div>
 </template>
@@ -859,6 +999,12 @@ async function handleDelete(row: TableRow) {
 .advanced-title { margin-right: 8px; font-weight: 600; color: var(--el-text-color-primary); }
 .advanced-empty { color: var(--el-text-color-secondary); font-size: 12px; }
 .advanced-collapse :deep(.el-collapse-item__content) { padding: 8px 4px 2px; }
+.industry-field { display: flex; align-items: center; gap: 8px; width: 100%; }
+.industry-settings { flex: none; padding-inline: 4px; }
+.industry-settings-panel { display: grid; gap: 12px; }
+.industry-create-row { display: flex; gap: 8px; }
+.industry-create-row :deep(.el-input) { flex: 1; }
+.industry-option-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--el-border-color-lighter); }
 
 /* Sprint 4 W2 S-INVOICE-CLIENT-1 — form hint under input */
 .form-hint {

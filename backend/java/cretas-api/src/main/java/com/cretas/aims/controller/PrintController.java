@@ -189,6 +189,9 @@ public class PrintController {
 
     // ==================== 5 单据 endpoint ====================
 
+    @Autowired
+    private com.cretas.aims.service.inventory.SalesOrderPrintPayloadService salesOrderPrint;
+
     @GetMapping("/sales-order/{id}")
     @RequirePermission({"sales:read", "sales:read_write"})
     public ResponseEntity<byte[]> printSalesOrder(
@@ -196,7 +199,7 @@ public class PrintController {
             @PathVariable String id,
             @RequestParam(required = false) Map<String, String> overrides,
             @RequestHeader(value = "Authorization", required = false) String authorization) {
-        Map<String, Object> payload = buildSalesOrderPayload(factoryId, id, overrides);
+        Map<String, Object> payload = salesOrderPrint.build(factoryId, id);
         applyPriceMask(payload, authorization, "sales-order", true);
         return proxyToPython("sales-order", payload, "sales-order-" + id, authorization);
     }
@@ -918,23 +921,9 @@ public class PrintController {
     // ==================== Payload builders ====================
     //
     // TODO 后续 PR 把以下 stub 替换为真实 Service 调用:
-    //   - SalesOrderService.getById(factoryId, id) → DTO → Map
     //   - PurchaseOrderService.getById(factoryId, id) → DTO → Map
     //   - QuotationService / ProductionTaskService / MaterialRequisitionService
     // 当前 MVP 接受 query overrides 作为占位数据, 适合 demo + AIChat smoke 测.
-
-    private Map<String, Object> buildSalesOrderPayload(String factoryId, String id, Map<String, String> overrides) {
-        Map<String, Object> p = new HashMap<>();
-        p.put("factoryName", or(overrides, "factoryName", "白垩纪食品 — " + factoryId));
-        p.put("orderNumber", or(overrides, "orderNumber", id));
-        p.put("orderDate", or(overrides, "orderDate", java.time.LocalDate.now().toString()));
-        p.put("customerName", or(overrides, "customerName", "(客户名)"));
-        p.put("salesperson", or(overrides, "salesperson", "(销售员)"));
-        p.put("totalAmount", or(overrides, "totalAmount", "0"));
-        p.put("remark", or(overrides, "remark", null));
-        p.put("items", java.util.List.of());  // 后续 PR: SalesOrderService 拉明细
-        return p;
-    }
 
     private Map<String, Object> buildPurchaseOrderPayload(String factoryId, String id, Map<String, String> overrides) {
         Map<String, Object> p = new HashMap<>();

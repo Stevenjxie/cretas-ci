@@ -11,6 +11,7 @@ vi.mock('@/api/request', () => ({ default: requestMock }));
 
 import {
   createSupplierMaterial,
+  archiveSupplierMaterial,
   createSupplierPurchaseSpec,
   downloadSupplierImportErrors,
   listSupplierMaterials,
@@ -91,6 +92,15 @@ describe('supplier management API boundary', () => {
     expect(requestMock.post).toHaveBeenCalledWith(endpoint, expect.objectContaining({
       purchasePackageUnit: 'case', inventoryBaseUnit: 'kg', factor: 10,
     }));
+  });
+
+  it('archives a supplier-material relation through the archive POST without changing DELETE semantics', async () => {
+    requestMock.post.mockResolvedValueOnce({ data: { id: 'R1' } });
+    await archiveSupplierMaterial('F006', 'S1', 'R1', 4);
+    expect(requestMock.post).toHaveBeenCalledWith(
+      '/F006/suppliers/S1/materials/R1/archive', null, { params: { version: 4 } },
+    );
+    expect(requestMock.delete).not.toHaveBeenCalled();
   });
 
   it('sends only actionable preview rows as the direct error-report payload', async () => {

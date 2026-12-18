@@ -123,6 +123,22 @@ const form = ref({
   remark: '',
   items: [] as TransferCreateRow[],
 });
+interface ProductionPlanRequirement {
+  materialTypeId: string;
+  itemName: string;
+  quantity: number;
+  unit: string;
+}
+const productionPlanId = computed(() => {
+  const value = route.query.productionPlanId;
+  return Array.isArray(value) ? String(value[0] || '') : String(value || '');
+});
+const productionPlanLabel = ref('');
+const productionPlanRequirements = ref<ProductionPlanRequirement[]>([]);
+const productionPlanMissingMaterials = ref<string[]>([]);
+const productionPlanLoading = ref(false);
+const productionPlanError = ref('');
+let productionPlanPrefillRevision = '';
 const createProgressStep = computed(() => submitting.value ? 2 : (form.value.items.length > 0 ? 1 : 0));
 function validateWarehouseTransferSource(_rule: unknown, value: string, callback: (error?: Error) => void) {
   if (!value) {
@@ -188,6 +204,7 @@ async function syncRouteWorkspace() {
       draftInitialized = true;
     }
     await retryDraftOptions();
+    await loadProductionPlanPrefill();
     return;
   }
   await loadData();
@@ -262,11 +279,94 @@ async function loadSourceInventoryOptions() {
     const inventory = res?.data;
     sourceMaterialOptions.value = aggregateMaterialInventoryOptions(inventory?.materials || []);
     finishedGoodsOptions.value = aggregateFinishedGoodsOptions(inventory?.products || []);
+    await applyProductionPlanRequirements();
   } catch {
     if (!isCurrent()) return;
     sourceInventoryError.value = '库存基本类型读取失败，请刷新后重试或联系仓库管理员。';
   }
   finally { if (isCurrent()) sourceInventoryLoading.value = false; }
+}
+
+function productionPlanTreeLeaves(node: unknown, leaves: ProductionPlanRequirement[] = []): ProductionPlanRequirement[] {
+  if (!node || typeof node !== 'object') return leaves;
+  const value = node as Record<string, unknown>;
+  const children = Array.isArray(value.children) ? value.children : [];
+  if (value.leaf === true && value.typeId && Number(value.requiredQuantity) > 0) {
+    leaves.push({
+      materialTypeId: String(value.typeId),
+      itemName: String(value.name || value.typeId),
+      quantity: Number(value.requiredQuantity),
+      unit: String(value.unit || 'kg'),
+    });
+  }
+  for (const child of children) productionPlanTreeLeaves(child, leaves);
+  return leaves;
+}
+
+async function loadProductionPlanPrefill() {
+  if (!productionPlanId.value || !factoryId.value || productionPlanPrefillRevision === productionPlanId.value) return;
+  productionPlanLoading.value = true;
+  productionPlanError.value = '';
+  try {
+    const planResponse = await get<Record<string, unknown>>(`/${factoryId.value}/production-plans/${productionPlanId.value}`);
+    const plan = planResponse.data || {};
+    const productTypeId = String(plan.productTypeId || plan.productId || '');
+    const quantity = Number(plan.plannedQuantity || 0);
+    if (!productTypeId || !(quantity > 0)) {
+      throw new Error('该生产计划缺少有效产品或计划数量，无法读取原料需求');
+    }
+    productionPlanLabel.value = String(plan.planNumber || productionPlanId.value);
+    const bomResponse = await get<Record<string, unknown>>(`/${factoryId.value}/bom/tree/${encodeURIComponent(productTypeId)}`, {
+      params: { quantity },
+    });
+    productionPlanRequirements.value = productionPlanTreeLeaves(bomResponse.data?.root);
+    if (productionPlanRequirements.value.length === 0) {
+      throw new Error('该生产计划的 BOM 没有可调拨原料，请先完善配方');
+    }
+    productionPlanPrefillRevision = productionPlanId.value;
+    if (!form.value.remark) form.value.remark = `生产计划 ${productionPlanLabel.value} 备料`;
+  } catch (error) {
+    productionPlanError.value = error instanceof Error ? error.message : '生产计划原料需求读取失败，请重试';
+    productionPlanRequirements.value = [];
+  } finally {
+    productionPlanLoading.value = false;
+  }
+}
+
+async function applyProductionPlanRequirements() {
+  // Reapply after the user changes the source warehouse: the existing plan rows
+  // have been reset by handleSourceWarehouseChange and no longer carry an item.
+  if (!productionPlanId.value || productionPlanRequirements.value.length === 0
+      || form.value.items.some((row) => Boolean(row.selectedItemId))) return;
+  productionPlanMissingMaterials.value = [];
+  const rows = productionPlanRequirements.value
+    .map((requirement) => {
+      const option = sourceMaterialOptions.value.find((candidate) => candidate.id === requirement.materialTypeId);
+      if (!option) {
+        productionPlanMissingMaterials.value.push(requirement.itemName);
+        return null;
+      }
+      const row: TransferCreateRow = {
+        itemType: 'RAW_MATERIAL',
+        selectionCategory: '',
+        materialCategoryFilter: undefined,
+        selectedItemId: '',
+        itemName: requirement.itemName,
+        quantity: requirement.quantity,
+        unit: requirement.unit,
+        packagingOptions: [],
+        _inventoryUnit: option.unit,
+        _packageFactor: 1,
+      };
+      const category = buildTransferCategoryOptions([option], []).find((candidate) => candidate.materialCategory === option.mainCategory)
+        || buildTransferCategoryOptions([option], [])[0];
+      if (category) applyTransferCategory(row, category);
+      applySelectedOption(row, option);
+      return row;
+    })
+    .filter((row): row is TransferCreateRow => row !== null);
+  form.value.items = rows;
+  await Promise.all(rows.map((row) => row.materialTypeId ? handleMaterialChange(form.value.items.indexOf(row), row.materialTypeId) : Promise.resolve()));
 }
 
 async function handleSourceWarehouseChange() {
@@ -413,8 +513,8 @@ function initializeCreateForm() {
   optionLoadState.value = { network: 'idle', source: 'idle', target: 'idle' };
   targetOptionsFactory = '';
   form.value = {
-    transferType: 'BRANCH_TO_HQ',
-    targetFactoryId: '',
+    transferType: productionPlanId.value ? 'WAREHOUSE_TO_WAREHOUSE' : 'BRANCH_TO_HQ',
+    targetFactoryId: productionPlanId.value ? (factoryId.value || '') : '',
     sourceWarehouseId: '',
     targetWarehouseId: '',
     transferDate: today(),
@@ -431,6 +531,11 @@ function initializeCreateForm() {
   sourceWarehouseOptions.value = [];
   targetWarehouseOptions.value = [];
   factoryNetworkLoading.value = false;
+  productionPlanLabel.value = '';
+  productionPlanRequirements.value = [];
+    productionPlanMissingMaterials.value = [];
+  productionPlanError.value = '';
+  productionPlanPrefillRevision = '';
   loading.value = false;
   submitting.value = false;
   formRef.value?.clearValidate();
@@ -783,6 +888,16 @@ function isOutbound(row: TableRow) { return row.sourceFactoryId === factoryId.va
               class="scenario-alert"
               title="适合领用、研发样品、仓库互调或分部退总仓"
               description="创建后为草稿，不会立即移动库存；提交统一 OA 审批后，再由仓储执行后续调拨。"
+            />
+            <el-alert
+              v-if="productionPlanId"
+              :type="productionPlanError ? 'error' : (productionPlanMissingMaterials.length ? 'warning' : 'info')"
+              show-icon :closable="false"
+              class="scenario-alert"
+              :title="productionPlanLoading ? t('common.transfer.productionPlanLoading_sys1218') : (productionPlanError || t('common.transfer.productionPlanSource_sys1218', { value1: productionPlanLabel || productionPlanId }))"
+              :description="productionPlanMissingMaterials.length
+                ? t('common.transfer.productionPlanMissingStock_sys1218', { value1: productionPlanMissingMaterials.join('、') })
+                : t('common.transfer.productionPlanPrefillHint_sys1218')"
             />
             <el-form ref="formRef" :model="form" :rules="formRules" label-width="110px">
         <el-row :gutter="16">

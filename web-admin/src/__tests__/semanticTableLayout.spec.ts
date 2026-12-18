@@ -12,4 +12,11 @@ describe('全局业务表格长文本可读性', () => {
     expect(styleSource).toContain('overflow-wrap: anywhere');
     expect(styleSource).toContain('td.semantic-text-column');
   });
+
+  it('统一表头允许中文换行，并为英文与编号提供安全断行', () => {
+    expect(styleSource).toContain('th.el-table__cell > .cell');
+    expect(styleSource).toContain('white-space: normal');
+    expect(styleSource).toContain('overflow-wrap: anywhere');
+    expect(styleSource).toContain('text-overflow: clip');
+  });
 });

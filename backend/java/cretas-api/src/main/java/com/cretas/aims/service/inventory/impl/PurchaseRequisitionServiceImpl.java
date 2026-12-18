@@ -3,6 +3,7 @@ package com.cretas.aims.service.inventory.impl;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.inventory.CreatePurchaseOrderRequest;
 import com.cretas.aims.dto.inventory.CreatePurchaseRequisitionRequest;
+import com.cretas.aims.dto.inventory.ConvertPurchaseRequisitionRequest;
 import com.cretas.aims.dto.inventory.OrderLineQuantity;
 import com.cretas.aims.entity.enums.PurchaseRequisitionStatus;
 import com.cretas.aims.entity.inventory.PurchaseOrder;
@@ -15,6 +16,9 @@ import com.cretas.aims.service.inventory.PurchaseRequisitionService;
 import com.cretas.aims.service.inventory.PurchaseService;
 import com.cretas.aims.entity.inventory.PurchaseRequisitionApprovalRecord;
 import com.cretas.aims.repository.inventory.PurchaseRequisitionApprovalRecordRepository;
+import com.cretas.aims.repository.SupplierMaterialPurchaseSpecRepository;
+import com.cretas.aims.entity.SupplierMaterialPurchaseSpec;
+import com.cretas.aims.service.unit.UnitContractService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -48,6 +52,8 @@ public class PurchaseRequisitionServiceImpl implements PurchaseRequisitionServic
     private final PurchaseService purchaseService;
     private final UserRepository userRepository;
     private final PurchaseRequisitionApprovalRecordRepository approvalRecordRepository;
+    private final SupplierMaterialPurchaseSpecRepository purchaseSpecRepository;
+    private final UnitContractService unitContractService;
 
     @Override
     @Transactional
@@ -219,6 +225,16 @@ public class PurchaseRequisitionServiceImpl implements PurchaseRequisitionServic
     @Override
     @Transactional
     public PurchaseOrder convertToPO(String factoryId, String requisitionId, Long userId, String supplierId) {
+        ConvertPurchaseRequisitionRequest request = new ConvertPurchaseRequisitionRequest();
+        request.setSupplierId(supplierId);
+        return convertToPO(factoryId, requisitionId, userId, request);
+    }
+
+    @Override
+    @Transactional
+    public PurchaseOrder convertToPO(String factoryId, String requisitionId, Long userId,
+                                     ConvertPurchaseRequisitionRequest request) {
+        String supplierId = request == null ? null : request.getSupplierId();
         if (supplierId == null || supplierId.isBlank()) {
             throw new BusinessException(400, "供应商不能为空")
                     .withHint("请先选择供应商再确认转单");
@@ -238,7 +254,8 @@ public class PurchaseRequisitionServiceImpl implements PurchaseRequisitionServic
         poRequest.setExpectedDeliveryDate(pr.getExpectedDate());
         poRequest.setRemark("从请购单转 — " + pr.getRequisitionNumber()
                 + (pr.getRemark() == null ? "" : " | " + pr.getRemark()));
-        poRequest.setItems(mapItemsToPoItems(pr.getRequestedItems()));
+        poRequest.setItems(mapItemsToPoItems(factoryId, supplierId, pr.getRequestedItems(),
+                request == null ? List.of() : request.getItemSelections()));
 
         PurchaseOrder newPo = purchaseService.createPurchaseOrder(factoryId, poRequest, userId);
 
@@ -386,13 +403,15 @@ public class PurchaseRequisitionServiceImpl implements PurchaseRequisitionServic
      * 防呆: 跳过 quantity null/0 行.
      */
     private List<CreatePurchaseOrderRequest.PurchaseOrderItemDTO> mapItemsToPoItems(
-            List<Map<String, Object>> items) {
+            String factoryId, String supplierId, List<Map<String, Object>> items,
+            List<ConvertPurchaseRequisitionRequest.LineSelection> selections) {
         if (items == null || items.isEmpty()) {
             throw new BusinessException(400, "请购单无可转 PO 的行项目")
                     .withHint("请购单 requestedItems 为空");
         }
         List<CreatePurchaseOrderRequest.PurchaseOrderItemDTO> result = new ArrayList<>(items.size());
-        for (Map<String, Object> item : items) {
+        for (int itemIndex = 0; itemIndex < items.size(); itemIndex++) {
+            Map<String, Object> item = items.get(itemIndex);
             String materialTypeId = stringOrNull(item.get("materialTypeId"));
             if (materialTypeId == null || materialTypeId.isBlank()) {
                 throw new BusinessException(400, "请购行 materialTypeId 缺失")
@@ -406,13 +425,94 @@ public class PurchaseRequisitionServiceImpl implements PurchaseRequisitionServic
             CreatePurchaseOrderRequest.PurchaseOrderItemDTO dto =
                     new CreatePurchaseOrderRequest.PurchaseOrderItemDTO();
             dto.setMaterialTypeId(materialTypeId);
+            // 请购转单必须保留采购员在供应关系下选择的身份和包装规格。
+            // PurchaseService 依赖这两个 ID 校验规格归属，并在创建 PO 行时冻结
+            // 实际采购单位、库存基本单位和包装换算快照；丢失后会错误地要求再次选规格。
+            dto.setSupplierMaterialId(stringOrNull(item.get("supplierMaterialId")));
+            dto.setPurchasePackagingSpecId(stringOrNull(item.get("purchasePackagingSpecId")));
+            dto.setMaterialPackagingSpecId(stringOrNull(item.get("materialPackagingSpecId")));
             dto.setMaterialName(stringOrNull(item.get("materialName")));
             dto.setQuantity(quantity);
             dto.setUnit(unit);
+            dto.setQuantityUnit(stringOrNull(item.get("quantityUnit")));
+            dto.setPriceUnit(stringOrNull(item.get("priceUnit")));
             dto.setUnitPrice(toBigDecimal(item.get("unitPrice")));
             dto.setTaxRate(toBigDecimal(item.get("taxRate")));
             dto.setRemark(stringOrNull(item.get("remark")));
             dto.setSpecification(stringOrNull(item.get("specification")));
+            ConvertPurchaseRequisitionRequest.LineSelection selection = selectionFor(
+                    selections, itemIndex, materialTypeId);
+            if (selection != null) {
+                if (selection.getPurchasePackagingSpecId() == null
+                        || selection.getPurchasePackagingSpecId().isBlank()) {
+                    throw new BusinessException(400, "已选择供应关系时必须指定采购包装规格")
+                            .withCode("PURCHASE_PACKAGING_SPEC_REQUIRED")
+                            .withHintTarget("purchasePackagingSpecId");
+                }
+                SupplierMaterialPurchaseSpec spec = purchaseSpecRepository
+                        .findByIdAndFactoryId(selection.getPurchasePackagingSpecId(), factoryId)
+                        .orElseThrow(() -> new BusinessException(409, "采购包装规格不存在或不属于当前工厂")
+                                .withCode("PURCHASE_PACKAGING_SPEC_IDENTITY_MISMATCH")
+                                .withHintTarget("purchasePackagingSpecId"));
+                String selectedRelationId = selection.getSupplierMaterialId();
+                if (selectedRelationId != null && !selectedRelationId.isBlank()
+                        && !selectedRelationId.equals(spec.getSupplierMaterialId())) {
+                    throw new BusinessException(409, "供应关系与采购包装规格不匹配")
+                            .withCode("SUPPLIER_MATERIAL_IDENTITY_MISMATCH");
+                }
+                if (!materialTypeId.equals(spec.getMaterialTypeId())) {
+                    throw new BusinessException(409, "采购包装规格与请购物料不匹配")
+                            .withCode("PURCHASE_PACKAGING_SPEC_IDENTITY_MISMATCH");
+                }
+                dto.setSupplierMaterialId(spec.getSupplierMaterialId());
+                dto.setPurchasePackagingSpecId(selection.getPurchasePackagingSpecId());
+                dto.setMaterialPackagingSpecId(selection.getMaterialPackagingSpecId());
+                if (!Boolean.TRUE.equals(spec.getActive())) {
+                    throw new BusinessException(409, "采购包装规格已停用或与供应关系不匹配")
+                            .withCode("PURCHASE_PACKAGING_SPEC_INACTIVE")
+                            .withHintTarget("purchasePackagingSpecId");
+                }
+                // Unit and conversion are authoritative master data, never client input.
+                dto.setUnit(spec.getPurchasePackageUnit());
+                dto.setQuantityUnit(spec.getPurchasePackageUnit());
+                dto.setPriceUnit(spec.getPurchasePackageUnit());
+                String quantityUnit = stringOrNull(item.get("quantityUnit"));
+                if (quantityUnit == null || quantityUnit.isBlank()) quantityUnit = stringOrNull(item.get("unit"));
+                boolean baseUnit = equivalentUnit(factoryId, quantityUnit, spec.getInventoryBaseUnit());
+                boolean packageUnit = equivalentUnit(factoryId, quantityUnit, spec.getPurchasePackageUnit());
+                if (!baseUnit && !packageUnit) {
+                    throw new BusinessException(409, "请购数量单位与当前采购包装规格不匹配")
+                            .withCode("PURCHASE_REQUISITION_UNIT_MISMATCH");
+                }
+                BigDecimal factor = spec.getConversionFactor();
+                if (factor == null || factor.signum() <= 0) {
+                    throw new BusinessException(409, "采购包装规格缺少有效换算系数")
+                            .withCode("PURCHASE_PACKAGING_SPEC_INVALID");
+                }
+                try {
+                    dto.setQuantity(quantity.divide(packageUnit ? BigDecimal.ONE : factor, 4,
+                            java.math.RoundingMode.UNNECESSARY));
+                } catch (ArithmeticException ex) {
+                    throw new BusinessException(409, "请购数量不能按包装规格精确换算，不能安全转单")
+                            .withCode("PURCHASE_REQUISITION_QUANTITY_NOT_EXACT");
+                }
+                if (dto.getUnitPrice() != null) {
+                    String priceUnit = stringOrNull(item.get("priceUnit"));
+                    if (priceUnit == null || priceUnit.isBlank()) priceUnit = quantityUnit;
+                    boolean packagePrice = equivalentUnit(factoryId, priceUnit, spec.getPurchasePackageUnit());
+                    if (!packagePrice && !equivalentUnit(factoryId, priceUnit, spec.getInventoryBaseUnit())) {
+                        throw new BusinessException(409, "请购计价单位与当前采购包装规格不匹配")
+                                .withCode("PURCHASE_REQUISITION_PRICE_UNIT_MISMATCH");
+                    }
+                    try {
+                        dto.setUnitPrice(dto.getUnitPrice().multiply(packagePrice ? BigDecimal.ONE : factor)
+                                .setScale(4, java.math.RoundingMode.UNNECESSARY));
+                    } catch (ArithmeticException ex) {
+                        throw new BusinessException(409, "请购单价换算后超过采购金额精度，不能安全转单")
+                                .withCode("PURCHASE_REQUISITION_PRICE_NOT_EXACT");
+                    }
+                }
+            }
             result.add(dto);
         }
         if (result.isEmpty()) {
@@ -420,6 +520,44 @@ public class PurchaseRequisitionServiceImpl implements PurchaseRequisitionServic
                     .withHint("请检查请购单数量字段");
         }
         return result;
+    }
+
+    private boolean equivalentUnit(String factoryId, String left, String right) {
+        return left != null && right != null && !left.isBlank() && !right.isBlank()
+                && unitContractService != null && unitContractService.areEquivalent(factoryId, left, right);
+    }
+
+    private static ConvertPurchaseRequisitionRequest.LineSelection selectionFor(
+            List<ConvertPurchaseRequisitionRequest.LineSelection> selections,
+            int itemIndex, String materialTypeId) {
+        if (selections == null || selections.isEmpty()) return null;
+        ConvertPurchaseRequisitionRequest.LineSelection found = null;
+        for (ConvertPurchaseRequisitionRequest.LineSelection s : selections) {
+            if (s == null) continue;
+            boolean indexMatches = s.getItemIndex() == null || s.getItemIndex().equals(itemIndex);
+            if (!indexMatches) continue;
+            if (!materialTypeId.equals(s.getMaterialTypeId())) {
+                // An explicit index is a hard identity check. For the legacy
+                // frontend items[] shape, materialTypeId alone is accepted only
+                // when it identifies one line.
+                if (s.getItemIndex() == null) continue;
+                throw new BusinessException(400, "转单规格选择与请购物料不一致")
+                        .withCode("PURCHASE_REQUISITION_LINE_MISMATCH");
+            }
+            if (found != null) {
+                throw new BusinessException(400, "同一请购行不能重复选择采购包装规格")
+                        .withCode("PURCHASE_REQUISITION_LINE_DUPLICATE");
+            }
+            found = s;
+        }
+        if (found != null
+                && (found.getPurchasePackagingSpecId() == null
+                    || found.getPurchasePackagingSpecId().isBlank())
+                && (found.getSupplierMaterialId() == null
+                    || found.getSupplierMaterialId().isBlank())) {
+            return null;
+        }
+        return found;
     }
 
     private static String stringOrNull(Object v) {

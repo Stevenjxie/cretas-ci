@@ -183,6 +183,7 @@ public class QualityInspectionServiceImpl implements QualityInspectionService {
                 target.setInspectorId(inspection.getInspectorId());
                 target.setInspectionDate(inspection.getInspectionDate());
                 target.setSampleSize(inspection.getSampleSize());
+                target.setSampleUnit(inspection.getSampleUnit());
                 target.setPassCount(inspection.getPassCount());
                 target.setFailCount(inspection.getFailCount());
                 target.setPassRate(inspection.getPassRate());
@@ -326,12 +327,24 @@ public class QualityInspectionServiceImpl implements QualityInspectionService {
                 .findByIdAndFactoryIdForUpdate(factoryId, inspectionId)
                 .orElseThrow(() -> new EntityNotFoundException("QualityInspection", inspectionId));
         String previousResult = existing.getResult();
+        String incomingUnit = com.cretas.aims.service.quality.QualitySampleRules.normalizeUnit(inspection.getSampleUnit());
+        String effectiveUnit = incomingUnit != null ? incomingUnit : existing.getSampleUnit();
+        if (inspection.getSampleSize() != null) {
+            com.cretas.aims.service.quality.QualitySampleRules.validateAmount(inspection.getSampleSize(), "sampleSize", effectiveUnit);
+        }
+        if (inspection.getPassCount() != null) {
+            com.cretas.aims.service.quality.QualitySampleRules.validateAmount(inspection.getPassCount(), "passCount", effectiveUnit);
+        }
+        if (inspection.getFailCount() != null) {
+            com.cretas.aims.service.quality.QualitySampleRules.validateAmount(inspection.getFailCount(), "failCount", effectiveUnit);
+        }
 
         boolean dynamicSnapshot = existing.getCustomFields() != null
                 && "DYNAMIC_PRODUCT_BINDING".equals(existing.getCustomFields().get("standardBasis"));
-        if (dynamicSnapshot && (inspection.getResult() != null || inspection.getSampleSize() != null
+        if (dynamicSnapshot && !isPendingResult(previousResult)
+                && (inspection.getResult() != null || inspection.getSampleSize() != null
                 || inspection.getPassCount() != null || inspection.getFailCount() != null
-                || inspection.getPassRate() != null)) {
+                || inspection.getPassRate() != null || inspection.getSampleUnit() != null)) {
             throw new com.cretas.aims.exception.BusinessException(409,
                     "动态标准质检记录的判定字段不可修改，请通过重新质检产生新记录")
                     .withCode("QUALITY_INSPECTION_DECISION_IMMUTABLE")
@@ -355,6 +368,9 @@ public class QualityInspectionServiceImpl implements QualityInspectionService {
         }
         if (inspection.getSampleSize() != null) {
             existing.setSampleSize(inspection.getSampleSize());
+        }
+        if (inspection.getSampleUnit() != null) {
+            existing.setSampleUnit(incomingUnit);
         }
         if (inspection.getPassCount() != null) {
             existing.setPassCount(inspection.getPassCount());
@@ -420,7 +436,8 @@ public class QualityInspectionServiceImpl implements QualityInspectionService {
                 || numberChanged(incoming.getSampleSize(), existing.getSampleSize())
                 || numberChanged(incoming.getPassCount(), existing.getPassCount())
                 || numberChanged(incoming.getFailCount(), existing.getFailCount())
-                || numberChanged(incoming.getPassRate(), existing.getPassRate());
+                || numberChanged(incoming.getPassRate(), existing.getPassRate())
+                || (incoming.getSampleUnit() != null && !incoming.getSampleUnit().equalsIgnoreCase(existing.getSampleUnit()));
         boolean notesRewritten = incoming.getNotes() != null && existing.getNotes() != null
                 && !incoming.getNotes().startsWith(existing.getNotes());
         return decisionChanged || notesRewritten;

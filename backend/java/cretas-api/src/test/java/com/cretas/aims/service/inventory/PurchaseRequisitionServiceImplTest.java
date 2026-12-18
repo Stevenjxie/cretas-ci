@@ -2,10 +2,12 @@ package com.cretas.aims.service.inventory;
 
 import com.cretas.aims.dto.inventory.CreatePurchaseOrderRequest;
 import com.cretas.aims.dto.inventory.CreatePurchaseRequisitionRequest;
+import com.cretas.aims.dto.inventory.ConvertPurchaseRequisitionRequest;
 import com.cretas.aims.entity.enums.PurchaseOrderStatus;
 import com.cretas.aims.entity.enums.PurchaseRequisitionStatus;
 import com.cretas.aims.entity.inventory.PurchaseOrder;
 import com.cretas.aims.entity.inventory.PurchaseRequisition;
+import com.cretas.aims.entity.SupplierMaterialPurchaseSpec;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.inventory.PurchaseRequisitionRepository;
 import com.cretas.aims.service.inventory.impl.PurchaseRequisitionServiceImpl;
@@ -43,6 +45,8 @@ class PurchaseRequisitionServiceImplTest {
     @Mock private PurchaseService purchaseService;
     @Mock private com.cretas.aims.repository.UserRepository userRepository;
     @Mock private com.cretas.aims.repository.inventory.PurchaseRequisitionApprovalRecordRepository approvalRepo;
+    @Mock private com.cretas.aims.repository.SupplierMaterialPurchaseSpecRepository purchaseSpecRepo;
+    @Mock private com.cretas.aims.service.unit.UnitContractService unitContractService;
 
     private PurchaseRequisitionServiceImpl service;
 
@@ -55,7 +59,8 @@ class PurchaseRequisitionServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        service = new PurchaseRequisitionServiceImpl(repo, purchaseService, userRepository, approvalRepo);
+        service = new PurchaseRequisitionServiceImpl(repo, purchaseService, userRepository, approvalRepo,
+                purchaseSpecRepo, unitContractService);
     }
 
     private PurchaseRequisition buildPr(PurchaseRequisitionStatus status, String factoryId) {
@@ -333,6 +338,109 @@ class PurchaseRequisitionServiceImplTest {
             assertEquals("MAT-001", req.getItems().get(0).getMaterialTypeId());
             assertEquals(new BigDecimal("100"), req.getItems().get(0).getQuantity());
             assertEquals("kg", req.getItems().get(0).getUnit());
+        }
+
+        @Test
+        @DisplayName("转 PO 保留供应关系、采购包装规格及实际单位字段 ✓")
+        void preservesPurchasePackagingSelection() {
+            PurchaseRequisition pr = buildPr(PurchaseRequisitionStatus.APPROVED, FACTORY);
+            Map<String, Object> item = new HashMap<>(pr.getRequestedItems().get(0));
+            item.put("supplierMaterialId", "SM-001");
+            item.put("purchasePackagingSpecId", "PS-001");
+            item.put("materialPackagingSpecId", "MP-001");
+            item.put("quantityUnit", "箱");
+            item.put("priceUnit", "箱");
+            pr.setRequestedItems(List.of(item));
+            when(repo.findById(PR_ID)).thenReturn(Optional.of(pr));
+            when(repo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            PurchaseOrder newPo = new PurchaseOrder();
+            newPo.setId("PO-uuid-001");
+            when(purchaseService.createPurchaseOrder(eq(FACTORY), any(), eq(APPROVER_ID))).thenReturn(newPo);
+
+            service.convertToPO(FACTORY, PR_ID, APPROVER_ID, SUPPLIER_ID);
+
+            ArgumentCaptor<CreatePurchaseOrderRequest> captor =
+                    ArgumentCaptor.forClass(CreatePurchaseOrderRequest.class);
+            verify(purchaseService).createPurchaseOrder(eq(FACTORY), captor.capture(), eq(APPROVER_ID));
+            CreatePurchaseOrderRequest.PurchaseOrderItemDTO dto = captor.getValue().getItems().get(0);
+            assertEquals("SM-001", dto.getSupplierMaterialId());
+            assertEquals("PS-001", dto.getPurchasePackagingSpecId());
+            assertEquals("MP-001", dto.getMaterialPackagingSpecId());
+            assertEquals("箱", dto.getQuantityUnit());
+            assertEquals("箱", dto.getPriceUnit());
+        }
+
+        @Test
+        @DisplayName("真实转单请求按行号+物料选择规格，单位由服务端规格核算 ✓")
+        void appliesRequestLineSelectionAndServerUnit() {
+            PurchaseRequisition pr = buildPr(PurchaseRequisitionStatus.APPROVED, FACTORY);
+            Map<String, Object> approvedItem = new HashMap<>(pr.getRequestedItems().get(0));
+            approvedItem.put("unitPrice", new BigDecimal("100"));
+            approvedItem.put("priceUnit", "箱");
+            pr.setRequestedItems(List.of(approvedItem));
+            when(repo.findById(PR_ID)).thenReturn(Optional.of(pr));
+            when(repo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            SupplierMaterialPurchaseSpec spec = new SupplierMaterialPurchaseSpec();
+            spec.setId("PS-001");
+            spec.setFactoryId(FACTORY);
+            spec.setSupplierMaterialId("SM-001");
+            spec.setMaterialTypeId("MAT-001");
+            spec.setPurchasePackageUnit("箱");
+            spec.setInventoryBaseUnit("kg");
+            spec.setConversionFactor(new BigDecimal("10"));
+            spec.setActive(true);
+            when(unitContractService.areEquivalent(FACTORY, "kg", "kg")).thenReturn(true);
+            when(unitContractService.areEquivalent(FACTORY, "kg", "箱")).thenReturn(false);
+            when(unitContractService.areEquivalent(FACTORY, "箱", "箱")).thenReturn(true);
+            when(purchaseSpecRepo.findByIdAndFactoryId("PS-001", FACTORY)).thenReturn(Optional.of(spec));
+            PurchaseOrder newPo = new PurchaseOrder();
+            newPo.setId("PO-uuid-001");
+            when(purchaseService.createPurchaseOrder(eq(FACTORY), any(), eq(APPROVER_ID))).thenReturn(newPo);
+
+            ConvertPurchaseRequisitionRequest request = new ConvertPurchaseRequisitionRequest();
+            request.setSupplierId(SUPPLIER_ID);
+            ConvertPurchaseRequisitionRequest.LineSelection selection =
+                    new ConvertPurchaseRequisitionRequest.LineSelection();
+            selection.setItemIndex(0);
+            selection.setMaterialTypeId("MAT-001");
+            selection.setSupplierMaterialId("SM-001");
+            selection.setPurchasePackagingSpecId("PS-001");
+            request.setItemSelections(List.of(selection));
+
+            service.convertToPO(FACTORY, PR_ID, APPROVER_ID, request);
+
+            ArgumentCaptor<CreatePurchaseOrderRequest> captor =
+                    ArgumentCaptor.forClass(CreatePurchaseOrderRequest.class);
+            verify(purchaseService).createPurchaseOrder(eq(FACTORY), captor.capture(), eq(APPROVER_ID));
+            CreatePurchaseOrderRequest.PurchaseOrderItemDTO dto = captor.getValue().getItems().get(0);
+            assertEquals(0, dto.getQuantity().compareTo(new BigDecimal("10")), "数量按服务器包装换算为箱数");
+            assertEquals("箱", dto.getUnit(), "采购单位必须由服务器规格决定");
+            assertEquals("箱", dto.getQuantityUnit());
+            assertEquals(0, dto.getUnitPrice().compareTo(new BigDecimal("100")), "已按箱计价时不得重复乘包装系数");
+        }
+
+        @Test
+        @DisplayName("包装换算不整除时拒绝转单，不静默超采 ✓")
+        void rejectsNonExactPackageQuantity() {
+            PurchaseRequisition pr = buildPr(PurchaseRequisitionStatus.APPROVED, FACTORY);
+            when(repo.findById(PR_ID)).thenReturn(Optional.of(pr));
+            SupplierMaterialPurchaseSpec spec = new SupplierMaterialPurchaseSpec();
+            spec.setId("PS-001"); spec.setFactoryId(FACTORY); spec.setSupplierMaterialId("SM-001");
+            spec.setMaterialTypeId("MAT-001"); spec.setPurchasePackageUnit("箱");
+            spec.setInventoryBaseUnit("kg"); spec.setConversionFactor(new BigDecimal("3")); spec.setActive(true);
+            when(purchaseSpecRepo.findByIdAndFactoryId("PS-001", FACTORY)).thenReturn(Optional.of(spec));
+            when(unitContractService.areEquivalent(FACTORY, "kg", "kg")).thenReturn(true);
+            when(unitContractService.areEquivalent(FACTORY, "kg", "箱")).thenReturn(false);
+            ConvertPurchaseRequisitionRequest request = new ConvertPurchaseRequisitionRequest();
+            request.setSupplierId(SUPPLIER_ID);
+            ConvertPurchaseRequisitionRequest.LineSelection line = new ConvertPurchaseRequisitionRequest.LineSelection();
+            line.setItemIndex(0); line.setMaterialTypeId("MAT-001"); line.setPurchasePackagingSpecId("PS-001");
+            request.setItemSelections(List.of(line));
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> service.convertToPO(FACTORY, PR_ID, APPROVER_ID, request));
+            assertEquals("PURCHASE_REQUISITION_QUANTITY_NOT_EXACT", ex.getErrorCode());
+            verifyNoInteractions(purchaseService);
         }
 
         @Test

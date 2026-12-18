@@ -32,6 +32,8 @@ import { setProductDailyCapacity } from '@/api/scheduling';
 import { dailyCapacityBlockReason, saveDailyCapacityIfChanged } from './productDailyCapacity';
 import { reworkRatioBlockReason, reworkRatioRequestValue } from './productReworkRatio';
 
+const { t } = useT();
+
 // T137: 转换数 placeholder 动态显示实际单位名 ("1 筐 = ? 盒 填 20")
 const conversionPlaceholder = computed(() => {
   const l1 = (formData.level1Unit as string | undefined)?.trim();
@@ -81,8 +83,15 @@ const productExtendedFields = computed<FieldConfig[]>(() => [
       { label: '货到付款', value: 'COD' },
     ] },
   // ---- 库存采购 ----
-  { key: 'inventoryWarningThreshold', label: '库存预警值', type: 'decimal', group: '库存采购', precision: 2, order: 6 },
-  { key: 'minimumOrderQuantity', label: '起订量(MOQ)', type: 'decimal', group: '库存采购', precision: 2, order: 7 },
+  // 这两个数值与 SKU 的销售/库存基本单位同量纲；通过 suffix 明示单位，避免
+  // 用户填「10」时无法判断是 10 kg、10 袋还是 10 盒。单位仍由上方 SKU 基础规格维护，
+  // 不在同一表单里再造一个可能漂移的第二单位字段。
+  { key: 'inventoryWarningThreshold', label: '库存预警值', type: 'decimal', group: '库存采购', precision: 2,
+    suffix: formData.unit ? localizedUnit(formData.unit) : t('common.product_inventory.unit_not_set_sys1218'),
+    placeholder: t('common.product_inventory.select_unit_before_quantity_sys1218'), order: 6 },
+  { key: 'minimumOrderQuantity', label: '起订量(MOQ)', type: 'decimal', group: '库存采购', precision: 2,
+    suffix: formData.unit ? localizedUnit(formData.unit) : t('common.product_inventory.unit_not_set_sys1218'),
+    placeholder: t('common.product_inventory.select_unit_before_quantity_sys1218'), order: 7 },
 ]);
 import {
   getProductWorkProcessRecommendation,
@@ -188,13 +197,12 @@ const canEditMarginRedline = computed(() => permissionStore.canWrite('finance'))
 // 状态
 const loading = ref(false);
 const tableData = ref<ProductType[]>([]);
-const { t: fileText } = useT();
 const imagePreview = ref<InstanceType<typeof PrivateFilePreview>>();
 
 function openSkuImage(id: string) {
   if (!factoryId.value) return;
   const base = `/${encodeURIComponent(factoryId.value)}/product-types/${encodeURIComponent(id)}`;
-  void imagePreview.value?.open(fileText('common.attachmentlist.photo'), 'image',
+  void imagePreview.value?.open(t('common.attachmentlist.photo'), 'image',
     () => getBusinessFileUrl(`${base}/image/download-url`));
 }
 const pagination = ref({ page: 1, size: 10, total: 0 });
@@ -1877,7 +1885,7 @@ watch(aiProductDialogVisible, (visible) => {
         <el-table-column prop="imageUrl" label="图片" width="100" align="center">
           <template #default="{ row }">
             <el-button v-if="row.imageUrl && isOssStorageReference(row.imageUrl, factoryId)" link type="primary"
-              @click="openSkuImage(row.id)">{{ fileText('common.attachmentlist.photo') }}</el-button>
+              @click="openSkuImage(row.id)">{{ t('common.attachmentlist.photo') }}</el-button>
             <el-image
               v-else-if="row.imageUrl"
               :src="row.imageUrl"
@@ -2081,7 +2089,7 @@ watch(aiProductDialogVisible, (visible) => {
 
         <el-form-item label="备注" prop="notes">
           <el-input v-model="formData.notes" type="textarea" :rows="3" :readonly="notesMasked"
-            :placeholder="notesMasked ? fileText('production.product.notesMasked') : fileText('production.product.notesPlaceholder')" />
+            :placeholder="notesMasked ? t('production.product.notesMasked') : t('production.product.notesPlaceholder')" />
         </el-form-item>
 
         <el-form-item label="质检放行">
@@ -2171,7 +2179,7 @@ watch(aiProductDialogVisible, (visible) => {
             <el-form-item label="产品图片" prop="imageUrl">
               <el-input v-model="formData.imageUrl" placeholder="请输入图片URL" />
               <el-button v-if="formData.id && formData.imageUrl && isOssStorageReference(formData.imageUrl, factoryId)"
-                link type="primary" @click="openSkuImage(String(formData.id))">{{ fileText('common.attachmentlist.photo') }}</el-button>
+                link type="primary" @click="openSkuImage(String(formData.id))">{{ t('common.attachmentlist.photo') }}</el-button>
               <div v-else-if="formData.imageUrl && !isOssStorageReference(formData.imageUrl, factoryId)" class="image-preview">
                 <el-image :src="formData.imageUrl" fit="contain" style="width: 100px; height: 100px; margin-top: 8px;">
                   <template #error><div class="image-error">图片加载失败</div></template>
@@ -2214,6 +2222,13 @@ watch(aiProductDialogVisible, (visible) => {
             <!-- 库存采购 -->
             <template v-if="inventoryExtendedFields.length">
               <el-divider content-position="left">库存采购</el-divider>
+              <el-alert
+                :title="t('common.product_inventory.unit_hint_sys1218')"
+                type="info"
+                :closable="false"
+                show-icon
+                class="inventory-unit-hint"
+              />
               <DynamicEntityForm :fields="inventoryExtendedFields" :model-value="formData as TableRow"
                 @update:model-value="handleExtendedFormUpdate" :columns="2" label-width="120px" />
             </template>

@@ -29,13 +29,24 @@
       :latest-order-salesperson="latestOrderSalesperson"
     />
 
+    <nav class="customer-tab-groups" :aria-label="t('sales.customer_detail_groups.label')">
+      <button
+        v-for="group in TAB_GROUPS"
+        :key="group.key"
+        type="button"
+        class="customer-tab-group"
+        :class="{ active: activeGroup === group.key }"
+        :aria-current="activeGroup === group.key ? 'page' : undefined"
+        @click="selectGroup(group.key)"
+      >{{ group.label }}</button>
+    </nav>
     <CompatTabs
       v-model="activeTab"
       class="business-tabs"
       @tab-change="onTabChange"
     >
       <CompatTabPane
-        v-for="t in TAB_DEFS"
+        v-for="t in visibleTabDefs"
         :key="t.key"
         :name="t.key"
         :label="t.label"
@@ -103,6 +114,13 @@ const customerListTarget = computed(() => {
   const from = String(route.query.from || '');
   return /^\/sales\/customers(?:\?|$)/.test(from) ? from : '/sales/customers';
 });
+
+type CustomerTabGroup = 'contact' | 'documents' | 'other';
+const TAB_GROUPS: ReadonlyArray<{ key: CustomerTabGroup; label: string }> = [
+  { key: 'contact', label: t('sales.customer_detail_groups.contact') },
+  { key: 'documents', label: t('sales.customer_detail_groups.documents') },
+  { key: 'other', label: t('sales.customer_detail_groups.other') },
+];
 
 function goBackCustomerList(): void {
   if (window.history.state?.back === customerListTarget.value) {
@@ -193,6 +211,21 @@ const TAB_DEFS: TabDef[] = [
   { key: 'attachments', label: t('sales.customers_detail.label_41e9fdbcc044'),
     component: defineAsyncComponent(() => import('./detail/tabs/AttachmentsTab.vue')) },
 ];
+
+const TAB_GROUP_BY_KEY: Record<string, CustomerTabGroup> = {
+  tracking: 'contact', wechat: 'contact', call: 'contact', sms: 'contact', audio: 'contact', email: 'contact',
+  orders: 'documents', samples: 'documents', quotes: 'documents', products: 'documents', invoices: 'documents', payments: 'documents', returns: 'documents',
+  campaign: 'other', opportunity: 'other', itemStats: 'other', shipAddr: 'other', aftersales: 'other', priceMemory: 'other', salesUserHist: 'other', attachments: 'other',
+};
+const activeGroup = computed<CustomerTabGroup>(() => TAB_GROUP_BY_KEY[activeTab.value] || 'contact');
+const visibleTabDefs = computed(() => TAB_DEFS.filter((tab) => TAB_GROUP_BY_KEY[tab.key] === activeGroup.value));
+
+function selectGroup(group: CustomerTabGroup): void {
+  const firstTab = TAB_DEFS.find((tab) => TAB_GROUP_BY_KEY[tab.key] === group);
+  if (!firstTab) return;
+  activeTab.value = firstTab.key;
+  void router.replace({ query: { ...route.query, tab: firstTab.key } });
+}
 
 function onTabChange(key: string | number) {
   router.replace({
@@ -287,5 +320,27 @@ onMounted(async () => {
   background: var(--el-bg-color);
   padding: 16px;
   border-radius: 4px;
+}
+.customer-tab-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 4px;
+  border-bottom: 1px solid var(--el-border-color-light);
+}
+.customer-tab-group {
+  border: 0;
+  border-radius: 6px;
+  padding: 8px 16px;
+  color: var(--el-text-color-secondary);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+}
+.customer-tab-group:hover,
+.customer-tab-group.active {
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
 }
 </style>

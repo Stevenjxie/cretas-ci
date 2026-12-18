@@ -4,7 +4,8 @@ import { heldBatches, type HeldBatch } from '@/utils/finishedGoodsDisplay';
 import { useT } from '@/i18n-pilot/useT';
 import { quantityIsValid } from '@/views/procurement/orders/orderEntryValidation';
 import { salesTaxRateIsValid } from './salesOrderEntryFields';
-import { ref, computed, onMounted, nextTick } from 'vue';
+import { returnQuantityInSourceUnit, returnQuantityLimitInSelectedUnit, returnUnitOptions } from './salesReturnUnit';
+import { ref, computed, onMounted, nextTick, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
@@ -189,8 +190,8 @@ const deliveryDialogVisible = ref(false);
  */
 const highlightedDeliveryNumber = ref('');
 const deliveryIdempotencyKey = ref('');
-const deliveryForm = ref<{ deliveryAddress: string; logisticsCompany: string; trackingNumber: string; deliveryMethod: 'LOGISTICS' | 'SELF_DELIVERY' | 'SELF_PICKUP'; deliveryMode: 'FULL' | 'PARTIAL'; items: TableRow[] }>({
-  deliveryAddress: '', logisticsCompany: '', trackingNumber: '', deliveryMethod: 'LOGISTICS', deliveryMode: 'FULL', items: [],
+const deliveryForm = ref<{ deliveryAddress: string; logisticsCompany: string; logisticsCompanyOther: string; trackingNumber: string; deliveryMethod: 'LOGISTICS' | 'SELF_DELIVERY' | 'SELF_PICKUP'; deliveryMode: 'FULL' | 'PARTIAL'; items: TableRow[] }>({
+  deliveryAddress: '', logisticsCompany: '', logisticsCompanyOther: '', trackingNumber: '', deliveryMethod: 'LOGISTICS', deliveryMode: 'FULL', items: [],
 });
 const shipmentDialogVisible = ref(false);
 const shipmentParent = ref<TableRow | null>(null);
@@ -199,10 +200,29 @@ const shipmentForm = ref({
   plannedShipmentDate: toDateString(new Date()),
   deliveryMethod: 'LOGISTICS',
   logisticsCompany: '',
+  logisticsCompanyOther: '',
   trackingNumber: '',
   deliveryAddress: '',
   remark: '',
   items: [] as TableRow[],
+});
+
+// A carrier and tracking number only describe LOGISTICS delivery. Clear them
+// when the operator switches to self-delivery/pickup so a later submit cannot
+// carry stale transport metadata from the previous selection.
+watch(() => deliveryForm.value.deliveryMethod, (method) => {
+  if (method !== 'LOGISTICS') {
+    deliveryForm.value.logisticsCompany = '';
+    deliveryForm.value.logisticsCompanyOther = '';
+    deliveryForm.value.trackingNumber = '';
+  }
+});
+watch(() => shipmentForm.value.deliveryMethod, (method) => {
+  if (method !== 'LOGISTICS') {
+    shipmentForm.value.logisticsCompany = '';
+    shipmentForm.value.logisticsCompanyOther = '';
+    shipmentForm.value.trackingNumber = '';
+  }
 });
 
 // T-SHORT-SHIP (owner 2026-09-04 拍板): 短交结案 — 镜像采购侧「少收关闭」
@@ -325,6 +345,12 @@ const returnSubmitting = ref(false);
 type ReturnDialogItem = {
   productTypeId: string;
   itemName: string;
+  /** Unit used by the delivered sales line; the return quantity uses this unit. */
+  unit: string;
+  baseUnit?: string;
+  selectedUnit: string;
+  packagingSpecId?: string;
+  packagingFactor?: number;
   unitPrice?: number;
   maxQuantity: number; // delivered (cap for refund)
   selected: boolean;
@@ -526,6 +552,10 @@ const DELIVERY_METHOD_ITEMS = [
   { label: '自送', value: 'SELF_DELIVERY' },
   { label: '客户自提', value: 'SELF_PICKUP' },
 ];
+const LOGISTICS_COMPANY_ITEMS = [
+  { label: t('sales.orderDelivery.logisticsSf'), value: '顺丰' },
+  { label: t('sales.orderDelivery.otherCompany'), value: 'OTHER' },
+];
 const DELIVERY_MODE_ITEMS = [
   { label: '一次性全量发货（自动建一张全量子单）', value: 'FULL' },
   { label: '分批发货（后续逐批建子单）', value: 'PARTIAL' },
@@ -540,7 +570,7 @@ const PAYMENT_METHOD_ITEMS = [
 ];
 const RETURN_TYPE_ITEMS = [
   { label: '有货退回 (入成品仓不良品区 → 完成时 AR 冲减)', value: 'goods' },
-  { label: '无食物退款 (审批立即 AR 冲减, 无库存动作)', value: 'refund' },
+  { label: t('common.create_return.refund_without_goods_20261218'), value: 'refund' },
 ];
 const RETURN_REASON_ITEMS = [...RETURN_REASON_OPTIONS];
 // URadioGroup 不收布尔值: 用字符串选项桥接 returnForm.withGoods
@@ -681,6 +711,7 @@ const returnItemColumns: TableColumn<ReturnDialogItem>[] = [
   { id: 'selected', header: '' },
   { id: 'itemName', accessorFn: (r) => r.itemName || '—', header: '品名' },
   { id: 'maxQuantity', accessorFn: (r) => r.maxQuantity, header: '已发货', meta: R },
+  { id: 'unit', accessorFn: (r) => localizedUnit(String(r.selectedUnit || r.unit || '')), header: '退货单位' },
   { id: 'qty', header: '退货数量' },
   { id: 'reason', header: '行原因' },
 ];
@@ -1244,6 +1275,7 @@ function openDeliveryDialog() {
   deliveryForm.value = {
     deliveryAddress: address,
     logisticsCompany: '',
+    logisticsCompanyOther: '',
     trackingNumber: '',
     deliveryMethod: 'LOGISTICS',
     deliveryMode: 'FULL',
@@ -1289,6 +1321,11 @@ function openReturnDialog() {
       return {
         productTypeId: String(it.productTypeId || ''),
         itemName: String(it.productName || it.productTypeName || '-'),
+        unit: String(it.unit || ''),
+        baseUnit: it.packagingBaseUnit ? String(it.packagingBaseUnit) : undefined,
+        selectedUnit: String(it.unit || ''),
+        packagingSpecId: it.packagingSpecId ? String(it.packagingSpecId) : undefined,
+        packagingFactor: it.packagingFactor == null ? undefined : Number(it.packagingFactor),
         unitPrice: knownUnitPrice(it.unitPrice),
         maxQuantity: delivered, // can't refund more than delivered
         selected: delivered > 0,
@@ -1316,8 +1353,15 @@ async function handleCreateReturn() {
   }
   // Quantity caps: each row's quantity should not exceed maxQuantity (delivered).
   for (const it of selectedItems) {
-    if (it.maxQuantity > 0 && it.quantity > it.maxQuantity) {
-      ElMessage.warning(`${it.itemName} 退货数量超过已发货数量 (${it.maxQuantity})`);
+    const sourceQuantity = returnQuantityInSourceUnit(it.quantity, it.selectedUnit, {
+      sourceUnit: it.unit, baseUnit: it.baseUnit, packagingSpecId: it.packagingSpecId, packagingFactor: it.packagingFactor,
+    });
+    if (sourceQuantity == null) {
+      ElMessage.warning(`${it.itemName} ${t('sales.returnUnit.noConversion')}`);
+      return;
+    }
+    if (it.maxQuantity > 0 && sourceQuantity > it.maxQuantity + 0.000001) {
+      ElMessage.warning(`${it.itemName} 退货数量超过已发货数量 (${it.maxQuantity}${localizedUnit(it.unit)})`);
       return;
     }
   }
@@ -1336,7 +1380,11 @@ async function handleCreateReturn() {
       items: selectedItems.map((it) => ({
         productTypeId: it.productTypeId,
         itemName: it.itemName,
-        quantity: it.quantity,
+        // Java ReturnOrderItemDTO only accepts the source-order quantity shape;
+        // never send UI-only unit/packaging fields.
+        quantity: returnQuantityInSourceUnit(it.quantity, it.selectedUnit, {
+          sourceUnit: it.unit, baseUnit: it.baseUnit, packagingSpecId: it.packagingSpecId, packagingFactor: it.packagingFactor,
+        }),
         unitPrice: it.unitPrice,
         reason: it.reason,
       })),
@@ -1364,7 +1412,10 @@ async function handleCreateDelivery() {
     && filteredItems.some((item) => Math.abs(Number(item.deliveredQuantity) - Number(item.maxDeliverableQuantity)) > 0.000001)) {
     return ElMessage.warning('一次性全量发运的每一行数量必须等于全部剩余量');
   }
-  if (deliveryForm.value.deliveryMethod === 'LOGISTICS' && !deliveryForm.value.logisticsCompany.trim()) {
+  const logisticsCompany = deliveryForm.value.logisticsCompany === 'OTHER'
+    ? deliveryForm.value.logisticsCompanyOther.trim()
+    : deliveryForm.value.logisticsCompany.trim();
+  if (deliveryForm.value.deliveryMethod === 'LOGISTICS' && !logisticsCompany) {
     return ElMessage.warning('物流配送必须填写物流公司');
   }
   if (deliveryForm.value.deliveryMethod === 'LOGISTICS' && !deliveryForm.value.trackingNumber.trim()) {
@@ -1378,7 +1429,7 @@ async function handleCreateDelivery() {
       customerId: order.value?.customerId || '',
       deliveryDate: toDateString(new Date()),
       deliveryAddress: deliveryForm.value.deliveryAddress,
-      logisticsCompany: deliveryForm.value.logisticsCompany,
+      logisticsCompany,
       items: filteredItems.map((it) => withKnownUnitPrice(it)),
     });
     if (res.success) {
@@ -1396,7 +1447,7 @@ async function handleCreateDelivery() {
           masterItems: Array.isArray(master.items) ? master.items : [],
           plannedItems: filteredItems,
           deliveryMethod: deliveryForm.value.deliveryMethod,
-          logisticsCompany: deliveryForm.value.logisticsCompany,
+          logisticsCompany,
           trackingNumber: deliveryForm.value.trackingNumber,
           deliveryAddress: deliveryForm.value.deliveryAddress,
           onAllocationNotices: (notices) => { void promptAllocationNotices(notices, null); },
@@ -1454,6 +1505,7 @@ function openShipmentDialog(parent: TableRow) {
     plannedShipmentDate: toDateString(new Date()),
     deliveryMethod: 'LOGISTICS',
     logisticsCompany: '',
+    logisticsCompanyOther: '',
     trackingNumber: '',
     deliveryAddress: String(parent.deliveryAddress || ''),
     remark: '',
@@ -1468,7 +1520,10 @@ function openShipmentDialog(parent: TableRow) {
 
 async function handleCreateShipment() {
   if (submitting.value || !shipmentParent.value) return;
-  const validationError = shipmentValidationError(shipmentForm.value);
+  const logisticsCompany = shipmentForm.value.logisticsCompany === 'OTHER'
+    ? shipmentForm.value.logisticsCompanyOther.trim()
+    : shipmentForm.value.logisticsCompany.trim();
+  const validationError = shipmentValidationError({ ...shipmentForm.value, logisticsCompany });
   if (validationError) return ElMessage.warning(validationError);
   const items = shipmentForm.value.items.filter((item) => Number(item.quantity || 0) > 0);
   if (!shipmentForm.value.deliveryAddress.trim()) return ElMessage.warning('请填写子发运地址');
@@ -1481,7 +1536,7 @@ async function handleCreateShipment() {
       idempotencyKey: shipmentForm.value.idempotencyKey,
       plannedShipmentDate: shipmentForm.value.plannedShipmentDate,
       deliveryMethod: shipmentForm.value.deliveryMethod,
-      logisticsCompany: shipmentForm.value.logisticsCompany,
+      logisticsCompany,
       trackingNumber: shipmentForm.value.trackingNumber,
       deliveryAddress: shipmentForm.value.deliveryAddress,
       remark: shipmentForm.value.remark,
@@ -2810,7 +2865,10 @@ async function handleQuickPayFull() {
           <UFormField label="配送方式" required>
             <URadioGroup v-model="deliveryForm.deliveryMethod" orientation="horizontal" :items="DELIVERY_METHOD_ITEMS" />
           </UFormField>
-          <UFormField v-if="deliveryForm.deliveryMethod === 'LOGISTICS'" label="物流公司" required><UInput v-model="deliveryForm.logisticsCompany" placeholder="如：顺丰冷链" class="w-full" /></UFormField>
+          <UFormField v-if="deliveryForm.deliveryMethod === 'LOGISTICS'" label="物流公司" required>
+            <USelect v-model="deliveryForm.logisticsCompany" :items="LOGISTICS_COMPANY_ITEMS" :placeholder="t('sales.orderDelivery.chooseCarrier')" class="w-full" />
+            <UInput v-if="deliveryForm.logisticsCompany === 'OTHER'" v-model="deliveryForm.logisticsCompanyOther" :placeholder="t('sales.orderDelivery.enterCarrier')" class="w-full mt-2" />
+          </UFormField>
           <UFormField v-if="deliveryForm.deliveryMethod === 'LOGISTICS'" label="运单号" required><UInput v-model="deliveryForm.trackingNumber" placeholder="填写物流运单号" class="w-full" /></UFormField>
           <UFormField label="发货模式" required>
             <URadioGroup v-model="deliveryForm.deliveryMode" :items="DELIVERY_MODE_ITEMS" />
@@ -2849,7 +2907,10 @@ async function handleQuickPayFull() {
             <URadioGroup v-model="shipmentForm.deliveryMethod" orientation="horizontal" :items="DELIVERY_METHOD_ITEMS" />
           </UFormField>
           <div class="form-row">
-            <UFormField label="物流公司" :required="shipmentForm.deliveryMethod === 'LOGISTICS'"><UInput v-model="shipmentForm.logisticsCompany" :disabled="shipmentForm.deliveryMethod !== 'LOGISTICS'" class="w-full" /></UFormField>
+            <UFormField label="物流公司" :required="shipmentForm.deliveryMethod === 'LOGISTICS'">
+              <USelect v-model="shipmentForm.logisticsCompany" :items="LOGISTICS_COMPANY_ITEMS" :disabled="shipmentForm.deliveryMethod !== 'LOGISTICS'" :placeholder="t('sales.orderDelivery.chooseCarrier')" class="w-full" />
+              <UInput v-if="shipmentForm.deliveryMethod === 'LOGISTICS' && shipmentForm.logisticsCompany === 'OTHER'" v-model="shipmentForm.logisticsCompanyOther" :placeholder="t('sales.orderDelivery.enterCarrier')" class="w-full mt-2" />
+            </UFormField>
             <UFormField label="物流/运单号" :required="shipmentForm.deliveryMethod === 'LOGISTICS'"><UInput v-model="shipmentForm.trackingNumber" :disabled="shipmentForm.deliveryMethod !== 'LOGISTICS'" class="w-full" /></UFormField>
           </div>
           <UFormField label="发货地址" required><UInput v-model="shipmentForm.deliveryAddress" class="w-full" /></UFormField>
@@ -2965,7 +3026,11 @@ async function handleQuickPayFull() {
           <UTable :data="returnForm.items" :columns="returnItemColumns" class="cs-table">
             <template #selected-cell="{ row }"><UCheckbox v-model="row.original.selected" aria-label="选择该行退货" /></template>
             <template #qty-cell="{ row }">
-              <UInputNumber v-model="row.original.quantity" :min="0" :max="row.original.maxQuantity || undefined" :format-options="QTY3" :increment="false" :decrement="false" size="sm" class="w-32" :disabled="!row.original.selected" :step-snapping="false" />
+              <UInputNumber v-model="row.original.quantity" :min="0" :max="returnQuantityLimitInSelectedUnit(row.original.maxQuantity, row.original.selectedUnit, { sourceUnit: row.original.unit, baseUnit: row.original.baseUnit, packagingSpecId: row.original.packagingSpecId, packagingFactor: row.original.packagingFactor }) || undefined" :format-options="QTY3" :increment="false" :decrement="false" size="sm" class="w-32" :disabled="!row.original.selected" :step-snapping="false" />
+              <span class="return-unit">{{ localizedUnit(String(row.original.selectedUnit || row.original.unit || '')) || '—' }}</span>
+            </template>
+            <template #unit-cell="{ row }">
+              <USelect v-model="row.original.selectedUnit" :items="returnUnitOptions({ sourceUnit: row.original.unit, baseUnit: row.original.baseUnit, packagingSpecId: row.original.packagingSpecId, packagingFactor: row.original.packagingFactor })" :disabled="returnUnitOptions({ sourceUnit: row.original.unit, baseUnit: row.original.baseUnit, packagingSpecId: row.original.packagingSpecId, packagingFactor: row.original.packagingFactor }).length < 2" class="w-28" />
             </template>
             <template #reason-cell="{ row }">
               <UInput v-model="row.original.reason" size="sm" placeholder="(可选)" :maxlength="500" class="w-full" :disabled="!row.original.selected" />

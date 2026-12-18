@@ -30,6 +30,7 @@ import {
 } from '@/api/returnOrder';
 import { toDateString } from '@/utils/dateFormat';
 import { useT } from '@/i18n-pilot/useT';
+import { returnQuantityInSourceUnit, returnQuantityLimitInSelectedUnit, returnUnitOptions, type SalesReturnUnitSnapshot } from '@/views/sales/orders/salesReturnUnit';
 
 const { t } = useT();
 
@@ -47,6 +48,8 @@ interface ReturnSourceItem {
   maxQuantity: number;
   /** Inventory base unit supplied by purchase source normalization. */
   unit?: string;
+  unitOptions?: string[];
+  unitSnapshot?: SalesReturnUnitSnapshot;
   /** Batch (if known). */
   batchNumber?: string | null;
 }
@@ -81,6 +84,10 @@ interface DialogRow {
   unitPrice?: number | null;
   maxQuantity: number;
   unit?: string;
+  unitOptions: string[];
+  unitSnapshot?: SalesReturnUnitSnapshot;
+  selectedUnit: string;
+  lastUnit: string;
   batchNumber?: string | null;
   selected: boolean;
   quantity: number;
@@ -131,13 +138,28 @@ const rules = {
 // textarea 补充说明. reasonCategory !== 其他 时, reasonCategory 本身就是提交的 reason 文本;
 // 选"其他"时 form.reason 走独立 textarea (必填, 与原规则一致).
 const OTHER_REASON = '其他';
-const REASON_OPTIONS = [
-  { value: '客户验收不合格', get label() { return t('common.create_return.customer_rejected_d0ab255c8037'); } },
-  { value: '包装破损', get label() { return t('common.create_return.damaged_packaging_85038944458c'); } },
-  { value: '滞销退仓', get label() { return t('common.create_return.unsold_stock_4b3d86ab2ff7'); } },
-  { value: '质量问题', get label() { return t('common.create_return.quality_issue_0f22786cfc73'); } },
-  { value: OTHER_REASON, get label() { return t('common.create_return.other_d2909f1647e7'); } },
+function localizedReason(key: string, fallback: string): string {
+  const value = t(key);
+  // Keep the dialog usable while a newly introduced key is being integrated
+  // into the shared locale bundles (the key itself is never user-facing).
+  return value === key ? fallback : value;
+}
+const SALES_REASON_OPTIONS = [
+  { value: '客户验收不合格', get label() { return localizedReason('common.create_return.customer_rejected_d0ab255c8037', '客户验收不合格'); } },
+  { value: '包装破损', get label() { return localizedReason('common.create_return.damaged_packaging_85038944458c', '包装破损'); } },
+  { value: '滞销退仓', get label() { return localizedReason('common.create_return.unsold_stock_4b3d86ab2ff7', '滞销退仓'); } },
+  { value: '质量问题', get label() { return localizedReason('common.create_return.quality_issue_0f22786cfc73', '质量问题'); } },
+  { value: OTHER_REASON, get label() { return localizedReason('common.create_return.other_d2909f1647e7', OTHER_REASON); } },
 ] as const;
+// 采购退货是退回供应商；“客户验收不合格”会把责任方写反，不能复用销售原因。
+const PURCHASE_REASON_OPTIONS = [
+  { value: '我方验收不合格', get label() { return localizedReason('common.create_return.purchase_rejected_20261218', '我方验收不合格'); } },
+  { value: '供应商质量问题', get label() { return localizedReason('common.create_return.supplier_quality_20261218', '供应商质量问题'); } },
+  { value: '包装破损', get label() { return localizedReason('common.create_return.damaged_packaging_85038944458c', '包装破损'); } },
+  { value: '数量或规格不符', get label() { return localizedReason('common.create_return.purchase_mismatch_20261218', '数量或规格不符'); } },
+  { value: OTHER_REASON, get label() { return localizedReason('common.create_return.other_d2909f1647e7', OTHER_REASON); } },
+] as const;
+const reasonOptions = computed(() => isPurchaseReturn.value ? PURCHASE_REASON_OPTIONS : SALES_REASON_OPTIONS);
 function onReasonCategoryChange(val: string): void {
   if (val && val !== OTHER_REASON) {
     form.value.reason = val;
@@ -165,6 +187,9 @@ const menuPathLabel = computed(() =>
 
 const selectedRows = computed(() =>
   form.value.items.filter((i) => i.selected && i.quantity > 0),
+);
+const hasUnresolvedSalesUnit = computed(() =>
+  !isPurchaseReturn.value && form.value.items.some((item) => !item.unit?.trim()),
 );
 
 // fool-proof-design Rule 1: 逐行判断是否超出源单数量 — 供 :class 红框/红字 + 页面级提交禁用共用.
@@ -201,8 +226,14 @@ watch(
           productTypeId: it.productTypeId ?? null,
           itemName: it.itemName,
           unitPrice: it.unitPrice ?? null,
-          maxQuantity: it.maxQuantity,
+          maxQuantity: it.unitSnapshot
+            ? returnQuantityLimitInSelectedUnit(it.maxQuantity, it.unit || it.unitSnapshot.sourceUnit, it.unitSnapshot)
+            : it.maxQuantity,
           unit: it.unit,
+          unitOptions: it.unitOptions?.length ? it.unitOptions : (it.unit ? [it.unit] : []),
+          unitSnapshot: it.unitSnapshot,
+          selectedUnit: it.unit || '',
+          lastUnit: it.unit || '',
           batchNumber: it.batchNumber ?? null,
           // Default: all rows with positive max are pre-selected at full qty
           selected: it.maxQuantity > 0,
@@ -219,6 +250,22 @@ watch(
 function close(): void {
   if (submitting.value) return;
   emit('update:modelValue', false);
+}
+
+function onSalesUnitChange(row: DialogRow, previousUnit: string): void {
+  if (!row.unitSnapshot || !row.selectedUnit || row.selectedUnit === previousUnit) return;
+  const sourceMax = previousUnit === row.unitSnapshot.sourceUnit
+    ? row.maxQuantity
+    : returnQuantityInSourceUnit(row.maxQuantity, previousUnit, row.unitSnapshot);
+  if (sourceMax == null) return;
+  row.maxQuantity = returnQuantityLimitInSelectedUnit(sourceMax, row.selectedUnit, row.unitSnapshot);
+  const sourceQuantity = previousUnit === row.unitSnapshot.sourceUnit
+    ? row.quantity
+    : returnQuantityInSourceUnit(row.quantity, previousUnit, row.unitSnapshot);
+  row.quantity = sourceQuantity == null
+    ? row.maxQuantity
+    : Math.min(returnQuantityLimitInSelectedUnit(sourceQuantity, row.selectedUnit, row.unitSnapshot), row.maxQuantity);
+  row.lastUnit = row.selectedUnit;
 }
 
 async function handleSubmit(): Promise<void> {
@@ -254,7 +301,9 @@ async function handleSubmit(): Promise<void> {
         materialTypeId: it.materialTypeId || undefined,
         productTypeId: it.productTypeId || undefined,
         itemName: it.itemName,
-        quantity: it.quantity,
+        quantity: it.unitSnapshot && it.selectedUnit !== it.unitSnapshot.sourceUnit
+          ? (returnQuantityInSourceUnit(it.quantity, it.selectedUnit, it.unitSnapshot) ?? it.quantity)
+          : it.quantity,
         unitPrice: it.unitPrice ?? undefined,
         batchNumber: it.batchNumber || undefined,
         reason: it.reason || undefined,
@@ -331,7 +380,7 @@ async function handleSubmit(): Promise<void> {
             {{ isPurchaseReturn ? t('common.create_return.text_bcc76a74148b')
               : t('common.create_return.text_c13e37b8acbe') }}
           </el-radio>
-          <el-radio :value="false">{{ t('common.create_return.text_0887120ebf27') }}</el-radio>
+          <el-radio :value="false">{{ t('common.create_return.refund_without_goods_20261218') }}</el-radio>
         </el-radio-group>
         <div class="hint-text">
           <span v-if="form.withGoods && isPurchaseReturn">
@@ -363,7 +412,7 @@ async function handleSubmit(): Promise<void> {
               style="width: 100%"
               @change="onReasonCategoryChange"
             >
-              <el-option v-for="opt in REASON_OPTIONS" :key="opt.value" :label="opt.label" :value="opt.value" />
+              <el-option v-for="opt in reasonOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
             </el-select>
           </el-form-item>
         </el-col>
@@ -393,6 +442,15 @@ async function handleSubmit(): Promise<void> {
 
       <el-divider content-position="left">{{ t('common.create_return.text_4c97d2b42172') }}</el-divider>
 
+      <el-alert
+        v-if="hasUnresolvedSalesUnit"
+        type="warning"
+        show-icon
+        :closable="false"
+        :title="t('common.create_return.sales_unit_pending_20261218')"
+        style="margin-bottom: 12px"
+      />
+
       <el-table
         :data="form.items"
         border
@@ -411,8 +469,13 @@ async function handleSubmit(): Promise<void> {
         >
           <template #default="{ row }">{{ row.itemName }}</template>
         </el-table-column>
-        <el-table-column v-if="isPurchaseReturn" :label="t('common.create_return.text_95688379f417')" width="95">
-          <template #default="{ row }">{{ row.unit || '—' }}</template>
+        <el-table-column :label="t('common.create_return.text_95688379f417')" width="125">
+          <template #default="{ row }">
+            <el-select v-if="row.unitOptions.length > 1" v-model="row.selectedUnit" size="small" style="width: 110px" @change="() => onSalesUnitChange(row, row.lastUnit)">
+              <el-option v-for="unit in row.unitOptions" :key="unit" :label="unit" :value="unit" />
+            </el-select>
+            <span v-else>{{ row.selectedUnit || t('common.create_return.sales_unit_pending_short_20261218') }}</span>
+          </template>
         </el-table-column>
         <el-table-column :label="isPurchaseReturn ? t('common.create_return.text_56eb0ea57338') : t('common.create_return.text_e9ecf43da506')" width="110" align="right">
           <template #default="{ row }">{{ row.maxQuantity }}</template>

@@ -37,7 +37,15 @@ import {
   type RequisitionApprovalRecord,
   type PurchaseRequisition,
   type PurchaseRequisitionStatus,
+  type ConvertRequisitionLineSelection,
 } from '@/api/purchaseRequisition';
+import {
+  listSupplierMaterials,
+  listSupplierPurchaseSpecs,
+  type SupplierMaterialRelation,
+  type SupplierPurchaseSpec,
+} from '@/api/supplierManagement';
+import { localizedUnit } from '@/utils/localizedUnit';
 
 const route = useRoute();
 const router = useRouter();
@@ -170,6 +178,52 @@ const REJECT_REASONS: { code: string; label: string }[] = [
 // 转 PO dialog state
 const convertDialogVisible = ref(false);
 const convertSupplierId = ref<string>('');
+const convertSpecsLoading = ref(false);
+const convertSpecsLoadFailed = ref(false);
+const convertSpecsByLine = ref<Record<number, SupplierPurchaseSpec[]>>({});
+const convertSpecByLine = ref<Record<number, string>>({});
+const convertLinesReady = computed(() => !convertSpecsLoadFailed.value && !convertSpecsLoading.value && (requisition.value?.requestedItems || []).every((_, index) => {
+  const specs = convertSpecsByLine.value[index] || [];
+  return specs.length === 0 || Boolean(convertSpecByLine.value[index]);
+}));
+
+let convertRequest = 0;
+async function loadConvertSpecs() {
+  const request = ++convertRequest;
+  const factory = factoryId.value;
+  const supplier = convertSupplierId.value;
+  const source = requisition.value;
+  const current = () => request === convertRequest && factory === factoryId.value
+    && supplier === convertSupplierId.value && source === requisition.value;
+  convertSpecsByLine.value = {};
+  convertSpecByLine.value = {};
+  convertSpecsLoadFailed.value = false;
+  convertSpecsLoading.value = false;
+  if (!factory || !supplier || !source) return;
+  convertSpecsLoading.value = true;
+  try {
+    const relations = await listSupplierMaterials(factory, supplier);
+    if (!current()) return;
+    const byMaterial = new Map(relations.filter(r => r.active !== false)
+      .map((r: SupplierMaterialRelation) => [String(r.materialTypeId), r]));
+    const lines = await Promise.all((source.requestedItems || []).map(async item => {
+      const relation = byMaterial.get(String(item.materialTypeId));
+      if (!relation) return [];
+      return (await listSupplierPurchaseSpecs(factory, supplier, relation.id))
+        .filter(spec => spec.active !== false);
+    }));
+    if (!current()) return;
+    lines.forEach((specs, index) => {
+      convertSpecsByLine.value[index] = specs;
+      const preferred = specs.find(spec => spec.defaultSpec) || (specs.length === 1 ? specs[0] : undefined);
+      if (preferred) convertSpecByLine.value[index] = preferred.id;
+    });
+  } catch {
+    if (current()) convertSpecsLoadFailed.value = true;
+  } finally {
+    if (current()) convertSpecsLoading.value = false;
+  }
+}
 
 async function loadRequisition() {
   if (!factoryId.value || !requisitionId.value) return;
@@ -416,6 +470,7 @@ async function confirmReject() {
 
 function openConvertDialog() {
   convertDialogVisible.value = true;
+  void loadConvertSpecs();
 }
 
 async function confirmConvert() {
@@ -423,13 +478,25 @@ async function confirmConvert() {
     ElMessage.warning('请选择 PO 供应商');
     return;
   }
+  if (!convertLinesReady.value) {
+    ElMessage.warning(t('procurement.requisitions_detail.purchase_spec_required'));
+    return;
+  }
   if (!requisition.value || submitting.value) return;
   submitting.value = true;
   try {
+    const itemSelections: ConvertRequisitionLineSelection[] = (requisition.value.requestedItems || [])
+      .map((item, itemIndex) => ({
+        itemIndex,
+        materialTypeId: String(item.materialTypeId),
+        purchasePackagingSpecId: convertSpecByLine.value[itemIndex],
+      }))
+      .filter(selection => Boolean(selection.purchasePackagingSpecId));
     const res = await convertToPO(
       factoryId.value,
       requisition.value.id,
       convertSupplierId.value,
+      itemSelections,
     );
     if (res?.success && res.data) {
       ElMessage.success(`已转为采购订单 ${res.data.orderNumber}`);
@@ -775,6 +842,7 @@ function goBack() {
             placeholder="请选择 (整张 PO 走同一供应商)"
             filterable
             style="width: 100%"
+            @change="loadConvertSpecs"
           >
             <el-option
               v-for="s in suppliers"
@@ -784,6 +852,27 @@ function goBack() {
             />
           </el-select>
         </el-form-item>
+        <el-form-item :label="t('procurement.requisitions_detail.purchase_spec_label')">
+          <div v-loading="convertSpecsLoading" class="convert-spec-lines">
+            <div v-for="(item, index) in requisition.requestedItems" :key="index" class="convert-spec-line">
+              <span class="convert-spec-line__name">{{ item.materialName || item.materialTypeId }} · {{ item.quantity }}{{ localizedUnit(item.unit) }}</span>
+              <el-select
+                v-if="(convertSpecsByLine[index] || []).length"
+                v-model="convertSpecByLine[index]"
+                :placeholder="t('procurement.requisitions_detail.purchase_spec_placeholder')"
+                class="convert-spec-line__select"
+              >
+                <el-option
+                  v-for="spec in convertSpecsByLine[index]"
+                  :key="spec.id"
+                  :label="`${spec.name} · 1${localizedUnit(spec.purchasePackageUnit)}=${spec.factor}${localizedUnit(spec.inventoryBaseUnit)}`"
+                  :value="spec.id"
+                />
+              </el-select>
+              <span v-else class="convert-spec-line__fallback">{{ convertSpecsLoadFailed ? t('procurement.requisitions_detail.purchase_spec_load_failed') : t('procurement.requisitions_detail.purchase_spec_fallback') }}</span>
+            </div>
+          </div>
+        </el-form-item>
       </el-form>
       <div class="hint" style="margin-top: 8px">
         提示: 重复点击不会创建多张 PO (后端幂等). 如果已转过会直接返回已有 PO.
@@ -792,7 +881,7 @@ function goBack() {
         <el-button @click="convertDialogVisible = false">取消</el-button>
         <el-button
           type="primary"
-          :disabled="!convertSupplierId"
+          :disabled="!convertSupplierId || convertSpecsLoading || !convertLinesReady"
           :loading="submitting"
           @click="confirmConvert"
         >
@@ -847,6 +936,11 @@ function goBack() {
   gap: 8px;
   flex-wrap: wrap;
 }
+.convert-spec-lines { width: 100%; display: flex; flex-direction: column; gap: 8px; }
+.convert-spec-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.convert-spec-line__name { flex: 0 1 42%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.convert-spec-line__select { flex: 1; min-width: 0; }
+.convert-spec-line__fallback { color: #909399; font-size: 12px; }
 .reject-context {
   background: #f5f7fa;
   padding: 12px;

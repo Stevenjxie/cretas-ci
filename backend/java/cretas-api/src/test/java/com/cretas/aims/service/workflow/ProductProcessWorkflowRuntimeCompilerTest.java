@@ -95,6 +95,33 @@ class ProductProcessWorkflowRuntimeCompilerTest {
     }
 
     @Test
+    void compilesExplicitControlledReturnWithoutAllowingOrdinaryCycle() {
+        ProductProcessWorkflowDTO definition = linearWorkflow();
+        ProductProcessWorkflowDTO.Node cut = definition.getNodes().stream()
+                .filter(node -> "cut".equals(node.getId())).findFirst().orElseThrow();
+        ProductProcessWorkflowDTO.Node rework = definition.getNodes().stream()
+                .filter(node -> "semi".equals(node.getId())).findFirst().orElseThrow();
+        rework.getData().put("isRework", true);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> ports = (List<Map<String, Object>>) cut.getData().get("ports");
+        ports.add(port("cut-rework-in", "INPUT", "semi", "SEMI_FINISHED", "kg", 1));
+        definition.getEdges().add(edge("rework-cut", "semi", "output", "cut", "cut-rework-in"));
+
+        var compiled = compiler.compile(definition);
+        assertFalse(compiled.ports().stream().filter(p -> "cut-rework-in".equals(p.workflowPortId()))
+                .findFirst().orElseThrow().required());
+        assertTrue(compiled.ports().stream().filter(p -> "pack".equals(p.workflowNodeId())
+                && "INPUT".equals(p.direction()) && "semi".equals(p.materialNodeId()))
+                .findFirst().orElseThrow().required());
+        assertEquals(List.of("cut", "pack"), compiled.reportableTasks().stream()
+                .map(CompiledProductProcessWorkflow.CompiledTask::workflowNodeId).toList());
+
+        rework.getData().remove("isRework");
+        BusinessException error = assertThrows(BusinessException.class, () -> compiler.compile(definition));
+        assertEquals("PRODUCT_PROCESS_WORKFLOW_INVALID", error.getErrorCode());
+    }
+
+    @Test
     void compilesMixedRawAndExternalSemiInputWithRuntimeIdentity() {
         ProductProcessWorkflowDTO definition = linearWorkflow();
         definition.getNodes().add(material("external-semi", "SEMI_FINISHED", "SKU-EXTERNAL-SEMI", "kg"));

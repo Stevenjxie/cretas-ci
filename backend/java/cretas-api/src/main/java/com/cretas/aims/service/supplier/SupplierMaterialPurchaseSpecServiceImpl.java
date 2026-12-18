@@ -90,6 +90,25 @@ public class SupplierMaterialPurchaseSpecServiceImpl implements SupplierMaterial
         spec.setSupplierMaterialId(relationId);
         spec.setMaterialTypeId(material.getId());
         apply(factoryId, material, spec, request);
+        String name = spec.getName();
+        boolean activeNameExists = repository.findByFactoryIdAndSupplierMaterialIdAndActiveTrue(factoryId, relationId)
+                .stream().anyMatch(existing -> name.equals(existing.getName()));
+        if (activeNameExists) {
+            throw new BusinessException(409, "该供应关系下已存在同名采购包装规格").withHintTarget("name");
+        }
+        var archived = repository.findByIdentityIncludingArchived(factoryId, relationId, name);
+        if (archived.isPresent() && (archived.get().isDeleted()
+                || !Boolean.TRUE.equals(archived.get().getActive()))) {
+            SupplierMaterialPurchaseSpec restored = archived.get();
+            restored.restore();
+            restored.setActive(true);
+            restored.setFactoryId(factoryId);
+            restored.setSupplierMaterialId(relationId);
+            restored.setMaterialTypeId(material.getId());
+            apply(factoryId, material, restored, request);
+            enforceDefault(factoryId, relationId, restored);
+            return toDto(repository.saveAndFlush(restored));
+        }
         enforceDefault(factoryId, relationId, spec);
         return toDto(repository.saveAndFlush(spec));
     }

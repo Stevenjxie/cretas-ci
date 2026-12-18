@@ -828,9 +828,13 @@ textarea:focus-visible {
 }
 
 .business-list-table th.el-table__cell > .cell {
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
-  white-space: nowrap !important;
+  /* Keep the global header contract for list tables too; long Chinese and
+   * mixed English/number labels must remain discoverable. */
+  overflow: visible !important;
+  text-overflow: clip !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 .business-list-table .el-table__fixed-right {
