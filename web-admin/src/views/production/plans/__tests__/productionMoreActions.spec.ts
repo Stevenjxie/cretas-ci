@@ -1,4 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { mount } from '@vue/test-utils';
+import { defineComponent } from 'vue';
+import CompatDropdown from '@/components/compat/CompatDropdown.vue';
 import {
   hasProductionMoreCommand,
   planEditBlockedReason,
@@ -8,6 +13,26 @@ import {
   repinAuthorityBlockedReason,
   type ProductionMoreActionRow,
 } from '../productionMoreActions';
+
+it('renders the row More menu outside the fixed table cell', () => {
+  const source = readFileSync(resolve(import.meta.dirname, '../list.vue'), 'utf8').replace(/\r\n/g, '\n');
+  const command = source.indexOf('command="generate-transfer"');
+  expect(command).toBeGreaterThan(0);
+  const start = source.lastIndexOf('<CompatDropdown\n', command);
+  expect(start).toBeGreaterThan(0);
+  // Keep the actual props but omit TypeScript event handlers for Vue's runtime compiler.
+  const opening = source.slice(start, source.indexOf('<UButton', start))
+    .replace(/@[\w-]+="[^"]*"/g, '');
+  expect(opening).toContain('productionMoreCommands(row)');
+  const menu = defineComponent({ props: { portal: Boolean }, template: '<div />' });
+  const wrapper = mount({
+    components: { CompatDropdown },
+    template: opening + '</CompatDropdown>',
+    setup: () => ({ row: {}, canShowProductionActions: () => true, productionMoreCommands: () => ['generate-transfer'] }),
+  }, { global: { components: { UDropdownMenu: menu } } });
+  expect(wrapper.getComponent(menu).props('portal')).toBe(true);
+  wrapper.unmount();
+});
 
 // 「更多」下拉只在未完成状态出现 (canShowProductionActions → isUnfinishedStatus),
 // 所以真实能到达它的状态只有 PENDING / IN_PROGRESS。
