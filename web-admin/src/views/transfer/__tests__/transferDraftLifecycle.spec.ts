@@ -22,6 +22,8 @@ interface State {
   factoryNetworkOptions: { factoryId: string }[];
   sourceWarehouseOptions: { id: string }[];
   targetWarehouseOptions: { id: string }[];
+  handleSourceWarehouseChange: () => Promise<void>;
+  productionPlanMissingMaterials: string[];
   optionsFailed: boolean;
   retryDraftOptions: () => Promise<void>;
   submitCreate: () => Promise<void>;
@@ -36,7 +38,7 @@ beforeEach(() => {
   mocks.get.mockReset().mockImplementation(async (url: string) => ({ success: true, data: url.endsWith('/transfers') ? { content: [], totalElements: 0 } : [] }));
   mocks.post.mockReset();
 });
-async function app() {
+async function app(query = '') {
   const blank = defineComponent({ render: () => h('div', 'other') });
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/transfer/new', name: 'TransferCreate', component: Transfer },
@@ -44,7 +46,7 @@ async function app() {
     { path: '/transfer/:id', name: 'TransferDetail', component: blank },
     { path: '/other', component: blank },
   ] });
-  await router.push('/transfer/new'); await router.isReady();
+  await router.push('/transfer/new' + query); await router.isReady();
   const host = mount(defineComponent({ render: () => h(RouterView, null, {
     default: ({ Component, route }: { Component: ReturnType<typeof h>; route: { fullPath: string } }) => h(KeepAlive, null, [h(Component, { key: route.fullPath })]),
   }) }), { global: { plugins: [router], directives: { loading: () => {} }, stubs: { ...stubs, ElCard: true, ElEmpty: { props: ['description'], template: '<div>{{ description }}</div>' }, ElForm: Form, ElTable: defineComponent({ render: () => h('div') }) }, renderStubDefaultSlot: true } });
@@ -56,6 +58,54 @@ function fill(s: State) {
   Object.assign(s.form, { transferType: 'WAREHOUSE_TO_WAREHOUSE', targetFactoryId: 'LOCAL_A', sourceWarehouseId: 'S', targetWarehouseId: 'T', transferDate: '2026-09-11', expectedArrivalDate: '2026-09-12', remark: 'retain me', items: [{ itemType: 'RAW_MATERIAL', selectionCategory: 'MATERIAL:原料', selectedItemId: 'M', materialTypeId: 'M', itemName: '原料', quantity: 3, unit: 'kg' }] });
 }
 describe('cached transfer draft lifecycle', () => {
+  it('loads both warehouse selectors for a plan even when its factory is already selected', async () => {
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/factory/warehouses')) return { success: true, data: [{ id: 'RAW' }, { id: 'WORK' }] };
+      if (url.endsWith('/factories/network')) return { success: true, data: [{ factoryId: 'LOCAL_A' }] };
+      return { success: true, data: [] };
+    });
+    const { state } = await app('?productionPlanId=P');
+    const s = state();
+    expect(s.form.targetFactoryId).toBe('LOCAL_A');
+    expect(s.targetWarehouseOptions.map(w => w.id)).toEqual(['RAW', 'WORK']);
+    expect(s.form.targetWarehouseId).toBe('');
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+
+  it('restores BOM demand after category selection and clears unavailable lines on warehouse change', async () => {
+    let stocked = true;
+    let packaged = false;
+    mocks.get.mockImplementation(async (url: string) => {
+      const data = url.endsWith('/production-plans/P') ? { productTypeId: 'SKU', plannedQuantity: 1000 }
+        : url.endsWith('/bom/tree/SKU') ? { root: { children: [
+          { leaf: true, typeId: 'M', name: '测试包装', requiredQuantity: 1000, unit: '个' },
+        ] } }
+        : url.endsWith('/material-packaging/by-material/M') && packaged ? { packagingSpecs: [
+          { id: 'CASE', baseUnit: '个', packageUnit: '箱', conversionFactor: 10 },
+        ] }
+        : url.endsWith('/inventory/by-warehouse') ? { materials: stocked ? [
+          { materialTypeId: 'M', materialName: '测试包装', materialMainCategory: '包材', currentQuantity: 7792, unit: '个' },
+        ] : [] }
+        : [];
+      return { success: true, data };
+    });
+    const { state } = await app('?productionPlanId=P');
+    const s = state();
+    s.form.sourceWarehouseId = 'RAW';
+    await s.handleSourceWarehouseChange();
+    expect(s.form.items[0]).toMatchObject({ materialTypeId: 'M', quantity: 1000, unit: '个' });
+    stocked = false;
+    s.form.sourceWarehouseId = 'EMPTY';
+    await s.handleSourceWarehouseChange();
+    expect(s.form.items).toEqual([]);
+    expect(s.productionPlanMissingMaterials).toEqual(['测试包装']);
+    stocked = packaged = true;
+    s.form.sourceWarehouseId = 'RAW';
+    await s.handleSourceWarehouseChange();
+    expect(s.productionPlanMissingMaterials).toEqual([]);
+    expect(s.form.items[0]).toMatchObject({ quantity: 100, unit: '箱', _packageFactor: 10 });
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
   it('keeps the list available and blocks the draft route for an inventory writer without stock read', async () => {
     mocks.canRead.mockReturnValue(false);
     const { router, host } = await app();
