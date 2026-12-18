@@ -49,6 +49,47 @@ async def test_production_headline_reports_units_left_for_details(monkeypatch, l
     assert remaining not in two_units.answer
 
 
+@pytest.mark.parametrize("locale", ["zh-CN", "en-US", "it-IT"])
+def test_multi_unit_summary_keeps_full_product_names_in_rankings_only(locale):
+    day = date(2026, 11, 18)
+    product = "Ravioli con verza 300x18（菜肉饺子 300g×18）"
+    rows = tuple(
+        ProductionRow(day, str(i), sku, name, unit, Decimal(qty), Decimal(qty), Decimal(0))
+        for i, (sku, name, unit, qty) in enumerate([
+            ("A", product, "kg", 120), ("A", product, "箱", 12),
+            ("B", "Gnocchi", "kg", 45), ("B", "Gnocchi", "箱", 9),
+        ])
+    )
+    result = production_answer(
+        ProductionSnapshot(NATIVE_SOURCE, rows), (day, day), locale, datetime(2026, 11, 19, tzinfo=timezone.utc),
+    )
+    headline = result.answer.splitlines()[0]
+    cases = {"zh-CN": "箱", "en-US": "cases", "it-IT": "cartoni"}[locale]
+    assert f"165 kg / 21 {cases}" in headline
+    assert "Ravioli" not in headline and "120 " not in headline
+    assert result.answer.count(product) == 2 and "…" not in result.answer
+    assert f"{product} · 120 kg" in result.answer
+    assert f"{product} · 12 {cases}" in result.answer
+    assert grounded_quantities(result.prose, result.expected, locale)
+
+
+def test_single_unit_ranking_preserves_long_name_and_bounds_extreme_input():
+    day = date(2026, 11, 18)
+    name = "Ravioli con verza 300x18（菜肉饺子 300g×18）"
+    for product in (name, "X" * 1600):
+        row = ProductionRow(day, "1", "A", product, "kg", Decimal(12), Decimal(12), Decimal(0))
+        result = production_answer(
+            ProductionSnapshot(NATIVE_SOURCE, (row,)), (day, day), "zh-CN", datetime(2026, 11, 19, tzinfo=timezone.utc),
+        )
+        assert len(result.answer) <= 1500 and "…" not in result.answer
+        assert "12 kg" in result.answer.splitlines()[0]
+        if product == name:
+            assert f"{name} · 12 kg" in result.answer
+        else:
+            assert "正文未列出另外 1 种单位的明细" in result.answer
+        assert grounded_quantities(result.prose, result.expected, "zh-CN")
+
+
 def test_narrative_length_limit_keeps_complete_unit_sections():
     day = date(2026, 11, 18)
     rows = tuple(
