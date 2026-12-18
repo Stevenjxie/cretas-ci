@@ -191,6 +191,7 @@ class ReportReversalMaterializationPostgresContractTest {
         registry.add("spring.jpa.properties.hibernate.dialect", () -> "org.hibernate.dialect.PostgreSQLDialect");
     }
 
+    @MockBean com.cretas.aims.service.production.CompletionInspectionGuard completionInspectionGuard;
     @MockBean ProductionPlanMapper planMapper;
     @MockBean SchedulingService schedulingService;
     @MockBean ExcelUtil excelUtil;
