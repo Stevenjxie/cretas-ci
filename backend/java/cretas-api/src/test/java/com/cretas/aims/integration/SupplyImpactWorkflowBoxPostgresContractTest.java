@@ -208,6 +208,7 @@ class SupplyImpactWorkflowBoxPostgresContractTest {
         return DisposablePostgresTargetGuard.requireSafeUrl(System.getenv("CRETAS_WORKFLOW_PG_URL"));
     }
 
+    @MockBean com.cretas.aims.service.production.CompletionInspectionGuard completionInspectionGuard;
     @MockBean ProductionPlanMapper planMapper;
     @MockBean SchedulingService schedulingService;
     @MockBean ExcelUtil excelUtil;

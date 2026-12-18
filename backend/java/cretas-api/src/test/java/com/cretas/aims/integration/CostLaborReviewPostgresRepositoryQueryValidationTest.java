@@ -246,6 +246,7 @@ class CostLaborReviewPostgresRepositoryQueryValidationTest {
     @Autowired ProductionPlanService planService;
     @Autowired OperationLogService auditService;
     @Autowired AccountingPeriodRepository accountingPeriods;
+    @MockBean com.cretas.aims.service.production.CompletionInspectionGuard completionInspectionGuard;
     @MockBean ProcessSecretAccessService secretAccess;
     @MockBean ProcessSecretAggregateExclusions secretExclusions;
     @MockBean BusinessRowScope rowScope;

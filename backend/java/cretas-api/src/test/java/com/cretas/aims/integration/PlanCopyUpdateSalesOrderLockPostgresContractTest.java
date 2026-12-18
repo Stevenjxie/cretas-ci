@@ -180,6 +180,7 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
     }
 
     // 真 mapper (上面 @Import): updateEntity 的整行写回正是「旧对象盖掉已取消」要验的路径
+    @MockBean com.cretas.aims.service.production.CompletionInspectionGuard completionInspectionGuard;
     @MockBean SchedulingService schedulingService;
     @MockBean ExcelUtil excelUtil;
     @MockBean InventoryLowStockEventPublisher lowStockEvents;
