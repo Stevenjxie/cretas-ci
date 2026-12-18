@@ -2,6 +2,7 @@ package com.cretas.aims.service.gate;
 
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.enums.MaterialBatchStatus;
+import com.cretas.aims.util.InventoryExpiry;
 
 import java.util.Optional;
 
@@ -23,7 +24,7 @@ public final class MaterialBatchStateGate {
         if (batch != null && batch.getStatus() == MaterialBatchStatus.EXPIRED) {
             return;
         }
-        assertUsable(batch);
+        assertStatusUsable(batch);
     }
 
     /** 过账 (小结 / 结单) 用的提示: 能走到过账, 说明报工录入时这批还能用, 是录入之后才被判不合格或扣留的。 */
@@ -44,6 +45,18 @@ public final class MaterialBatchStateGate {
     }
 
     public static void assertUsable(MaterialBatch batch) {
+        assertStatusUsable(batch);
+        if (batch != null && InventoryExpiry.isExpired(batch.getExpireDate(), InventoryExpiry.today())) {
+            MaterialBatchStatus expired = MaterialBatchStatus.EXPIRED;
+            throw new com.cretas.aims.exception.BusinessException(409,
+                    (batch.getBatchNumber() != null ? batch.getBatchNumber() + " " : "") + expired.productionBlockedMessage())
+                    .withCode("MATERIAL_BATCH_EXPIRED")
+                    .withHint(expired.productionBlockedHint())
+                    .withDiagnosis(diagnoseStatus(batch, expired));
+        }
+    }
+
+    private static void assertStatusUsable(MaterialBatch batch) {
         MaterialBatchStatus st = batch == null ? null : batch.getStatus();
         if (st != null && st.blocksProduction()) {
             throw new com.cretas.aims.exception.BusinessException(409,
@@ -56,18 +69,25 @@ public final class MaterialBatchStateGate {
 
     public static Optional<GateDiagnosis> diagnose(MaterialBatch batch) {
         MaterialBatchStatus st = batch == null ? null : batch.getStatus();
-        if (st == null || !st.blocksProduction()) {
-            return Optional.empty();
+        if (st != null && st.blocksProduction()) {
+            return Optional.of(diagnoseStatus(batch, st));
         }
+        if (batch != null && InventoryExpiry.isExpired(batch.getExpireDate(), InventoryExpiry.today())) {
+            return Optional.of(diagnoseStatus(batch, MaterialBatchStatus.EXPIRED));
+        }
+        return Optional.empty();
+    }
+
+    private static GateDiagnosis diagnoseStatus(MaterialBatch batch, MaterialBatchStatus st) {
         boolean inspecting = st == MaterialBatchStatus.INSPECTING;
         boolean expired = st == MaterialBatchStatus.EXPIRED;
-        return Optional.of(GateDiagnosis.of(GateId.MATERIAL_BATCH_STATE, "MATERIAL_BATCH_" + st.name(),
+        return GateDiagnosis.of(GateId.MATERIAL_BATCH_STATE, "MATERIAL_BATCH_" + st.name(),
                         "BATCH", batch.getBatchNumber())
                 .cause(st.getDisplayName())
                 .resolve(inspecting ? "去「质检放行」页放行原料批次 " + batch.getBatchNumber()
                                 : expired ? "该批已过期需处置 (报废/退货), 改选未过期批次"
                                 : "该批" + st.getDisplayName() + ", 改选可用批次",
                         inspecting ? GateRoutes.QC_RELEASE : null)
-                .build());
+                .build();
     }
 }

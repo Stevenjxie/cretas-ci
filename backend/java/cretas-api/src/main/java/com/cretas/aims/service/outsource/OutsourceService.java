@@ -441,6 +441,7 @@ public class OutsourceService {
             throw bad(409, String.format("批次 %s 已被占用或在委外厂, 不能发出", src.getBatchNumber()),
                     "OUTSOURCE_ISSUE_BATCH_NOT_USABLE", src.getId());
         }
+        com.cretas.aims.service.gate.MaterialBatchStateGate.assertUsable(src);
     }
 
     /** 退料: 委外仓批次 → 它的原批次 (发料的精确逆操作)。 */
@@ -460,6 +461,7 @@ public class OutsourceService {
         String requestId = trimToNull(req.clientRequestId());
         for (BatchQuantity it : items) {
             MaterialBatch os = lockOutsourceBatch(factoryId, line, it.batchId());
+            com.cretas.aims.service.gate.MaterialBatchStateGate.assertReportable(os);
             BigDecimal q = it.quantity();
             assertWithinBalance(os, q, "退料");
             OutsourceMovement issue = movementRepository.findByFactoryIdAndLineIdOrderByCreatedAtAsc(line.getFactoryId(), line.getId()).stream()
@@ -605,6 +607,7 @@ public class OutsourceService {
                             "OUTSOURCE_CONSUMPTION_DUPLICATED", c.batchId());
                 }
                 MaterialBatch os = lockOutsourceBatch(factoryId, line, c.batchId());
+                com.cretas.aims.service.gate.MaterialBatchStateGate.assertReportable(os);
                 assertWithinBalance(os, c.quantity(), "耗用");
                 consumedBatches.add(os);
                 consumedQty.add(c.quantity());
@@ -1353,6 +1356,7 @@ public class OutsourceService {
         String requestId = trimToNull(req.clientRequestId());
         for (BatchQuantity it : items) {
             MaterialBatch os = lockOutsourceBatch(factoryId, line, it.batchId());
+            com.cretas.aims.service.gate.MaterialBatchStateGate.assertReportable(os);
             assertWithinBalance(os, it.quantity(), "损耗");
             consumeOutsourceBatch(os, it.quantity());
             writeConsumption(factoryId, os, it.quantity(), SOURCE_LOSS, "委外损耗 " + order.getOrderNo() + ": " + reason, userId);
@@ -1914,7 +1918,7 @@ public class OutsourceService {
     private void consumeOutsourceBatch(MaterialBatch os, BigDecimal q) {
         os.setUsedQuantity(nz(os.getUsedQuantity()).add(q));
         if (os.getCurrentQuantity().signum() <= 0) {
-            os.setStatus(MaterialBatchStatus.DEPLETED);
+            os.setStatus(MaterialBatchStatus.whenExhausted(os.getStatus(), MaterialBatchStatus.DEPLETED));
         }
         materialBatchRepository.save(os);
     }
