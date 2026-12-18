@@ -312,6 +312,8 @@ jobs:
         with:
           python-version: '3.12'
 
+      # AccountSecurityPostgresContractTest runs here via NIGHTLY_PG_TESTS.
+      # A separate Maven call would duplicate its report and break shard accounting.
       - name: Run switch-gated PostgreSQL classes
         id: pg-suite
         working-directory: backend/java/cretas-api
