@@ -94,16 +94,41 @@ def test_offline_maintenance_is_narrow_and_resets(repo, monkeypatch):
     monkeypatch.setattr("sqlalchemy.orm.sessionmaker", lambda **kw: lambda: session)
     with tracking_sync_maintenance():
         assert ctx.get_cross_tenant_reason() is None
-        with repo.get_session() as tracking:
-            assert tracking.execute.call_args.args[1] == {"scope": "__platform__", "platform": "on"}
+        repo.get_all_tracking_records()
+        tracking = repo.SessionLocal.return_value
+        assert tracking.execute.call_args.args[1] == {"scope": "__platform__", "platform": "on"}
+        tracking.query.assert_called_once()
         for factory in ("A", "B"):
             data_sync._persist_to_db("unused", factory, [], [], [])
             assert session.execute.call_args.args[1] == {"scope": factory, "platform": "off"}
     with pytest.raises(ctx.TenantContextMissingError):
         data_sync._persist_to_db("unused", "A", [], [], [])
     with pytest.raises(ctx.TenantContextMissingError):
+        repo.get_all_tracking_records()
+    with pytest.raises(ctx.TenantContextMissingError):
         with repo.get_session():
             pass
+
+
+@pytest.mark.parametrize("method,args", [
+    ("get_session", ()),
+    ("get_cost_summary", ()),
+    ("get_camera_topology", ()),
+    ("get_current_scene_understanding", ("camera",)),
+])
+def test_maintenance_denies_unrelated_operations(repo, method, args):
+    from smartbi.database.factory_scope import tracking_sync_maintenance
+
+    with tracking_sync_maintenance(), pytest.raises(ctx.TenantContextMissingError):
+        if method == "get_session":
+            with repo.get_session():
+                pass
+        else:
+            getattr(repo, method)(*args)
+    session = repo.SessionLocal.return_value
+    session.execute.assert_not_called()
+    session.query.assert_not_called()
+    session.rollback.assert_called_once()
 
 
 def test_reject_before_thread_dispatch(monkeypatch):

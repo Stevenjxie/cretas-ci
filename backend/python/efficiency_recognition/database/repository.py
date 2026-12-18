@@ -13,7 +13,8 @@ from typing import Dict, List, Optional, Any
 from contextlib import contextmanager
 from urllib.parse import quote
 
-from smartbi.database.factory_scope import bind_tracking
+from smartbi import tenant_ctx
+from smartbi.database.factory_scope import bind_factory, bind_tracking
 
 logger = logging.getLogger(__name__)
 
@@ -124,15 +125,21 @@ class EfficiencyRepository:
             Base.metadata.create_all(bind=self.engine)
             logger.info("Efficiency recognition tables initialized")
 
-    @contextmanager
     def get_session(self):
-        """Get database session context manager."""
+        """General sessions always require a real factory."""
+        return self._session(tracking=False)
+
+    @contextmanager
+    def _session(self, *, tracking: bool):
         if not self._use_database or not self.SessionLocal:
             raise RuntimeError("Database not available")
 
         session = self.SessionLocal()
         try:
-            bind_tracking(session)
+            if tracking:
+                bind_tracking(session)
+            else:
+                bind_factory(session, tenant_ctx.get_factory_id())
             yield session
             session.commit()
         except Exception:
@@ -159,7 +166,7 @@ class EfficiencyRepository:
     ) -> str:
         """Save or update tracking feature."""
         if self._use_database:
-            with self.get_session() as session:
+            with self._session(tracking=True) as session:
                 existing = session.query(WorkerTrackingFeature).filter_by(tracking_id=tracking_id).first()
 
                 if existing:
@@ -233,7 +240,7 @@ class EfficiencyRepository:
     ):
         """Save trajectory point."""
         if self._use_database:
-            with self.get_session() as session:
+            with self._session(tracking=True) as session:
                 point = WorkerTrajectory(
                     id=str(uuid.uuid4()),
                     factory_id=factory_id,
@@ -259,7 +266,7 @@ class EfficiencyRepository:
     def get_tracking_record(self, tracking_id: str) -> Optional[Dict]:
         """Get tracking record by ID."""
         if self._use_database:
-            with self.get_session() as session:
+            with self._session(tracking=True) as session:
                 record = session.query(WorkerTrackingFeature).filter_by(tracking_id=tracking_id).first()
                 return record.to_dict() if record else None
         else:
@@ -275,7 +282,7 @@ class EfficiencyRepository:
         cutoff_time = datetime.utcnow() - timedelta(seconds=time_window_seconds)
 
         if self._use_database:
-            with self.get_session() as session:
+            with self._session(tracking=True) as session:
                 query = session.query(WorkerTrackingFeature).filter(
                     WorkerTrackingFeature.last_seen_time >= cutoff_time,
                     WorkerTrackingFeature.deleted_at.is_(None)
@@ -294,7 +301,7 @@ class EfficiencyRepository:
     def get_all_tracking_records(self, factory_id: Optional[str] = None) -> List[Dict]:
         """Get all tracking records."""
         if self._use_database:
-            with self.get_session() as session:
+            with self._session(tracking=True) as session:
                 query = session.query(WorkerTrackingFeature).filter(
                     WorkerTrackingFeature.deleted_at.is_(None)
                 )
@@ -307,7 +314,7 @@ class EfficiencyRepository:
     def link_tracking_to_worker(self, tracking_id: str, worker_id: int) -> bool:
         """Link tracking record to system worker."""
         if self._use_database:
-            with self.get_session() as session:
+            with self._session(tracking=True) as session:
                 record = session.query(WorkerTrackingFeature).filter_by(tracking_id=tracking_id).first()
                 if record:
                     record.worker_id = worker_id
@@ -322,7 +329,7 @@ class EfficiencyRepository:
     def get_trajectory(self, tracking_id: str) -> List[Dict]:
         """Get trajectory for tracking ID."""
         if self._use_database:
-            with self.get_session() as session:
+            with self._session(tracking=True) as session:
                 points = session.query(WorkerTrajectory).filter_by(
                     tracking_id=tracking_id
                 ).order_by(WorkerTrajectory.enter_time).all()
@@ -336,7 +343,7 @@ class EfficiencyRepository:
         active_threshold = now - timedelta(minutes=30)
 
         if self._use_database:
-            with self.get_session() as session:
+            with self._session(tracking=True) as session:
                 query = session.query(WorkerTrackingFeature).filter(
                     WorkerTrackingFeature.deleted_at.is_(None)
                 )
