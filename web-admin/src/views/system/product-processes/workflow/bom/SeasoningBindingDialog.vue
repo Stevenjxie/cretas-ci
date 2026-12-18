@@ -312,7 +312,7 @@ async function refreshSelectedMaterialPrice() {
   <el-drawer
     :model-value="modelValue"
     :title="binding ? '编辑工序调料' : '添加工序调料'"
-    size="560px"
+    size="min(560px, 100vw)"
     direction="rtl"
     append-to-body
     @close="close"
@@ -392,7 +392,7 @@ async function refreshSelectedMaterialPrice() {
               :precision="4"
               :controls="false"
             />
-            <span class="dosage-contract__unit" data-testid="seasoning-dosage-unit">
+            <span v-if="selectedMaterialUnit" class="dosage-contract__unit" data-testid="seasoning-dosage-unit">
               {{ materialUnitLoading ? '读取中…' : `${i18n.global.t('production.workflow_seasoning.archive_unit_prefix')}${businessUnitLabel(dosageUnit)}` }}
             </span>
           </div>
@@ -474,13 +474,13 @@ async function refreshSelectedMaterialPrice() {
 <style scoped>
 .form-tip { margin-top: 4px; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.4; }
 .suffix { margin-left: 6px; }
-.dosage-contract { display: grid; grid-template-columns: minmax(180px, 1fr) auto minmax(190px, 1fr); align-items: center; gap: 10px; width: 100%; padding: 12px; border: 1px solid var(--el-border-color-lighter); border-radius: 8px; background: var(--el-fill-color-light); }
-.dosage-contract__basis { display: grid; gap: 3px; }
+.dosage-contract { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; width: 100%; padding: 12px; border: 1px solid var(--el-border-color-lighter); border-radius: 8px; background: var(--el-fill-color-light); }
+.dosage-contract__basis { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
 .dosage-contract__eyebrow { color: var(--el-text-color-secondary); font-size: 12px; }
 .dosage-contract__arrow { color: var(--el-text-color-secondary); font-size: 12px; white-space: nowrap; }
-.dosage-contract__input { display: flex; align-items: center; gap: 8px; }
-.dosage-contract__input :deep(.el-input-number) { width: 130px; }
-.dosage-contract__unit { min-width: 52px; color: var(--el-text-color-regular); font-weight: 600; }
+.dosage-contract__input { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dosage-contract__input :deep(.el-input-number) { width: 130px; max-width: 100%; }
+.dosage-contract__unit { overflow-wrap: anywhere; line-height: 1.4; color: var(--el-text-color-regular); font-weight: 600; }
 .seasoning-count-hint { margin-top: 4px; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }
 .dosage-preview { width: 100%; margin-top: 6px; color: var(--el-text-color-secondary); font-size: 12px; }
 .automatic-price { display: flex; align-items: center; gap: 8px; width: 100%; }
