@@ -4,6 +4,7 @@ import logging
 
 import pandas as pd
 
+from smartbi.services import external_production
 from smartbi.services.external_production import load_external_cost
 
 from . import cost_scope
@@ -23,12 +24,22 @@ _LIMITS = [
 logger = logging.getLogger(__name__)
 
 
+def _hidden_gap(key, title, access):
+    if access.reason == cost_scope.REASON_DENIED:
+        message = "成本金额需财务权限，已隐藏"
+    elif access.is_unavailable:
+        message = cost_scope.UNVERIFIED_MESSAGE
+    else:
+        message = "当前成本授权未覆盖全部黑湖工单，成本金额已隐藏"
+    return {"id": key + ".cost-authorization", "source": key, "title": title, "missing": [message]}
+
+
 async def load_issues(factory_id, start, end, auth_request):
     """Expose dated issue facts only to roles with full cost access."""
     try:
         access = await cost_scope.resolve_cost_scope(auth_request, factory_id, [])
         if not access.is_full:
-            return None, None
+            return None, _hidden_gap(ISSUE_SOURCE_KEY, "黑湖领料", access)
         data = await load_external_cost(factory_id, start, end, configured_source=True)
         if not data:
             return None, None
@@ -77,12 +88,16 @@ def build_issues(dataset):
 
 async def load(factory_id, start, end, auth_request, *, configured_source=False):
     try:
-        data = (await load_external_cost(factory_id, start, end, configured_source=True)
-                if configured_source else await load_external_cost(factory_id, start, end))
-        if not data or not data.work_orders:
+        # Only configured factories need a scope decision. Never use the presence
+        # of work orders in the requested period to decide whether to show a gap.
+        if not configured_source and not await external_production.has_configured_blacklake(factory_id):
             return None, None
         access = await cost_scope.resolve_cost_scope(auth_request, factory_id, [])
         if not access.is_full:
+            return None, _hidden_gap(SOURCE_KEY, SOURCE_LABEL, access)
+        data = (await load_external_cost(factory_id, start, end, configured_source=True)
+                if configured_source else await load_external_cost(factory_id, start, end))
+        if not data or not data.work_orders:
             return None, None
     except Exception:
         logger.warning("Blacklake cost chart source unavailable", exc_info=True)

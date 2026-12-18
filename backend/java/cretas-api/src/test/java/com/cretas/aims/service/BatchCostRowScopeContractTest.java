@@ -24,6 +24,8 @@ import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.RealToolRowScopeFixture;
+import com.cretas.aims.security.PriceFieldResponseAdvice;
+import com.cretas.aims.security.PriceMaskResolver;
 import com.cretas.aims.service.reports.OperatingReportCodec;
 import com.cretas.aims.service.reports.OperatingReportGenerator;
 import com.cretas.aims.service.reports.OperatingReportReadAccess;
@@ -105,6 +107,7 @@ class BatchCostRowScopeContractTest {
         ReflectionTestUtils.setField(service, "auditLogRepository", mock(AIAuditLogRepository.class));
         ReflectionTestUtils.setField(service, "sseExecutor", executor);
         ReflectionTestUtils.setField(service, "operatingReports", operating);
+        ReflectionTestUtils.setField(service, "costVisibility", mock(PriceMaskResolver.class));
         ReflectionTestUtils.setField(service, "operatingCodec", new OperatingReportCodec(mapper));
 
         MobileService mobile = mock(MobileService.class);
@@ -115,7 +118,9 @@ class BatchCostRowScopeContractTest {
         AIController controller = new AIController();
         ReflectionTestUtils.setField(controller, "mobileService", mobile);
         ReflectionTestUtils.setField(controller, "aiEnterpriseService", service);
-        ReflectionTestUtils.setField(controller, "operatingReadAccess", mock(OperatingReportReadAccess.class));
+        var access = mock(OperatingReportReadAccess.class);
+        when(access.canView(eq(FACTORY), any())).thenReturn(true);
+        ReflectionTestUtils.setField(controller, "operatingReadAccess", access);
         mvc = MockMvcBuilders.standaloneSetup(controller)
                 .addFilters(new org.springframework.web.filter.CharacterEncodingFilter("UTF-8", true))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
@@ -389,10 +394,52 @@ class BatchCostRowScopeContractTest {
         call.setFunction(new ToolCall.FunctionCall(tool.getToolName(),
                 "{\"startDate\":\"2026-09-01\",\"endDate\":\"2026-09-02\"}"));
 
-        assertThat(mapper.readTree(tool.execute(call, context)).path("data").path("analysis").asText())
-                .contains("当前账号的数据范围内");
+        var advice = bindCostVisibility(tool);
+        try (var identity = AuthenticatedActor.trustedAsyncScope(SELF);
+             var decision = advice.toolPriceDecision(SELF).bind()) {
+            assertThat(mapper.readTree(tool.execute(call, context)).path("data").path("analysis").asText())
+                    .contains("当前账号的数据范围内");
+        }
         verify(processing).getScopedTimeRangeBatchesCostAnalysis(FACTORY, START, END.plusSeconds(1), OWNERS);
         verifyNoInteractions(reports);
+    }
+
+    private PriceFieldResponseAdvice bindCostVisibility(ReportCostTrendAnalysisTool tool) {
+        var advice = new PriceFieldResponseAdvice();
+        ReflectionTestUtils.setField(advice, "userRepository", identities.users);
+        ReflectionTestUtils.setField(advice, "permissionService", identities.permissions);
+        ReflectionTestUtils.setField(tool, "prices", new PriceMaskResolver(null, identities.users, identities.permissions));
+        ReflectionTestUtils.setField(tool, "priceView", advice);
+        return advice;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"production_manager", "finance_manager", "viewer"})
+    void costTrendExecuteChecksFinanceBeforeReadingAnalysis(String role) throws Exception {
+        var actor = identities.factoryActor(FACTORY, 88L, role, "ALL");
+        var tool = new ReportCostTrendAnalysisTool();
+        var analysis = mock(AIEnterpriseService.class);
+        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        ReflectionTestUtils.setField(tool, "aiEnterpriseService", analysis);
+        ReflectionTestUtils.setField(tool, "rbac", identities.guard);
+        var advice = bindCostVisibility(tool);
+        String amounts = "总成本 7632.15 元，单位成本 38.16 元，人工 1321.54 元";
+        when(analysis.analyzeTimeRangeCostForTool(eq(FACTORY), eq(actor), any(), any(), any(), any()))
+                .thenReturn(com.cretas.aims.dto.MobileDTO.AICostAnalysisResponse.builder()
+                        .success(true).analysis(amounts).build());
+        try (var identity = AuthenticatedActor.trustedAsyncScope(actor);
+             var decision = advice.toolPriceDecision(actor).bind()) {
+            String wire = tool.execute(ToolCall.of("test", tool.getToolName(), "{}"),
+                    Map.of("factoryId", FACTORY, "userId", actor.id(), "userRole", role));
+            assertThat(mapper.readTree(wire).path("success").asBoolean()).as(wire).isTrue();
+            if ("finance_manager".equals(role)) {
+                assertThat(wire).contains(amounts);
+            } else {
+                assertThat(wire).contains("当前权限下不显示成本金额")
+                        .doesNotContain("7632.15", "38.16", "1321.54", "analysis");
+                verifyNoInteractions(analysis);
+            }
+        }
     }
 
     private static MockHttpServletRequestBuilder request(MockHttpServletRequestBuilder request, AuthenticatedActor actor) {

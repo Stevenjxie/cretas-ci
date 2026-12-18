@@ -1,6 +1,8 @@
 package com.cretas.aims.ai.tool.impl.finance;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.OperationalCostVisibility;
+import com.cretas.aims.security.PriceMaskResolver;
 import com.cretas.aims.service.ReportService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +27,9 @@ public class FinanceStatsTool extends AbstractBusinessTool {
 
     @Autowired
     private ReportService reportService;
+
+    @Autowired
+    private PriceMaskResolver priceMaskResolver;
 
     @Override
     public String getToolName() {
@@ -89,10 +94,15 @@ public class FinanceStatsTool extends AbstractBusinessTool {
         result.put("reportType", "finance_stats");
         result.put("startDate", startDate.toString());
         result.put("endDate", endDate.toString());
-        result.put("data", finance);
+        boolean masked = OperationalCostVisibility.masked(priceMaskResolver);
+        result.put("data", masked ? OperationalCostVisibility.publicFinance(finance) : finance);
         result.put("message", finance.getOrDefault(com.cretas.aims.service.report.ArApReportProjection.NOTICE,
                 "财务报表获取成功，周期: " + startDate + " 至 " + endDate));
 
+        if (masked) {
+            result.put("message", (result.containsKey("message") ? result.get("message") + " " : "")
+                    + OperationalCostVisibility.notice());
+        }
         return result;
     }
 

@@ -149,6 +149,7 @@ class ShippedGrossProfitPostgresContractTest extends ShipmentPostgresFixture {
         when(permissions.hasConfiguredPermission(any(User.class), eq("finance:read"), anySet())).thenReturn(true);
         when(permissions.hasPermission(any(User.class), eq("finance:read"))).thenReturn(true);
         when(permissions.hasPermission(any(User.class), eq("procurement:price:view"))).thenReturn(true);
+        when(permissions.hasPermission(any(User.class), eq("finance:read_write"))).thenReturn(true);
         var prices = new InsightPriceAccess(users, new PriceVisibility(permissions));
         var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, own.user().getId(), F, "finance_manager");
         var rowScope = mock(BusinessRowScope.class);
@@ -165,6 +166,22 @@ class ShippedGrossProfitPostgresContractTest extends ShipmentPostgresFixture {
                 .andExpect(jsonPath("$.data.responseText", containsString("毛利 38.00")));
         query(mvc, actor, "本期毛利率").andExpect(jsonPath("$.data.responseText", containsString("毛利率 76.00%")));
         verifyNoInteractions(legacyOrderFinances);
+        when(permissions.hasPermission(any(User.class), eq("finance:read_write"))).thenReturn(false);
+        String revenueOnly = profitQuery(mvc, actor)
+                .andExpect(jsonPath("$.data.responseText", containsString("发货收入 50.00")))
+                .andExpect(jsonPath("$.data.responseText", containsString("出库成本、毛利和毛利率已按权限隐藏")))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(revenueOnly).doesNotContain("38.00", "76.00", "12.00");
+        when(rowScope.recordCreatorIdsForSubject(F, actor)).thenReturn(null);
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            var restricted = new ShippedGrossProfitChatQuery(service, prices, rowScope, secrets).load(F, START, END);
+            assertThat(restricted.getRevenue()).isEqualByComparingTo("50");
+            assertThat(restricted.getCost()).isNull();
+            assertThat(restricted.getGrossProfit()).isNull();
+            assertThat(restricted.getMarginRate()).isNull();
+            assertThat(restricted.getUnavailableReason()).contains("无法查看");
+        }
+        when(permissions.hasPermission(any(User.class), eq("finance:read_write"))).thenReturn(true);
         query(mvc, actor, "超期毛利").andExpect(jsonPath("$.data.responseText", containsString("请选择一年以内")));
         var foreignActor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, own.user().getId(),
                 OTHER, "finance_manager");
@@ -227,6 +244,7 @@ class ShippedGrossProfitPostgresContractTest extends ShipmentPostgresFixture {
         for (int scenario = 0; scenario < 3; scenario++) {
             boolean finance = scenario != 1;
             boolean configuredFinance = scenario == 0;
+            when(permissions.hasPermission(any(User.class), eq("finance:read_write"))).thenReturn(finance);
             when(permissions.hasPermission(any(User.class), eq("finance:read"))).thenReturn(finance);
             when(permissions.hasPermission(any(User.class), eq(PermissionService.STATEMENT_AMOUNT_VIEW_PERMISSION)))
                     .thenReturn(!finance);
@@ -297,6 +315,7 @@ class ShippedGrossProfitPostgresContractTest extends ShipmentPostgresFixture {
         var permissions = mock(PermissionService.class);
         when(permissions.hasConfiguredPermission(any(User.class), eq("finance:read"), anySet())).thenReturn(true);
         when(permissions.hasPermission(any(User.class), eq("finance:read"))).thenReturn(true);
+        when(permissions.hasPermission(any(User.class), eq("finance:read_write"))).thenReturn(true);
         var rows = mock(BusinessRowScope.class);
         var secrets = mock(ProcessSecretLlmCostScope.class);
         var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, own.user().getId(), F, "finance_manager");
@@ -348,6 +367,7 @@ class ShippedGrossProfitPostgresContractTest extends ShipmentPostgresFixture {
         when(permissions.hasPermission(any(User.class), eq("sales_amount:view"))).thenReturn(true);
         when(permissions.hasConfiguredPermission(any(User.class), eq("finance:read"), anySet())).thenReturn(true);
         when(permissions.hasPermission(any(User.class), eq(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION))).thenReturn(true);
+        when(permissions.hasPermission(any(User.class), eq("finance:read_write"))).thenReturn(true);
         var prices = new InsightPriceAccess(users, new PriceVisibility(permissions));
         var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, own.user().getId(), F, "finance_manager");
         var rowScope = mock(BusinessRowScope.class);

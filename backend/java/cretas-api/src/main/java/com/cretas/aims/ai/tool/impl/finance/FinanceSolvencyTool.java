@@ -61,14 +61,16 @@ public class FinanceSolvencyTool extends AbstractBusinessTool {
         Map<String, Object> result = new HashMap<>();
         result.put("ratioType", "SOLVENCY");
         result.put("period", startDate + " 至 " + endDate);
-        // 金额与比率只看价格查看 (与 ROE / ROA / 杜邦 / #1801 利润表同口径)
+        // 价格查看控制比率入口，生产成本及其派生利润另按财务权限裁剪。
         if (!replyShowsPriceSpec(context, FinanceFigures.AMOUNT_SPEC)) {
             result.put("amountsHidden", true);
             result.put("message", FinanceFigures.amountsHiddenMessage("资产负债率 / 权益比率", "总负债、总资产、股东权益"));
             return result;
         }
 
-        Map<String, Object> finance = reportService.getFinanceReport(factoryId, startDate, endDate);
+        Map<String, Object> finance = FinanceFigures.ratioInputs(
+                reportService.getFinanceReport(factoryId, startDate, endDate),
+                replyShowsPriceSpec(context, com.cretas.aims.security.PriceFieldResponseAdvice.FINANCE_READ_PERMISSION));
         result.put("financeData", finance);
         FinanceFigures.sameVisibilityForAmounts(List.of("totalLiabilities", "totalAssets", "totalEquity", "debtRatio", "equityRatio"));
 

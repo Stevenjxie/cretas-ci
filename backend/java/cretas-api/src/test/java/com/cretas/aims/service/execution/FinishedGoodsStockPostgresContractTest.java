@@ -131,7 +131,7 @@ class FinishedGoodsStockPostgresContractTest {
     @ParameterizedTest
     @ValueSource(booleans = {false,true})
     void stockThroughMobileEntry(boolean stream) throws Exception {
-        for (String scenario : List.of("warehouse_manager", "viewer", "quality_manager", "factory_super_admin", "restricted")) {
+        for (String scenario : List.of("warehouse_manager", "viewer", "production_manager", "finance_manager", "quality_manager", "factory_super_admin", "restricted")) {
             boolean restricted = scenario.equals("restricted");
             String role = restricted ? "viewer" : scenario;
             modules.deleteAll();
@@ -145,7 +145,9 @@ class FinishedGoodsStockPostgresContractTest {
                 assertThat(wire).contains("NO_PERMISSION").doesNotContain("pending-only","overdrawn");
                 continue;
             }
-            if (!role.equals("factory_super_admin")) assertThat(wire).doesNotContain("8765.43","4321.98");
+            boolean finance = Set.of("finance_manager", "factory_super_admin").contains(role);
+            if (role.equals("production_manager")) assertThat(wire).doesNotContain("4321.98").contains("当前权限下不显示成本金额");
+            else if (!finance) assertThat(wire).doesNotContain("8765.43","4321.98");
             else assertThat(wire).contains("8765.43","4321.98","Owner862");
             String frame = stream ? wire.lines().filter(l -> l.startsWith("data:") && l.contains("\"lots\""))
                     .findFirst().orElseThrow(() -> new AssertionError(wire)).substring(5) : wire;
@@ -158,8 +160,8 @@ class FinishedGoodsStockPostgresContractTest {
                 if (Set.of("zero-lot", "void-lot").contains(batch.getBatchNumber())) continue;
                 JsonNode row = find(lots,"batchNumber",batch.getBatchNumber());
                 assertThat(row.get("availableQuantity").decimalValue()).isEqualByComparingTo(batch.getAvailableQuantity());
-                if (!role.equals("factory_super_admin")) {
-                    assertThat(row.path("unitPrice").isNull()).isTrue();
+                if (!finance) {
+                    if (!role.equals("production_manager")) assertThat(row.path("unitPrice").isNull()).isTrue();
                     assertThat(row.path("unitCost").isNull()).isTrue();
                 }
             }
@@ -228,9 +230,38 @@ class FinishedGoodsStockPostgresContractTest {
     }
 
     private String call(boolean stream, String role) throws Exception {
+        return call(stream, role, false);
+    }
+
+    @Test
+    @Transactional
+    void revokedPurchasePriceHidesFinanceCostButKeepsSellingPriceAndQuantity() throws Exception {
+        modules.deleteAll();
+        setRole("finance_manager");
+        String wire = call(false, "finance_manager", true);
+        assertThat(wire).doesNotContain("4321.98").contains("当前权限下不显示成本金额", "8765.43");
+        var lots = json.readTree(wire).findValue("lots");
+        assertThat(lots.size()).isEqualTo(3);
+        for (var lot : lots) {
+            assertThat(lot.path("unitCost").isNull()).isTrue();
+            assertThat(lot.path("availableQuantity").isNumber()).isTrue();
+        }
+    }
+
+    private String call(boolean stream, String role, boolean revokePurchase) throws Exception {
         var permissions = new PermissionServiceImpl();
         setField(permissions,"factoryConfigRepo",modules);
         setField(permissions,"platformRepo",platform);
+        if (revokePurchase) {
+            var thresholds = org.mockito.Mockito.mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+            org.mockito.Mockito.when(thresholds.getString(org.mockito.Mockito.eq("F006"),
+                    org.mockito.Mockito.eq(com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW),
+                    org.mockito.Mockito.any())).thenReturn("procurement_manager");
+            setField(permissions, "thresholdResolver", thresholds);
+            var user = users.findById(862L).orElseThrow();
+            assertThat(permissions.hasPermission(user, "finance:read_write")).isTrue();
+            assertThat(permissions.hasPermission(user, "procurement:purchase_price:view")).isFalse();
+        }
         var guard = new ToolRbacGuard();
         var advice = new PriceFieldResponseAdvice();
         for (Object target : List.of(guard,advice)) {
@@ -260,7 +291,7 @@ class FinishedGoodsStockPostgresContractTest {
             h.actorOverride = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,862L,"F006",role);
             h.role = role;
             // Check the projection before AbstractTool and SSE independently mask fields.
-            if (role.equals("warehouse_manager")) {
+            if (Set.of("warehouse_manager", "production_manager", "finance_manager").contains(role)) {
                 var actor = h.actor();
                 try (var identity = AuthenticatedActor.trustedAsyncScope(actor);
                      var price = advice.toolPriceDecision(actor).bind()) {
@@ -270,8 +301,10 @@ class FinishedGoodsStockPostgresContractTest {
                     var rawLots = json.valueToTree(raw).get("lots");
                     assertThat(rawLots.size()).isEqualTo(3);
                     for (var lot : rawLots) {
-                        assertThat(lot.path("unitPrice").isNull()).as("unitPrice before serialization").isTrue();
-                        assertThat(lot.path("unitCost").isNull()).as("unitCost before serialization").isTrue();
+                        assertThat(lot.path("unitPrice").isNull()).as("unitPrice before serialization")
+                                .isEqualTo(!Set.of("production_manager", "finance_manager").contains(role));
+                        assertThat(lot.path("unitCost").isNull()).as("unitCost before serialization")
+                                .isEqualTo(revokePurchase || !role.equals("finance_manager"));
                     }
                 }
             }

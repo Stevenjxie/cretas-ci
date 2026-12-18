@@ -483,6 +483,9 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
         User currentUser = resolveCurrentUser(servletRequest.getServletRequest(), identity);
         if (currentUser == null) {
             log.warn("PriceFieldResponseAdvice: authenticated userId could not be resolved; masking sensitive fields");
+            if (returnType != null && returnType.hasMethodAnnotation(BatchCostResponse.class)) {
+                maskMaterialPurchaseAmounts(body);
+            }
             Object bodyToStrip = copyListSummaryPayload(body);
             try {
                 // Keep the controller's successful envelope/status intact. A late 401
@@ -531,7 +534,7 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
         MaskDecision decision = decide(currentUser, defaultSpec, purchaseSpec);
         java.util.function.Predicate<String> visible = decision.visible();
         if (returnType != null && returnType.hasMethodAnnotation(BatchCostResponse.class)
-                && !visible.test(PriceSensitive.PURCHASE)) {
+                && (!decision.canViewFinance() || !visible.test(PriceSensitive.PURCHASE))) {
             maskMaterialPurchaseAmounts(body);
         }
         boolean canViewPrices = decision.canViewPrices();

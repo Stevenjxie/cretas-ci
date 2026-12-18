@@ -158,7 +158,7 @@ class AIEnterpriseServiceAiAuditContractTest {
         when(operating.manual(eq(FACTORY), any(), anyString(), any(), any())).thenReturn(
                 com.cretas.aims.entity.AIAnalysisResult.builder().id(9L).factoryId(FACTORY).reportType("daily").analysisText(snapshot).build());
         com.cretas.aims.service.reports.OperatingReportProjection projection = mock(com.cretas.aims.service.reports.OperatingReportProjection.class);
-        when(projection.detail(any(), anyBoolean())).thenReturn(MobileDTO.AICostAnalysisResponse.builder().success(true).build());
+        when(projection.detail(any(), anyBoolean(), anyBoolean())).thenReturn(MobileDTO.AICostAnalysisResponse.builder().success(true).build());
         com.cretas.aims.repository.AIQuotaUsageRepository usage = mock(com.cretas.aims.repository.AIQuotaUsageRepository.class);
         when(usage.findByFactoryIdAndWeekStart(eq(FACTORY), any())).thenReturn(java.util.Optional.of(
                 com.cretas.aims.entity.AIQuotaUsage.builder().factoryId(FACTORY).usedCount(0).quotaLimit(100).build()));

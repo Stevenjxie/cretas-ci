@@ -341,6 +341,7 @@ class CostLaborReviewPostgresRepositoryQueryValidationTest {
             when(permissions.hasAnyPermission(eq(user), eq(new String[]{"production:read_write", "finance:read_write"})))
                     .thenReturn(id != 33L);
             when(permissions.hasPermission(user, "procurement:price:view")).thenReturn(id == 31L || id == 34L);
+            when(permissions.hasPermission(user, "finance:read_write")).thenReturn(id == 31L);
         }
         when(mobile.getUserFromToken(anyString())).thenAnswer(invocation -> {
             var dto = new UserDTO();
@@ -363,6 +364,18 @@ class CostLaborReviewPostgresRepositoryQueryValidationTest {
                         mock(FactorySettingsRepository.class))), new PermissionInterceptor(permissions, users, JSON),
                         new RequestAuditInterceptor(auditService))
                 .build();
+    }
+
+    @Test
+    void priceOnlyCannotSeeLaborAmountsButFinanceCan() throws Exception {
+        var filters = Map.of("process", "Packing", "productId", "S6A-SKU");
+        request(FACTORY, "", 34, filters).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.amountsMasked").value(true))
+                .andExpect(jsonPath("$.data.rows[1].reportId").value(pieceId))
+                .andExpect(jsonPath("$.data.rows[1].ruleAmount").isEmpty());
+        request(FACTORY, "", 31, filters).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.amountsMasked").value(false))
+                .andExpect(jsonPath("$.data.rows[1].ruleAmount").value(6));
     }
 
     @Test

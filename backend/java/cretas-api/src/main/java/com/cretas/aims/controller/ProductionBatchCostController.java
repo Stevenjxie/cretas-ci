@@ -34,7 +34,7 @@ import java.util.stream.Collectors;
  * <p>路径含 {@code {factoryId}} 段 — JwtAuthInterceptor 工厂守卫自动校验 token.factoryId == path.factoryId。
  * service 层均调用 {@code findByFactoryIdAndBatchNumber} (factory-scoped) — 跨租户安全。
  *
- * <p>脱敏策略与 by-order 保持一致: maskPrice = procurement:price:view 门控
+ * <p>脱敏策略与 by-order 保持一致: 生产成本由 finance:read_write 门控
  * (OrderCostBreakdownDTO 是强类型 DTO, 已防止裸 Map NPE 等泄漏)。
  */
 @Slf4j
@@ -70,7 +70,7 @@ public class ProductionBatchCostController {
      * 按批次号查单盒成本拆分.
      *
      * <p>多租户安全: factory guard (path {factoryId}) + service findByFactoryIdAndBatchNumber。
-     * 价格按 procurement:price:view 权限脱敏 (与 by-order endpoint 一致)。
+     * 成本按 finance:read_write 权限脱敏 (与 by-order endpoint 一致)。
      */
     @RequirePermission({"production:read"})
     @GetMapping("/{batchNumber}/cost-breakdown")
@@ -79,7 +79,7 @@ public class ProductionBatchCostController {
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
             @PathVariable @Parameter(description = "批次号, 如 PB-20260622-XXXXX") String batchNumber,
             @RequestHeader(value = "Authorization", required = false) String authorization) {
-        boolean maskPrice = priceMaskResolver.shouldMaskPrice(authorization);
+        boolean maskPrice = priceMaskResolver.shouldMaskOperationalCost(authorization);
         return ApiResponse.success(orderCostBreakdownService.computeByBatch(factoryId, batchNumber, maskPrice));
     }
 
