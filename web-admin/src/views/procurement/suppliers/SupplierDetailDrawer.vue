@@ -309,7 +309,7 @@
         <template v-else>
           <div class="relation-form inline-spec-form">
             <UFormField label="采购包装单位" required>
-              <SupplierUnitSelect v-model="inlineSpecForm.purchasePackageUnit" :options="purchaseUnitOptions" @update:model-value="onInlineSpecShapeChange" />
+              <SupplierUnitSelect v-model="inlineSpecForm.purchasePackageUnit" :options="inlinePackageUnitOptions" @update:model-value="onInlineSpecShapeChange" />
             </UFormField>
             <UFormField label="换算系数" required :help="`1 ${localizedUnit(inlineSpecForm.purchasePackageUnit)} = ${inlineSpecForm.factor || '?'} ${localizedUnit(relationForm.purchaseUnit) || '库存基本单位'}`">
               <UInputNumber v-model="inlineSpecForm.factor" :step-snapping="false" :min="0.0001" :format-options="PRICE_FORMAT" :increment="false" :decrement="false" class="w-full" @update:model-value="onInlineSpecShapeChange" />
@@ -384,7 +384,7 @@
             <USeparator class="my-4" :label="specEditingId ? '编辑规格' : '新增规格'" />
             <div class="relation-form">
               <UFormField label="采购包装单位" required>
-                <SupplierUnitSelect v-model="specForm.purchasePackageUnit" :options="purchaseUnitOptions" @update:model-value="onSpecShapeChange" />
+                <SupplierUnitSelect v-model="specForm.purchasePackageUnit" :options="specPackageUnitOptions" @update:model-value="onSpecShapeChange" />
               </UFormField>
               <UFormField label="换算系数" required :help="`1 ${localizedUnit(specForm.purchasePackageUnit)} = ${specForm.factor || '?'} ${localizedUnit(specRelation?.baseUnit)}`">
                 <UInputNumber v-model="specForm.factor" :step-snapping="false" :min="0.0001" :format-options="PRICE_FORMAT" :increment="false" :decrement="false" class="w-full" @update:model-value="onSpecShapeChange" />
@@ -482,6 +482,7 @@ import {
 } from './supplierModel';
 import { toSupplierHistoryViewRow, type SupplierHistoryApiRow, type SupplierHistoryViewRow } from './supplierHistory';
 import { alertUi, modalUi, slideUi } from './supplierOverlayUi';
+import { supplierPackageUnitOptions } from './supplierPackageUnitContract';
 
 const impactVisible = ref(false);
 const { t: translate } = useT();
@@ -517,6 +518,14 @@ const materialOptions = ref<Array<{
 }>>([]);
 const allUnitOptions = ref<SystemUnit[]>([]);
 const purchaseUnitOptions = ref<SystemUnit[]>([]);
+const inlinePackageUnitOptions = computed(() => supplierPackageUnitOptions(
+  purchaseUnitOptions.value,
+  [inlineSpecForm.purchasePackageUnit],
+));
+const specPackageUnitOptions = computed(() => supplierPackageUnitOptions(
+  purchaseUnitOptions.value,
+  [specForm.purchasePackageUnit],
+));
 const relationDialogVisible = ref(false);
 const relationEditingId = ref('');
 const relationSaving = ref(false);
