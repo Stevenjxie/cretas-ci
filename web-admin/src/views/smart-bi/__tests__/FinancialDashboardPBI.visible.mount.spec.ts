@@ -6,6 +6,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { describe, expect, it, vi } from 'vitest';
+import { i18n } from '@/i18n';
 import FinancialDashboardPBI from '@/views/smart-bi/FinancialDashboardPBI.vue';
 
 const h = vi.hoisted(() => ({ get: vi.fn(), batchGenerate: vi.fn() }));
@@ -42,7 +43,11 @@ describe('FinancialDashboardPBI', () => {
     }] });
     const view = mount(FinancialDashboardPBI, { global: { plugins: [ElementPlus] } });
     await flushPromises();
-    await view.get('[data-testid="financial-upload-select"]').trigger('click');
+    const sourceSelect = view.get('[data-testid="financial-upload-select"]');
+    const label = i18n.global.t('common.ask.sourceSelect');
+    expect(sourceSelect.text()).toContain(label);
+    expect(sourceSelect.get('[role="combobox"]').attributes('aria-label')).toBe(label);
+    await sourceSelect.trigger('click');
     await flushPromises();
     expect(document.body.textContent).toContain('财务报表.xlsx · 利润表');
     expect(h.batchGenerate).not.toHaveBeenCalled();
