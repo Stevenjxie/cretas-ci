@@ -1,4 +1,5 @@
 """Exercise nightly selection, Surefire diagnostics and the global verdict without Java."""
+import os
 from pathlib import Path
 
 import pytest
@@ -99,6 +100,53 @@ def test_pg_step(tmp_path, monkeypatch):
         nightly_pg.run(["mvn"], {"a.Pg"})
     with pytest.raises(ValueError, match="coverage mismatch"):
         nightly_pg.run(["mvn"], {"a.Missing"})
+
+
+def test_pg_fresh_batches_preserve_coverage(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    reports = Path("target/surefire-reports")
+    reports.mkdir(parents=True)
+    classes = {f"pkg{i}.SameNameTest" for i in range(41)}
+    calls = []
+
+    def fake_run(args, check):
+        assert check and args[1].name == "run-with-test-postgres.sh"
+        assert args[2:-1] == ["mvn", "test", "-DargLine=-Xmx6g"]
+        batch = args[-1].removeprefix("-Dtest=").split(",")
+        calls.append(batch)
+        for name in batch:
+            (reports / f"TEST-{name}.xml").touch()
+            (reports / f"TEST-{name}$Nested.xml").touch()
+
+    monkeypatch.setattr(nightly_pg.subprocess, "run", fake_run)
+    nightly_pg.run(["mvn", "test", "-DargLine=-Xmx6g"], classes)
+    assert list(map(len, calls)) == [16, 16, 9]
+    assert [name for batch in calls for name in batch] == sorted(classes)
+
+
+@pytest.mark.parametrize("fault", ["missing", "overwrite", "unexpected"])
+def test_pg_batch_fails_before_next_fork(tmp_path, monkeypatch, fault):
+    monkeypatch.chdir(tmp_path)
+    reports = Path("target/surefire-reports")
+    reports.mkdir(parents=True)
+    monkeypatch.setattr(nightly_pg, "PG_BATCH_SIZE", 1)
+    calls = []
+
+    def fake_run(args, check):
+        calls.append(args[-1])
+        if len(calls) == 1:
+            (reports / "TEST-a.A.xml").touch()
+        elif fault != "missing":
+            (reports / "TEST-a.B.xml").touch()
+            if fault == "overwrite":
+                os.utime(reports / "TEST-a.A.xml", (1, 1))
+            else:
+                (reports / "TEST-a.C.xml").touch()
+
+    monkeypatch.setattr(nightly_pg.subprocess, "run", fake_run)
+    with pytest.raises(ValueError, match="coverage mismatch"):
+        nightly_pg.run(["mvn"], {"a.A", "a.B", "a.C"})
+    assert calls == ["-Dtest=a.A", "-Dtest=a.B"]
 
 
 def test_restore_uses_owned_cluster_once(tmp_path, monkeypatch):
