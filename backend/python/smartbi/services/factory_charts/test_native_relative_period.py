@@ -958,6 +958,20 @@ async def test_current_stock_subtype_routes_to_only_that_balance(topic, label):
         assert all(not fact["candidateId"] for fact in stock["facts"])
 
 
+async def test_finished_current_stock_word_order_preserves_source_and_context():
+    result = await ask("成品当前库存", role="viewer")
+    assert result["question"] == "成品当前库存"
+    assert {(f["label"], f["value"], f["unit"]) for f in result["facts"]} == {
+        ("成品库存", "123", "袋"), ("成品库存", "456", "盒")}
+    assert all(f["candidateId"] for f in result["facts"])
+    follow = await ask("半成品当前库存？", role="viewer", contextId=result["contextId"])
+    assert [(f["label"], f["value"]) for f in follow["facts"]] == [("半成品库存", "52")]
+    history = await ask("上周成品当前库存")
+    assert not history["facts"]
+    change = await ask("成品当前库存变化")
+    assert not change["facts"] and "系统没有保存按日库存" in change["answer"]
+
+
 async def test_current_material_balances_keep_negative_and_zero_units(monkeypatch):
     original = sources.load
 
@@ -1027,6 +1041,11 @@ async def test_current_finished_goods_reports_signed_balances_and_missing_quanti
     scoped_b = await ask("现在成品库存多少", analysisSubject=subject_b)
     assert scoped_b["analysisSubject"] and scoped_b["limitations"] == []
     assert {fact["unit"] for fact in scoped_b["facts"]} == {"箱"}
+
+    rows[:] = [rows[2]]
+    missing = await ask("成品当前库存")
+    assert "1 个成品批次数量缺失" in missing["answer"]
+    assert missing["status"] == "unavailable" and not missing["facts"]
 
 
 async def test_mixed_stock_facts_link_only_to_same_unit_details():
