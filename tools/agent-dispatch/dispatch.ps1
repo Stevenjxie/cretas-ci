@@ -51,8 +51,9 @@ try {
             $branch = Invoke-Native git @('check-ref-format', '--branch', $spec.branch)
             if ($branch -cne $spec.branch) { throw '分支必须使用明确的 Git 分支名' }
             if (Test-Path -LiteralPath $state.worktree) { throw '目标 worktree 路径已存在' }
-            $model = $models[$spec.tier]
-            if (!$model.model -or !$model.effort) { throw "缺少 $($spec.tier) 模型配置" }
+            $model = Get-DispatchModel $spec $models
+            $state.model = $model.model
+            $state.effort = $model.effort
             $worktree = $state.worktree
             $taskPath = Join-Path (Join-Path $root 'running') $card.Name
             $mail = Join-Path (Join-Path $root 'running') "$id.inbox.md"
