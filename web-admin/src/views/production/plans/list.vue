@@ -4874,6 +4874,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             -->
             <CompatDropdown
               v-if="canShowProductionActions(row) && productionMoreCommands(row).length > 0"
+              :teleported="true"
               trigger="click"
               @command="(command) => handleProductionActionCommand(command as ProductionActionCommand, row)"
               @visible-change="(visible: boolean) => visible && ensureAssignOperatorCandidates(row)"
