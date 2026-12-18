@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import ElementPlus, { ElMessage } from 'element-plus';
+import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus';
 import ReturnList from './list.vue';
 import { listReturnOrders, completeReturnOrder } from '@/api/returnOrder';
 
@@ -59,6 +59,22 @@ describe('purchase return completion notice', () => {
     await wrapper.findAll('button').find(button => button.text() === '完成出货')!.trigger('click');
     await flushPromises();
     expect(ElMessage).toHaveBeenLastCalledWith(expect.objectContaining({ message: '完成成功', type: 'success', duration: 3000 }));
+    wrapper.unmount();
+  });
+
+  it('completes a refund without instructing the warehouse to ship goods', async () => {
+    const refund = { ...row, withGoods: false };
+    vi.mocked(listReturnOrders).mockResolvedValue({ content: [refund], totalElements: 1, totalPages: 1 });
+    vi.mocked(completeReturnOrder).mockResolvedValue({ ...refund, status: 'COMPLETED' });
+    const wrapper = mount(ReturnList, { global: { plugins: [ElementPlus], stubs } });
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('完成出货');
+    await wrapper.findAll('button').find(button => button.text() === '完成仅退款')!.trigger('click');
+    await flushPromises();
+    const prompt = vi.mocked(ElMessageBox.confirm).mock.calls[0][0];
+    expect(prompt).toContain(row.returnNumber);
+    expect(prompt).toContain('库存不变');
+    expect(completeReturnOrder).toHaveBeenCalledWith('F-RETURN', 'R1');
     wrapper.unmount();
   });
 
