@@ -43,7 +43,7 @@ public class SmartBICostProductAccessController {
                                  boolean unscopedCostAllowed) { }
 
     @PostMapping("/cost-product-access")
-    @RequirePermission({"analytics:read"})
+    @RequirePermission(value = {"analytics:read"}, alsoAny = {"finance:read_write"})
     public ApiResponse<AccessResponse> authorize(
             @PathVariable String factoryId,
             @Valid @RequestBody AccessRequest body,

@@ -1121,4 +1121,42 @@ class PriceFieldResponseAdviceTest {
                 "FINANCE_READ_PERMISSION must be 'finance:read_write' (not 'finance:read') — " +
                 "sales_manager has finance=r and must NOT pass this gate (#615 fix)");
     }
+
+    @Test
+    void batchYieldCostsFollowFinanceRatherThanProcurementPrice() {
+        asUser(91L, true, false);
+        var step = com.cretas.aims.dto.yield.StepYieldDTO.builder()
+                .laborCost(new BigDecimal("52")).materialCost(BigDecimal.TEN)
+                .stepCost(new BigDecimal("62")).totalWorkers(2).build();
+        var batch = com.cretas.aims.dto.yield.BatchYieldDTO.builder()
+                .steps(List.of(step)).totalLaborCost(new BigDecimal("52")).build();
+        run(ApiResponse.success(batch));
+        assertNull(step.getLaborCost());
+        assertNull(step.getMaterialCost());
+        assertNull(step.getStepCost());
+        assertNull(batch.getTotalLaborCost());
+        assertEquals(2, step.getTotalWorkers());
+    }
+
+    @Test
+    void batchYieldFinancePermissionPreservesCostsEvenWithoutPricePermission() {
+        asUser(92L, false, true);
+        var step = com.cretas.aims.dto.yield.StepYieldDTO.builder().laborCost(new BigDecimal("52")).build();
+        run(ApiResponse.success(com.cretas.aims.dto.yield.BatchYieldDTO.builder().steps(List.of(step)).build()));
+        assertEquals(new BigDecimal("52"), step.getLaborCost());
+    }
+
+    @Test
+    void batchDetailScopeHidesProductionCostFromPriceOnlyUser() throws Exception {
+        asUser(93L, true, false);
+        var batch = new com.cretas.aims.entity.ProductionBatch();
+        batch.setLaborCost(new BigDecimal("52"));
+        batch.setTotalCost(new BigDecimal("104"));
+        var method = com.cretas.aims.controller.ProcessingController.class
+                .getMethod("getBatchById", String.class, String.class);
+        advice.beforeBodyWrite(ApiResponse.success(batch), new org.springframework.core.MethodParameter(method, -1),
+                MediaType.APPLICATION_JSON, null, serverRequest, null);
+        assertNull(batch.getLaborCost());
+        assertNull(batch.getTotalCost());
+    }
 }

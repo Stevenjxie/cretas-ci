@@ -16,8 +16,8 @@ import java.util.List;
  * 实测成本之和 (混批按实测投料量×各自单价精确归集, 非按重量糊平均); 人工/调料/包装来自该批
  * {@code ProductionReport} 逐道报工。单盒成本 = 总成本 ÷ 盒数。
  *
- * <p>价格脱敏: 无 {@code procurement:price:view} 权限时所有金额字段返回 null (masked=true),
- * 仅保留投料量/占比结构 (与 MaterialConsumptionController 一致的红线策略)。
+ * <p>成本脱敏: 无 {@code finance:read_write} 权限时金额字段返回 null (masked=true),
+ * 保留非金额的投料量和重量占比。
  */
 @Data
 @Builder

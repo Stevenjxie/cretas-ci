@@ -231,6 +231,34 @@ class OperationalCostToolsContractTest {
     }
 
     @Test
+    void shippedRevenueRechecksWholeFactoryScopeForIdenticalReads() throws Exception {
+        String role = "finance_manager";
+        levels.put(role, Map.of("analytics", "rw", "finance", "r"));
+        bind(role);
+        var rows = mock(com.cretas.aims.security.BusinessRowScope.class);
+        when(rows.recordCreatorIds(F)).thenReturn(null);
+        var shipments = mock(com.cretas.aims.service.finance.ShipmentSkuMarginService.class);
+        when(shipments.summarize(eq(F), any(), any())).thenReturn(
+                com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO.builder().status("OK")
+                        .revenue(new BigDecimal("9012.34")).cost(new BigDecimal("8123.45")).build());
+        var prices = new com.cretas.aims.security.InsightPriceAccess(users,
+                new com.cretas.aims.security.PriceVisibility(permissions));
+        var query = new com.cretas.aims.service.finance.ShippedGrossProfitChatQuery(
+                shipments, prices, rows, ProcessSecretLlmCostScope.standalone());
+        var tool = new com.cretas.aims.ai.tool.impl.report.ReportShippedGrossProfitTool();
+        ReflectionTestUtils.setField(tool, "query", query);
+        Map<String, Object> period = Map.of("startDate", "2026-11-01", "endDate", "2026-11-30");
+        var whole = call(tool, role, period);
+        assertThat(mapper.writeValueAsString(whole)).contains("9012.34", "已按权限隐藏").doesNotContain("8123.45");
+        when(rows.recordCreatorIds(F)).thenReturn(List.of(idOf.get(role)));
+        var limited = call(tool, role, period);
+        assertThat(mapper.writeValueAsString(limited)).contains("无法查看全厂发货毛利").doesNotContain("9012.34", "8123.45");
+        verify(shipments).summarize(eq(F), any(), any());
+        verify(redundancy, never()).isRedundant(anyString(), eq(tool.getToolName()), any());
+        verify(redundancy, never()).cacheResult(anyString(), eq(tool.getToolName()), any(), any(), any());
+    }
+
+    @Test
     void trendsRespectRequestCostVisibility() throws Exception {
         levels.put("viewer", Map.of("analytics", "r", "finance", "r"));
         bind("finance_manager");
@@ -651,7 +679,7 @@ class OperationalCostToolsContractTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"production", "weekly", "finance", "payment", "reportPayment"})
+    @ValueSource(strings = {"production", "weekly", "finance", "payment", "reportPayment", "stats", "kpi", "benefit"})
     void reportVisibility(String key) throws Exception {
         levels.put("viewer", Map.of("analytics", "r", "finance", "r"));
         when(reports.getProductionReport(eq(F), any(), any())).thenReturn(Map.of("totalOutput", 82, "totalCost", 771.21));
@@ -661,7 +689,12 @@ class OperationalCostToolsContractTest {
                 "planCount", 8, "totalCost", 771.21, "materialCost", 772.21, "laborCost", 773.21,
                 "equipmentCost", 774.21, "otherCost", 775.21, "avgCostPerPlan", 776.21,
                 "totalProfit", 777.21, "profitMargin", 78.21));
+        when(reports.getKPIMetrics(eq(F), any())).thenReturn(Map.of("production", Map.of("throughput", 82),
+                "cost", Map.of("unitCost", 771.21, "laborCost", 773.21)));
         ToolExecutor tool = switch (key) {
+            case "stats" -> new com.cretas.aims.ai.tool.impl.finance.FinanceStatsTool();
+            case "kpi" -> new com.cretas.aims.ai.tool.impl.report.ReportKpiTool();
+            case "benefit" -> new com.cretas.aims.ai.tool.impl.report.ReportBenefitOverviewTool();
             case "production" -> new ReportProductionTool();
             case "weekly" -> new ReportProductionWeeklyComparisonTool();
             case "finance" -> new ReportFinanceTool();
@@ -678,6 +711,7 @@ class OperationalCostToolsContractTest {
             String tree = mapper.writeValueAsString(response.getResultData());
             String display = new ResultFormatterServiceImpl().format(response);
             assertThat(tree).as(key).contains(switch (key) {
+                case "kpi", "benefit" -> "throughput";
                 case "production" -> "totalOutput";
                 case "weekly" -> "production_weekly_comparison";
                 default -> "planCount";

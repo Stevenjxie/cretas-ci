@@ -879,20 +879,20 @@ public class ProductionPlanController {
     /**
      * 库存生产阅读汇总 — 按生产计划聚合出成率、成本六桶、副产品等核心指标。
      *
-     * <p>价格字段按 procurement:price:view 权限脱敏，与 cost-breakdown 端点策略一致。
+     * <p>成本字段按 finance:read_write 权限脱敏，与 cost-breakdown 端点策略一致。
      * <p>只读，不修改任何库存或计划状态。
      */
     @RequirePermission({"production:read", "production:read_write", "scheduling:read", "scheduling:read_write"})
     @RequireModule("production_plan")
     @GetMapping("/{planId}/production-summary")
-    @Operation(summary = "库存生产阅读汇总", description = "按计划聚合出成率/成本六桶/副产品; 价格按 procurement:price:view 脱敏")
+    @Operation(summary = "库存生产阅读汇总", description = "按计划聚合出成率/成本六桶/副产品; 成本按 finance:read_write 脱敏")
     public ApiResponse<ProductionSummaryDTO> getProductionSummary(
             @Parameter(description = "工厂ID", required = true, example = "F006")
             @PathVariable @NotBlank String factoryId,
             @Parameter(description = "计划ID", required = true)
             @PathVariable @NotNull String planId,
             @RequestHeader(value = "Authorization", required = false) String authorization) {
-        boolean maskPrice = priceMaskResolver.shouldMaskPrice(authorization);
+        boolean maskPrice = priceMaskResolver.shouldMaskOperationalCost(authorization);
         return ApiResponse.success(productionSummaryService.computeSummary(factoryId, planId, maskPrice));
     }
 

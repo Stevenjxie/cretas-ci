@@ -841,6 +841,8 @@ async def answer(
                 return respond(scope, period, cost_denied_message(tr), "unavailable")
             access = await process_secret.resolve_cost_scope(http_request, factory_id, [])
             if not access.is_full:
+                if access.reason == process_secret.REASON_DENIED:
+                    return respond(scope, period, cost_denied_message(tr), "unavailable")
                 message = tr("来源：黑湖。当前成本授权未覆盖全部黑湖工单。",
                              "Source: Blacklake. Your cost access does not cover all work orders.",
                              "Fonte: Blacklake. L'accesso ai costi non copre tutti gli ordini di produzione.")

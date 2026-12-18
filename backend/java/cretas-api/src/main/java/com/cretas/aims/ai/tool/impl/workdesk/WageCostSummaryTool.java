@@ -153,6 +153,17 @@ public class WageCostSummaryTool extends AbstractBusinessTool {
         // 文字与 totalAmount / totalPieceRate / totalHourly / totalOvertime 字段同进同出 (ERP-S6-MSG-TEXT-PRICE-LEAK-001)
         boolean showAmounts = replyShowsAmount(context, "totalAmount") && replyShowsAmount(context, "totalPieceRate")
                 && replyShowsAmount(context, "totalHourly") && replyShowsAmount(context, "totalOvertime");
+        if (!showAmounts) {
+            // Hourly, overtime and piece-rate totals lack an Amount suffix. Mask the whole breakdown.
+            for (String key : List.of("totalAmount", "totalPieceRate", "totalHourly", "totalOvertime")) {
+                data.put(key, null);
+            }
+            for (var row : modeSummary) {
+                for (String key : List.of("totalAmount", "pieceRateAmount", "hourlyAmount", "overtimeAmount")) {
+                    row.put(key, null);
+                }
+            }
+        }
         String message = showAmounts
                 ? String.format(
                 "%d-%02d 工资成本汇总: 共 %d 员工, 总金额 ¥%s (按件 ¥%s + 按时 ¥%s + 加班 ¥%s)",

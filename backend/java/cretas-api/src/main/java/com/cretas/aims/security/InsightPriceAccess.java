@@ -62,13 +62,23 @@ public class InsightPriceAccess {
     }
 
     public boolean currentFinance(String factoryId) {
+        return currentFinance(factoryId, true);
+    }
+
+    /** Original shipment-report admission, independent of the stronger cost-column grant. */
+    public boolean currentShippedRevenue(String factoryId) {
+        return currentFinance(factoryId, false);
+    }
+
+    private boolean currentFinance(String factoryId, boolean requireCosts) {
         if (AuthenticatedActor.fromCurrentExecution().filter(AuthenticatedActor::hasFactoryBypass).isPresent()) return true;
         try {
             var identity = PythonAnalysisIdentity.forFactory(factoryId);
             if (identity.userId() == null) return false;
             return users.findByIdAndFactoryId(Long.valueOf(identity.userId()), factoryId)
                     .filter(user -> Boolean.TRUE.equals(user.getIsActive()) && identity.role().equalsIgnoreCase(user.getRoleCode()))
-                    .map(user -> prices.canReadFinanceReport(user)
+                    .map(user -> (!requireCosts || prices.canViewFinanceColumns(user))
+                            && prices.canReadFinanceReport(user)
                             && prices.canView(user, PriceSensitive.FINANCE)).orElse(false);
         } catch (IOException | RuntimeException denied) {
             return false;

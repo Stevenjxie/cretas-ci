@@ -82,8 +82,8 @@ class SkuGrossMarginToolContractTest {
         ReflectionTestUtils.setField(t, "catalogService", catalog);
         ReflectionTestUtils.setField(t, "productTypeRepository", productTypeRepository);
         ReflectionTestUtils.setField(t, "objectMapper", mapper);
-        // 本类的数字用例: 毛利率看得到 (价格查看), 金额看不到 —— 与 #1788 前这些用例的口径一致
-        ReflectionTestUtils.setField(t, "priceView", AiBiToolTestSupport.priceView(false, true));
+        // Numeric controls run with finance amounts enabled. The read-only case checks the raw payload below.
+        ReflectionTestUtils.setField(t, "priceView", AiBiToolTestSupport.priceView(true, true));
         return t;
     }
 
@@ -170,6 +170,25 @@ class SkuGrossMarginToolContractTest {
     }
 
     // ---- 两个口径都算得出 ----
+
+    @Test
+    void priceOnlyCannotReadBatchCostFromRawToolPayload() throws Exception {
+        ReflectionTestUtils.setField(tool, "priceView", AiBiToolTestSupport.priceView(false, true));
+        type("A", "牛肉酱", "100");
+        pricedBatch("A", "60");
+        sales("A", "牛肉酱", 2, 2, 0, "190", "190", "120");
+        JsonNode result = run("{}");
+        JsonNode a = item(result, "牛肉酱");
+        for (String key : List.of("unitCost", "latestBatchUnitCost", "price")) {
+            assertTrue(a.path("catalog").path(key).isNull(), key);
+        }
+        for (String key : List.of("cost", "grossProfit", "revenue", "totalRevenue", "costCoverage")) {
+            assertTrue(a.path("realized").path(key).isNull(), key);
+        }
+        assertDecimal("36.84", a.get("marginRate"), "marginRate");
+        assertFalse(message(result).contains("¥"));
+        assertTrue(message(result).contains("按权限不显示"));
+    }
 
     @Test
     void bothDefinitionsComputedAndLabelledSeparately() throws Exception {
