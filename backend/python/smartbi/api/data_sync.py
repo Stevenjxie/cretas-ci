@@ -421,6 +421,11 @@ def _persist_to_db(db_url: str, factory_id: str, sales, ar_rows, dept_rows):
     """Write extracted data to cretas_db system tables."""
     from sqlalchemy import create_engine, text
     from sqlalchemy.orm import sessionmaker
+    from smartbi.database.factory_scope import bind_factory, require_sync_target
+    for rows in (sales, ar_rows, dept_rows):
+        if any(row.get("factory_id") != factory_id for row in rows):
+            raise ValueError("Sync rows must belong to the target factory")
+    require_sync_target(factory_id)
     engine = create_engine(db_url, pool_pre_ping=True)
     Session = sessionmaker(bind=engine)
     session = Session()
@@ -431,6 +436,7 @@ def _persist_to_db(db_url: str, factory_id: str, sales, ar_rows, dept_rows):
     dept_count = 0
 
     try:
+        bind_factory(session, factory_id)
         # Replace only domains for which this workbook produced verified rows.
         # AR synchronization must never erase governed REVENUE/COST records.
         if sales:

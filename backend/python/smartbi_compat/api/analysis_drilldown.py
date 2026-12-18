@@ -16,6 +16,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import text
+from smartbi.database.factory_scope import bind_factory, require_factory
 
 logger = logging.getLogger(__name__)
 
@@ -106,9 +107,11 @@ async def _drilldown_get_province_ranking(
     KEY-ORDER per RankingItem (Lombok @Data declaration order):
       [rank, name, value, target, completionRate, alertLevel]
     """
+    require_factory(factory_id)
     def _exec():
         engine = _get_sync_engine()
         with engine.connect() as conn:
+            bind_factory(conn, factory_id)
             rows = conn.execute(text("""
                 SELECT province AS name,
                        SUM(amount) AS total_amount,
@@ -138,9 +141,11 @@ async def _drilldown_get_city_ranking(
     D6 dead branch — controller DTO has no `level` field; HTTP path always
     sees level=1 → L2 path. Ported for byte parity (PR-B unit test).
     """
+    require_factory(factory_id)
     def _exec():
         engine = _get_sync_engine()
         with engine.connect() as conn:
+            bind_factory(conn, factory_id)
             rows = conn.execute(text("""
                 SELECT city AS name,
                        SUM(amount) AS total_amount,
@@ -213,9 +218,11 @@ async def _drilldown_get_department_detail(
     Real-data case (production): aggregate metrics from smart_bi_department_data
     by (factory_id, department, date range) — not exercised in F999 contract test.
     """
+    require_factory(factory_id)
     def _exec():
         engine = _get_sync_engine()
         with engine.connect() as conn:
+            bind_factory(conn, factory_id)
             row = conn.execute(text("""
                 SELECT
                     COALESCE(SUM(amount), 0) AS total_amount,
@@ -341,9 +348,11 @@ async def _drilldown_get_product_distribution_chart(
       [chartType, title, seriesField, data, options, xaxisField, yaxisField]
     options KEY-ORDER: [showPercentage, showLegend]
     """
+    require_factory(factory_id)
     def _exec():
         engine = _get_sync_engine()
         with engine.connect() as conn:
+            bind_factory(conn, factory_id)
             rows = conn.execute(text("""
                 SELECT product_name AS category, SUM(amount) AS amount
                 FROM smart_bi_sales_data
@@ -398,9 +407,11 @@ async def _drilldown_get_salesperson_metrics(
       [metricCode, metricName, value, formattedValue, unit, changePercent,
        changeDirection, changeValue, alertLevel, dimensionValue, description]
     """
+    require_factory(factory_id)
     def _exec():
         engine = _get_sync_engine()
         with engine.connect() as conn:
+            bind_factory(conn, factory_id)
             row = conn.execute(text("""
                 SELECT
                     COALESCE(SUM(amount), 0) AS total_sales,
@@ -535,9 +546,11 @@ async def _drilldown_record_usage_async(
     preserved by raise-before-write control flow (caller raises before this
     is awaited, so no row written).
     """
+    require_factory(factory_id)
     def _exec():
         engine = _get_sync_engine()
         with engine.begin() as conn:
+            bind_factory(conn, factory_id)
             _drilldown_record_usage(
                 conn=conn,
                 factory_id=factory_id,

@@ -13,7 +13,7 @@ from typing import Dict, List, Optional, Any
 from contextlib import contextmanager
 from urllib.parse import quote
 
-from smartbi.tenant_ctx import PLATFORM_SCOPE
+from smartbi.database.factory_scope import bind_tracking
 
 logger = logging.getLogger(__name__)
 
@@ -132,11 +132,7 @@ class EfficiencyRepository:
 
         session = self.SessionLocal()
         try:
-            # This repository serves the internal-only efficiency API, which
-            # searches for matching tracks and cameras across factory IDs.
-            session.execute(text(
-                "SELECT set_config('app.factory_id', :scope, true), set_config('app.smartbi_platform_scope', 'on', true)"
-            ), {"scope": PLATFORM_SCOPE})
+            bind_tracking(session)
             yield session
             session.commit()
         except Exception:

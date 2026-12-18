@@ -16,6 +16,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Query, Request
 from common.tenant_identity import scoped_factory
+from smartbi.database.factory_scope import bind_report, report_connection as _get_db_connection
 from fastapi.responses import JSONResponse
 from smartbi.services.dashboard_price_projection import price_projected_route
 
@@ -34,17 +35,6 @@ _NOT_CONNECTED = {
     },
     "message": "复购/RFM数据未接入 — 还没有会员订单数据，接入后可看到客户分层和复购分析",
 }
-
-
-def _get_db_connection():
-    """Get database connection from smartbi config."""
-    try:
-        from smartbi.database.connection import get_connection, is_postgres_enabled
-        if is_postgres_enabled():
-            return get_connection()
-    except Exception as e:
-        logger.warning(f"DB connection failed: {e}")
-    return None
 
 
 SEGMENT_DEFINITIONS = [
@@ -77,7 +67,11 @@ async def get_rfm_analysis(
     try:
         conn = _get_db_connection()
         if conn:
-            return _compute_rfm_from_db(conn, factory_id)
+            try:
+                return _compute_rfm_from_db(conn, factory_id)
+            finally:
+                if hasattr(conn, "close"):
+                    conn.close()
     except Exception as e:
         logger.warning(f"RFM DB computation failed: {e}")
 
@@ -107,7 +101,7 @@ def _compute_rfm_from_db(conn, factory_id: Optional[str]):
         COUNT(DISTINCT so.id) as order_count,
         COALESCE(SUM(so.total_amount), 0) as total_amount
     FROM sales_orders so
-    LEFT JOIN customers c ON so.customer_id = c.id
+    LEFT JOIN customers c ON so.customer_id = c.id AND c.factory_id = so.factory_id
     {where_clause}
     GROUP BY so.customer_id, c.name
     HAVING COUNT(DISTINCT so.id) > 0
@@ -116,6 +110,7 @@ def _compute_rfm_from_db(conn, factory_id: Optional[str]):
     cursor = None
     try:
         cursor = conn.cursor()
+        bind_report(cursor, factory_id)
         cursor.execute(query, params)
         rows = cursor.fetchall()
         columns = [desc[0] for desc in cursor.description]
@@ -129,7 +124,7 @@ def _compute_rfm_from_db(conn, factory_id: Optional[str]):
 
         # Calculate R, F, M raw values
         df["recency_days"] = df["last_order_date"].apply(
-            lambda d: (today - d).days if d else 999
+            lambda d: (today.date() - pd.Timestamp(d).date()).days if pd.notna(d) else 999
         )
         df["frequency"] = df["order_count"]
         df["monetary"] = df["total_amount"].astype(float)
