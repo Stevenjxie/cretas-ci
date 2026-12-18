@@ -1,5 +1,6 @@
 """B484-FACTORY: default overview, deterministic warnings, rate-based defect ranking."""
 import pandas as pd
+import pytest
 
 from smartbi.api.financial_dashboard import FactoryRecommendationRequest
 
@@ -28,6 +29,21 @@ def test_plan_attainment_below_threshold_warns_with_gap():
     chart = plan_chart(days(100, [80, 85, 85]))  # 250 / 300 = 83.33%
     assert chart['alert']['level'] == 'warning'
     assert '83.33%' in chart['alert']['message'] and '50 kg' in chart['alert']['message']
+
+
+@pytest.mark.parametrize('output', [80, 95, 110])
+def test_plan_warning_follows_unit_across_chart_types(output):
+    frame = pd.concat([days(100, [output] * 3), days(100, [100] * 3).assign(单位='盒')])
+    plans = {c['id']: c for c in candidates(frame) if c['id'].startswith('production.plan')}
+    for unit in ('kg', '盒'):
+        for kind in ('budget_comparison', 'combination', 'bullet', 'gauge'):
+            key = 'production.plan-rate' if kind == 'gauge' else 'production.plan'
+            chart = plans[f'{key}@{unit}:{kind}']
+            if unit == 'kg' and output == 80:
+                assert chart['alert']['kind'] == 'plan_shortfall'
+                assert '80%' in chart['alert']['message'] and '60 kg' in chart['alert']['message']
+            else:
+                assert 'alert' not in chart
 
 
 def test_plan_attainment_met_has_no_warning():

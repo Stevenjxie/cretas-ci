@@ -51,10 +51,8 @@ def build(frame, cols, request, can_price, source):
             rate = M.ratio(achieved, target).value
             c['kpis'] += [{'label': '计划', 'value': display(target), 'unit': str(unit)}, {'label': '计划达成率', 'value': display(rate), 'unit': '%'}]
             plan_warning = plan_alert(rate, target, achieved, str(unit))
-            if plan_warning:
-                c['alert'] = plan_warning
             c['findings']['attention' if rate < 100 else 'good'].append(f'实际 {display(achieved)} / 计划 {display(target)}{unit}，达成 {display(rate)}%')
-            charts.append(c)
+            plan_charts = [c]
             if request.include_optional:
                 import copy
                 combo = copy.deepcopy(option)
@@ -62,11 +60,11 @@ def build(frame, cols, request, can_price, source):
                 combo['legend']['data'] = ['实际', '达成率']
                 c = candidate(s, 'combination', combo)
                 c['priority'] = 'optional'
-                charts.append(c)
+                plan_charts.append(c)
                 bullet = get_strategy('bullet').build(data.copy(), '项目', ['实际', '计划'])
                 c = candidate(s, 'bullet', bullet)
                 c['priority'] = 'optional'
-                charts.append(c)
+                plan_charts.append(c)
                 gauge = get_strategy('gauge').build(pd.DataFrame({'完成率': [rate]}), y_fields=['完成率'])
                 # Ten equal gauge intervals must not expose floating-point tails.
                 gauge['series'][0]['max'] = math.ceil(round(max(100, rate * 1.1), 8) / 10) * 10
@@ -78,7 +76,11 @@ def build(frame, cols, request, can_price, source):
                 # the unit of the actual/planned denominator.
                 c.setdefault('engine', {})['sourceQuantityUnit'] = str(unit).strip()
                 c['priority'] = 'optional'
-                charts.append(c)
+                plan_charts.append(c)
+            if plan_warning:
+                for chart in plan_charts:
+                    chart['alert'] = plan_warning.copy()
+            charts.extend(plan_charts)
     else:
         gaps.append({'id': 'production.plan', 'title': '计划/实际产量', 'missing': ['期间或产品、计划产量、实际产量、同一数量单位']})
 
