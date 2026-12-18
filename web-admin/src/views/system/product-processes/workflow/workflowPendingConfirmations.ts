@@ -229,8 +229,10 @@ export function buildProcessParamsFromSpec(
       continue;
     }
     const previous = matching[0];
-    const shouldSet = (key: 'unit' | 'standardValue' | 'min' | 'max') =>
-      !previous || raw[key] != null;
+    const shouldSet = (key: 'unit' | 'standardValue' | 'min' | 'max') => {
+      const value = raw[key];
+      return !previous || (value != null && !(typeof value === 'string' && !value.trim()));
+    };
     const num = (value: unknown, what: string): number | null => {
       if (value == null) return null;
       if (finite(value)) return value;
