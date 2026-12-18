@@ -18,6 +18,7 @@ _CURRENCY = (
 )
 _DIGITS = r"[0-9]+(?:[,.][0-9]+|[ '’][0-9]{3}(?![0-9]))*"
 _NUMBER = rf"{_DIGITS}|[零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟]+"
+_SCALE = r"\s*(?:万亿|[万亿千])"
 _PRICE_LABEL = (
     r"售价|单价|价格|成本|金额|营业额|销售额|营收|总额|利润|毛利|实付|应收|应付|"
     r"\b(?:prices?|costs?|amounts?|revenues?|profits?|sales|turnover|margins?|"
@@ -25,9 +26,12 @@ _PRICE_LABEL = (
 )
 _PRICE_LABEL_RE = re.compile(_PRICE_LABEL, re.IGNORECASE)
 _MONEY = re.compile(
-    rf"(?:{_CURRENCY})\s*[-+−]?\s*(?:{_NUMBER})"
-    rf"|(?:{_NUMBER})\s*(?:万亿|万|亿|千)?\s*(?:{_CURRENCY})"
+    rf"(?:{_CURRENCY})\s*[-+−]?\s*(?:{_NUMBER})(?:{_SCALE}(?:\s*[元块])?)?"
+    # Keep the shared upload vocabulary unchanged: 块 can also count objects.
+    rf"|(?:{_NUMBER}){_SCALE}\s*块"
+    rf"|(?:{_NUMBER})(?:{_SCALE})?\s*(?:{_CURRENCY})"
     rf"|(?:{_PRICE_LABEL})[^0-9\n。！？;；]{{0,14}}?[-+]?\s*(?:{_NUMBER})"
+    rf"(?:{_SCALE}(?:\s*(?:{_CURRENCY}|块))?)?"
     r"(?![0-9]|[,.][0-9]|[ '’][0-9]{3})(?!\s*(?:%|个百分点|年|月|日))",
     re.IGNORECASE,
 )

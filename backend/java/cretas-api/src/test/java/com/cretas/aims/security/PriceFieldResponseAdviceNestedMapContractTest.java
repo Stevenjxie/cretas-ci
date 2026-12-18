@@ -310,6 +310,7 @@ class PriceFieldResponseAdviceNestedMapContractTest {
         i2.put("level", "WARN");
         i2.put("message", "净利润 ¥2,440,637.80 低于预期，建议关注成本控制");
         insights.add(i2);
+        insights.add(new LinkedHashMap<>(Map.of("message", "预计支出4 万元，采购5万件、3千克")));
 
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("aiInsights", insights);
@@ -320,6 +321,7 @@ class PriceFieldResponseAdviceNestedMapContractTest {
         List<Map<String, Object>> stripped = (List<Map<String, Object>>) response.get("aiInsights");
         String msg1 = (String) stripped.get(0).get("message");
         String msg2 = (String) stripped.get(1).get("message");
+        assertEquals("预计支出[REDACTED]，采购5万件、3千克", stripped.get(2).get("message"));
         assertNotNull(msg1, "message preserved as non-null string");
         assertFalse(msg1.contains("23,075,969.60"),
                 "amount '23,075,969.60' must be redacted from aiInsights message");
