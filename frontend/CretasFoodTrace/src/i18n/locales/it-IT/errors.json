@@ -84,6 +84,11 @@
     "scannerFailedDescription": "Impossibile riconoscere il codice QR. Riprovare."
   },
   "business": {
+    "bomPackagingRequired": "Aggiungi i materiali di confezionamento prima di continuare.",
+    "bomSkuNetContentRequired": "Configura un contenuto netto SKU valido prima di creare o attivare la BOM.",
+    "materialBatch": {
+      "in_stock": "Il lotto di materiale è in magazzino.", "available": "Il lotto di materiale è disponibile.", "fresh": "Il lotto di materiale è fresco.", "frozen": "Il lotto di materiale è congelato.", "depleted": "Il lotto di materiale è esaurito.", "used_up": "Il lotto di materiale è stato utilizzato completamente.", "expired": "Il lotto di materiale è scaduto.", "inspecting": "Il lotto di materiale è in ispezione.", "scrapped": "Il lotto di materiale è stato scartato.", "reserved": "Il lotto di materiale è riservato.", "producing_reserved": "Il lotto di materiale è riservato alla produzione.", "defective": "Il lotto di materiale è difettoso."
+    },
     "batchNotFound": "Lotto non trovato",
     "batchNotFoundDescription": "Lotto indicato non trovato",
     "inspectionFailed": "Controllo non riuscito",
