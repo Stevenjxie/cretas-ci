@@ -23,11 +23,27 @@ describe('inspection confirmation on completion', () => {
     expect(inspectFirst).toHaveBeenCalledOnce();
   });
   it('opens the existing inspection list when inspect first is selected', async () => {
-    const push = vi.fn();
+    const close = vi.fn();
+    const push = vi.fn().mockResolvedValue(undefined);
     const submit = vi.fn().mockRejectedValue(warning);
-    await submitWithInspectionConfirmation(payload, submit, vi.fn().mockRejectedValue('cancel'), ids => goToPendingInspections(push, ids));
+    await submitWithInspectionConfirmation(payload, submit, vi.fn().mockRejectedValue('cancel'), ids => goToPendingInspections(push, ids, close));
     expect(push).toHaveBeenCalledWith('/quality/inspections?batchId=42');
+    expect(close).toHaveBeenCalledOnce();
     expect(submit).toHaveBeenCalledOnce();
+  });
+  it('keeps the settlement form open if the router blocks navigation', async () => {
+    const close = vi.fn();
+    const push = vi.fn().mockResolvedValue(new Error('navigation aborted'));
+    await goToPendingInspections(push, [], close);
+    expect(push).toHaveBeenCalledWith('/quality/inspections');
+    expect(close).not.toHaveBeenCalled();
+  });
+  it('leaves the settlement form intact when just dismissing the warning', async () => {
+    const navigate = vi.fn();
+    const submit = vi.fn().mockRejectedValue(warning);
+    await submitWithInspectionConfirmation(payload, submit, vi.fn().mockRejectedValue('close'), navigate);
+    expect(submit).toHaveBeenCalledOnce();
+    expect(navigate).not.toHaveBeenCalled();
   });
   it.each([{ status: 409, message: 'blocked', data: {} }, { status: 500, message: 'server error' }])(
     'passes other errors through without opening a dialog: $status', async failure => {
