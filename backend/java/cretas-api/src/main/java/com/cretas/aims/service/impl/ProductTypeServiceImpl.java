@@ -376,6 +376,8 @@ public class ProductTypeServiceImpl implements ProductTypeService {
         productType.setQuotedLaborCostPerKg(dto.getQuotedLaborCostPerKg()); // SP9-M1
         productType.setStandardCost(dto.getStandardCost());
         productType.setTargetGrossMargin(dto.getTargetGrossMargin());
+        productType.setInventoryWarningThreshold(dto.getInventoryWarningThreshold());
+        productType.setMinimumOrderQuantity(dto.getMinimumOrderQuantity());
         productType.setLevel1Unit(dto.getLevel1Unit());
         productType.setBoxConversionCoefficient(dto.getBoxConversionCoefficient());
         productType.setNotes(dto.getNotes());
@@ -519,6 +521,12 @@ public class ProductTypeServiceImpl implements ProductTypeService {
         if (dto.getAcceptsRework() != null) productType.setAcceptsRework(dto.getAcceptsRework());
         if (dto.getInspectionRequired() != null) productType.setInspectionRequired(dto.getInspectionRequired());
         if (dto.getQuotedLaborCostPerKg() != null) productType.setQuotedLaborCostPerKg(dto.getQuotedLaborCostPerKg()); // SP9-M1
+        if (dto.isInventoryWarningThresholdPresent() || dto.getInventoryWarningThreshold() != null) {
+            productType.setInventoryWarningThreshold(dto.getInventoryWarningThreshold());
+        }
+        if (dto.isMinimumOrderQuantityPresent() || dto.getMinimumOrderQuantity() != null) {
+            productType.setMinimumOrderQuantity(dto.getMinimumOrderQuantity());
+        }
         if (dto.isStandardCostPresent()) productType.setStandardCost(dto.getStandardCost());
         if (dto.isTargetGrossMarginPresent()) productType.setTargetGrossMargin(dto.getTargetGrossMargin());
         if (dto.getLevel1Unit() != null) productType.setLevel1Unit(dto.getLevel1Unit());
@@ -1415,6 +1423,8 @@ public class ProductTypeServiceImpl implements ProductTypeService {
                 .standardCost(productType.getStandardCost())
                 .targetGrossMargin(productType.getTargetGrossMargin())
                 .level1Unit(productType.getLevel1Unit())
+                .inventoryWarningThreshold(productType.getInventoryWarningThreshold())
+                .minimumOrderQuantity(productType.getMinimumOrderQuantity())
                 .boxConversionCoefficient(productType.getBoxConversionCoefficient())
                 .isActive(productType.getIsActive())
                 .notes(notes)
