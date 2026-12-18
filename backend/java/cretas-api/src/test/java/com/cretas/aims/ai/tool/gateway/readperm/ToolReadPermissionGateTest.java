@@ -728,6 +728,45 @@ class ToolReadPermissionGateTest {
     }
 
     @Test
+    void materialBatchAmountsUseConfiguredRestVisibilityInEnforceMode() throws Exception {
+        env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");
+        var restVisibility = new PriceVisibility(permissions);
+        new ToolReadPermissionGate(new ReadPermModeResolver(env, features), new WriteGuardService(), users,
+                permissions, restVisibility, statements, new ObjectMapper()).install();
+        var scenarios = Map.of("material_batch_query", "content", "material_batch_wip_query", "batches");
+        for (var scenario : scenarios.entrySet()) {
+            var mapper = new ObjectMapper();
+            String slot = scenario.getValue();
+            var result = mapper.createObjectNode();
+            result.putObject("data").putArray(slot).addObject()
+                    .put("unitPrice", 12).put("totalPrice", 36).put("totalValue", 24).put("receiptQuantity", 3).put("unknownNumber", 909)
+                    .putObject("nested").put("unitPrice", 808);
+            result.putObject("data." + slot + "[0]").put("unitPrice", 707);
+            ToolExecutor tool = readTool(scenario.getKey(), Set.of("inventory:read"), result.toString());
+            String rowPointer = "/data/" + slot + "/0";
+            for (String grant : List.of("procurement:read", "finance:read", "none")) {
+                boolean configured = !"none".equals(grant);
+                viewer.setRoleCode(configured ? "viewer" : "warehouse_manager");
+                when(permissions.hasConfiguredPermission(eq(viewer), eq("procurement:read"), any()))
+                        .thenReturn("procurement:read".equals(grant));
+                when(permissions.hasConfiguredPermission(eq(viewer), eq("finance:read"), any()))
+                        .thenReturn("finance:read".equals(grant));
+                assertThat(restVisibility.canView(viewer, PriceSensitive.PURCHASE_OR_FINANCE))
+                        .isEqualTo(configured);
+                String output = run(tool);
+                assertThat(output).doesNotContain("909", "808", "707");
+                var row = mapper.readTree(output).at(rowPointer);
+                for (String field : Set.of("unitPrice", "totalPrice", "totalValue")) {
+                    assertThat(row.path(field)).as("%s, configured=%s", field, configured)
+                            .isEqualTo(configured ? result.at(rowPointer).path(field) : mapper.nullNode());
+                }
+                // ENFORCE continues to suppress unclassified numbers under partial visibility.
+                assertThat(row.has("receiptQuantity")).isFalse();
+            }
+        }
+    }
+
+    @Test
     @DisplayName("阴性对照: 按 AR/AP 页面判定看得到的账号, 不记 would-strip")
     void visibleReceivableIsNotFlagged() throws Exception {
         when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(true);

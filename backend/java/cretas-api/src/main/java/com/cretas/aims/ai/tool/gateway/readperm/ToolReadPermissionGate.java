@@ -168,9 +168,15 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
         // Work on a private tree even in shadow. A restricted leaf may follow its summary or export link.
         Stripped stripped = new Stripped();
         boolean anyHidden = declared.stream().anyMatch(hidden);
+        // Match the actual DTO array, never a dotted key supplied by a tool.
+        JsonNode batchRows = root == null ? null : switch (name) {
+            case "material_batch_query" -> root.at("/data/content");
+            case "material_batch_wip_query" -> root.at("/data/batches");
+            default -> null;
+        };
         var policy = new ScanPolicy(declared, purchase, ToolReadPermissionRegistry.salesDomain(name),
-                name, declaration.isPresent() && declaration.get().fields().isEmpty(), hidden, anyHidden);
-        collect(root, "$", "", policy, stripped);
+                name, declaration.isPresent() && declaration.get().fields().isEmpty(), hidden, anyHidden, batchRows);
+        collect(root, "$", "", policy, stripped, false);
         if (anyHidden) {
             if (root == null || !root.isContainerNode()) {
                 String text = root == null ? result : root.asText();
@@ -262,7 +268,7 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
 
     private record ScanPolicy(Set<SensitiveField> declared, boolean purchase, boolean sales,
                               String tool, boolean noMoneyDeclared,
-                              Predicate<SensitiveField> hidden, boolean anyHidden) {
+                              Predicate<SensitiveField> hidden, boolean anyHidden, JsonNode batchRows) {
         Optional<SensitiveField> classify(String key, Predicate<SensitiveField> applies) {
             return SensitiveField.classify(key, purchase, sales, applies);
         }
@@ -345,7 +351,10 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
 
     private static final Set<String> LEAVE_HOURS = Set.of("earnedHours", "usedHours", "balanceHours");
 
-    private void collect(JsonNode node, String path, String parent, ScanPolicy policy, Stripped stripped) {
+    private static final Set<String> BATCH_AMOUNTS = Set.of("unitPrice", "totalPrice", "totalValue");
+
+    private void collect(JsonNode node, String path, String parent, ScanPolicy policy, Stripped stripped,
+                         boolean batchRow) {
         if (node instanceof ObjectNode object) {
             var fields = object.fields();
             while (fields.hasNext()) {
@@ -355,6 +364,14 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                 JsonNode value = entry.getValue();
                 if (value.isNull() || value.isIntegralNumber() && COUNT_KEYS.contains(key)
                         || inspectionCount(policy, key, value)) continue;
+                // MaterialBatchDTO uses PURCHASE_OR_FINANCE (COST) for all three amounts.
+                if (batchRow && BATCH_AMOUNTS.contains(key)) {
+                    if (!value.isNumber() || policy.hidden.test(SensitiveField.COST)) {
+                        stripped.add(child + "[COST]");
+                        entry.setValue(com.fasterxml.jackson.databind.node.NullNode.getInstance());
+                    }
+                    continue;
+                }
                 if (QUANTITY_KEYS.contains(key)) {
                     if (!value.isNumber()) {
                         fields.remove();
@@ -378,7 +395,7 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                         fields.remove();
                         stripped.add(child + "[UNKNOWN]");
                     } else {
-                        collect(value, child, key, policy, stripped);
+                        collect(value, child, key, policy, stripped, false);
                     }
                 }
             }
@@ -389,7 +406,7 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                     array.remove(i);
                     stripped.add(child + "[UNKNOWN]");
                 } else {
-                    collect(array.get(i), child, "", policy, stripped);
+                    collect(array.get(i), child, "", policy, stripped, array == policy.batchRows);
                 }
             }
         }
