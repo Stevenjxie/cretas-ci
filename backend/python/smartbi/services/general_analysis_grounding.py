@@ -707,7 +707,7 @@ def _correct_explicit_count_total(sentence: str, result: ExecResult | None, quer
     # Filtered aggregates already carry the scope used for their count.
     if result.mode != "aggregate" or not result.filters_desc:
         if (sentence[prefix.end():claim.start()].strip()
-                or sentence[claim.end():].strip(" \t*。.!！")):
+                or sentence[claim.end():].strip(" \t*。.!！；;")):
             return sentence, None
     if _matches(total, claim):
         return sentence, column
