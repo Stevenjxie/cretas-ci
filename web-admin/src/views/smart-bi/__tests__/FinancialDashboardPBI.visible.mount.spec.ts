@@ -9,12 +9,16 @@ import { describe, expect, it, vi } from 'vitest';
 import { i18n } from '@/i18n';
 import FinancialDashboardPBI from '@/views/smart-bi/FinancialDashboardPBI.vue';
 
-const h = vi.hoisted(() => ({ get: vi.fn(), batchGenerate: vi.fn(), exportPDF: vi.fn(), render: vi.fn() }));
+const h = vi.hoisted(() => ({
+  get: vi.fn(), batchGenerate: vi.fn(), exportPDF: vi.fn(), exportPPT: vi.fn(), exportExcel: vi.fn(), render: vi.fn(),
+}));
 vi.mock('@/api/request', async original => ({ ...(await original<typeof import('@/api/request')>()), get: h.get }));
 vi.mock('@/api/smartbi/financial-dashboard', async original => ({
   ...(await original<typeof import('@/api/smartbi/financial-dashboard')>()),
   batchGenerate: h.batchGenerate,
   exportPDF: h.exportPDF,
+  exportPPT: h.exportPPT,
+  exportExcel: h.exportExcel,
 }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F006', factoryType: 'FACTORY' }) }));
 vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canViewPrice: true, canWrite: () => false }) }));
@@ -80,7 +84,10 @@ describe('FinancialDashboardPBI', () => {
     option!.click();
     await flushPromises();
     expect(sourceSelect.text()).toContain('财务报表.xlsx · 利润表');
-    const result = { success: true, charts: [], availableDimensions: [{ name: '区域', values: ['华东', '华北'] }] };
+    const result = {
+      success: true, charts: [], availableDimensions: [{ name: '区域', values: ['华东', '华北'] }],
+      period: { year: 2026, period_type: 'all', start_month: 1, end_month: 12, label: '全部历史' },
+    };
     h.batchGenerate.mockResolvedValue(result);
     const generate = view.findAll('button').find(button => button.text() === '生成看板');
     expect(generate).toBeDefined();
@@ -172,5 +179,85 @@ describe('FinancialDashboardPBI', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('exports the last successful period after cancel, while pending, after failure and after replacement', async ({ onTestFinished }) => {
+    h.get.mockResolvedValue({ success: true, data: [] });
+    const view = mount(FinancialDashboardPBI, { global: {
+      plugins: [ElementPlus],
+      stubs: { ElPopover: { template: '<div><slot name="reference"/><slot/></div>' }, PeriodSelector: true },
+    } });
+    const downloads: string[] = [];
+    vi.stubGlobal('IntersectionObserver', class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(this.download);
+    });
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL() { return 'blob:test'; }
+      static revokeObjectURL() {}
+    });
+    onTestFinished(() => {
+      view.unmount();
+      click.mockRestore();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    });
+    await flushPromises();
+    const old = { year: 2024, period_type: 'year', start_month: 1, end_month: 12 };
+    const next = { year: 2025, period_type: 'month_range', start_month: 7, end_month: 9 };
+    const response = (period: typeof old) => ({
+      success: true, period: { ...period, label: String(period.year) },
+      charts: [{ chartType: 'revenue', title: '收入', success: true, echartsOption: { series: [] } }],
+    });
+    const selector = view.getComponent({ name: 'PeriodSelector' });
+    selector.vm.$emit('update:modelValue', { type: 'year', year: 2024, value: '2024', allHistory: false });
+    await view.get('[data-testid="period-apply"]').trigger('click');
+    h.batchGenerate.mockResolvedValueOnce(response(old));
+    view.findAllComponents({ name: 'ElDropdown' }).find(menu => menu.text().includes('更多'))!.vm.$emit('command', 'demo');
+    await flushPromises();
+    expect(h.batchGenerate.mock.lastCall![0]).toMatchObject(old);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const checkExports = async (period: typeof old) => {
+      for (const [format, api, filename] of [
+        ['pdf', h.exportPDF, `财务分析报告_${period.year}.pdf`],
+        ['ppt', h.exportPPT, `财务分析看板_${period.year}.pptx`],
+        ['excel', h.exportExcel, `财务分析数据_${period.year}.xlsx`],
+      ] as const) {
+        api.mockResolvedValueOnce(new Blob());
+        view.findAllComponents({ name: 'ElDropdown' }).find(menu => menu.text().includes('导出报告'))!.vm.$emit('command', format);
+        await vi.advanceTimersByTimeAsync(1500);
+        expect.soft(api.mock.lastCall![0]).toMatchObject(period);
+        expect.soft(downloads.shift()).toBe(filename);
+      }
+    };
+    await view.get('[data-testid="period-trigger"]').trigger('click');
+    const chooseQuarter = () => selector.vm.$emit('update:modelValue', {
+      type: 'quarter', year: 2025, value: '2025-Q3', allHistory: false,
+    });
+    chooseQuarter();
+    await view.get('.period-popover__footer button').trigger('click');
+    await checkExports(old);
+    let fail!: () => void;
+    h.batchGenerate.mockReturnValueOnce(new Promise(resolve => {
+      fail = () => resolve({ success: false });
+    }));
+    await view.get('[data-testid="period-trigger"]').trigger('click');
+    await view.get('[data-testid="period-apply"]').trigger('click');
+    expect(h.batchGenerate.mock.lastCall![0]).toMatchObject(next);
+    await checkExports(old);
+    fail();
+    await flushPromises();
+    await checkExports(old);
+    h.batchGenerate.mockResolvedValueOnce(response(next));
+    await view.get('[data-testid="period-trigger"]').trigger('click');
+    chooseQuarter();
+    await view.get('[data-testid="period-apply"]').trigger('click');
+    await flushPromises();
+    expect(h.batchGenerate.mock.lastCall![0]).toMatchObject(next);
+    await checkExports(next);
   });
 });

@@ -814,10 +814,10 @@ function captureExportSnapshot(response: DashboardResponse) {
       headline: response.headline ?? null,
       findings: response.findings ?? null,
       company_name: '白垩纪科技',
-      year: currentYear.value,
-      period_type: periodType.value,
-      start_month: startMonth.value,
-      end_month: endMonth.value,
+      year: response.period.year,
+      period_type: response.period.period_type,
+      start_month: response.period.start_month,
+      end_month: response.period.end_month,
     },
   };
 }
