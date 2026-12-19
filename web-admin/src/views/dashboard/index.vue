@@ -74,6 +74,7 @@ const CurrentDashboard = computed(() => {
 
 const displaysProduction = computed(() => ['DashboardAdmin', 'DashboardProduction', 'DashboardDefault']
   .includes(dashboardComponentName.value));
+const requiresAccountScope = computed(() => displaysProduction.value || dashboardComponentName.value === 'DashboardFinance');
 const productionDashboardProps = computed(() => displaysProduction.value ? { showNativeProduction: showNative.value } : {});
 </script>
 
@@ -88,9 +89,9 @@ const productionDashboardProps = computed(() => displaysProduction.value ? { sho
     <PendingTransferConfirmWidget />
     <!-- Native dashboards fetch on mount and retain their own account data. -->
     <component
-      v-if="!displaysProduction || overviewFactory !== null"
+      v-if="!requiresAccountScope || overviewFactory !== null"
       :is="CurrentDashboard"
-      :key="displaysProduction ? accountScope : undefined"
+      :key="requiresAccountScope ? accountScope : undefined"
       v-bind="productionDashboardProps"
     />
   </div>

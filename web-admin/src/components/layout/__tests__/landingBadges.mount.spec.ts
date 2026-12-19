@@ -19,6 +19,10 @@ vi.mock('@/api/smartbi/factoryGold', () => ({
 }));
 
 const tasks = '/F006/warehouse/receiving/tasks';
+const finance = '/F006/smart-bi/analysis/finance';
+const revenue = (value: number) => ({
+  success: true, data: { trendChart: { data: [{ period: '2026-01', revenue: value, cost: 100 }] } },
+});
 const receivingCalls = () => get.mock.calls.filter(([url]) => url === tasks);
 function identify(role: string, id: number) {
   useAuthStore().setUser({
@@ -43,6 +47,7 @@ async function landing(role: string, pendingReceiving?: Promise<unknown>) {
   const error = vi.spyOn(ElMessage, 'error');
   overview.mockResolvedValue({ success: true, data: null });
   get.mockImplementation(async (url: string) => {
+    if (url === finance) return revenue(useAuthStore().user?.id === 1 ? 7310000 : 9420000);
     if (url === '/F006/reports/dashboard/overview') {
       return { success: true, data: { todayOutput: useAuthStore().user?.id === 1 ? 731 : 942 } };
     }
@@ -89,6 +94,46 @@ afterEach(() => {
 });
 
 describe('B860 dashboard sidebar', () => {
+  it('clears finance amounts until the next same-factory manager has permissions', async () => {
+    const { wrapper } = await landing('finance_manager');
+    try {
+      await vi.waitFor(() => expect(wrapper.text()).toContain('731.0'));
+      get.mockClear();
+      identify('finance_manager', 2);
+      await flushPromises();
+      expect(wrapper.text()).not.toContain('731.0');
+      expect(get.mock.calls.some(([url]) => url === finance)).toBe(false);
+      loadPermissions('finance_manager', 2);
+      await vi.waitFor(() => expect(wrapper.text()).toContain('942.0'));
+      expect(receivingCalls()).toHaveLength(0);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('ignores late finance results when login and permissions change together', async () => {
+    const { wrapper } = await landing('viewer');
+    try {
+      let finish!: (value: unknown) => void;
+      const pending = new Promise(resolve => { finish = resolve; });
+      const original = get.getMockImplementation()!;
+      get.mockImplementation((url, ...args) => url === finance ? pending : original(url, ...args));
+      identify('finance_manager', 3);
+      loadPermissions('finance_manager', 3);
+      await vi.waitFor(() => expect(get.mock.calls.some(([url]) => url === finance)).toBe(true));
+      get.mockImplementation(original);
+      identify('finance_manager', 2);
+      loadPermissions('finance_manager', 2);
+      await vi.waitFor(() => expect(wrapper.text()).toContain('942.0'));
+      finish(revenue(7310000));
+      await flushPromises();
+      expect(wrapper.text()).toContain('942.0');
+      expect(wrapper.text()).not.toContain('731.0');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('isolates native production across same-role viewer logins', async () => {
     const { wrapper } = await landing('viewer');
     try {
