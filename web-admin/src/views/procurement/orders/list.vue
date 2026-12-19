@@ -690,9 +690,12 @@ async function onTaxRateEdited(item: ProcurementOrderItem, rate: number | string
     if (rate === null || !dialogVisible.value || !form.value.items.includes(item)) return;
   }
   item.taxRate = rate;
-  // 档案缺税率时只有未税默认价或规格报价。补选税率先正算，保留原价精度和来源。
-  // 手动清空含税价时 onTaxIncludedPriceEdited 已同时清空未税价。
-  if (item.taxIncludedUnitPrice == null && hasConfiguredPrice(item.unitPrice)) {
+  // 默认价和规格报价以未税价为准，不能用已舍入的含税展示价反算。
+  const fromQuote = item.priceSource === 'SUPPLIER_RELATION'
+    || item.priceSource === 'SUPPLIER_RELATION_CONVERTED'
+    || item.priceSource === 'SUPPLIER_SPEC'
+    || item.priceSource === 'MATERIAL_REFERENCE';
+  if ((fromQuote || item.taxIncludedUnitPrice == null) && hasConfiguredPrice(item.unitPrice)) {
     syncTaxIncludedPrice(item);
     item.lineAmount = null;
     return;

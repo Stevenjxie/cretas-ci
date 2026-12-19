@@ -240,6 +240,9 @@ describe('PROTO-DEMO-PO-TAX 采购单录入含税单价 → 提交载荷 (挂载
     }
     expect(line).toMatchObject({ priceSource, unitPrice });
     expect(byPlaceholder(wrapper, 'CompatInputNumber', '未配置含税采购价').props('modelValue')).toBe(gross);
+    await pickTaxRate(wrapper, '');
+    await pickTaxRate(wrapper, 9);
+    expect(line).toMatchObject({ priceSource, unitPrice, taxIncludedUnitPrice: gross });
     await vm.handleCreate();
     expect(purchaseCreates()).toHaveLength(1);
     expect(purchaseCreates()[0][1]).toMatchObject({ items: [{ priceSource, unitPrice, taxRate: 9 }] });
