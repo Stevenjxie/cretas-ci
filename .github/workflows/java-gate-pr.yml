@@ -116,8 +116,120 @@ jobs:
           DISPATCH_BASE_SHA: ${{ inputs.base_sha }}
         run: python3 scripts/ci/changed-paths.py --patterns scripts/ci/trigger-paths/java-factory-restore-cli.txt
 
-  fast-contracts-shard:
+  shared-bytecode:
     needs: changes
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == '1' && !cancelled() && needs.changes.result != 'skipped' && vars.CI_RUNNER_ALL_MINI != '1' && vars.JAVA_REUSE_PR == format('{0}', github.event.pull_request.number) && needs.changes.outputs.run != 'false' && !contains(github.event.pull_request.labels.*.name, 'java-full-ready') }}
+    runs-on: ${{ (vars.CI_RUNNER_ALL_MINI == '1' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'cretas-mini' || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    continue-on-error: true
+    outputs:
+      tree: ${{ steps.bundle.outputs.tree }}
+      checksum: ${{ steps.bundle.outputs.checksum }}
+      jdk: ${{ steps.bundle.outputs.jdk }}
+      artifact: ${{ steps.publish.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: Merge PR base into head (pull_request only)
+        if: ${{ github.event_name == 'pull_request' }}
+        shell: bash
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PAYLOAD_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git config user.email "ci@cretas.local"
+          git config user.name "cretas-ci"
+
+          # 🔴 ⛔ 不用 payload 里的 `base.sha` —— 它是**事件创建那一刻**的快照, 会滞后。
+          # 实测(#710, run 34074881917): #716 合进 main 之后 **17 秒** 触发的那次 run, payload 的
+          # base.sha 仍是 `f3ba01d172`(= `ced5a45397^`, 即合 #716 之前的 main) ⇒ 闸把 head 合进了
+          # 一个**旧 main**, 打出 `merged_in_commits=0` / `base_already_ancestor`, 而 BUILD SUCCESS
+          # 全绿。真正露馅的是**测试总数 13235 vs 13237**(#716 带进来的两条根本没跑到)。
+          # ⚠️ 形状与 #682/#693 那次(31 秒)逐字相同: 窗口被 #707/#713 缩小了, **没有被关上** ——
+          #    从「根本不合 base」变成「合了个旧 base」, 而后者更难发现(`merged_ok=yes` 长得像验过了)。
+          # ⇒ 取 base 分支的**活 tip**, 并把「payload 说的」与「实际用的」**都打出来**。
+          git fetch --no-tags --force origin "$BASE_REF" \
+            || { echo "::error::取不到 base 分支 $BASE_REF 的 tip"; exit 1; }
+          BASE_TIP_AT_FETCH=$(git rev-parse FETCH_HEAD)
+          BASE_SHA="$BASE_TIP_AT_FETCH"
+          if [ "$BASE_SHA" = "$PAYLOAD_BASE_SHA" ]; then PAYLOAD_STALE=no; else PAYLOAD_STALE=yes; fi
+          # 竞态的**大小**要变成一个可读的数 —— ⛔ 不要指望「某个测试数恰好对不上」来发现它:
+          # 那个锚点是碰巧的(#716 恰好带了 2 个测试; 换成纯重构就没有任何东西会对不上)。
+          if git cat-file -e "${PAYLOAD_BASE_SHA}^{commit}" 2>/dev/null; then
+            PAYLOAD_BEHIND_BY=$(git rev-list --count "$PAYLOAD_BASE_SHA..$BASE_SHA" 2>/dev/null || echo unknown)
+          else
+            PAYLOAD_BEHIND_BY=unknown   # payload 那个 commit 不在本地(base 被 force-push 过?)
+          fi
+          # 三个读数一起打, ⛔ 不只打最终 base:
+          #   payload_base_sha    = 事件 payload 里那个**快照**(会滞后)
+          #   base_ref_tip_at_fetch = 运行时 fetch 到的**活 tip**
+          #   base                = 实际合进去的那个
+          # ⚠️ 后两者由构造相等; 分开打是为了让「取到的」与「用掉的」各自可查 —— 将来若有人
+          #    在中间插一步改了 BASE_SHA, 这两个数会立刻不一致, 而不是悄悄换了棵树。
+          echo "READING: GATE_BASE ref=$BASE_REF payload_base_sha=$PAYLOAD_BASE_SHA base_ref_tip_at_fetch=$BASE_TIP_AT_FETCH base=$BASE_SHA payload_stale=$PAYLOAD_STALE payload_behind_by=$PAYLOAD_BEHIND_BY"
+          # ⛔ payload 落后**不红**: base 在事件与 run 之间前进是常态, 红了就是天天红。
+          #    但也 ⛔ 不静默用新的 —— 大声说出来, 让「这次跑的是哪棵树」可追。
+          if [ "$PAYLOAD_STALE" = "yes" ]; then
+            echo "::notice::base 分支在事件之后前进了: payload=$PAYLOAD_BASE_SHA 实际用 $BASE_SHA (这是对的 —— 闸要看的是能不能合进**现在**的 base)"
+          fi
+
+          # 🔴 硬约束 9: 只打 merged_ok=yes 分不出两种成因 ——
+          #   (a) 真把 base 合进来了(这道修复在工作)
+          #   (b) base 已经是 head 的祖先(PR 刚 rebase 过), merge 是 no-op
+          # 两者读数完全相同, 而只有 (a) 证明闸看到了「别人合进 base 的东西」。
+          BEHIND=$(git rev-list --count "HEAD..$BASE_SHA" 2>/dev/null || echo unknown)
+          TREE_BEFORE=$(git rev-parse 'HEAD^{tree}')
+          if git merge --no-edit "$BASE_SHA"; then
+            TREE_AFTER=$(git rev-parse 'HEAD^{tree}')
+            if [ "$TREE_BEFORE" = "$TREE_AFTER" ]; then TREE_CHANGED=no; else TREE_CHANGED=yes; fi
+            echo "READING: GATE_TREE=merge head=$HEAD_SHA base=$BASE_SHA merged_ok=yes" \
+                 "merged_in_commits=$BEHIND tree_changed=$TREE_CHANGED tree=$TREE_AFTER"
+            if [ "$BEHIND" = "0" ]; then
+              echo "READING: GATE_TREE_NOTE=base_already_ancestor (本次 merge 是 no-op; 这一趟证明不了闸能看见 base 的新东西)"
+            fi
+          else
+            echo "READING: GATE_TREE=conflict head=$HEAD_SHA base=$BASE_SHA merged_ok=no"
+            echo "::error::PR 与 base 冲突, 闸无法在合并结果上运行 —— 先解冲突再推(反正这样也合不进去)。"
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-gate-${{ hashFiles('backend/java/cretas-api/pom.xml') }}
+          restore-keys: maven-gate-
+      - id: bundle
+        working-directory: backend/java/cretas-api
+        env:
+          MAVEN_OPTS: -Xmx2g
+        run: |
+          set -euo pipefail
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+          echo "jdk=$(javac -version)" >> "$GITHUB_OUTPUT"
+          MVN=$(bash "$GITHUB_WORKSPACE/scripts/ci/resolve-maven.sh")
+          "$MVN" -B test-compile -Dspring.profiles.active=test
+          digest=$(python3 "$GITHUB_WORKSPACE/scripts/ci/java-class-bundle.py" pack "$RUNNER_TEMP/classes.zip")
+          echo "checksum=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        id: publish
+        with:
+          name: java-classes-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/classes.zip
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  fast-contracts-shard:
+    needs: [changes, shared-bytecode]
     # 最终候选的全量已经包含这些测试；2 台 runner 上再跑一份只会与全量争槽。
     # merge_group 下没有标签 ⇒ !contains(...) 为真, 队列里照跑快速门禁。
     if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.run != 'false' && !contains(github.event.pull_request.labels.*.name, 'java-full-ready') }}
@@ -131,6 +243,8 @@ jobs:
     runs-on: ${{ ((vars.CI_RUNNER_ALL_MINI == '1' || vars.CI_RUNNER_JAVA_MINI == '1') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'cretas-mini' || ((matrix.shard == 3 || (matrix.shard == 2 && needs.changes.outputs.mini_window == 'full')) && github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v3' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest') }}
     strategy:
       fail-fast: false
+      # Share hosted slots across PRs without dropping any shards.
+      max-parallel: 4
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7]
     # 2026-11-14: 正常一片 ≤16 分钟; 卡死会拖到平台 55 分钟取消。30 分钟必然是异常。
@@ -160,7 +274,7 @@ jobs:
       #    2026-09-07 实测: 它炸掉了当时**所有**在飞 PR 的 Java 闸, 而且长得像「CI 没测出问题」
       #    而不是「CI 坏了」—— rebase 只能绕过去, 任何人从旧 base 开分支还会再撞一次。
       #    ⇒ 内联的 run 块跟着 workflow 定义走(**总是来自 base**), 与 head 的树无关。
-      # ⚠️ 三处内联必须**逐字相同** —— scripts/tests/test-ci-gate-runs-merge-result.sh 钉了这条。
+      # ⚠️ 四处内联必须**逐字相同** —— scripts/tests/test-ci-gate-runs-merge-result.sh 钉了这条。
       - name: Merge PR base into head (pull_request only)
         if: ${{ github.event_name == 'pull_request' }}
         shell: bash
@@ -255,6 +369,32 @@ jobs:
       # 2026-11-29 (备用仓库 #2884): mini 上 4 片并发 + 同机 llama-server 占约 3 核时, 两片 0 失败跑到 22 分钟被掐
       #   (同头前一轮 9-17 分钟)。自建机放宽到 30 分钟; 卡死仍由 fork 内 7 分钟看门狗先拦。托管机不变。
       # 2026-12-17: 托管机 22 → 28。12-16 有 18/307 片跑到 21 分钟以上, r406/r550 测试已成功 (r550 日志 BUILD SUCCESS) 仍被掐。
+      - name: Fetch optional same-run bytecode
+        id: bytecode
+        if: ${{ github.run_attempt == '1' && runner.environment == 'github-hosted' && needs.shared-bytecode.outputs.artifact != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/download-artifact@v4
+        with:
+          name: java-classes-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/java-classes
+      - name: Verify bytecode or retain full Maven lifecycle
+        if: steps.bytecode.outcome == 'success'
+        working-directory: backend/java/cretas-api
+        env:
+          COMPILED_TREE: ${{ needs.shared-bytecode.outputs.tree }}
+          COMPILED_JDK: ${{ needs.shared-bytecode.outputs.jdk }}
+          BYTECODE_DIGEST: ${{ needs.shared-bytecode.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          if [[ "$COMPILED_TREE" == "$(git rev-parse 'HEAD^{tree}')" && "$COMPILED_JDK" == "$(javac -version)" ]] &&
+             python3 "$GITHUB_WORKSPACE/scripts/ci/java-class-bundle.py" restore "$RUNNER_TEMP/java-classes/classes.zip" "$BYTECODE_DIGEST"; then
+            echo "CI_VERIFIED_CLASSES=1" >> "$GITHUB_ENV"
+            echo "JAVA_REUSE_HIT run=$GITHUB_RUN_ID tree=$COMPILED_TREE jdk=$COMPILED_JDK"
+          else
+            echo "::notice::Bytecode unavailable or stale, using full Maven test"
+          fi
+
       - name: Compile all Java tests and run high-signal gates
         timeout-minutes: ${{ runner.environment == 'github-hosted' && 28 || 30 }}
         working-directory: backend/java/cretas-api
@@ -269,6 +409,10 @@ jobs:
           # 测试 fork 的堆按 runner 取 (2026-10-03): 本机 8G runner 不设 -> 3g; 加拿大 canada-mini-cretas
           # 的 .env 设 6g —— 那边的执行顺序下 3g/4g 都在第 324 个类 OOM, 6g/8g 全过 (实测, 见 PR #874)。
           echo "READING: JAVA_FORK_XMX=${CRETAS_JAVA_FORK_XMX:-3g} runner=${RUNNER_NAME:-?}"
+          goals=(test)
+          if [[ "${CI_VERIFIED_CLASSES:-}" == 1 ]]; then
+            goals=(process-resources resources:testResources surefire:test)
+          fi
           MVN=$(bash "$GITHUB_WORKSPACE/scripts/ci/resolve-maven.sh")
           TESTS=$(python3 "$GITHUB_WORKSPACE/scripts/ci/shard-tests.py" --list "$GITHUB_WORKSPACE/scripts/ci/java-gate-fast-patterns.txt" --shard "${{ matrix.shard }}" --shards 8 --test-root "$GITHUB_WORKSPACE/backend/java/cretas-api/src/test/java")
           echo "READING: SHARD=${{ matrix.shard }}/8 CLASSES=$(echo "$TESTS" | tr ',' '\n' | wc -l)"
@@ -285,7 +429,7 @@ jobs:
           # ⚠️ 只适用于本 job: H2 + ddl-auto=create, 共享内存库不会因上下文关闭被 drop (application-test.properties)。
           #    ⛔ 不要搬到 postgres-reversal-concurrency-shard: 那里压到 4 让共享 PG 库被别的上下文关闭, 95 个测试报 SQL 错。
           rc=0
-          "$MVN" -B test \
+          "$MVN" -B "${goals[@]}" \
             -Dtest="$TESTS" \
             -Dsurefire.failIfNoSpecifiedTests=false \
             -Dspring.profiles.active=test \
@@ -298,7 +442,7 @@ jobs:
           exit "$rc"
 
   postgres-reversal-concurrency-shard:
-    needs: changes
+    needs: [changes, shared-bytecode]
     if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.run != 'false' }}
     name: postgres-reversal-concurrency-shard (${{ matrix.shard }}/7)
     # 2026-11-18 (Steve 撤销「公开仓库禁自建 runner」, 前提实测更快): 本仓库分支的 PR 和合并队列跑在
@@ -311,6 +455,8 @@ jobs:
     # 分片 (2026-11-10): 类清单 scripts/ci/java-gate-pg-tests.txt (一行一类, 新类追加到文件末尾)。
     strategy:
       fail-fast: false
+      # Share hosted slots across PRs without dropping any shards.
+      max-parallel: 4
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6]
     # 25 -> 40 (2026-11-04): 近 29 次实测 job 总耗时 17-22 分(成功), 3 次 25.x 分被取消且 0 失败用例;
@@ -347,7 +493,7 @@ jobs:
       #    2026-09-07 实测: 它炸掉了当时**所有**在飞 PR 的 Java 闸, 而且长得像「CI 没测出问题」
       #    而不是「CI 坏了」—— rebase 只能绕过去, 任何人从旧 base 开分支还会再撞一次。
       #    ⇒ 内联的 run 块跟着 workflow 定义走(**总是来自 base**), 与 head 的树无关。
-      # ⚠️ 三处内联必须**逐字相同** —— scripts/tests/test-ci-gate-runs-merge-result.sh 钉了这条。
+      # ⚠️ 四处内联必须**逐字相同** —— scripts/tests/test-ci-gate-runs-merge-result.sh 钉了这条。
       - name: Merge PR base into head (pull_request only)
         if: ${{ github.event_name == 'pull_request' }}
         shell: bash
@@ -444,6 +590,32 @@ jobs:
           echo "READING: SELF_HOSTED user=$(id -un) admin=$(id -Gn | tr ' ' '\n' | grep -cx admin) rex_home=$rex_home runner=${RUNNER_NAME:-?} free=$(/usr/bin/memory_pressure 2>/dev/null | sed -nE 's/.*free percentage: ([0-9]+)%.*/\1/p')%"
           [ "$rex_home" = denied ] || { echo "::error::自建 runner 能读 /Users/rex (部署密钥/令牌所在), 隔离失效"; exit 1; }
 
+      - name: Fetch optional same-run bytecode
+        id: bytecode
+        if: ${{ github.run_attempt == '1' && runner.environment == 'github-hosted' && needs.shared-bytecode.outputs.artifact != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/download-artifact@v4
+        with:
+          name: java-classes-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/java-classes
+      - name: Verify bytecode or retain full Maven lifecycle
+        if: steps.bytecode.outcome == 'success'
+        working-directory: backend/java/cretas-api
+        env:
+          COMPILED_TREE: ${{ needs.shared-bytecode.outputs.tree }}
+          COMPILED_JDK: ${{ needs.shared-bytecode.outputs.jdk }}
+          BYTECODE_DIGEST: ${{ needs.shared-bytecode.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          if [[ "$COMPILED_TREE" == "$(git rev-parse 'HEAD^{tree}')" && "$COMPILED_JDK" == "$(javac -version)" ]] &&
+             python3 "$GITHUB_WORKSPACE/scripts/ci/java-class-bundle.py" restore "$RUNNER_TEMP/java-classes/classes.zip" "$BYTECODE_DIGEST"; then
+            echo "CI_VERIFIED_CLASSES=1" >> "$GITHUB_ENV"
+            echo "JAVA_REUSE_HIT run=$GITHUB_RUN_ID tree=$COMPILED_TREE jdk=$COMPILED_JDK"
+          else
+            echo "::notice::Bytecode unavailable or stale, using full Maven test"
+          fi
+
       - name: Prove PostgreSQL-only workflow and correction invariants
         working-directory: backend/java/cretas-api
         env:
@@ -451,6 +623,10 @@ jobs:
         run: |
           set -euo pipefail
           echo "READING: JAVA_FORK_XMX=${CRETAS_JAVA_FORK_XMX:-3g} runner=${RUNNER_NAME:-?}"
+          goals=(test)
+          if [[ "${CI_VERIFIED_CLASSES:-}" == 1 ]]; then
+            goals=(process-resources resources:testResources surefire:test)
+          fi
           MVN=$(bash "$GITHUB_WORKSPACE/scripts/ci/resolve-maven.sh")
           TESTS=$(python3 "$GITHUB_WORKSPACE/scripts/ci/shard-tests.py" --list "$GITHUB_WORKSPACE/scripts/ci/java-gate-pg-tests.txt" --shard "${{ matrix.shard }}" --shards 7 --test-root "$GITHUB_WORKSPACE/backend/java/cretas-api/src/test/java")
           echo "READING: SHARD=${{ matrix.shard }}/7 CLASSES=$(echo "$TESTS" | tr ',' '\n' | wc -l)"
@@ -466,7 +642,7 @@ jobs:
           }
           : > "$gc_log"
           trap report_heap EXIT
-          bash "$GITHUB_WORKSPACE/scripts/ci/run-with-test-postgres.sh" "$MVN" -B test \
+          bash "$GITHUB_WORKSPACE/scripts/ci/run-with-test-postgres.sh" "$MVN" -B "${goals[@]}" \
             -Dtest="$TESTS" \
             -Dspring.profiles.active=test \
             -DargLine="-XX:+EnableDynamicAgentLoading -Xshare:off -Xmx${CRETAS_JAVA_FORK_XMX:-3g} -Xlog:gc:file=$gc_log:uptime:filecount=0"
