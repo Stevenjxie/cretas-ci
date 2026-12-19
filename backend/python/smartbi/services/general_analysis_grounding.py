@@ -690,7 +690,7 @@ class _GroupClaimAudit:
 
 
 def _correct_explicit_count_total(sentence: str, result: ExecResult | None, query: str) -> tuple[str, str | None]:
-    if result is None or not _EXPLICIT_COUNT_TOTAL.match(sentence):
+    if result is None or not (prefix := _EXPLICIT_COUNT_TOTAL.match(sentence)):
         return sentence, None
     counts = [column for column, func in result.metric_functions.items() if func == "count"]
     if len(counts) != 1:
@@ -703,6 +703,12 @@ def _correct_explicit_count_total(sentence: str, result: ExecResult | None, quer
     if (total is None or claim is None or not _COUNTING_UNIT.fullmatch(claim["unit"])
             or not _unit_matches(claim["unit"], f"{column} {query}")):
         return sentence, None
+    # A qualifier on either side of the count may describe only a subset.
+    # Filtered aggregates already carry the scope used for their count.
+    if result.mode != "aggregate" or not result.filters_desc:
+        if (sentence[prefix.end():claim.start()].strip()
+                or sentence[claim.end():].strip(" \t*。.!！")):
+            return sentence, None
     if _matches(total, claim):
         return sentence, column
     start, end = claim.span("n")

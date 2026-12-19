@@ -56,6 +56,21 @@ def test_grouped_total_through_chat_verification(locale, unit, statement):
             assert actual == (expected, True)
 
 
+@pytest.mark.parametrize("body", [
+    "共有 2 趟未登记。",
+    "共有未登记的 **2 趟**。",
+    "共有 3 趟未登记。",
+])
+def test_subset_count_cannot_replace_grouped_source_total(body):
+    frame = pd.DataFrame({"状态": ["未登记", "未登记", "已登记"]})
+    plan = validate_plan({"group_by": ["状态"], "metrics": [{"name": "趟", "func": "count"}]}, frame)
+    result = execute_plan(frame, plan, question="按状态统计，一共多少趟？")
+    checked, appended = reconcile_answer_with_totals(body, result)
+    assert appended and checked.startswith(body) and "全表 趟 = 3。" in checked
+    checked, _ = strip_code_separators(checked, result)
+    assert reconcile_free_answer(checked, frame, "zh-CN", result=result) == (checked, False)
+
+
 def test_grouped_count_keeps_other_requested_total_and_chart_note():
     frame = pd.DataFrame({"车间": ["甲", "甲", "乙"], "重量": [1, 2, 3]})
     plan = validate_plan({"group_by": ["车间"], "metrics": [
