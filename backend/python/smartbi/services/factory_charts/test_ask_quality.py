@@ -126,6 +126,29 @@ async def test_multi_chart_production_answer_groups_totals_and_findings(monkeypa
         assert result["answer"].count("需关注：") == 1
 
 
+async def test_four_attention_findings_share_one_heading(choose, monkeypatch):
+    async def plan(_question, catalog, *_args, **_kwargs):
+        return [next(item["id"] for item in catalog
+                     if item["sourceKey"] == "production" and item["familyId"] == family)
+                for family in ("production.output", "production.quality")], {"mode": "rule"}
+
+    monkeypatch.setattr(conversation, "plan", plan)
+    result = await ask("看生产情况")
+    assert result["status"] == "answered"
+    assert len(result["recommendations"]) == 2
+    assert result["answer"].count("需关注") == 1
+    answer = result["answer"]
+    assert answer.startswith("产量合计为1,220袋；生产良品率（袋口径）（累计口径）为100%。")
+    attention = next(line for line in answer.splitlines() if line.startswith("需关注："))
+    readings = [value for chart in result["recommendations"] for value in chart["findings"]["attention"][:2]]
+    assert len(set(readings)) == 4
+    for value in readings:
+        assert attention.count(value) == 1
+    assert "产量：最高为2026-11-23 1,000袋；最低为2026-11-16 10袋" in attention
+    assert "生产良品率（袋口径）：最高为演示产品A 100%；最低为演示产品A 100%" in attention
+    assert "建议：" in answer and "限制：没有记录的日期不画，不代表停产" in answer
+
+
 async def test_unchanged_answers_against_main(choose):
     controls = [
         ("成本多少", "production:cost.unit", "zh-CN"),
