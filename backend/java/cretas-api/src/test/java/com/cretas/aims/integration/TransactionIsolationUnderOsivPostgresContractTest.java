@@ -99,7 +99,7 @@ class TransactionIsolationUnderOsivPostgresContractTest {
     private static final TransactionIsolationSites.Scan SCAN = TransactionIsolationSites.scan();
     private static JdbcTemplate outside;
 
-    record Begin(String isolation, boolean onRequestSession, Throwable failure) {}
+    record Begin(String isolation, boolean onRequestSession, boolean requestConnected, Throwable failure) {}
 
     @Configuration(proxyBeanMethods = false)
     @ImportAutoConfiguration({HibernateJpaAutoConfiguration.class, AopAutoConfiguration.class})
@@ -146,7 +146,7 @@ class TransactionIsolationUnderOsivPostgresContractTest {
                             @Override
                             public void afterBegin(TransactionExecution transaction, Throwable beginFailure) {
                                 if (beginFailure != null) {
-                                    BEGINS.add(new Begin(null, false, beginFailure));
+                                    BEGINS.add(new Begin(null, false, false, beginFailure));
                                     return;
                                 }
                                 EntityManager em = EntityManagerFactoryUtils.getTransactionalEntityManager(emf.getObject());
@@ -156,7 +156,10 @@ class TransactionIsolationUnderOsivPostgresContractTest {
                                         return rs.getString(1);
                                     }
                                 });
-                                BEGINS.add(new Begin(isolation, em == REQUEST_SESSION.get(), null));
+                                var requestEm = REQUEST_SESSION.get();
+                                boolean connected = requestEm != null && requestEm.unwrap(org.hibernate.engine.spi.SessionImplementor.class)
+                                        .getJdbcCoordinator().getLogicalConnection().isPhysicallyConnected();
+                                BEGINS.add(new Begin(isolation, em == requestEm, connected, null));
                             }
                         });
                     }
@@ -267,7 +270,15 @@ class TransactionIsolationUnderOsivPostgresContractTest {
     @TestFactory
     Stream<DynamicTest> isolationSitesBeginOnAFreshConnectionInsideAnOpenRequest() {
         return SCAN.sites().stream().filter(s -> !s.type().isInterface())
-                .map(site -> DynamicTest.dynamicTest(site.key(), () -> exercise(site)));
+                .map(site -> DynamicTest.dynamicTest(site.key(), () -> {
+                    // JUnit runs @AfterEach only once per factory, not per dynamic test.
+                    try {
+                        exercise(site);
+                    } finally {
+                        closeRequest();
+                        assertThat(TransactionSynchronizationManager.hasResource(entityManagerFactory)).isFalse();
+                    }
+                }));
     }
 
     private void exercise(TransactionIsolationSites.Site site) throws Exception {
@@ -291,8 +302,113 @@ class TransactionIsolationUnderOsivPostgresContractTest {
         assertThat(bodyFailure).as(site.key()).isNotInstanceOf(CannotCreateTransactionException.class);
         assertThat(TransactionSynchronizationManager.getResource(entityManagerFactory))
                 .as("%s: the request session is bound again afterwards", site.key()).isSameAs(requestHolder);
-        assertThat(state(requestHolder)).as("%s: the request connection was left alone", site.key())
+        if (site.key().equals("OperatingReportCollector#collect")) {
+            assertThat(begin.requestConnected()).as("no second connection during collection").isFalse();
+            EntityManager em = requestHolder.getEntityManager();
+            var session = em.unwrap(org.hibernate.engine.spi.SessionImplementor.class);
+            assertThat(session.getJdbcCoordinator().getLogicalConnection().isPhysicallyConnected())
+                    .as("the report must return the idle OSIV connection").isFalse();
+            assertThat(em.createNativeQuery("SELECT 1").getSingleResult()).isEqualTo(1);
+        }
+        assertThat(state(requestHolder)).as("%s: the request can still query", site.key())
                 .isEqualTo(TransactionState.OPEN);
+    }
+
+    private void invokeReport() throws Exception {
+        var site = SCAN.sites().stream().filter(s -> s.key().equals("OperatingReportCollector#collect"))
+                .findFirst().orElseThrow();
+        BEGINS.clear();
+        try {
+            site.method().invoke(context.getBean(site.type()), arguments(site.method()));
+        } catch (InvocationTargetException e) {
+            // Only transaction setup is under test. No report input is provided.
+            assertThat(e.getCause()).isInstanceOf(NullPointerException.class);
+        }
+        assertThat(BEGINS).isNotEmpty();
+        assertThat(BEGINS.get(0).isolation()).isEqualTo("repeatable read");
+        assertThat(BEGINS.get(0).onRequestSession()).isFalse();
+    }
+
+    private void verifyRetained(EntityManagerHolder holder) throws Exception {
+        var session = holder.getEntityManager().unwrap(Session.class);
+        var before = session.doReturningWork(c -> c.unwrap(BaseConnection.class));
+        invokeReport();
+        assertThat(BEGINS.get(0).requestConnected()).isTrue();
+        assertThat(TransactionSynchronizationManager.getResource(entityManagerFactory)).isSameAs(holder);
+        BaseConnection after = session.doReturningWork(c -> c.unwrap(BaseConnection.class));
+        assertThat(after).isSameAs(before);
+    }
+
+    @Test
+    void reportKeepsPendingInsert() throws Exception {
+        var holder = openRequestThatAlreadyQueried();
+        var session = holder.getEntityManager().unwrap(Session.class);
+        var pending = new com.cretas.aims.entity.Factory();
+        pending.setId("IT-OSIV");
+        pending.setName("Pending");
+        session.persist(pending);
+        assertThat(session.isDirty()).isTrue();
+        verifyRetained(holder);
+        assertThat(session.contains(pending)).isTrue();
+        assertThat(session.isDirty()).isTrue();
+    }
+
+    @Test
+    void reportKeepsCursorUsable() throws Exception {
+        var holder = openRequestThatAlreadyQueried();
+        try (var stream = holder.getEntityManager().createNativeQuery("SELECT generate_series(1, 3)").getResultStream()) {
+            var cursor = stream.iterator();
+            assertThat(cursor.next()).isEqualTo(1);
+            verifyRetained(holder);
+            assertThat(cursor.next()).isEqualTo(2);
+        }
+    }
+
+    @Test
+    void reportWithoutRequestDoesNotLeaveASession() throws Exception {
+        invokeReport();
+        assertThat(TransactionSynchronizationManager.hasResource(entityManagerFactory)).isFalse();
+    }
+
+    @Test
+    void reportReleasesIdlePrimaryEvenInsideAnotherManagersTransaction() {
+        var requestHolder = openRequestThatAlreadyQueried();
+        var secondary = outside.getDataSource();
+        var otherManager = new org.springframework.jdbc.datasource.DataSourceTransactionManager(secondary);
+        new TransactionTemplate(otherManager).executeWithoutResult(status -> {
+            Long xid = outside.queryForObject("SELECT txid_current()", Long.class);
+            var binding = TransactionSynchronizationManager.getResource(secondary);
+            assertThat(binding).isNotNull();
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+            try {
+                invokeReport();
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+            assertThat(BEGINS.get(0).requestConnected()).isFalse();
+            assertThat(TransactionSynchronizationManager.getResource(entityManagerFactory)).isSameAs(requestHolder);
+            assertThat(TransactionSynchronizationManager.getResource(secondary)).isSameAs(binding);
+            assertThat(outside.queryForObject("SELECT txid_current()", Long.class)).isEqualTo(xid);
+            status.setRollbackOnly();
+        });
+        assertThat(TransactionSynchronizationManager.hasResource(secondary)).isFalse();
+        assertThat(requestHolder.getEntityManager().createNativeQuery("SELECT 1").getSingleResult()).isEqualTo(1);
+    }
+
+    @Test
+    void reportResumesTheSameOuterTransaction() {
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            var outer = EntityManagerFactoryUtils.getTransactionalEntityManager(entityManagerFactory);
+            Object xid = outer.createNativeQuery("SELECT txid_current()").getSingleResult();
+            try {
+                invokeReport();
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+            assertThat(EntityManagerFactoryUtils.getTransactionalEntityManager(entityManagerFactory)).isSameAs(outer);
+            assertThat(outer.createNativeQuery("SELECT txid_current()").getSingleResult()).isEqualTo(xid);
+            status.setRollbackOnly();
+        });
     }
 
     private static String expected(int isolation) {
