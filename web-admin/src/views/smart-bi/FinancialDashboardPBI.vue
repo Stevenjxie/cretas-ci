@@ -1639,7 +1639,7 @@ onBeforeUnmount(() => {
             size="small"
             :loading="isGenerating"
             style="margin-left: 8px"
-            @click="generate"
+            @click="generate()"
           >
             <el-icon v-if="!isGenerating"><DataAnalysis /></el-icon>
             {{ isGenerating ? '生成中...' : '生成看板' }}

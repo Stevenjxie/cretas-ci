@@ -35,7 +35,16 @@ describe('FinancialDashboardPBI', () => {
     expect(view.text()).not.toContain('请选择数据源');
   });
 
-  it('loads authorized completed sources by filename without auto-selecting one', async () => {
+  it('loads sources without auto-selection and keeps the selected upload when Generate is clicked', async ({ onTestFinished }) => {
+    vi.stubGlobal('IntersectionObserver', class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      localStorage.removeItem('cretas_user');
+    });
     localStorage.setItem('cretas_user', JSON.stringify({ factoryId: 'F006' }));
     h.get.mockResolvedValue({ success: true, data: [{
       id: 705, fileName: '财务报表.xlsx', originalFileName: '财务报表.xlsx', sheetName: '利润表',
@@ -51,6 +60,21 @@ describe('FinancialDashboardPBI', () => {
     await flushPromises();
     expect(document.body.textContent).toContain('财务报表.xlsx · 利润表');
     expect(h.batchGenerate).not.toHaveBeenCalled();
-    localStorage.removeItem('cretas_user');
+    const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'))
+      .find(item => item.textContent?.includes('财务报表.xlsx · 利润表'));
+    expect(option).toBeDefined();
+    option!.click();
+    await flushPromises();
+    expect(sourceSelect.text()).toContain('财务报表.xlsx · 利润表');
+    h.batchGenerate.mockResolvedValueOnce({ success: true, charts: [] });
+    const generate = view.findAll('button').find(button => button.text() === '生成看板');
+    expect(generate).toBeDefined();
+    await generate!.trigger('click');
+    await flushPromises();
+    expect(h.batchGenerate).toHaveBeenCalledTimes(1);
+    expect(h.batchGenerate.mock.calls[0][0].upload_id).toBe(705);
+    expect(h.batchGenerate.mock.calls[0][0]).not.toHaveProperty('raw_data');
+    expect(sourceSelect.text()).toContain('财务报表.xlsx · 利润表');
+    view.unmount();
   });
 });
