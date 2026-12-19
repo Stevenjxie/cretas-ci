@@ -445,11 +445,13 @@ class EfficiencyRepository:
         direction: str = "BIDIRECTIONAL"
     ):
         """Save camera topology relationship."""
+        scope = require_factory(tenant_ctx.get_factory_id())
+        require_factory(factory_id)
 
         if self._use_database:
             with self.get_session() as session:
                 existing = session.query(CameraTopology).filter_by(
-                    factory_id=factory_id,
+                    factory_id=scope,
                     camera_a_id=camera_a_id,
                     camera_b_id=camera_b_id
                 ).first()
@@ -461,7 +463,7 @@ class EfficiencyRepository:
                 else:
                     topology = CameraTopology(
                         id=str(uuid.uuid4()),
-                        factory_id=factory_id,
+                        factory_id=scope,
                         camera_a_id=camera_a_id,
                         camera_b_id=camera_b_id,
                         transition_time_seconds=transition_time_seconds,
@@ -469,8 +471,6 @@ class EfficiencyRepository:
                     )
                     session.add(topology)
         else:
-            scope = self._memory_factory()
-            require_factory(factory_id)
             self._camera_topology[scope, camera_a_id, camera_b_id] = {
                 "camera_a_id": camera_a_id,
                 "camera_b_id": camera_b_id,
@@ -482,10 +482,12 @@ class EfficiencyRepository:
         """Get all camera topology relationships."""
         if self._use_database:
             with self.get_session() as session:
+                scope = tenant_ctx.get_factory_id()
                 query = session.query(CameraTopology).filter(
+                    CameraTopology.factory_id == scope,
                     CameraTopology.deleted_at.is_(None)
                 )
-                if factory_id:
+                if factory_id is not None:
                     query = query.filter(CameraTopology.factory_id == factory_id)
                 return [t.to_dict() for t in query.all()]
         else:
@@ -694,10 +696,12 @@ class EfficiencyRepository:
 
         if self._use_database:
             with self.get_session() as session:
+                scope = tenant_ctx.get_factory_id()
                 query = session.query(EfficiencyCostRecord).filter(
+                    EfficiencyCostRecord.factory_id == scope,
                     EfficiencyCostRecord.recorded_at >= cutoff
                 )
-                if factory_id:
+                if factory_id is not None:
                     query = query.filter(EfficiencyCostRecord.factory_id == factory_id)
 
                 records = query.all()

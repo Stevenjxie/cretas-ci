@@ -342,6 +342,9 @@ def db_repo(repo):
     from efficiency_recognition.database.models import CameraSceneUnderstanding, SceneChangeHistory
     CameraSceneUnderstanding.__table__.create(engine)
     SceneChangeHistory.__table__.create(engine)
+    from efficiency_recognition.database.models import CameraTopology, EfficiencyCostRecord
+    CameraTopology.__table__.create(engine)
+    EfficiencyCostRecord.__table__.create(engine)
     repo.SessionLocal = sessionmaker(bind=engine, autoflush=False)
     try:
         now = datetime.utcnow()
@@ -372,6 +375,71 @@ def test_db_tenant_scope(db_repo, factory, other, count):
         assert stats["total_trajectory_points"] == count
         other_stats = db_repo.get_tracking_statistics(other)
         assert other_stats["total_tracks"] == other_stats["total_trajectory_points"] == 0
+    finally:
+        ctx.reset_factory_id(token)
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_db_topology_write_scope(db_repo, existing):
+    from efficiency_recognition.database.models import CameraTopology
+    from smartbi.database.factory_scope import tracking_sync_maintenance
+
+    if existing:
+        token = ctx.set_factory_id("B")
+        try:
+            db_repo.save_camera_topology("B", "C1", "C2", 20)
+        finally:
+            ctx.reset_factory_id(token)
+    token = ctx.set_factory_id("A")
+    try:
+        with pytest.raises(ctx.TenantContextMissingError):
+            db_repo.save_camera_topology("B", "C1", "C2", 60)
+        db_repo.save_camera_topology("A", "C1", "C2", 10)
+        db_repo.save_camera_topology("A", "C1", "C2", 15)
+    finally:
+        ctx.reset_factory_id(token)
+    with tracking_sync_maintenance(), pytest.raises(ctx.TenantContextMissingError):
+        db_repo.save_camera_topology("B", "C1", "C2", 60)
+    with db_repo.SessionLocal() as session:
+        rows = session.query(CameraTopology).order_by(CameraTopology.factory_id).all()
+        assert [(r.factory_id, r.transition_time_seconds) for r in rows] == (
+            [("A", 15), ("B", 20)] if existing else [("A", 15)]
+        )
+
+
+@pytest.mark.parametrize("target", [None, "A", "B", ""])
+def test_db_topology_read_scope(db_repo, target):
+    for factory in ("A", "B"):
+        token = ctx.set_factory_id(factory)
+        try:
+            db_repo.save_camera_topology(factory, "C1", "C2")
+        finally:
+            ctx.reset_factory_id(token)
+    token = ctx.set_factory_id("A")
+    try:
+        rows = db_repo.get_camera_topology(target)
+        assert [r["factoryId"] for r in rows] == (["A"] if target in (None, "A") else [])
+    finally:
+        ctx.reset_factory_id(token)
+
+
+@pytest.mark.parametrize("target", [None, "A", "B", ""])
+def test_db_cost_summary_scope(db_repo, target):
+    from efficiency_recognition.database.models import EfficiencyCostRecord
+
+    with db_repo.SessionLocal.begin() as session:
+        for i, factory in enumerate(("A", "B", None), 1):
+            session.add(EfficiencyCostRecord(
+                id=i, factory_id=factory, model_name="model", total_tokens=i * 10,
+                cost_rmb=i, skipped_by_preprocess=i > 1,
+            ))
+    token = ctx.set_factory_id("A")
+    try:
+        count = int(target in (None, "A"))
+        assert db_repo.get_cost_summary(factory_id=target) == {
+            "total_calls": count, "total_tokens": 10 * count, "total_cost_rmb": count,
+            "skipped_calls": 0, "database_enabled": True,
+        }
     finally:
         ctx.reset_factory_id(token)
 
