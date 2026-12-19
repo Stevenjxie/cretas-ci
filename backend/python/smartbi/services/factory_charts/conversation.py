@@ -1243,7 +1243,6 @@ def render_answer(question: str, selected: Sequence[Mapping[str, Any]], facts: S
         title, unit, rows = daily
         detail = "，".join(f"{row['label']}为{display(row['value'])}{unit}" for row in rows)
         lines.insert(0, f"{title}：{detail}。")
-    findings = []
     multi_chart = len(selected) > 1
     grouped = {"good": [], "attention": [], "suggestions": []}
     labels = {"good": "做得好", "attention": "需关注", "suggestions": "建议"}
@@ -1264,7 +1263,7 @@ def render_answer(question: str, selected: Sequence[Mapping[str, Any]], facts: S
                 if not value:
                     continue
                 if not multi_chart:
-                    findings.append(f"{labels[bucket]}：{value}")
+                    grouped[bucket].append(value)
                     continue
                 # Keep each reading tied to its metric while stating the section label once.
                 entry = f"{metric}：{value}" if metric and metric not in value and value not in limitations else value
@@ -1272,7 +1271,7 @@ def render_answer(question: str, selected: Sequence[Mapping[str, Any]], facts: S
                     grouped[bucket].append(entry)
     if compact or stock_wording:
         findings = [f"{labels[bucket]}：" + "；".join(values[:2]) for bucket, values in grouped.items() if values]
-    elif multi_chart:
+    else:
         findings = [f"{labels[bucket]}：" + "；".join(values) for bucket, values in grouped.items() if values]
     if findings:
         if multi_chart and not compact:
