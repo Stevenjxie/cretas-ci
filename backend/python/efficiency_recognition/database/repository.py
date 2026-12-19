@@ -160,6 +160,27 @@ class EfficiencyRepository:
         tracking_factory()
         require_factory(factory_id)
 
+    @staticmethod
+    def _tracking_query(session, model, factory_id=None):
+        query = session.query(model)
+        scope = tracking_factory()
+        if scope is not None:
+            query = query.filter(model.factory_id == scope)
+        if factory_id is not None and factory_id != scope:
+            query = query.filter(model.factory_id == factory_id)
+        return query
+
+    def _tracking_for_write(self, session, tracking_id, factory_id):
+        record = self._tracking_query(session, WorkerTrackingFeature, factory_id).filter_by(
+            tracking_id=tracking_id
+        ).first()
+        if record is None:
+            # IDs are globally unique. Check for a collision without loading another factory's data.
+            occupied = session.query(WorkerTrackingFeature).filter_by(tracking_id=tracking_id).exists()
+            if session.query(occupied).scalar():
+                raise tenant_ctx.TenantContextMissingError("Tracking factory mismatch")
+        return record
+
     def save_tracking_feature(
         self,
         tracking_id: str,
@@ -170,9 +191,10 @@ class EfficiencyRepository:
         confidence: float = 0.0
     ) -> str:
         """Save or update tracking feature."""
+        self._require_tracking_write(factory_id)
         if self._use_database:
             with self._session(tracking=True) as session:
-                existing = session.query(WorkerTrackingFeature).filter_by(tracking_id=tracking_id).first()
+                existing = self._tracking_for_write(session, tracking_id, factory_id)
 
                 if existing:
                     # Update existing
@@ -209,7 +231,6 @@ class EfficiencyRepository:
 
                 return tracking_id
         else:
-            self._require_tracking_write(factory_id)
             if tracking_id in self._tracking_records:
                 record = self._tracking_records[tracking_id]
                 if record.get("factory_id") != factory_id:
@@ -246,8 +267,11 @@ class EfficiencyRepository:
         confidence: float = 0.0
     ):
         """Save trajectory point."""
+        self._require_tracking_write(factory_id)
         if self._use_database:
             with self._session(tracking=True) as session:
+                if self._tracking_for_write(session, tracking_id, factory_id) is None:
+                    raise tenant_ctx.TenantContextMissingError("Matching tracking feature required")
                 point = WorkerTrajectory(
                     id=str(uuid.uuid4()),
                     factory_id=factory_id,
@@ -260,7 +284,6 @@ class EfficiencyRepository:
                 )
                 session.add(point)
         else:
-            self._require_tracking_write(factory_id)
             if tracking_id not in self._trajectories:
                 self._trajectories[tracking_id] = []
             self._trajectories[tracking_id].append({
@@ -276,7 +299,9 @@ class EfficiencyRepository:
         """Get tracking record by ID."""
         if self._use_database:
             with self._session(tracking=True) as session:
-                record = session.query(WorkerTrackingFeature).filter_by(tracking_id=tracking_id).first()
+                record = self._tracking_query(session, WorkerTrackingFeature).filter_by(
+                    tracking_id=tracking_id
+                ).first()
                 return record.to_dict() if record else None
         else:
             scope = tracking_factory()
@@ -294,12 +319,10 @@ class EfficiencyRepository:
 
         if self._use_database:
             with self._session(tracking=True) as session:
-                query = session.query(WorkerTrackingFeature).filter(
+                query = self._tracking_query(session, WorkerTrackingFeature, factory_id).filter(
                     WorkerTrackingFeature.last_seen_time >= cutoff_time,
                     WorkerTrackingFeature.deleted_at.is_(None)
                 )
-                if factory_id:
-                    query = query.filter(WorkerTrackingFeature.factory_id == factory_id)
 
                 return [r.to_dict() for r in query.all()]
         else:
@@ -313,11 +336,9 @@ class EfficiencyRepository:
         """Get all tracking records."""
         if self._use_database:
             with self._session(tracking=True) as session:
-                query = session.query(WorkerTrackingFeature).filter(
+                query = self._tracking_query(session, WorkerTrackingFeature, factory_id).filter(
                     WorkerTrackingFeature.deleted_at.is_(None)
                 )
-                if factory_id:
-                    query = query.filter(WorkerTrackingFeature.factory_id == factory_id)
                 return [r.to_dict() for r in query.all()]
         else:
             scope = tracking_factory()
@@ -331,7 +352,9 @@ class EfficiencyRepository:
         """Link tracking record to system worker."""
         if self._use_database:
             with self._session(tracking=True) as session:
-                record = session.query(WorkerTrackingFeature).filter_by(tracking_id=tracking_id).first()
+                record = self._tracking_query(session, WorkerTrackingFeature).filter_by(
+                    tracking_id=tracking_id
+                ).first()
                 if record:
                     record.worker_id = worker_id
                     return True
@@ -347,7 +370,7 @@ class EfficiencyRepository:
         """Get trajectory for tracking ID."""
         if self._use_database:
             with self._session(tracking=True) as session:
-                points = session.query(WorkerTrajectory).filter_by(
+                points = self._tracking_query(session, WorkerTrajectory).filter_by(
                     tracking_id=tracking_id
                 ).order_by(WorkerTrajectory.enter_time).all()
                 return [p.to_dict() for p in points]
@@ -363,11 +386,9 @@ class EfficiencyRepository:
 
         if self._use_database:
             with self._session(tracking=True) as session:
-                query = session.query(WorkerTrackingFeature).filter(
+                query = self._tracking_query(session, WorkerTrackingFeature, factory_id).filter(
                     WorkerTrackingFeature.deleted_at.is_(None)
                 )
-                if factory_id:
-                    query = query.filter(WorkerTrackingFeature.factory_id == factory_id)
 
                 records = query.all()
                 total = len(records)
@@ -376,7 +397,7 @@ class EfficiencyRepository:
                 badge_identified = sum(1 for r in records if r.badge_number)
 
                 # Trajectory count
-                traj_count = session.query(WorkerTrajectory).count()
+                traj_count = self._tracking_query(session, WorkerTrajectory, factory_id).count()
 
                 return {
                     "total_tracks": total,

@@ -179,3 +179,90 @@ def test_reject_before_thread_dispatch(monkeypatch):
         engine.assert_not_called()
     finally:
         ctx.reset_factory_id(token)
+
+
+@pytest.fixture
+def db_repo(repo):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from efficiency_recognition.database.models import WorkerTrackingFeature, WorkerTrajectory
+    from smartbi.database.factory_scope import tracking_sync_maintenance
+
+    engine = create_engine("sqlite://")
+    # Adapt PostgreSQL syntax locally, without simulating tenant row filtering.
+    engine.dialect.type_compiler.visit_JSONB = lambda *args, **kwargs: "JSON"
+    with engine.connect() as conn:
+        conn.connection.create_function("set_config", 3, lambda key, value, local: value)
+        conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+    WorkerTrackingFeature.__table__.create(engine)
+    WorkerTrajectory.__table__.create(engine)
+    repo.SessionLocal = sessionmaker(bind=engine, autoflush=False)
+    try:
+        now = datetime.utcnow()
+        with tracking_sync_maintenance():
+            for factory in ("A", "B"):
+                repo.save_tracking_feature(factory, factory, {}, "cam", now)
+                repo.save_trajectory_point(factory, factory, "cam", now)
+            repo.save_trajectory_point("B", "B", "cam2", now)
+        yield repo
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("factory,other,count", [("A", "B", 1), ("B", "A", 2)])
+def test_db_tenant_scope(db_repo, factory, other, count):
+    token = ctx.set_factory_id(factory)
+    try:
+        assert [r["factoryId"] for r in db_repo.get_all_tracking_records()] == [factory]
+        assert db_repo.get_all_tracking_records(other) == []
+        assert [r["factoryId"] for r in db_repo.get_recent_tracking_candidates("cam")] == [factory]
+        assert db_repo.get_tracking_record(other) is None
+        assert not db_repo.link_tracking_to_worker(other, 42)
+        assert db_repo.link_tracking_to_worker(factory, 42)
+        assert db_repo.get_trajectory(other) == []
+        assert len(db_repo.get_trajectory(factory)) == count
+        stats = db_repo.get_tracking_statistics()
+        assert stats["total_tracks"] == stats["linked_to_workers"] == 1
+        assert stats["total_trajectory_points"] == count
+        other_stats = db_repo.get_tracking_statistics(other)
+        assert other_stats["total_tracks"] == other_stats["total_trajectory_points"] == 0
+    finally:
+        ctx.reset_factory_id(token)
+
+
+def test_db_maintenance_statistics(db_repo):
+    from smartbi.database.factory_scope import tracking_sync_maintenance
+
+    with tracking_sync_maintenance():
+        assert db_repo.get_tracking_statistics()["total_trajectory_points"] == 3
+        for factory, count in (("A", 1), ("B", 2)):
+            stats = db_repo.get_tracking_statistics(factory)
+            assert stats["total_tracks"] == 1
+            assert stats["total_trajectory_points"] == count
+    with pytest.raises(ctx.TenantContextMissingError):
+        db_repo.get_tracking_statistics()
+
+
+@pytest.mark.parametrize("maintenance,target", [(False, "B"), (False, "A"), (True, "A")])
+@pytest.mark.parametrize("feature", [True, False])
+def test_db_write_guard(db_repo, maintenance, target, feature):
+    from contextlib import nullcontext
+    from smartbi.database.factory_scope import tracking_sync_maintenance
+
+    token = None if maintenance else ctx.set_factory_id("A")
+    try:
+        with tracking_sync_maintenance() if maintenance else nullcontext():
+            with pytest.raises(ctx.TenantContextMissingError):
+                if feature:
+                    db_repo.save_tracking_feature("B", target, {}, "wrong", datetime.utcnow())
+                else:
+                    db_repo.save_trajectory_point("B", target, "wrong", datetime.utcnow())
+    finally:
+        if token is not None:
+            ctx.reset_factory_id(token)
+    with tracking_sync_maintenance():
+        assert db_repo.get_tracking_record("B")["totalSightings"] == 1
+        assert len(db_repo.get_trajectory("B")) == 2
+        db_repo.save_tracking_feature("B", "B", {}, "updated", datetime.utcnow())
+        assert db_repo.get_tracking_record("B")["totalSightings"] == 2
