@@ -277,6 +277,46 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
     }
   });
 
+  it('shows an existing BOM draft without an active version across locale changes', async () => {
+    apiMocks.getProductProcessWorkflow.mockResolvedValue({ success: true, data: definition('PT-A', 'DRAFT', 1, 43) });
+    const draft = { id: 'RMT_draft', version: 4, status: 'DRAFT', items: [] };
+    const get = apiMocks.get.getMockImplementation()!;
+    apiMocks.get.mockImplementation((url: string) => {
+      if (url.endsWith('/seasoning/workspace')) return Promise.resolve({ success: true, data: { processes: [] } });
+      if (!url.includes('/bom/recipes/by-product/')) return get(url);
+      return Promise.resolve({ success: true, data: url.endsWith('/versions') ? [draft] : null });
+    });
+    const wrapper = mountEditor();
+    try {
+      await flushPromises();
+      const vm = wrapper.vm as unknown as {
+        bomStatusBySku: Record<string, unknown>;
+        bomBubbleText: (line: unknown) => string;
+      };
+      const toggle = wrapper.get('[data-testid="workflow-version-status-toggle"]');
+      await toggle.trigger('click');
+      for (const [locale, status, action] of [
+        ['en-US', 'BOM draft v4 is not active', 'Activate this draft'],
+        ['it-IT', 'Bozza v4 della distinta base non attiva', 'Attiva questa bozza'],
+        ['zh-CN', 'BOM 草稿 v4 未生效', '生效该草稿'],
+      ] as const) {
+        await setExplicitLocale(locale);
+        await flushPromises();
+        const line = vm.bomStatusBySku['PT-A'];
+        expect(line).toMatchObject({ activeVersion: null, draftVersion: 4 });
+        expect.soft(vm.bomBubbleText(line)).toBe(status);
+        expect.soft(toggle.text()).toContain(status);
+        const row = wrapper.get('[data-testid="workflow-version-status-row"]');
+        expect.soft(row.text()).toContain(status);
+        expect.soft(row.text()).not.toMatch(/first draft|prima bozza|首版草稿/);
+        expect(row.get('[data-testid="bom-draft-activate"]').text()).toBe(`${action} →`);
+      }
+    } finally {
+      wrapper.unmount();
+      setExplicitLocale();
+    }
+  });
+
   it.each(['en-US', 'it-IT'] as const)('protects BOM draft activation in %s', async (locale) => {
     setExplicitLocale(locale);
     const en = locale === 'en-US';

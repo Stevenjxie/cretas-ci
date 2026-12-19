@@ -183,7 +183,8 @@
           </span>
           <template v-if="previewingVersion === null">
             <span v-for="line in bomVersionLines" :key="line.productId" class="version-chip">
-              {{ line.productName }}：<template v-if="line.activeVersion == null">{{ workflowText('production.workflow_apply.no_bom') }}</template>
+              {{ line.productName }}：<template v-if="line.activeVersion == null && line.draftVersion != null">{{ bomDraftStatus(line.draftVersion) }}</template>
+              <template v-else-if="line.activeVersion == null">{{ workflowText('production.workflow_apply.no_bom') }}</template>
               <template v-else>BOM v{{ line.activeVersion }}<template v-if="line.draftVersion != null"> → {{ workflowText('production.workflow_apply.bom_draft', { version: line.draftVersion }) }}</template></template>
             </span>
           </template>
@@ -1834,8 +1835,8 @@ function bomBubbleText(line: BomVersionLine): string {
   const suffix = unpriced > 0 ? ` · ${missingPrice}` : '';
   // 预览历史工艺版本时不显示今天的 BOM 状态 (D-S2-11): 那是现在的配方, 不是这个版本当时的。
   if (previewingVersion.value !== null) return '';
-  if (line.activeVersion == null) return workflowText('production.workflow_apply.bom_not_created');
   if (line.draftVersion != null) return bomDraftStatus(line.draftVersion) + suffix;
+  if (line.activeVersion == null) return workflowText('production.workflow_apply.bom_not_created');
   if (en) return `Active BOM v${line.activeVersion}${suffix}`;
   if (it) return `Distinta base attiva v${line.activeVersion}${suffix}`;
   return `BOM 生效 v${line.activeVersion}${suffix}`;
@@ -1874,6 +1875,7 @@ const bomVersionHint = computed(() => {
 /** 每行右侧的一句话状态, 按严重度取最该说的那一句 (不叠加, 一行只说一件事)。 */
 function bomVersionLineText(line: BomVersionLine): string {
   if (line.activeVersion == null) {
+    if (line.draftVersion != null) return bomDraftStatus(line.draftVersion);
     if (bomLanguage.value === 'en') {
       return 'No active BOM. Configure auxiliary materials or packaging in the cells below to automatically create the first draft.';
     }
