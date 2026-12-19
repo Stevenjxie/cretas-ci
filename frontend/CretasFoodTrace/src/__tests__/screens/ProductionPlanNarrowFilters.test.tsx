@@ -50,9 +50,15 @@ it('B353 keeps five Italian production filters wrappable and selectable at 320 d
     typeof node.type === 'string' && node.props.accessibilityRole === 'radio',
   );
   expect(radios()).toHaveLength(5);
-  for (const [label, status] of filters) {
+  const getPlans = jest.mocked(productionPlanApiClient.getProductionPlans);
+  expect(getPlans).toHaveBeenLastCalledWith({ page: 1, size: 100, status: 'UNFINISHED' });
+  expect(radios()[0].props['aria-checked']).toBe(true);
+  // Return to the default filter only after selecting a different status.
+  for (const [label, status] of [...filters.slice(1), filters[0]]) {
+    const callsBeforePress = getPlans.mock.calls.length;
     await act(async () => { fireEvent.press(within(group).getByText(label)); });
-    expect(productionPlanApiClient.getProductionPlans).toHaveBeenLastCalledWith({
+    expect(getPlans).toHaveBeenCalledTimes(callsBeforePress + 1);
+    expect(getPlans).toHaveBeenLastCalledWith({
       page: 1, size: 100, ...(status && { status }),
     });
     expect(radios().map(({ props }: { props: ViewProps }) => props.accessibilityLabel))
