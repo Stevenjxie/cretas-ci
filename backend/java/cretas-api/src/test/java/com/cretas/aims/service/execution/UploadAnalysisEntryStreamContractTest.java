@@ -96,6 +96,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -149,7 +150,7 @@ public class UploadAnalysisEntryStreamContractTest {
 
     @Test
     void uploadTransportCancelsAQuietUpstreamOnTimeoutAndDisconnect() throws Exception {
-        for (String signal : List.of("timeout", "error", "heartbeat")) {
+        for (String signal : List.of("timeout", "error", "heartbeat", "blockedHeartbeat")) {
             try (var upstream = new MockWebServer()) {
                 var h = new Harness(false);
                 var breaker = h.useHttpUpstream(upstream);
@@ -160,7 +161,20 @@ public class UploadAnalysisEntryStreamContractTest {
                 try {
                     var brokenPipe = new AtomicBoolean();
                     var writeFailed = new AtomicBoolean();
-                    MvcResult initial = submit(h.mvc(breakableSocket(brokenPipe, writeFailed)),
+                    var heartbeatEntered = new CountDownLatch(1);
+                    var releaseWrite = new CountDownLatch(1);
+                    var blockWrite = new AtomicBoolean();
+                    MvcResult initial = submit(h.mvc(breakableSocket(brokenPipe, writeFailed, () -> {
+                        if (blockWrite.compareAndSet(true, false)) {
+                            heartbeatEntered.countDown();
+                            try {
+                                releaseWrite.await();
+                            } catch (InterruptedException interrupted) {
+                                Thread.currentThread().interrupt();
+                                throw new AssertionError(interrupted);
+                            }
+                        }
+                    })),
                             newContract(QUESTION).build());
                     var captured = ArgumentCaptor.forClass(Runnable.class);
                     verify(executor).execute(captured.capture());
@@ -170,7 +184,24 @@ public class UploadAnalysisEntryStreamContractTest {
                         assertThat(upstream.takeRequest(5, TimeUnit.SECONDS)).isNotNull();
                         // Control: a quiet but connected downstream leaves the HTTP read active.
                         assertThat(worker.isDone()).isFalse();
-                        if ("heartbeat".equals(signal)) {
+                        if ("blockedHeartbeat".equals(signal)) {
+                            blockWrite.set(true);
+                            assertThat(heartbeatEntered.await(8, TimeUnit.SECONDS)).isTrue();
+                            assertThat(worker.isDone()).isFalse();
+                            var context = (MockAsyncContext) initial.getRequest().getAsyncContext();
+                            var timeout = new FutureTask<Void>(() -> {
+                                for (var listener : context.getListeners()) listener.onTimeout(new AsyncEvent(context));
+                                return null;
+                            });
+                            Thread.ofVirtual().start(timeout);
+                            try {
+                                // The servlet may still be draining the write, but the Python read must be gone.
+                                worker.get(2, TimeUnit.SECONDS);
+                            } finally {
+                                releaseWrite.countDown();
+                                timeout.get(2, TimeUnit.SECONDS);
+                            }
+                        } else if ("heartbeat".equals(signal)) {
                             brokenPipe.set(true);
                         } else {
                             var context = (MockAsyncContext) initial.getRequest().getAsyncContext();
@@ -190,6 +221,7 @@ public class UploadAnalysisEntryStreamContractTest {
                             assertThat(wire).doesNotContain("event:result", "event:complete");
                         }
                     } finally {
+                        releaseWrite.countDown();
                         worker.cancel(true);
                     }
                 } finally {
@@ -199,7 +231,8 @@ public class UploadAnalysisEntryStreamContractTest {
         }
     }
 
-    private static Filter breakableSocket(AtomicBoolean disconnected, AtomicBoolean observedWriteFailure) {
+    private static Filter breakableSocket(AtomicBoolean disconnected, AtomicBoolean observedWriteFailure,
+                                          Runnable beforeWrite) {
         return (request, response, chain) -> chain.doFilter(request,
                 new HttpServletResponseWrapper((HttpServletResponse) response) {
                     @Override
@@ -209,6 +242,7 @@ public class UploadAnalysisEntryStreamContractTest {
                             @Override public boolean isReady() { return out.isReady(); }
                             @Override public void setWriteListener(WriteListener listener) { out.setWriteListener(listener); }
                             @Override public void write(int value) throws IOException {
+                                beforeWrite.run();
                                 if (disconnected.get()) {
                                     observedWriteFailure.set(true);
                                     throw new IOException("broken pipe");

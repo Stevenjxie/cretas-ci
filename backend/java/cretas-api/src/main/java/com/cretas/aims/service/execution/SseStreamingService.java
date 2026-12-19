@@ -71,6 +71,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * SSE 流式执行服务
@@ -136,6 +137,7 @@ public class SseStreamingService {
     /** Serializes writes with the timeout callback. Disconnect can signal cancellation without taking the write lock. */
     private static final class StreamLifecycle {
         private final F006BossQuestionClient.Cancellation cancellation;
+        private final ReentrantLock heartbeatWrite = new ReentrantLock();
         private boolean terminalStarted;
         private volatile boolean terminalFinished;
 
@@ -622,6 +624,7 @@ public class SseStreamingService {
                         closeOpenSlotSession(factoryId, userId, settled.get().getPriorSlotSessionId());
                         IntentExecuteResponse picked = streamUpload(
                                 emitter, lifecycle, factoryId, request, userId, userRole, pickVerification.uploadId());
+                        if (lifecycle.closed()) return;
                         streamTerminalResponse(emitter, picked, startTime);
                         return;
                     }
@@ -967,6 +970,7 @@ public class SseStreamingService {
             if (verifiedUpload != null && UploadAnalysisEntryService.choseUpload(matchResult)) {
                 IntentExecuteResponse uploadResult = streamUpload(
                         emitter, lifecycle, factoryId, request, userId, userRole, verifiedUpload);
+                if (lifecycle.closed()) return;
                 streamTerminalResponse(emitter, uploadResult, startTime);
                 return;
             }
@@ -2956,6 +2960,20 @@ public class SseStreamingService {
 
     private void streamTimeout(SseEmitter emitter, String sessionId, long startedAt) {
         StreamLifecycle lifecycle = streamLifecycles.get(emitter);
+        // A heartbeat may be stuck in servlet I/O while holding the event monitor.
+        // Never queue another write behind it before cancelling the upstream read.
+        if (!lifecycle.heartbeatWrite.tryLock()) {
+            lifecycle.cancellation.cancel();
+            return;
+        }
+        try {
+            sendTimeoutResponse(emitter, sessionId, startedAt, lifecycle);
+        } finally {
+            lifecycle.heartbeatWrite.unlock();
+        }
+    }
+
+    private void sendTimeoutResponse(SseEmitter emitter, String sessionId, long startedAt, StreamLifecycle lifecycle) {
         synchronized (lifecycle) {
             if (lifecycle.closed()) return;
             String language = RequestLocaleContext.currentLanguage();
@@ -2990,11 +3008,13 @@ public class SseStreamingService {
         // Servlet containers discover a disconnected peer on a write, even when Python is silent.
         var heartbeat = uploadHeartbeats.scheduleWithFixedDelay(() -> {
             synchronized (lifecycle) {
-                if (lifecycle.closed()) return;
+                if (lifecycle.closed() || !lifecycle.heartbeatWrite.tryLock()) return;
                 try {
                     emitter.send(SseEmitter.event().comment("keepalive"));
                 } catch (IOException | IllegalStateException disconnected) {
                     lifecycle.cancellation.cancel();
+                } finally {
+                    lifecycle.heartbeatWrite.unlock();
                 }
             }
         }, 5, 5, TimeUnit.SECONDS);
