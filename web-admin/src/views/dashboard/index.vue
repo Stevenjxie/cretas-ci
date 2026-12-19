@@ -14,6 +14,7 @@
 import { computed, defineAsyncComponent, defineComponent, h } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
+import { navigationPermissionsReady } from '@/store/modules/navigationVisibility';
 import { getDashboardComponent } from '@/components/dashboard';
 import PendingApprovalsWidget from '@/components/dashboard/PendingApprovalsWidget.vue';
 import PendingTransferConfirmWidget from '@/components/dashboard/PendingTransferConfirmWidget.vue';
@@ -22,9 +23,25 @@ import { useBlacklakeOverview } from '@/composables/useBlacklakeOverview';
 
 const authStore = useAuthStore();
 const permission = usePermissionStore();
+// A same-factory login can leave both factoryId and analytics access unchanged.
+// Suspend the overview (and cancel its previous watch) until the snapshot matches.
+const overviewFactory = computed(() => {
+  if (authStore.isFactoryViewReadOnly) return '';
+  const factoryId = authStore.factoryId;
+  return navigationPermissionsReady({
+    actorId: String(authStore.user?.id || ''),
+    factoryId,
+    factoryType: authStore.factoryType,
+    role: authStore.currentRole,
+    isPlatform: authStore.isPlatform,
+  }, permission) ? factoryId : null;
+});
+const accountScope = computed(() => JSON.stringify([authStore.user?.id, authStore.currentRole]));
+const pendingScope = computed(() => JSON.stringify([authStore.factoryId, accountScope.value]));
 const { data, cost, error, costError, costLoading, showNative } = useBlacklakeOverview(
-  computed(() => authStore.isFactoryViewReadOnly ? '' : authStore.factoryId),
+  overviewFactory,
   computed(() => permission.canRead('analytics')),
+  accountScope,
 );
 
 // 获取当前角色对应的 Dashboard 组件名称（含工厂类型覆盖）
@@ -56,23 +73,29 @@ const CurrentDashboard = computed(() => {
   return dashboardComponents[componentName] || dashboardComponents.DashboardDefault;
 });
 
-const productionDashboardProps = computed(() => {
-  const displaysProduction = ['DashboardAdmin', 'DashboardProduction', 'DashboardDefault']
-    .includes(dashboardComponentName.value);
-  return displaysProduction ? { showNativeProduction: showNative.value } : {};
-});
+const displaysProduction = computed(() => ['DashboardAdmin', 'DashboardProduction', 'DashboardDefault']
+  .includes(dashboardComponentName.value));
+const requiresAccountScope = computed(() => displaysProduction.value
+  || ['DashboardFinance', 'DashboardWarehouse'].includes(dashboardComponentName.value));
+const productionDashboardProps = computed(() => displaysProduction.value ? { showNativeProduction: showNative.value } : {});
 </script>
 
 <template>
   <div class="dashboard-container">
     <BlacklakeProductionOverview v-bind="{ data, cost, error, costError, costLoading }" />
-    <!-- issue #20: 我待审 widget — Phase 1 final closure for ADR-001 AC-3.
-         自动隐藏 (v-if total=0), 对无待审用户无干扰. -->
-    <PendingApprovalsWidget />
-    <!-- 客户 2026-07-30「审核后 库存没有过来」: 同厂调拨审批通过后还差一次「确认入库」库存才动,
-         客户不知道这一步, 单子一卡就是几周。首页主动摆出来 (仅仓储角色/超管可见, 无待办自动隐藏)。 -->
-    <PendingTransferConfirmWidget />
-    <component :is="CurrentDashboard" v-bind="productionDashboardProps" />
+    <!-- 两个待办组件仅在挂载时加载，切换身份时一起重建，避免旧响应写入新账号的视图。 -->
+    <template v-if="overviewFactory !== null">
+      <PendingApprovalsWidget :key="'approvals-' + pendingScope" />
+      <!-- 同厂调拨审批通过后还需确认入库，组件内部按仓储角色和超管权限显示。 -->
+      <PendingTransferConfirmWidget :key="'transfers-' + pendingScope" />
+    </template>
+    <!-- Native dashboards fetch on mount and retain their own account data. -->
+    <component
+      v-if="!requiresAccountScope || overviewFactory !== null"
+      :is="CurrentDashboard"
+      :key="requiresAccountScope ? accountScope : undefined"
+      v-bind="productionDashboardProps"
+    />
   </div>
 </template>
 

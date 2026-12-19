@@ -22,7 +22,7 @@ const salesSummaryMock = vi.fn();
 const uploadHistoryMock = vi.fn();
 vi.mock('@/api/smartbi/upload', () => ({ getUploadHistory: (...args: unknown[]) => uploadHistoryMock(...args) }));
 const { auth, overviewMock, externalCostMock, authorizationsMock } = vi.hoisted(() => ({
-  auth: { factoryId: 'F006', factoryType: 'FACTORY', currentRole: 'factory_super_admin' },
+  auth: { user: { id: 1 }, factoryId: 'F006', factoryType: 'FACTORY', currentRole: 'factory_super_admin' },
   overviewMock: vi.fn(),
   externalCostMock: vi.fn(),
   authorizationsMock: vi.fn(),
@@ -52,6 +52,11 @@ vi.mock('@/store/modules/auth', () => ({
 // ── permission store: can view price + can upload ────────────
 vi.mock('@/store/modules/permission', () => ({
   usePermissionStore: () => ({
+    currentUserId: '1',
+    currentFactoryId: auth.factoryId,
+    currentRole: auth.currentRole,
+    isDbLoaded: true,
+    isUserModuleAccessLoaded: true,
     canRead: () => true,
     canWrite: () => true,
     canViewPrice: true,

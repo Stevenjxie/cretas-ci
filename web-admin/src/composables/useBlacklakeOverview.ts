@@ -1,4 +1,4 @@
-import { computed, inject, ref, shallowRef, watch, type Ref } from 'vue';
+import { computed, inject, nextTick, ref, shallowRef, watch, type Ref } from 'vue';
 import { explicitNativeBiSource } from './useFixedBiSource';
 import {
   getExternalCost, getExternalProductionOverview,
@@ -8,7 +8,9 @@ import type { PythonServiceError } from '@/api/smartbi/common';
 import { getFactoryExternalAuthorizations, isExternalAuthorized } from '@/api/externalIntegrations';
 import { i18n } from '@/i18n';
 
-export function useBlacklakeOverview(factoryId: Ref<string>, canReadOverview: Ref<boolean> = ref(true)) {
+export function useBlacklakeOverview(
+  factoryId: Ref<string | null>, canReadOverview: Ref<boolean> = ref(true), accountScope: Ref<string> = ref(''),
+) {
   const native = inject(explicitNativeBiSource, ref(false));
   const { t } = i18n.global;
   const source = ref<'pending' | 'native' | 'blacklake' | 'failed'>('pending');
@@ -19,16 +21,23 @@ export function useBlacklakeOverview(factoryId: Ref<string>, canReadOverview: Re
   const costLoading = ref(false);
   const refresh = ref(0);
 
-  watch([factoryId, refresh, native, canReadOverview], async ([factory, , useNative, allowed], _, onCleanup) => {
+  watch([factoryId, refresh, native, canReadOverview, accountScope], async ([factory, , useNative, allowed, scope], _, onCleanup) => {
     let cancelled = false;
     onCleanup(() => { cancelled = true; });
-    source.value = factory && !useNative ? 'pending' : 'native';
+    // null waits for the account's permissions. An empty string keeps the native-only view.
+    source.value = factory === null || (factory && !useNative) ? 'pending' : 'native';
     data.value = null;
     cost.value = null;
     error.value = '';
     costError.value = '';
     costLoading.value = false;
     if (!factory || useNative) return;
+    // Invalidate synchronously, but let a login finish updating all permission fields
+    // before sending a request for the surviving snapshot.
+    if (scope) {
+      await nextTick();
+      if (cancelled) return;
+    }
 
     // Lack of analytics access says nothing about which production source the factory uses.
     async function resolveRestrictedSource() {
