@@ -68,8 +68,24 @@ class JavaPrGateTieringContractTest {
                 .contains("opened", "synchronize", "reopened", "labeled");
         assertThat(values(field(field(field(config, "on"), "merge_group"), "types")))
                 .contains("checks_requested");
+        Node producer = field(jobs, "shared-bytecode");
+        assertThat(values(field(producer, "needs"))).containsExactly("changes");
+        assertThat(scalar(field(producer, "if"))).contains("github.event_name == 'pull_request'",
+                "github.event.pull_request.head.repo.full_name == github.repository",
+                "github.run_attempt == '1'", "vars.JAVA_REUSE_PR == format('{0}', github.event.pull_request.number)");
         for (String gate : List.of("fast-contracts", "postgres-reversal-concurrency")) {
-            assertThat(values(field(field(jobs, gate + "-shard"), "needs"))).containsExactly("changes");
+            Node shard = field(jobs, gate + "-shard");
+            assertThat(values(field(shard, "needs"))).containsExactlyInAnyOrder("changes", "shared-bytecode");
+            assertThat(scalar(field(shard, "if"))).contains("!cancelled()", "needs.changes.outputs.run != 'false'")
+                    .doesNotContain("needs.shared-bytecode");
+            String steps = ((SequenceNode) field(shard, "steps")).getValue().stream()
+                    .flatMap(step -> ((MappingNode) step).getValue().stream())
+                    .filter(pair -> scalar(pair.getKeyNode()).equals("run"))
+                    .map(pair -> scalar(pair.getValueNode()))
+                    .collect(java.util.stream.Collectors.joining("\n"));
+            assertThat(steps).containsSubsequence("COMPILED_TREE", "COMPILED_JDK", "java-class-bundle.py\" restore",
+                    "CI_VERIFIED_CLASSES=1", "goals=(test)", "if [[ \"${CI_VERIFIED_CLASSES:-}\" == 1 ]]; then",
+                    "goals=(process-resources resources:testResources surefire:test)", "\"$MVN\" -B \"${goals[@]}\"");
             assertThat(values(field(field(jobs, gate), "needs")))
                     .containsExactlyInAnyOrder("changes", gate + "-shard");
         }
@@ -80,7 +96,7 @@ class JavaPrGateTieringContractTest {
                 .containsSubsequence("postgres-reversal-concurrency-shard:",
                         "ref: ${{ github.event.pull_request.head.sha }}")
                 .contains("java-gate-pg-tests.txt")
-                .contains("bash \"$GITHUB_WORKSPACE/scripts/ci/run-with-test-postgres.sh\" \"$MVN\" -B test")
+                .contains("bash \"$GITHUB_WORKSPACE/scripts/ci/run-with-test-postgres.sh\" \"$MVN\" -B \"${goals[@]}\"")
                 .doesNotContain("localhost:5432/$DB");
 
         String fastShard = scalar(field(field(jobs, "fast-contracts-shard"), "if"));
