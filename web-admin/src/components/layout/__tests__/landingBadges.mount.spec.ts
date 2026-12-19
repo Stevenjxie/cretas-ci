@@ -41,7 +41,12 @@ function loadPermissions(role: string, id: number) {
 
 const approvals = '/F006/workflow/instances/pending';
 const transfers = '/F006/transfers';
-function pendingRows(url: string, id: number) {
+const batches = '/F006/material-batches?page=1&size=1';
+const alerts = '/F006/material-batches/inventory/alerts';
+const widgetPaths = [approvals, transfers, batches, alerts];
+function widgetData(url: string, id: number) {
+  if (url === batches) return { success: true, data: { totalElements: 630 + id } };
+  if (url === alerts) return { success: true, data: Array(40 + id).fill({}) };
   const row = url === approvals
     ? { instanceId: String(id), businessSummary: 'approval-' + id }
     : { id, transferNumber: 'transfer-' + id, status: 'APPROVED', sourceFactoryId: 'F006', targetFactoryId: 'F006' };
@@ -60,7 +65,7 @@ async function landing(
   const error = vi.spyOn(ElMessage, 'error');
   overview.mockResolvedValue({ success: true, data: null });
   get.mockImplementation(async (url: string) => {
-    if (widgetResponse && (url === approvals || url === transfers)) {
+    if (widgetResponse && widgetPaths.includes(url)) {
       return widgetResponse(url, Number(useAuthStore().user?.id));
     }
     if (url === finance) return revenue(useAuthStore().user?.id === 1 ? 7310000 : 9420000);
@@ -110,46 +115,60 @@ afterEach(() => {
 });
 
 describe('B860 dashboard sidebar', () => {
-  it('removes pending rows while a same-role replacement waits for permissions', async () => {
-    const { wrapper } = await landing('warehouse_manager', undefined, pendingRows);
+  it('removes pending rows and warehouse stats while a same-role replacement waits for permissions', async () => {
+    const { wrapper } = await landing('warehouse_manager', undefined, widgetData);
     try {
       expect(wrapper.text()).toContain('approval-1');
       expect(wrapper.text()).toContain('transfer-1');
+      expect(wrapper.get('.dashboard-warehouse .stat-cards').text()).toContain('631 批');
+      expect(wrapper.get('.dashboard-warehouse .stat-cards').text()).toContain('41 项');
       get.mockClear();
       identify('warehouse_manager', 2);
       await flushPromises();
       expect(wrapper.text()).not.toContain('approval-1');
       expect(wrapper.text()).not.toContain('transfer-1');
-      expect(get.mock.calls.some(([url]) => url === approvals || url === transfers)).toBe(false);
+      expect(wrapper.find('.dashboard-warehouse').exists()).toBe(false);
+      expect(get.mock.calls.some(([url]) => widgetPaths.includes(url))).toBe(false);
       loadPermissions('warehouse_manager', 2);
       await flushPromises();
       expect(wrapper.text()).toContain('approval-2');
       expect(wrapper.text()).toContain('transfer-2');
+      const stats = wrapper.get('.dashboard-warehouse .stat-cards').text();
+      expect(stats).toContain('632 批');
+      expect(stats).toContain('42 项');
+      expect(stats).not.toContain('631 批');
+      expect(stats).not.toContain('41 项');
     } finally {
       wrapper.unmount();
     }
   });
 
-  it('isolates late pending responses across immediate account and role changes', async () => {
+  it('isolates late pending and warehouse responses across immediate account and role changes', async () => {
     let release!: () => void;
     const pending = new Promise<void>(resolve => { release = resolve; });
     const { wrapper } = await landing('warehouse_manager', undefined, async (url, id) => {
       if (id === 1) await pending;
-      return pendingRows(url, id);
+      return widgetData(url, id);
     });
     try {
-      for (const path of [approvals, transfers]) {
+      for (const path of widgetPaths) {
         expect(get.mock.calls.some(([url]) => url === path)).toBe(true);
       }
       identify('warehouse_manager', 2);
       loadPermissions('warehouse_manager', 2);
       await flushPromises();
+      expect(wrapper.get('.dashboard-warehouse .stat-cards').text()).toContain('632 批');
       release();
       await flushPromises();
       expect(wrapper.text()).not.toContain('approval-1');
       expect(wrapper.text()).not.toContain('transfer-1');
       expect(wrapper.text()).toContain('approval-2');
       expect(wrapper.text()).toContain('transfer-2');
+      const stats = wrapper.get('.dashboard-warehouse .stat-cards').text();
+      expect(stats).toContain('632 批');
+      expect(stats).toContain('42 项');
+      expect(stats).not.toContain('631 批');
+      expect(stats).not.toContain('41 项');
       get.mockClear();
       identify('viewer', 3);
       loadPermissions('viewer', 3);

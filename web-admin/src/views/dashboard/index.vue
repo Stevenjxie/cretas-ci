@@ -75,7 +75,8 @@ const CurrentDashboard = computed(() => {
 
 const displaysProduction = computed(() => ['DashboardAdmin', 'DashboardProduction', 'DashboardDefault']
   .includes(dashboardComponentName.value));
-const requiresAccountScope = computed(() => displaysProduction.value || dashboardComponentName.value === 'DashboardFinance');
+const requiresAccountScope = computed(() => displaysProduction.value
+  || ['DashboardFinance', 'DashboardWarehouse'].includes(dashboardComponentName.value));
 const productionDashboardProps = computed(() => displaysProduction.value ? { showNativeProduction: showNative.value } : {});
 </script>
 
