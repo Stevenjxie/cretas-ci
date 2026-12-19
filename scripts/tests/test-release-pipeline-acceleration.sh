@@ -7,6 +7,7 @@ E2E_WORKFLOW="$ROOT_DIR/.github/workflows/e2e-pr.yml"
 MIGRATION="$ROOT_DIR/backend/java/cretas-api/src/main/resources/db/flyway/V20261028_68_1__bom_items_standard_quantity_compat.sql"
 WAIT_FOR_HEALTH="$ROOT_DIR/tests/v1-e2e/scripts/wait-for-health.sh"
 AGENTS_FILE="$ROOT_DIR/AGENTS.md"
+RELEASE_RULES="$ROOT_DIR/docs/agent-rules/gates.md"
 EXECUTION_RULE_FILE="$ROOT_DIR/.claude/rules/execution-and-verification.md"
 DEPLOY_SKILL="$ROOT_DIR/.agents/skills/deploy-backend/SKILL.md"
 L1_SMOKE="$ROOT_DIR/tests/v1-e2e/web/l1-smoke.spec.ts"
@@ -145,24 +146,23 @@ assert_contains "$DEPLOY_SKILL" './scripts/deploy/release-preflight.sh'
 assert_contains "$DEPLOY_SKILL" 'Never trigger or wait for an Artifact during a release.'
 assert_contains "$DEPLOY_SKILL" '--stage-backend YES-STAGE'
 assert_contains "$DEPLOY_SKILL" 'Candidate archives are also keyed by the exact `web-admin` Git tree.'
-assert_contains "$AGENTS_FILE" '--stage-backend YES-STAGE'
+assert_contains "$AGENTS_FILE" '发布任务卡必须引用 [发布规则](docs/agent-rules/gates.md#发布)'
+assert_not_contains "$AGENTS_FILE" '--stage-backend'
+assert_not_contains "$AGENTS_FILE" '--wait 420'
+grep -A2 -Fx '## 发布' "$RELEASE_RULES" | grep -F -- '--stage-backend YES-STAGE' | grep -Fq -- '--no-prefer-ci-artifact'
 
 # 发布不走 CI 制品车道（2026-09-15 起：本组织无 attestation + 制品存储配额，prewarm 等 420s 纯浪费），
-# 这件事必须【三处一致】: AGENTS.md(Codex 的固定上下文) + 两份 deploy skill。
+# 这件事必须【三处一致】: 发布规则 + 两份 deploy skill。
 # .agents/ 与 .claude/ 两份 SKILL.md 是各自独立跟踪的副本，只改一份的话另一个 agent 永远看不到。
 # 2026-10-05 前这里钉的是「三处都有 prewarm-main-artifact.sh」，守的是已作废的「合并后先预热」；
 # 三处改成「不跑 prewarm」后它仍是绿的（字面碰巧命中），所以换成正向钉 deploy 参数 + 反向钉预热调用。
-for f in "$AGENTS_FILE" "$DEPLOY_SKILL" "$ROOT_DIR/.claude/skills/deploy-backend/SKILL.md"; do
+for f in "$RELEASE_RULES" "$DEPLOY_SKILL" "$ROOT_DIR/.claude/skills/deploy-backend/SKILL.md"; do
     assert_contains "$f" '--no-prefer-ci-artifact'
     assert_not_contains "$f" '--wait 420'
 done
-# ⚠️ 原文钉的是 AGENTS.md 里那句 '按 `web-admin` Git tree 保留可恢复缓存' —— 该句已
-#    被改写(现在是「Web dist 缓存与四方哈希…由脚本强制」), 断言从此钉在一句不存在的
-#    话上。守的性质没变: **AGENTS.md 必须告诉操作者 web dist 是按树复用缓存、不手工重建**,
-#    而「按哪棵树」这条更强的措辞由下面 DEPLOY_SKILL 那条 'keyed by the exact
-#    `web-admin` Git tree' 承担(形态 D: 一件事三处承载, 三处都要有)。
-assert_contains "$AGENTS_FILE" 'Web dist 缓存'
-assert_contains "$AGENTS_FILE" '不复制、不削弱、不手工重做'
+# 发布规则要求脚本管理缓存，具体 Git tree 由上面的 DEPLOY_SKILL 断言覆盖。
+assert_contains "$RELEASE_RULES" 'Web dist 缓存'
+assert_contains "$RELEASE_RULES" '不复制、不削弱、不手工重做'
 assert_contains "$RELEASE_ORCHESTRATOR" '--stage-backend YES-STAGE'
 assert_contains "$RELEASE_ORCHESTRATOR" 'ensure_exact_main_after_artifacts "artifact validation/fallback build"'
 assert_contains "$WEB_MANIFEST" 'web_release_validate_cached'
