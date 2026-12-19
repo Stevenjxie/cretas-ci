@@ -3258,7 +3258,10 @@ def _dropped_share_day(question, plan, frame, field_meta):
     requested = []
     ranges = set()
     previous = None
-    for match in _CALENDAR.finditer(question):
+    # Keep offsets intact while exposing both ISO days to _CALENDAR's hyphen guards.
+    iso_day = r"\d{4}-\d{1,2}-\d{1,2}"
+    calendar_text = re.sub(rf"(?<![\d-])({iso_day})-({iso_day})(?![\d-])", r"\1–\2", question)
+    for match in _CALENDAR.finditer(calendar_text):
         parts = _calendar_parts(match)
         if parts[2] is None:
             continue

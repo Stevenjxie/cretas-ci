@@ -183,6 +183,26 @@ async def test_share_refuses_wrong_day(plan):
 END_FILTER = {**REVERSED_DAY, "value": "2026-10-03"}
 
 
+@pytest.mark.parametrize("bounds,missing", [
+    ([], "2026-10-02"),
+    ([END_FILTER], "2026-10-02"),
+    ([DAY_FILTER], "2026-10-03"),
+    ([DAY_FILTER, {**END_FILTER, "col": "交货日期"}], "2026-10-03"),
+    ([DAY_FILTER, END_FILTER], None),
+])
+async def test_share_compact_iso_range(bounds, missing):
+    frame = FRAME.assign(交货日期=FRAME["日期"].iloc[::-1].tolist())
+    meta = [{**META[0], "is_time": True}, *META[1:], {"original_name": "交货日期", "is_time": True}]
+    plan = {"intent": "compute", "publish": "exact", "operation": {**SHARE_A, "filters": bounds}}
+    outcome = await answer_row_level("2026-10-02-2026-10-03产品A产量占总产量多少", frame,
+                                     list(frame.columns), _planner(plan, []), meta, bind_answer=True)
+    if missing:
+        assert outcome.kind == "refuse" and missing in outcome.text
+        assert outcome.result is None and not outcome.answer and not outcome.facts
+    else:
+        assert outcome.kind == "computed" and "19.80" in outcome.text
+
+
 @pytest.mark.parametrize("symbol,op,accepted", [
     ("≥", ">=", True), ("≥", "==", False), ("≥", ">", False),
     (" >= ", ">=", True), ("≤", "<=", True), ("<=", "<", False),
