@@ -383,6 +383,33 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
     }
   });
 
+  it.each(['en-US', 'it-IT'] as const)('localizes an unnamed second output without a BOM in %s', async (locale) => {
+    setExplicitLocale(locale);
+    const graph = definition('PT-A', 'DRAFT', 1, 43);
+    graph.nodes.push({
+      ...graph.nodes[2], id: 'finished-b',
+      data: { ...graph.nodes[2].data, skuId: 'PT-B', name: '' },
+    });
+    apiMocks.getProductProcessWorkflow.mockResolvedValue({ success: true, data: graph });
+    const get = apiMocks.get.getMockImplementation()!;
+    apiMocks.get.mockImplementation((url: string) => url.includes('/bom/recipes/by-product/')
+      ? Promise.resolve({ success: true, data: null }) : get(url));
+    const wrapper = mountEditor();
+    try {
+      await flushPromises();
+      const detail = wrapper.get('.version-status-detail');
+      const rows = detail.findAll('[data-testid="workflow-version-status-row"]');
+      expect(rows).toHaveLength(2);
+      expect(rows[1].get('strong').text()).toBe(locale === 'en-US' ? 'Unnamed material' : 'Materiale senza nome');
+      expect(rows[1].text()).toContain(locale === 'en-US' ? 'No active BOM' : 'Nessuna distinta base attiva');
+      expect(detail.text()).not.toContain('PT-B');
+      expect(wrapper.get('[data-testid="workflow-version-status-toggle"]').text()).not.toContain('PT-B');
+    } finally {
+      wrapper.unmount();
+      setExplicitLocale();
+    }
+  });
+
   it.each(['en-US', 'it-IT'] as const)('localizes mixed BOM versions per product in %s', async (locale) => {
     setExplicitLocale(locale);
     const uuid = '640d37e7-a556-4ab5-9431-060dcb4bb7af';

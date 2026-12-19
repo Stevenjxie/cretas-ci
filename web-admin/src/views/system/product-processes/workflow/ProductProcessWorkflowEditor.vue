@@ -1721,7 +1721,7 @@ const bomProductionMismatchProducts = computed<BomProductTarget[]>(() => {
     .filter((node) => node.data?.kind === 'FINISHED_GOOD' && node.data?.skuId)
     .map((node) => ({
       id: String(node.data.skuId),
-      name: String(node.data.name || node.data.skuId),
+      name: String(node.data.name || ''),
     }))
     .filter((target) => {
       if (seen.has(target.id)) return false;
@@ -3808,11 +3808,11 @@ async function loadProductBom(options: { force?: boolean } = {}): Promise<void> 
   const ownerId = props.productTypeId;
   const graphOutputs = flowNodes.value
     .filter((node) => node.data?.kind === 'FINISHED_GOOD' && node.data?.skuId)
-    .map((node) => ({ id: String(node.data.skuId), name: String(node.data.name || node.data.skuId) }));
+    .map((node) => ({ id: String(node.data.skuId), name: String(node.data.name || '') }));
   // BOM 目标由画布产出决定；只有旧图尚无产出时才用非原料锚点兼容加载。
   const targets = graphOutputs.length > 0
     ? graphOutputs
-    : rawOwnerMode.value ? [] : [{ id: ownerId, name: props.productName || ownerId }];
+    : rawOwnerMode.value ? [] : [{ id: ownerId, name: props.productName || '' }];
   const uniqueTargets = targets.filter((target, index, list) =>
     list.findIndex((candidate) => candidate.id === target.id) === index);
   const loadKey = `${factoryId}:${ownerId}:${uniqueTargets.map((target) => target.id).sort().join(',')}`;
