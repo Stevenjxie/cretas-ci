@@ -19,7 +19,7 @@ from services.context_extractor import ContextInfo
 
 from common.llm_router import is_complete_finish_reason, text_with_finish_reason
 from common.smartbi_analysis_cache import analysis_result, cached_response, result_key
-from common.ai_output_language import DEFAULT_AI_LOCALE, output_prompt
+from common.ai_output_language import DEFAULT_AI_LOCALE
 from .answer_language import AnswerLanguageError, MESSAGES, business_names, require_language
 from . import data_summarizer as ds
 from . import scenario_context as sc
@@ -514,9 +514,7 @@ class InsightGenerator:
 
             directions = Directions(df)
             prompt += directions.prompt()
-            system_role = pb.build_cacheable_system_prompt(tier, scenario)
-            if locale != DEFAULT_AI_LOCALE:
-                system_role = output_prompt(system_role, locale)
+            system_role = pb.build_cacheable_system_prompt(tier, scenario, locale=locale)
             response, reason = await text_with_finish_reason(llm.call_llm(
                 prompt, system_role,
                 enable_thinking=False,

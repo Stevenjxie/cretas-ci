@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+from common.ai_output_language import DEFAULT_AI_LOCALE, output_prompt
 """
 Prompt construction: system role prompts per scenario, tiered prompt
 templates (small/medium/large), benchmark formatting, and data-size
@@ -304,7 +306,7 @@ _RULES = {
         "1. 数字驱动：每条insight含1个具体数字\n"
         "2. insights 2-3条，覆盖 what_happened 和 recommendation\n"
         "3. risk_alerts 和 opportunities 各1条\n"
-        "4. 使用中文，列名翻译为中文\n"
+        "4. {language_rule}\n"
         "5. " + _LABELING_REQUIREMENT + "\n"
         "6. " + _ACTION_REC_REQUIREMENT + "\n"
         "7. 严格JSON输出，不要附加Markdown或解释文字"
@@ -316,7 +318,7 @@ _RULES = {
         "3. 因果归因：分析变化原因\n"
         "4. insights 3-4条，覆盖 what_happened / why_happened / recommendation\n"
         "5. risk_alerts 和 opportunities 各至少1条\n"
-        "6. 列名翻译为中文\n"
+        "6. {language_rule}\n"
         "7. " + _LABELING_REQUIREMENT + "\n"
         "8. " + _ACTION_REC_REQUIREMENT + "\n"
         "9. 严格JSON输出，不要附加Markdown或解释文字"
@@ -330,7 +332,7 @@ _RULES = {
         "4. **建议落地**: 每条 recommendation 需含：做什么 + 预期效果 + 时间节点。\n"
         "5. **覆盖完整**: insights 至少4条，分别覆盖 what_happened / why_happened / forecast / recommendation。\n"
         "6. **risk_alerts** 至少1条，**opportunities** 至少1条。\n"
-        '7. **列名翻译**: 将「2025-01-01」解读为「1月」，英文字段名翻译为中文。\n'
+        '7. **列名翻译**: {language_rule}。\n'
         "8. **精炼**: 每条 insight 的 text 控制在 80-150 字，executive_summary 不超过 80 字。\n"
         "9. **敏感性分析**: 识别2-3个关键驱动因素，输出sensitivity_analysis数组。\n"
         "10. " + _LABELING_REQUIREMENT + "\n"
@@ -372,7 +374,7 @@ _METHODOLOGY = (
 )
 
 
-def build_cacheable_system_prompt(tier: str, scenario: str) -> str:
+def build_cacheable_system_prompt(tier: str, scenario: str, *, locale: str = DEFAULT_AI_LOCALE) -> str:
     """Build a system prompt that includes static parts (role + schema + rules).
 
     DashScope explicit caching requires > 1024 tokens in the cached content.
@@ -380,9 +382,16 @@ def build_cacheable_system_prompt(tier: str, scenario: str) -> str:
     role = get_scenario_system_role(scenario)
     benchmarks = get_scenario_benchmarks(scenario)
     output_schema = _OUTPUT_SCHEMAS.get(tier, _OUTPUT_SCHEMAS["large"])
-    rules = _RULES.get(tier, _RULES["large"])
+    if locale == DEFAULT_AI_LOCALE:
+        language_rule = {
+            "small": "使用中文，列名翻译为中文",
+            "medium": "列名翻译为中文",
+        }.get(tier, "将「2025-01-01」解读为「1月」，英文字段名翻译为中文")
+    else:
+        language_rule = "正文、列名和月份名称均使用指定的输出语言，保留原始业务专名和代码"
+    rules = _RULES.get(tier, _RULES["large"]).replace("{language_rule}", language_rule)
 
-    return (
+    prompt = (
         f"{role}\n\n"
         f"分析场景：{scenario}\n"
         f"{benchmarks}\n"
@@ -396,6 +405,7 @@ def build_cacheable_system_prompt(tier: str, scenario: str) -> str:
         f"{get_derivation_fewshot(scenario)}\n\n"
         f"{_PLAIN_LANGUAGE_REQUIREMENT}"
     )
+    return prompt if locale == DEFAULT_AI_LOCALE else output_prompt(prompt, locale)
 
 
 # ---------------------------------------------------------------------------
