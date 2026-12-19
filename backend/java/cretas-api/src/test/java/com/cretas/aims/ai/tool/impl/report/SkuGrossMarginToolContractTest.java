@@ -167,6 +167,9 @@ class SkuGrossMarginToolContractTest {
         assertFalse(realized.hasNonNull("marginRate"));
         assertFalse(realized.hasNonNull("grossProfit"));
         assertTrue(result.path("data").path("message").asText().contains("成本待补"));
+        assertTrue(message(result).contains("1 条发货明细成本待补，暂无法计算完整毛利和毛利率。"));
+        assertTrue(realized.path("definition").asText().contains("折后未税收入 − 成本单价×数量"),
+                realized.toString());
     }
 
     // ---- 两个口径都算得出 ----
@@ -201,6 +204,8 @@ class SkuGrossMarginToolContractTest {
         JsonNode a = item(result, "牛肉酱");
 
         assertEquals("OK", a.get("realized").get("status").asText());
+        assertTrue(a.path("realized").path("definition").asText().contains("折后未税收入 − 成本单价×数量"));
+        assertFalse(message(result).contains("成本待补"));
         assertDecimal("36.84", a.get("realized").get("marginRate"), "realized.marginRate");   // 70 / 190
         assertDecimal("190.00", a.get("realized").get("revenue"), "realized.revenue");
         assertDecimal("120.00", a.get("realized").get("cost"), "realized.cost");
