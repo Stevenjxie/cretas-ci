@@ -199,15 +199,27 @@ const followUpLoading = ref(false);
 
 // D2: User annotations (persisted in localStorage)
 interface Annotation { text: string; x: number; y: number; chartType: string; color: string; id: number }
-const annotations = ref<Record<string, Annotation[]>>(
-  JSON.parse(localStorage.getItem('financial-dashboard-annotations') || '{}')
-);
+const uploadId = ref<number | null>(null);
+// Legacy notes have no source identity. Leave them untouched and unassigned.
+const annotationKey = computed(() => {
+  const source = isInDemoMode.value ? 'demo' : uploadId.value;
+  return authStore.factoryId && source
+    ? `financial-dashboard-annotations:${authStore.factoryId}:${source}`
+    : null;
+});
+const annotations = ref<Record<string, Annotation[]>>({});
 const annotationDialogVisible = ref(false);
 const annotationForm = ref({ text: '', color: '#e6a23c', chartType: '', x: 0, y: 0 });
 let annotationIdCounter = Date.now();
 
+watch(annotationKey, key => {
+  annotationDialogVisible.value = false;
+  annotationForm.value.text = '';
+  annotations.value = key ? JSON.parse(localStorage.getItem(key) || '{}') : {};
+}, { immediate: true, flush: 'sync' });
+
 function saveAnnotations() {
-  localStorage.setItem('financial-dashboard-annotations', JSON.stringify(annotations.value));
+  if (annotationKey.value) localStorage.setItem(annotationKey.value, JSON.stringify(annotations.value));
 }
 
 function openAnnotationDialog(chartType: string, x: number, y: number) {
@@ -242,7 +254,6 @@ function clearAllAnnotations(chartType: string) {
   if (domEl) renderGenericChart(chartType, domEl);
 }
 
-const uploadId = ref<number | null>(null);
 const uploadIdInput = ref<string>('');
 const availableUploads = ref<UploadHistoryItem[]>([]);
 const uploadsLoading = ref(false);

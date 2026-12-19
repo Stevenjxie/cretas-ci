@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { i18n } from '@/i18n';
 import FinancialDashboardPBI from '@/views/smart-bi/FinancialDashboardPBI.vue';
 
-const h = vi.hoisted(() => ({ get: vi.fn(), batchGenerate: vi.fn(), exportPDF: vi.fn() }));
+const h = vi.hoisted(() => ({ get: vi.fn(), batchGenerate: vi.fn(), exportPDF: vi.fn(), render: vi.fn() }));
 vi.mock('@/api/request', async original => ({ ...(await original<typeof import('@/api/request')>()), get: h.get }));
 vi.mock('@/api/smartbi/financial-dashboard', async original => ({
   ...(await original<typeof import('@/api/smartbi/financial-dashboard')>()),
@@ -20,7 +20,19 @@ vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F006
 vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canViewPrice: true, canWrite: () => false }) }));
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: { upload_id: '7' } }), useRouter: () => ({}) }));
 vi.mock('@/utils/echarts', () => ({
-  default: { init: () => ({ setOption: vi.fn(), dispose: vi.fn(), resize: vi.fn(), on: vi.fn(), getDataURL: () => 'image-706' }), getInstanceByDom: () => undefined },
+  default: {
+    init: () => {
+      const setOption = vi.fn();
+      return {
+        setOption, dispose: vi.fn(), resize: vi.fn(), on: vi.fn(),
+        getDataURL: () => {
+          h.render(setOption.mock.lastCall?.[0]);
+          return 'image-706';
+        },
+      };
+    },
+    getInstanceByDom: () => undefined,
+  },
 }));
 
 describe('FinancialDashboardPBI', () => {
@@ -45,6 +57,7 @@ describe('FinancialDashboardPBI', () => {
     onTestFinished(() => {
       vi.unstubAllGlobals();
       localStorage.removeItem('cretas_user');
+      for (const id of [705, 706]) localStorage.removeItem(`financial-dashboard-annotations:F006:${id}`);
     });
     localStorage.setItem('cretas_user', JSON.stringify({ factoryId: 'F006' }));
     h.get.mockResolvedValue({ success: true, data: [{
@@ -98,6 +111,17 @@ describe('FinancialDashboardPBI', () => {
     expect.soft(h.batchGenerate.mock.lastCall![0].upload_id).toBe(705);
     expect.soft(h.batchGenerate.mock.lastCall![0].filters).toEqual({ 区域: ['华东'] });
 
+    const dashboard = (view.vm.$ as unknown as { setupState: {
+      openAnnotationDialog: (chart: string, x: number, y: number) => void;
+      annotationForm: { text: string };
+      confirmAnnotation: () => void;
+    } }).setupState;
+    const annotate = (text: string) => {
+      dashboard.openAnnotationDialog('revenue', 20, 30);
+      dashboard.annotationForm.text = text;
+      dashboard.confirmAnnotation();
+    };
+    annotate('only-705');
     await sourceSelect.trigger('click');
     await flushPromises();
     const second = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'))
@@ -117,12 +141,16 @@ describe('FinancialDashboardPBI', () => {
       expect(h.batchGenerate.mock.lastCall![0].upload_id).toBe(706);
       expect.soft(h.batchGenerate.mock.lastCall![0]).not.toHaveProperty('filters');
     }
+    annotate('only-706');
     h.exportPDF.mockResolvedValueOnce(null);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       await command('导出报告', 'pdf');
       await vi.advanceTimersByTimeAsync(1500);
       expect(h.exportPDF).toHaveBeenCalledWith(expect.objectContaining({ upload_id: 706 }));
+      const graphics = h.render.mock.lastCall![0].graphic;
+      expect(graphics.map((item: { style: { text?: string } }) => item.style.text).filter(Boolean))
+        .toEqual(['only-706']);
 
       // Resolve the source switch between chart capture and PDF submission.
       let finishDemo!: () => void;
