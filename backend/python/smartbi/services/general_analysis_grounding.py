@@ -124,7 +124,9 @@ _NEGATED_HALF = re.compile(
     r"(?:没有|并未|并没有)\s*(?:超过一半|过半)|\b(?:not exceeding|no more than) half\b", re.I,
 )
 _AGGREGATE = re.compile(r"(?:合计|总计|共计|一共|总共|小计|共|累计|\b(?:total(?:led|ed)?|subtotal|in tutto|totale)\b)", re.I)
-_EXPLICIT_COUNT_TOTAL = re.compile(r"^\s*\**\s*(?:共有|共计|一共|总计|\btotal\s*[:=]|\bin tutto\b)\s*\**", re.I)
+_EXPLICIT_COUNT_TOTAL = re.compile(
+    r"^\s*\**\s*(?:(?:共有|共计|一共|总计|\bin tutto\b)(?:\s*[:：])?|\btotal\s*[:=])\s*\**", re.I
+)
 _ROLLUP = re.compile(rf"(?P<n>{_NUMBER})\s*\**\s*(?P<unit>kg|公斤|吨|分钟|小时|元|欧元|"
                      r"(?:minutes?|hours?|euros?|tonnes?|chilogrammi|minuti|ore)\b)", re.I)
 _TEXT = {

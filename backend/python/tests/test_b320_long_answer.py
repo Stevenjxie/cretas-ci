@@ -35,6 +35,8 @@ def test_verified_group_keeps_chart_warning_without_second_answer():
 
 @pytest.mark.parametrize("locale,unit,statement", [
     ("zh-CN", "趟", "共有 **5 趟**。"),
+    ("zh-CN", "趟", "总计：5趟。"),
+    ("zh-CN", "趟", "总计: **5 趟**。"),
     ("en-US", "records", "Total: 5 records."),
     ("it-IT", "registrazioni", "In tutto 5 registrazioni."),
 ])
@@ -94,6 +96,8 @@ def test_grouped_total_before_comma_keeps_breakdown(separator, detail):
     "共有2趟未登记；其余已登记。",
     "共有 2 趟未登记。",
     "共有未登记的 **2 趟**。",
+    "总计：未登记的2趟。",
+    "总计: 2趟未登记。",
     "共有 3 趟未登记。",
 ])
 def test_subset_count_cannot_replace_grouped_source_total(body):
