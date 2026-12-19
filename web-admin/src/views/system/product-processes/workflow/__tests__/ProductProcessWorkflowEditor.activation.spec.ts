@@ -249,6 +249,14 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
       expect(text).toContain(locale === 'en-US' ? 'No BOM' : 'Distinta base assente');
       expect(text).not.toContain(uuid);
       expect(text).toContain('Product A');
+      await wrapper.get('[data-testid="workflow-version-status-toggle"]').trigger('click');
+      const row = wrapper.get('[data-testid="workflow-version-status-row"]').text();
+      expect(row).toContain('Product A');
+      expect(row).not.toContain(uuid);
+      expect(row).not.toMatch(/\p{Script=Han}|RMT_/u);
+      expect(row).toContain(locale === 'en-US'
+        ? 'No active BOM. Configure auxiliary materials or packaging in the cells below to automatically create the first draft.'
+        : 'Nessuna distinta base attiva. Configura i materiali ausiliari o gli imballaggi nelle celle qui sotto per creare automaticamente la prima bozza.');
     } finally {
       wrapper.unmount();
       setExplicitLocale();
