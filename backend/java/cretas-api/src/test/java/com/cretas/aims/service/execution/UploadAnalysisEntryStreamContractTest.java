@@ -150,7 +150,7 @@ public class UploadAnalysisEntryStreamContractTest {
 
     @Test
     void uploadTransportCancelsAQuietUpstreamOnTimeoutAndDisconnect() throws Exception {
-        for (String signal : List.of("blockedTimeout", "timeout", "error", "heartbeat", "blockedHeartbeat")) {
+        for (String signal : List.of("blockedEvent", "blockedTimeout", "timeout", "error", "heartbeat", "blockedHeartbeat")) {
             try (var upstream = new MockWebServer()) {
                 var h = new Harness(false);
                 var breaker = h.useHttpUpstream(upstream);
@@ -184,9 +184,21 @@ public class UploadAnalysisEntryStreamContractTest {
                         assertThat(upstream.takeRequest(5, TimeUnit.SECONDS)).isNotNull();
                         // Control: a quiet but connected downstream leaves the HTTP read active.
                         assertThat(worker.isDone()).isFalse();
-                        if ("blockedHeartbeat".equals(signal) || "blockedTimeout".equals(signal)) {
+                        boolean blockedEvent = "blockedEvent".equals(signal);
+                        if (blockedEvent || "blockedHeartbeat".equals(signal) || "blockedTimeout".equals(signal)) {
                             blockWrite.set(true);
-                            if ("blockedHeartbeat".equals(signal)) {
+                            FutureTask<Void> event = null;
+                            if (blockedEvent) {
+                                var streams = (Map<?, ?>) ReflectionTestUtils.getField(h.service, "streamLifecycles");
+                                assertThat(streams).hasSize(1);
+                                var emitter = (SseEmitter) streams.keySet().iterator().next();
+                                event = new FutureTask<>(() -> {
+                                    h.service.sendSseEvent(emitter, "progress", Map.of("step", "reading"));
+                                    return null;
+                                });
+                                Thread.ofVirtual().start(event);
+                                assertThat(writeEntered.await(2, TimeUnit.SECONDS)).isTrue();
+                            } else if ("blockedHeartbeat".equals(signal)) {
                                 assertThat(writeEntered.await(8, TimeUnit.SECONDS)).isTrue();
                             }
                             assertThat(worker.isDone()).isFalse();
@@ -202,6 +214,7 @@ public class UploadAnalysisEntryStreamContractTest {
                                 worker.get(2, TimeUnit.SECONDS);
                             } finally {
                                 releaseWrite.countDown();
+                                if (event != null) event.get(2, TimeUnit.SECONDS);
                                 timeout.get(2, TimeUnit.SECONDS);
                             }
                         } else if ("heartbeat".equals(signal)) {
@@ -217,10 +230,12 @@ public class UploadAnalysisEntryStreamContractTest {
                         assertThat(writeFailed.get()).isEqualTo("heartbeat".equals(signal));
                         assertThat(breaker.getMetrics()).containsEntry("totalFailures", 0L);
                         String wire = initial.getResponse().getContentAsString(StandardCharsets.UTF_8);
-                        if ("timeout".equals(signal) || "blockedTimeout".equals(signal) || "blockedHeartbeat".equals(signal)) {
+                        if (blockedEvent || "timeout".equals(signal) || "blockedTimeout".equals(signal) || "blockedHeartbeat".equals(signal)) {
                             assertThat(wire).containsOnlyOnce("event:result").containsOnlyOnce("event:complete")
                                     .containsSubsequence("event:result", "超时", "event:complete");
-                            if ("blockedHeartbeat".equals(signal)) {
+                            if (blockedEvent) {
+                                assertThat(wire).containsSubsequence("event:progress", "reading", "event:result");
+                            } else if ("blockedHeartbeat".equals(signal)) {
                                 assertThat(wire).containsSubsequence(":keepalive", "event:result");
                             }
                         } else {

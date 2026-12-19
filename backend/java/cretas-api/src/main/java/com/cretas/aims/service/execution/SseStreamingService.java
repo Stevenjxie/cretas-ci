@@ -71,7 +71,6 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * SSE 流式执行服务
@@ -137,8 +136,7 @@ public class SseStreamingService {
     /** Serializes writes with the timeout callback. Disconnect can signal cancellation without taking the write lock. */
     private static final class StreamLifecycle {
         private final F006BossQuestionClient.Cancellation cancellation;
-        private final F006BossQuestionClient.Cancellation timeoutDelivery = new F006BossQuestionClient.Cancellation();
-        private final ReentrantLock heartbeatWrite = new ReentrantLock();
+        private volatile boolean disconnected;
         private boolean terminalStarted;
         private volatile boolean terminalFinished;
 
@@ -151,7 +149,7 @@ public class SseStreamingService {
         }
 
         private void disconnect() {
-            timeoutDelivery.cancel();
+            disconnected = true;
             cancellation.cancel();
         }
     }
@@ -2968,26 +2966,11 @@ public class SseStreamingService {
     private void streamTimeout(SseEmitter emitter, String sessionId, long startedAt) {
         StreamLifecycle lifecycle = streamLifecycles.get(emitter);
         if (lifecycle.closed()) return;
-        // Cancel the upstream read before waiting for an in-flight heartbeat.
-        // The heartbeat still owns the event monitor until its write succeeds or disconnects.
-        boolean acquired = lifecycle.heartbeatWrite.tryLock();
-        if (!acquired) {
-            lifecycle.cancellation.cancel();
-        }
-        try {
-            sendTimeoutResponse(emitter, sessionId, startedAt, lifecycle, acquired);
-        } finally {
-            if (acquired) lifecycle.heartbeatWrite.unlock();
-        }
-    }
-
-    private void sendTimeoutResponse(SseEmitter emitter, String sessionId, long startedAt,
-                                     StreamLifecycle lifecycle, boolean acquiredHeartbeatLock) {
+        // Stop the upstream read before waiting for any in-flight SSE write.
+        // The writer keeps the monitor until delivery succeeds or the peer disconnects.
+        lifecycle.cancellation.cancel();
         synchronized (lifecycle) {
-            if (lifecycle.terminalFinished || lifecycle.timeoutDelivery.isCancelled()) return;
-            if (acquiredHeartbeatLock && lifecycle.cancellation.isCancelled()) return;
-            // Stop the worker before any servlet I/O. Only this writer may finish the timed-out stream.
-            lifecycle.cancellation.cancel();
+            if (lifecycle.terminalFinished || lifecycle.disconnected) return;
             String language = RequestLocaleContext.currentLanguage();
             AiDecisionTrace.current().timeout();
             String guidance = AiOutputLanguage.foreign(language) ? AiOutputLanguage.unavailable(language)
@@ -2997,7 +2980,7 @@ public class SseStreamingService {
                 if (result == null) {
                     result = IntentExecuteResponse.builder().intentRecognized(false).status("FAILED").sessionId(sessionId)
                             .message(guidance).formattedText(guidance).executedAt(LocalDateTime.now()).build();
-                    writeSseEvent(emitter, "result", result, lifecycle.timeoutDelivery);
+                    writeSseEvent(emitter, "result", result, lifecycle);
                     lifecycle.terminalStarted = true;
                 }
                 Map<String, Object> complete = new LinkedHashMap<>();
@@ -3005,9 +2988,9 @@ public class SseStreamingService {
                 if (result.getSessionId() != null) complete.put("sessionId", result.getSessionId());
                 complete.put("fullContent", result.getFormattedText() == null ? result.getMessage() : result.getFormattedText());
                 complete.put("totalLatencyMs", System.currentTimeMillis() - startedAt);
-                writeSseEvent(emitter, "complete", complete, lifecycle.timeoutDelivery);
+                writeSseEvent(emitter, "complete", complete, lifecycle);
                 lifecycle.terminalFinished = true;
-                if (!lifecycle.timeoutDelivery.isCancelled()) completeStream(emitter);
+                if (!lifecycle.disconnected) completeStream(emitter);
             } catch (IOException | IllegalStateException disconnected) {
                 log.debug("SSE timeout response could not be delivered: {}", disconnected.getMessage());
             }
@@ -3020,13 +3003,11 @@ public class SseStreamingService {
         // Servlet containers discover a disconnected peer on a write, even when Python is silent.
         var heartbeat = uploadHeartbeats.scheduleWithFixedDelay(() -> {
             synchronized (lifecycle) {
-                if (lifecycle.closed() || !lifecycle.heartbeatWrite.tryLock()) return;
+                if (lifecycle.closed()) return;
                 try {
                     emitter.send(SseEmitter.event().comment("keepalive"));
                 } catch (IOException | IllegalStateException disconnected) {
                     lifecycle.disconnect();
-                } finally {
-                    lifecycle.heartbeatWrite.unlock();
                 }
             }
         }, 5, 5, TimeUnit.SECONDS);
@@ -3167,7 +3148,7 @@ public class SseStreamingService {
         synchronized (lifecycle) {
             if (lifecycle.closed()) return;
             boolean terminalEnd = "complete".equals(eventName) || "error".equals(eventName);
-            writeSseEvent(emitter, eventName, data, lifecycle.cancellation);
+            writeSseEvent(emitter, eventName, data, lifecycle);
             if (terminalEnd || "result".equals(eventName)) lifecycle.terminalStarted = true;
             if (terminalEnd) lifecycle.terminalFinished = true;
         }
@@ -3184,23 +3165,23 @@ public class SseStreamingService {
      * 普通入口 /execute 经 {@link StreamTurnCollector} 也走这里 (result 对象原地改写)。
      */
     private void writeSseEvent(SseEmitter emitter, String eventName, Object data,
-                               F006BossQuestionClient.Cancellation cancellation) throws IOException {
+                               StreamLifecycle lifecycle) throws IOException {
         if ("token".equals(eventName) && data instanceof String token) {
             String safe = modelNameStreams.computeIfAbsent(emitter, e -> ModelNameExitGate.stream(MODEL_NAME_EXIT))
                     .feed(token);
             if (safe.isEmpty()) return;
-            writeWireEvent(emitter, eventName, safe, cancellation);
+            writeWireEvent(emitter, eventName, safe, lifecycle);
             return;
         }
         ModelNameExitGate.Stream tokens = modelNameStreams.get(emitter);
         if (tokens != null) {
             String tail = tokens.flush();
-            if (!tail.isEmpty()) writeWireEvent(emitter, "token", tail, cancellation);
+            if (!tail.isEmpty()) writeWireEvent(emitter, "token", tail, lifecycle);
         }
         if ("complete".equals(eventName) || "error".equals(eventName)) {
             modelNameStreams.remove(emitter);
         }
-        writeWireEvent(emitter, eventName, ModelNameExitGate.rewriteEventData(data, MODEL_NAME_EXIT), cancellation);
+        writeWireEvent(emitter, eventName, ModelNameExitGate.rewriteEventData(data, MODEL_NAME_EXIT), lifecycle);
     }
 
     /**
@@ -3223,7 +3204,7 @@ public class SseStreamingService {
     }
 
     private void writeWireEvent(SseEmitter emitter, String eventName, Object data,
-                                F006BossQuestionClient.Cancellation cancellation) throws IOException {
+                                StreamLifecycle lifecycle) throws IOException {
         data = AiDecisionTrace.current().event(eventName, data, streamedIntentCode.get(emitter));
         String json;
         try {
@@ -3233,10 +3214,10 @@ public class SseStreamingService {
             throw new IOException("Failed to serialize SSE event data", e);
         }
         try {
-            if (cancellation != null && cancellation.isCancelled()) return;
+            if (lifecycle != null && lifecycle.disconnected) return;
             emitter.send(SseEmitter.event().name(eventName).data(json));
         } catch (IOException | IllegalStateException disconnected) {
-            if (cancellation != null) cancellation.cancel();
+            if (lifecycle != null) lifecycle.disconnect();
             throw disconnected;
         }
         if ("result".equals(eventName) && data instanceof IntentExecuteResponse streamed) {
