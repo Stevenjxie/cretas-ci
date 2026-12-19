@@ -207,6 +207,24 @@ class TradeDocumentPostgresContractTest {
     }
 
     @Test
+    void negativeResidualCanReduceLargestBatchBelowItsWholeCentShare() {
+        for (int kg : List.of(30, 13, 8, 4)) {
+            String id = "mass" + kg;
+            db.update("INSERT INTO material_batches VALUES (?,'A',?,1,25,null)", id, id);
+            db.update("INSERT INTO purchase_receive_items VALUES ('r',?,?,'kg',null)", id, kg);
+        }
+        tx.executeWithoutResult(s -> fees.register("A", new BatchFeeService.Registration("eleven-cents",
+                new BigDecimal("0.11"), List.of("mass4", "mass8", "mass13", "mass30"))));
+        var detail = fees.detail("A", "eleven-cents", false);
+        assertThat(detail.lines()).extracting(BatchFeeService.Line::batchNumber)
+                .containsExactly("mass30", "mass13", "mass8", "mass4");
+        assertThat(detail.lines()).extracting(BatchFeeService.Line::allocated)
+                .containsExactly("0.05", "0.03", "0.02", "0.01");
+        assertThat(detail.lines().stream().map(line -> new BigDecimal(line.allocated()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add)).isEqualByComparingTo(detail.amount());
+    }
+
+    @Test
     void smallBatchesCannotExhaustTheFeeBeforeTheLargestBatch() {
         for (int i = 1; i <= 5; i++) {
             String id = "extra" + i;

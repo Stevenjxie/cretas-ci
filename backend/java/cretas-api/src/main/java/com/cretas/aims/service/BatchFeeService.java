@@ -96,10 +96,8 @@ public class BatchFeeService {
         BigDecimal total = weights.stream().map(Weight::kg).reduce(BigDecimal.ZERO, BigDecimal::add);
         var result = new ArrayList<BigDecimal>();
         // The query puts the largest measured batch first, with batch ID as the tie breaker.
-        // Protect the largest batch's whole cents (at least one for a positive fee).
-        // Smaller batches can only round up within the remaining budget.
-        BigDecimal reserved = fee.multiply(weights.getFirst().kg()).divide(total, 2, RoundingMode.DOWN)
-                .max(new BigDecimal("0.01"));
+        // Reserve only one cent so the largest batch can absorb negative rounding differences.
+        BigDecimal reserved = new BigDecimal("0.01");
         BigDecimal remaining = fee.subtract(reserved);
         result.add(fee);
         for (var weight : weights.subList(1, weights.size())) {
