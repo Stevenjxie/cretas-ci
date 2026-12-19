@@ -339,6 +339,9 @@ def db_repo(repo):
         conn.exec_driver_sql("PRAGMA foreign_keys=ON")
     WorkerTrackingFeature.__table__.create(engine)
     WorkerTrajectory.__table__.create(engine)
+    from efficiency_recognition.database.models import CameraSceneUnderstanding, SceneChangeHistory
+    CameraSceneUnderstanding.__table__.create(engine)
+    SceneChangeHistory.__table__.create(engine)
     repo.SessionLocal = sessionmaker(bind=engine, autoflush=False)
     try:
         now = datetime.utcnow()
@@ -369,6 +372,60 @@ def test_db_tenant_scope(db_repo, factory, other, count):
         assert stats["total_trajectory_points"] == count
         other_stats = db_repo.get_tracking_statistics(other)
         assert other_stats["total_tracks"] == other_stats["total_trajectory_points"] == 0
+    finally:
+        ctx.reset_factory_id(token)
+
+
+def test_db_scene_shared_camera(db_repo):
+    now = datetime.utcnow()
+    ids = {}
+    for factory in ("B", "A", "A"):
+        token = ctx.set_factory_id(factory)
+        try:
+            ids[factory] = db_repo.save_scene_understanding(
+                "cam", factory, factory, [], [], [], "", 1, now
+            )
+            db_repo.save_scene_change("cam", factory, factory, {}, "", "low", [], 1, now)
+        finally:
+            ctx.reset_factory_id(token)
+
+    for factory, count in (("B", 1), ("A", 2)):
+        token = ctx.set_factory_id(factory)
+        try:
+            scene = db_repo.get_current_scene_understanding("cam")
+            assert scene and scene["id"] == ids[factory]
+            history = db_repo.get_scene_change_history("cam", only_applied=False)
+            assert [row["factoryId"] for row in history] == [factory] * count
+        finally:
+            ctx.reset_factory_id(token)
+
+
+def test_db_scene_other_factory_invisible(db_repo):
+    now = datetime.utcnow()
+    token = ctx.set_factory_id("B")
+    try:
+        db_repo.save_scene_understanding("cam", "B", "", [], [], [], "", 1, now)
+        db_repo.save_scene_change("cam", "B", "", {}, "", "low", [], 1, now)
+    finally:
+        ctx.reset_factory_id(token)
+    token = ctx.set_factory_id("A")
+    try:
+        assert db_repo.get_scene_change_history("cam", limit=1) == []
+        assert db_repo.get_current_scene_understanding("cam") is None
+    finally:
+        ctx.reset_factory_id(token)
+
+
+@pytest.mark.parametrize("method,args", [
+    ("save_scene_understanding", ("cam", "B", "", [], [], [], "", 1, datetime.utcnow())),
+    ("save_scene_change", ("cam", "B", "", {}, "", "low", [], 1, datetime.utcnow())),
+])
+def test_db_scene_wrong_factory_before_session(repo, method, args):
+    token = ctx.set_factory_id("A")
+    try:
+        with pytest.raises(ctx.TenantContextMissingError):
+            getattr(repo, method)(*args)
+        repo.SessionLocal.assert_not_called()
     finally:
         ctx.reset_factory_id(token)
 

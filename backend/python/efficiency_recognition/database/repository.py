@@ -510,12 +510,15 @@ class EfficiencyRepository:
         captured_at: datetime
     ) -> str:
         """Save scene understanding."""
+        scope = require_factory(tenant_ctx.get_factory_id())
+        require_factory(factory_id)
         scene_id = str(uuid.uuid4())
 
         if self._use_database:
             with self.get_session() as session:
                 # Mark previous as not current
                 session.query(CameraSceneUnderstanding).filter_by(
+                    factory_id=scope,
                     camera_id=camera_id,
                     is_current=True
                 ).update({"is_current": False})
@@ -536,8 +539,6 @@ class EfficiencyRepository:
                 )
                 session.add(understanding)
         else:
-            scope = self._memory_factory()
-            require_factory(factory_id)
             self._scene_understandings[scope, camera_id] = {
                 "scene_id": scene_id,
                 "camera_id": camera_id,
@@ -557,7 +558,9 @@ class EfficiencyRepository:
         """Get current scene understanding for camera."""
         if self._use_database:
             with self.get_session() as session:
+                scope = require_factory(tenant_ctx.get_factory_id())
                 record = session.query(CameraSceneUnderstanding).filter_by(
+                    factory_id=scope,
                     camera_id=camera_id,
                     is_current=True
                 ).first()
@@ -578,6 +581,8 @@ class EfficiencyRepository:
         detected_at: datetime
     ) -> str:
         """Save scene change detection result."""
+        scope = require_factory(tenant_ctx.get_factory_id())
+        require_factory(factory_id)
         change_id = str(uuid.uuid4())
 
         if self._use_database:
@@ -596,8 +601,6 @@ class EfficiencyRepository:
                 )
                 session.add(change)
         else:
-            scope = self._memory_factory()
-            require_factory(factory_id)
             self._change_history.setdefault((scope, camera_id), []).append({
                 "change_id": change_id,
                 "camera_id": camera_id,
@@ -623,7 +626,10 @@ class EfficiencyRepository:
         """Get scene change history for camera."""
         if self._use_database:
             with self.get_session() as session:
-                query = session.query(SceneChangeHistory).filter_by(camera_id=camera_id)
+                scope = require_factory(tenant_ctx.get_factory_id())
+                query = session.query(SceneChangeHistory).filter_by(
+                    factory_id=scope, camera_id=camera_id
+                )
                 if only_applied is not None:
                     query = query.filter_by(applied=only_applied)
                 query = query.order_by(SceneChangeHistory.detected_at.desc()).limit(limit)
