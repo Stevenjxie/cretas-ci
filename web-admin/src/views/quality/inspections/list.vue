@@ -169,14 +169,29 @@ const entryStage = ref<InspectionStage>('IN_PROCESS');
 const objectTypes = computed(() => objectsByStage[entryStage.value]);
 const objectType = ref<InspectionObjectType>('PRODUCTION_BATCH');
 const countSampleUnit = computed(() => ['个', '件'].includes(dialogForm.value.sampleUnit));
+
+// Normalize derived values before they reach the inputs, balance check or request.
+function sampleAmount(value: number) {
+  return Number(value.toFixed(countSampleUnit.value ? 0 : 2));
+}
 const objectNumber = ref('');
 const selectedObject = ref<InspectionObject | null>(null);
 const materialMatches = ref<InspectionObject[]>([]);
 const objectCandidates = ref<InspectionObject[]>([]);
+const candidateKeyword = ref('');
+const visibleCandidates = computed(() => {
+  const selected = selectedObject.value;
+  const candidates = objectCandidates.value;
+  // Clearing a remote search reloads only the first page. Keep the chosen label available.
+  return selected && !candidateKeyword.value && !candidates.some(item => item.id === selected.id)
+    ? [selected, ...candidates] : candidates;
+});
 const selectedCandidateId = computed({
   get: () => selectedObject.value?.id ?? '',
   set: (id: string) => {
-    selectedObject.value = objectCandidates.value.find(candidate => candidate.id === id) ?? null;
+    objectRequest++;
+    lookingUpObject.value = false;
+    selectedObject.value = visibleCandidates.value.find(candidate => candidate.id === id) ?? null;
     objectNumber.value = selectedObject.value?.number ?? '';
     materialMatches.value = [];
   },
@@ -200,17 +215,27 @@ const productionSelection = computed(() => ({
 let objectRequest = 0;
 let standardRequest = 0;
 
-function invalidateObject() {
+function clearSelection() {
   objectRequest++;
   selectedObject.value = null;
   materialMatches.value = [];
-  objectCandidates.value = [];
   lookingUpObject.value = false;
+}
+
+function invalidateObject() {
+  clearSelection();
+  clearTimeout(objectCandidatesTimer);
+  objectCandidatesRequest++;
+  objectCandidatesLoading.value = false;
+  candidateKeyword.value = '';
+  objectCandidates.value = [];
+  objectNumber.value = '';
 }
 
 async function loadObjectCandidates(keyword = '') {
   if (entryIsProduction.value || !factoryId.value) return;
   const request = ++objectCandidatesRequest;
+  candidateKeyword.value = keyword.trim();
   objectCandidatesLoading.value = true;
   objectCandidatesError.value = '';
   try {
@@ -293,7 +318,6 @@ async function loadStandards() {
 function changeEntryStage(stage: InspectionStage) {
   entryStage.value = stage;
   objectType.value = objectsByStage[stage][0];
-  objectNumber.value = '';
   invalidateObject();
   invalidateDynamicRequest();
   dialogForm.value.batchId = stage === 'IN_PROCESS' ? scopedBatchId.value : '';
@@ -311,9 +335,9 @@ function onSampleChange(v: number | null | undefined) {
   const pass = dialogForm.value.passCount;
   const fail = dialogForm.value.failCount;
   if (pass != null) {
-    dialogForm.value.failCount = Math.max(0, sample - Number(pass));
+    dialogForm.value.failCount = sampleAmount(Math.max(0, sample - Number(pass)));
   } else if (fail != null) {
-    dialogForm.value.passCount = Math.max(0, sample - Number(fail));
+    dialogForm.value.passCount = sampleAmount(Math.max(0, sample - Number(fail)));
   }
 }
 
@@ -324,9 +348,9 @@ function onPassChange(v: number | null | undefined) {
   const sample = dialogForm.value.sampleSize;
   const fail = dialogForm.value.failCount;
   if (sample != null) {
-    dialogForm.value.failCount = Math.max(0, Number(sample) - pass);
+    dialogForm.value.failCount = sampleAmount(Math.max(0, Number(sample) - pass));
   } else if (sample == null && fail != null) {
-    dialogForm.value.sampleSize = pass + Number(fail);
+    dialogForm.value.sampleSize = sampleAmount(pass + Number(fail));
   }
 }
 
@@ -337,9 +361,9 @@ function onFailChange(v: number | null | undefined) {
   const sample = dialogForm.value.sampleSize;
   const pass = dialogForm.value.passCount;
   if (sample != null) {
-    dialogForm.value.passCount = Math.max(0, Number(sample) - fail);
+    dialogForm.value.passCount = sampleAmount(Math.max(0, Number(sample) - fail));
   } else if (sample == null && pass != null) {
-    dialogForm.value.sampleSize = Number(pass) + fail;
+    dialogForm.value.sampleSize = sampleAmount(Number(pass) + fail);
   }
 }
 
@@ -363,15 +387,18 @@ const balanceStatus = computed<{ ok: boolean; msg: string }>(() => {
   const s = dialogForm.value.sampleSize;
   const p = dialogForm.value.passCount;
   const f = dialogForm.value.failCount;
+  if (countSampleUnit.value && [s, p, f].some(v => v != null && !Number.isInteger(v))) {
+    return { ok: false, msg: '计数单位仅支持整数，请重新填写抽样量、合格量和不合格量' };
+  }
   if (s == null || p == null || f == null) {
     return { ok: true, msg: '填入任意两个,第三个自动计算' };
   }
-  const sum = Number(p) + Number(f);
+  const sum = sampleAmount(Number(p) + Number(f));
   if (sum > Number(s)) {
     return { ok: false, msg: `合格 ${p} + 不合格 ${f} = ${sum} > 抽样 ${s} (请调整)` };
   }
   if (sum < Number(s)) {
-    return { ok: false, msg: `请填满合格+不合格数 (剩余 ${Number(s) - sum} 件未分类)` };
+    return { ok: false, msg: `请填满合格+不合格数 (剩余 ${sampleAmount(Number(s) - sum)} ${dialogForm.value.sampleUnit}未分类)` };
   }
   return { ok: true, msg: '数字一致' };
 });
@@ -577,7 +604,11 @@ watch(() => [dialogVisible.value, dialogForm.value.batchId, factoryId.value], ([
   else invalidateDynamicRequest();
 }, { flush: 'post' });
 
-watch([objectNumber, objectType], invalidateObject, { flush: 'sync' });
+function changeObjectType(type: InspectionObjectType) {
+  objectType.value = type;
+  invalidateObject();
+  void loadObjectCandidates();
+}
 
 function retryDynamicForm(): void {
   if (dialogForm.value.batchId) void loadDynamicForm(dialogForm.value.batchId);
@@ -787,18 +818,18 @@ function registerDefect(row: TableRow) {
         </CompatFormItem>
         <template v-else>
           <CompatFormItem :label="t('quality.inspectionStage.objectType')" required>
-            <CompatSelect v-if="objectTypes.length > 1" v-model="objectType" :disabled="submitting" style="width: 100%" data-testid="inspection-object-type">
+            <CompatSelect v-if="objectTypes.length > 1" :model-value="objectType" @update:model-value="changeObjectType" :disabled="submitting" style="width: 100%" data-testid="inspection-object-type">
               <CompatOption v-for="type in objectTypes" :key="type" :value="type" :label="t(`quality.inspectionStage.${type}`)" />
             </CompatSelect>
             <span v-else>{{ t(`quality.inspectionStage.${objectType}`) }}</span>
           </CompatFormItem>
           <CompatFormItem :label="t('quality.inspectionStage.object')" required>
-            <CompatSelect v-model="selectedCandidateId" filterable :filter-method="searchObjectCandidates" :loading="objectCandidatesLoading" :disabled="submitting"
+            <CompatSelect :key="entryStage + objectType" v-model="selectedCandidateId" filterable :filter-method="searchObjectCandidates" :loading="objectCandidatesLoading" :disabled="submitting"
               :placeholder="t('quality.inspectionStage.selectObject')" style="width: 100%" data-testid="inspection-object-picker">
-              <CompatOption v-for="object in objectCandidates" :key="object.id" :value="object.id" :label="object.number" />
+              <CompatOption v-for="object in visibleCandidates" :key="object.id" :value="object.id" :label="object.number" />
             </CompatSelect>
             <div class="object-exact-lookup">
-              <CompatInput v-model="objectNumber" :placeholder="t('quality.inspectionStage.objectPlaceholder')" :disabled="submitting" data-testid="inspection-object-number" />
+              <CompatInput v-model="objectNumber" @update:model-value="clearSelection" :placeholder="t('quality.inspectionStage.objectPlaceholder')" :disabled="submitting" data-testid="inspection-object-number" />
               <UButton :loading="lookingUpObject" :disabled="!objectNumber.trim() || submitting" data-testid="inspection-object-lookup" @click="lookUpObject">{{ t('quality.inspectionStage.lookup') }}</UButton>
             </div>
             <span v-if="objectCandidatesError" class="object-error" role="alert">{{ objectCandidatesError }}</span>
@@ -863,6 +894,8 @@ function registerDefect(row: TableRow) {
         <CompatFormItem :label="t('quality.inspections_list.label_450bbcf1e258')" required>
           <CompatInputNumber
             v-model="dialogForm.passCount"
+            :precision="countSampleUnit ? 0 : 2"
+            :step="countSampleUnit ? 1 : 0.01"
             :min="0"
             :controls="false"
             style="width: 100%"
@@ -872,6 +905,8 @@ function registerDefect(row: TableRow) {
         <CompatFormItem :label="t('quality.inspections_list.label_92d2d8468286')" required>
           <CompatInputNumber
             v-model="dialogForm.failCount"
+            :precision="countSampleUnit ? 0 : 2"
+            :step="countSampleUnit ? 1 : 0.01"
             :min="0"
             :controls="false"
             style="width: 100%"

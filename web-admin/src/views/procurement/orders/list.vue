@@ -690,6 +690,16 @@ async function onTaxRateEdited(item: ProcurementOrderItem, rate: number | string
     if (rate === null || !dialogVisible.value || !form.value.items.includes(item)) return;
   }
   item.taxRate = rate;
+  // 默认价和规格报价以未税价为准，不能用已舍入的含税展示价反算。
+  const fromQuote = item.priceSource === 'SUPPLIER_RELATION'
+    || item.priceSource === 'SUPPLIER_RELATION_CONVERTED'
+    || item.priceSource === 'SUPPLIER_SPEC'
+    || item.priceSource === 'MATERIAL_REFERENCE';
+  if ((fromQuote || item.taxIncludedUnitPrice == null) && hasConfiguredPrice(item.unitPrice)) {
+    syncTaxIncludedPrice(item);
+    item.lineAmount = null;
+    return;
+  }
   // 改税率: 含税单价是用户录的, 保持不变; 未税单价按新税率反算, 税额/含税金额随之重算。
   item.unitPrice = purchaseUntaxedUnitPrice(item.taxIncludedUnitPrice, item.taxRate);
   item.lineAmount = null;
@@ -1703,7 +1713,7 @@ async function handleAiFill(params: TableRow) {
           </UDropdownMenu>
         </template>
         <template #supplierName-cell="{ row: { original: row } }">
-          <span class="block truncate" :title="row.supplierName || row.supplier?.name || row.supplierId || '-'">
+          <span class="block supplier-name" :title="row.supplierName || row.supplier?.name || row.supplierId || '-'">
             {{ row.supplierName || row.supplier?.name || row.supplierId || '-' }}
           </span>
         </template>
@@ -2169,11 +2179,33 @@ async function handleAiFill(params: TableRow) {
 
 <style lang="scss" scoped>
 .purchase-table { width: 100%; min-width: 0; overflow-x: auto; }
-.purchase-table :deep([data-pinned="right"]) {
-  background-color: var(--ui-bg);
+.supplier-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* Scope through the native wrapper. UTable renders its own scroll container. */
+.page-wrapper :deep(.purchase-table th),
+.item-header {
+  font-size: var(--cs-font-small);
+  font-weight: 500;
+  color: var(--cs-muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.page-wrapper :deep(.purchase-table th button) {
+  font-size: inherit;
+  font-weight: inherit;
+  white-space: inherit;
+}
+.page-wrapper :deep(.purchase-table th button:not(:hover):not(.text-primary)) { color: inherit; }
+.page-wrapper :deep(.purchase-table td[data-pinned="right"]) {
+  background-color: var(--cs-surface);
   box-shadow: -1px 0 var(--ui-border);
 }
-.purchase-table :deep(tr:nth-child(even) > [data-pinned="right"]) { background-color: var(--ui-bg-elevated); }
+.page-wrapper :deep(.purchase-table th),
+.page-wrapper :deep(.purchase-table tr:nth-child(even) > [data-pinned="right"]) {
+  background-color: var(--cs-surface-subtle);
+}
 .purchase-table :deep(.business-action-row) { flex-wrap: nowrap; }
 .page-wrapper { height: 100%; width: 100%; min-width: 0; display: flex; flex-direction: column; }
 .page-card { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -2190,9 +2222,13 @@ async function handleAiFill(params: TableRow) {
 .item-detail-scroll { overflow-x: auto; padding-bottom: 4px; }
 /* 一行明细 = 可编辑主行 + 只读派生行 (缺陷 20)。整块加左侧色条与底部分隔,
    免得两行看起来像两条明细。 */
+.item-header, .item-block {
+  border-left: 2px solid transparent;
+  padding-left: 8px;
+}
 .item-block {
   width: max-content; min-width: 100%;
-  border-left: 2px solid #ebeef5; padding-left: 8px; margin-bottom: 10px;
+  border-left-color: #ebeef5; margin-bottom: 10px;
 }
 .item-block:hover { border-left-color: var(--ui-primary); }
 .item-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; width: max-content; min-width: 100%; }
@@ -2223,7 +2259,7 @@ async function handleAiFill(params: TableRow) {
 .amount-cell--pending { color: #909399; font-size: 12px; }
 .inventory-preview { color: #303133; font-size: 13px; text-align: center; }
 .tax-select-cell :deep(input[aria-invalid="true"]) { box-shadow: 0 0 0 1px var(--ui-error) inset; }
-.item-header { font-size: 13px; font-weight: 600; color: #606266; margin-bottom: 4px;
+.item-header { margin-bottom: 4px;
   span { text-align: center; display: inline-block; }
 }
 .req-star { color: #f56c6c; margin-right: 2px; }

@@ -145,6 +145,33 @@ def _aliyun(monkeypatch, state, *, raises=None, dist=None, enabled=True):
     monkeypatch.setattr(llm_router, "call_aliyun_decision_choice", call)
 
 
+@pytest.mark.asyncio
+async def test_aliyun_prompt_uses_the_same_shuffled_order_as_option_dictionary(monkeypatch):
+    async def inspect_prompt(state, choices, **kwargs):
+        listed = [line.split("：", 1)[0] for line in state.split("可能相关的功能：\n")[1].splitlines()]
+        keys = [key for key, _ in choices]
+        assert listed == keys[:-2]
+        assert keys[-2:] == [NONE_KEY, CLARIFY_KEY]
+        return dict.fromkeys(listed, 1 / len(listed))
+
+    monkeypatch.setattr(llm_router, "call_aliyun_decision_choice", inspect_prompt)
+    matcher = DecisionMatcher()
+    upload = {"intent_code": "UPLOAD_ANALYSIS", "intent_name": "分析已选的表"}
+    for options in ([upload, *ROWS], ROWS):
+        original = [row["intent_code"] for row in options]
+        # Choose an utterance that moves the first candidate so an unshuffled prompt cannot pass.
+        query = next(
+            f"查工厂记录 {i}" for i in range(20)
+            if matcher._choice_setup(f"查工厂记录 {i}", options, True)[0][0]["intent_code"] != original[0]
+        )
+        first = await fc.aliyun_intent(matcher, query, "operator", options, [])
+        second = await fc.aliyun_intent(matcher, query, "operator", options, [])
+        assert list(first) == list(second)
+        assert set(first) == set(original)
+        assert list(first)[0] != original[0]
+        assert [row["intent_code"] for row in options] == original
+
+
 def _run(matcher, query="已完成的订单", cfg=CFG, rows=ROWS, hints=None, **kwargs):
     orch = Orchestrator(semantic_matcher=FakeSemantic(), classifier_matcher=FakeSemantic(),
                         llm_matcher=LegacyMustNotRun(), decision_matcher=matcher,

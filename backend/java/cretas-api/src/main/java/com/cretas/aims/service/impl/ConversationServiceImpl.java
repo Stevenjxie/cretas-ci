@@ -213,6 +213,15 @@ public class ConversationServiceImpl implements ConversationService {
     @Transactional
     public String startClarificationChoice(String factoryId, Long userId, String originalInput,
                                            List<CandidateInfo> options, String shownMessage) {
+        return startClarificationChoice(factoryId, userId, originalInput, options, shownMessage, null);
+    }
+
+    private static final String PRIOR_SLOT_SESSION_KEY = "priorSlotSessionId";
+
+    @Override
+    @Transactional
+    public String startClarificationChoice(String factoryId, Long userId, String originalInput,
+                                           List<CandidateInfo> options, String shownMessage, String priorSlotSessionId) {
         if (factoryId == null || userId == null || originalInput == null || originalInput.isBlank()
                 || options == null || options.isEmpty()) {
             return null;
@@ -228,6 +237,9 @@ public class ConversationServiceImpl implements ConversationService {
             }
             ConversationSession session = ConversationSession.createForClarificationChoice(
                     factoryId, userId, originalInput, candidates, shownMessage);
+            if (priorSlotSessionId != null) {
+                session.setCollectedParameters(Map.of(PRIOR_SLOT_SESSION_KEY, priorSlotSessionId));
+            }
             session.setMaxRounds(maxRounds);
             session.setTimeoutMinutes(timeoutMinutes);
             ConversationSession saved = sessionRepository.save(session);
@@ -279,6 +291,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .intentCode(code)
                 .originalInput(session.getOriginalInput())
                 .candidateCodes(candidates.stream().map(CandidateIntent::getIntentCode).toList())
+                .priorSlotSessionId(session.getCollectedParameters().get(PRIOR_SLOT_SESSION_KEY))
                 .build());
     }
 
@@ -637,6 +650,18 @@ public class ConversationServiceImpl implements ConversationService {
         sessionRepository.save(session);
 
         return true;
+    }
+
+    @Override
+    @Transactional
+    public void closeClarificationSlot(String factoryId, Long userId, String sessionId) {
+        sessionRepository.findBySessionIdAndFactoryIdAndUserId(sessionId, factoryId, userId)
+                .filter(s -> s.isParameterCollectionMode() && !s.isExpired())
+                .filter(s -> s.getStatus() == SessionStatus.ACTIVE || s.getStatus() == SessionStatus.SUSPENDED)
+                .ifPresent(s -> {
+                    s.cancel();
+                    sessionRepository.save(s);
+                });
     }
 
     @Override
