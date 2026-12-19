@@ -2,6 +2,7 @@ package com.cretas.aims.controller.inventory;
 
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.BatchCostResponse;
 import com.cretas.aims.config.PermissionInterceptor;
 import com.cretas.aims.config.PriceSensitiveContextFilter;
 import com.cretas.aims.controller.CustomerController;
@@ -737,7 +738,7 @@ class PurchasePriceVisibilityConfigContractTest {
         }
     }
 
-    /** 只为把 MaterialBatchDTO 过一遍真实的 advice + Jackson; 批次控制器依赖太多, 字段口径才是被测对象。 */
+    /** 让批次 DTO 和批次成本 Map 走真实的 advice 和 Jackson。 */
     @RestController
     static class BatchCostProbeController {
         @GetMapping("/api/mobile/{factoryId}/s512-probe/batch")
@@ -746,6 +747,34 @@ class PurchasePriceVisibilityConfigContractTest {
                     .unitPrice(new BigDecimal("12.50")).totalValue(new BigDecimal("125.00"))
                     .totalPrice(new BigDecimal("125.00")).build());
         }
+
+        @BatchCostResponse
+        @GetMapping("/api/mobile/{factoryId}/s512-probe/batch-cost")
+        public com.cretas.aims.dto.common.ApiResponse<Map<String, Object>> batchCost() {
+            Map<String, Object> data = new HashMap<>();
+            data.put("materialConsumptions", List.of(new HashMap<>(Map.of("unitPrice", new BigDecimal("12.50")))));
+            data.put("unitCost", new BigDecimal("12.50"));
+            data.put("totalCost", new BigDecimal("125.00"));
+            data.put("laborCost", new BigDecimal("3.00"));
+            return com.cretas.aims.dto.common.ApiResponse.success(data);
+        }
+    }
+
+    @Test
+    void emptyFactoryPurchasePriceGrantMasksBatchDerivedPurchaseAmounts() throws Exception {
+        String url = "/api/mobile/" + F + "/s512-probe/batch-cost";
+        JsonNode visible = body(FINANCE, url, 200).path("data");
+        assertThat(visible.at("/materialConsumptions/0/unitPrice").decimalValue()).isEqualByComparingTo("12.50");
+        assertThat(visible.path("unitCost").decimalValue()).isEqualByComparingTo("12.50");
+        assertThat(visible.path("totalCost").decimalValue()).isEqualByComparingTo("125.00");
+
+        priceRoles = "";
+        permissions.invalidateCache();
+        JsonNode hidden = body(FINANCE, url, 200).path("data");
+        assertThat(hidden.at("/materialConsumptions/0/unitPrice").isNull()).isTrue();
+        assertThat(hidden.path("unitCost").isNull()).isTrue();
+        assertThat(hidden.path("totalCost").isNull()).isTrue();
+        assertThat(hidden.path("laborCost").decimalValue()).isEqualByComparingTo("3.00");
     }
 
     // ─── #1305 之后的生产残留 (D-S5-05..08), 用真实矩阵角色 ──────────────────────

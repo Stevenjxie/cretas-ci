@@ -38,6 +38,31 @@ class ProductTypeMarginRedlineMappingTest {
     }
 
     @Test
+    void inventoryQuantitiesRoundTripAndOnlyExplicitNullClears() throws Exception {
+        when(productTypeRepository.save(any(ProductType.class))).thenAnswer(inv -> inv.getArgument(0));
+        ProductTypeDTO created = service.createProductType("F006", ProductTypeDTO.builder()
+                .code("PT-QTY").name("Quantity product").unit("盒").createdBy(1L)
+                .productCategory(ProductCategory.FINISHED_PRODUCT)
+                .inventoryWarningThreshold(new BigDecimal("5.25")).minimumOrderQuantity(BigDecimal.valueOf(2)).build());
+        assertEquals(new BigDecimal("5.25"), created.getInventoryWarningThreshold());
+        assertEquals(BigDecimal.valueOf(2), created.getMinimumOrderQuantity());
+
+        ProductType existing = existingProduct();
+        existing.setInventoryWarningThreshold(created.getInventoryWarningThreshold());
+        existing.setMinimumOrderQuantity(created.getMinimumOrderQuantity());
+        when(productTypeRepository.findById("pt-margin")).thenReturn(Optional.of(existing));
+        ObjectMapper mapper = new ObjectMapper();
+        ProductTypeDTO update = mapper.readValue("{\"inventoryWarningThreshold\":0}", ProductTypeDTO.class);
+        ProductTypeDTO saved = service.updateProductType("F006", "pt-margin", update);
+        assertEquals(BigDecimal.ZERO, saved.getInventoryWarningThreshold());
+        assertEquals(BigDecimal.valueOf(2), saved.getMinimumOrderQuantity());
+        ProductTypeDTO clear = mapper.readValue("{\"minimumOrderQuantity\":null}", ProductTypeDTO.class);
+        service.updateProductType("F006", "pt-margin", clear);
+        assertNull(existing.getMinimumOrderQuantity());
+        assertEquals(BigDecimal.ZERO, existing.getInventoryWarningThreshold());
+    }
+
+    @Test
     @DisplayName("create maps standardCost and targetGrossMargin to DTO")
     void create_mapsMarginRedlineFields() {
         when(productTypeRepository.existsByFactoryIdAndCode(any(), any())).thenReturn(false);
