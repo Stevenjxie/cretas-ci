@@ -168,7 +168,8 @@ fi
 high_risk_files=""
 while IFS= read -r path; do
     case "$path" in
-        AGENTS.md|.codex/rules/*|.agents/skills/*|.github/workflows/*|scripts/deploy/*|\
+        AGENTS.md|docs/agent-rules/gates.md|docs/agent-rules/workflow.md|\
+        .codex/rules/*|.agents/skills/*|.github/workflows/*|scripts/deploy/*|\
         backend/java/cretas-api/src/main/resources/db/*|\
         backend/java/cretas-api/src/main/java/com/cretas/aims/entity/*|\
         backend/java/cretas-api/src/main/java/com/cretas/aims/repository/*|\
