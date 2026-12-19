@@ -144,4 +144,12 @@ async def test_unchanged_answers_against_main(choose):
         return
     baseline = Path(__file__).with_name("fixtures") / "ask_quality_main_controls.json"
     # Preserve the baseline facts and chart selection with the current aggregate labels.
-    assert observed == json.loads(baseline.read_text(encoding="utf-8"))
+    expected_controls = json.loads(baseline.read_text(encoding="utf-8"))
+    # B293 removes only the repeated single-chart heading. Compare the
+    # entire response against the recorded main data, including every value.
+    for control in expected_controls.values():
+        answer = control["answer"]
+        if answer.count("需关注：") == 2 and "分析：需关注：" in answer:
+            assert answer.count("；需关注：") == 1
+            control["answer"] = answer.replace("；需关注：", "；", 1)
+    assert observed == expected_controls
