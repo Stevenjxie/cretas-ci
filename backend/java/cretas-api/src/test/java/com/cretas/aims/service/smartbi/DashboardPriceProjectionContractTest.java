@@ -399,6 +399,45 @@ class DashboardPriceProjectionContractTest {
                 "dashboard:month:platform:" + platformRole, "dashboard:month:platform:" + PlatformRole.super_admin.name());
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void platformAndPricedFactoryBuildSeparateRowsEvenForEqualRevenue(boolean platformFirst) throws Exception {
+        readSalesFromGold();
+        caller = "factory_super_admin";
+        String platform = jwt.generatePlatformToken(24L, "platform-fixture", "platform_admin");
+        String factoryKey = "dashboard:month";
+        String platformKey = factoryKey + ":platform:platform_admin";
+        for (boolean platformRead : List.of(platformFirst, !platformFirst, platformFirst, !platformFirst)) {
+            String response = platformRead ? authenticatedBody(mvc, get(BASE + MONTH), platform)
+                    : body(mvc, get(BASE + MONTH));
+            assertThat(mapper.readTree(response).at("/data/kpiCards/0/rawValue").decimalValue())
+                    .isEqualByComparingTo("7833.47");
+        }
+        assertThat(builds).as("one build and one cache hit per identity").hasValue(2);
+        assertThat(rows).containsOnlyKeys(factoryKey, platformKey);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void legacyFactoryPlatformRoleCannotSeedThePlatformCache(boolean platformFirst) throws Exception {
+        readSalesFromGold();
+        caller = "platform_admin";
+        String platform = jwt.generatePlatformToken(24L, "platform-fixture", caller);
+        for (boolean platformRead : List.of(platformFirst, !platformFirst, platformFirst, !platformFirst)) {
+            if (platformRead) {
+                String response = authenticatedBody(mvc, get(BASE + MONTH), platform);
+                assertThat(mapper.readTree(response).at("/data/kpiCards/0/rawValue").decimalValue())
+                        .isEqualByComparingTo("7833.47");
+            } else {
+                String response = body(mvc, get(BASE + MONTH));
+                assertThat(mapper.readTree(response).at("/data/amountsHidden").asBoolean()).isTrue();
+                assertNoAmounts(response);
+            }
+        }
+        assertThat(rows).containsOnlyKeys("dashboard:month:price-hidden", "dashboard:month:platform:platform_admin");
+        assertThat(builds).hasValue(2);
+    }
+
     @Test
     void anInternalDashboardBuildWithoutARequestUsesTheRestrictedCache() throws Exception {
         readSalesFromGold();
