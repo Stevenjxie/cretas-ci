@@ -10,18 +10,21 @@ import { i18n } from '@/i18n';
 import FinancialDashboardPBI from '@/views/smart-bi/FinancialDashboardPBI.vue';
 
 const h = vi.hoisted(() => ({
+  canViewPrice: true,
+  analyzeChart: vi.fn().mockResolvedValue({ success: true, analysis: '' }),
   get: vi.fn(), batchGenerate: vi.fn(), exportPDF: vi.fn(), exportPPT: vi.fn(), exportExcel: vi.fn(), render: vi.fn(),
 }));
 vi.mock('@/api/request', async original => ({ ...(await original<typeof import('@/api/request')>()), get: h.get }));
 vi.mock('@/api/smartbi/financial-dashboard', async original => ({
   ...(await original<typeof import('@/api/smartbi/financial-dashboard')>()),
   batchGenerate: h.batchGenerate,
+  analyzeChart: h.analyzeChart,
   exportPDF: h.exportPDF,
   exportPPT: h.exportPPT,
   exportExcel: h.exportExcel,
 }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F006', factoryType: 'FACTORY' }) }));
-vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canViewPrice: true, canWrite: () => false }) }));
+vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canViewPrice: h.canViewPrice, canWrite: () => false }) }));
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: { upload_id: '7' } }), useRouter: () => ({}) }));
 vi.mock('@/utils/echarts', () => ({
   default: {
@@ -272,5 +275,51 @@ describe('FinancialDashboardPBI', () => {
     expect(h.batchGenerate.mock.lastCall![0]).toMatchObject(old);
     chooseQuarter();
     await checkExports(old);
+  });
+
+  it('shows only upload quantities in the switcher and grid without price access', async ({ onTestFinished }) => {
+    h.canViewPrice = false;
+    h.analyzeChart.mockClear();
+    localStorage.setItem('cretas_user', JSON.stringify({ factoryId: 'F006' }));
+    vi.stubGlobal('IntersectionObserver', class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    onTestFinished(() => {
+      h.canViewPrice = true;
+      localStorage.removeItem('cretas_user');
+      vi.unstubAllGlobals();
+    });
+    h.get.mockResolvedValue({ success: true, data: [{ id: 705, fileName: '数量表.xlsx', originalFileName: '数量表.xlsx',
+      sheetName: '数量明细', tableType: 'FINANCE', status: 'COMPLETED' }] });
+    h.batchGenerate.mockResolvedValueOnce({
+      success: true, amountsHidden: true, headline: null, findings: null,
+      charts: [{ chartType: 'upload_quantities', success: true, amountsHidden: true,
+        title: '上传表明细（金额按权限不显示）', kpis: [], analysisContext: '',
+        echartsOption: { series: [{ type: 'bar', name: '数量', data: [12] }] } }],
+    });
+    const view = mount(FinancialDashboardPBI, { global: { plugins: [ElementPlus] } });
+    onTestFinished(() => view.unmount());
+    await flushPromises();
+    await view.get('[data-testid="financial-upload-select"]').trigger('click');
+    await flushPromises();
+    Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'))
+      .find(item => item.textContent?.includes('数量表.xlsx'))!.click();
+    await flushPromises();
+    await view.findAll('button').find(button => button.text() === '生成看板')!.trigger('click');
+    await flushPromises();
+    expect(h.batchGenerate.mock.lastCall![0].upload_id).toBe(705);
+    expect(view.findAll('.chart-switcher__group button').map(tab => tab.text())).toEqual(['上传数量']);
+    expect(view.get('.chart-switcher__group button').attributes('aria-pressed')).toBe('true');
+    expect(view.get('.generic-chart-canvas').attributes('aria-label')).toBe('上传数量图表');
+    expect(view.find('[data-testid="chart-switcher-missing"]').exists()).toBe(false);
+    expect(h.analyzeChart).not.toHaveBeenCalled();
+    expect(view.find('.analysis-card-tab').exists()).toBe(false);
+    expect(view.get('.tab-chart-card').text()).not.toContain('AI分析');
+    view.findAllComponents({ name: 'ElDropdown' }).find(menu => menu.text().includes('更多'))!.vm.$emit('command', 'view:grid');
+    await flushPromises();
+    expect(view.findAll('[data-chart-type]').map(card => card.attributes('data-chart-type'))).toEqual(['upload_quantities']);
+    expect(view.get('[data-chart-type="upload_quantities"]').text()).not.toContain('AI分析');
   });
 });

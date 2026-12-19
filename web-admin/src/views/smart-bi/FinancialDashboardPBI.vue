@@ -544,7 +544,7 @@ function buildFinanceChartWithMeta(chartType: string): ChartWithMeta | null {
 // 去掉与其他页面重复的图表:
 // kpi_scorecard → 经营驾驶舱, expense_yoy_budget → 财务分析-成本, gross_margin_trend → 财务分析-利润,
 // product_ranking → 销售分析+驾驶舱, ar_aging → 财务分析-应收, variance_analysis → 财务分析-预算
-const chartTypes = [
+const financialChartTypes = [
  { key: 'budget_achievement', label: '预算达成分析', icon: '', group: '核心财务', order: 1 },
  { key: 'yoy_mom_comparison', label: '同环比分析', icon: '', group: '核心财务', order: 2 },
  { key: 'pnl_waterfall', label: '损益表瀑布图', icon: '', group: '核心财务', order: 3 },
@@ -562,8 +562,12 @@ const chartTypes = [
  { key: 'small_multiples', label: '多维度对比矩阵', icon: '', group: '运营专项', order: 12 },
 ];
 
+// 受限上传只返回数量图，两种看板不互列为「还缺数据」。
+const quantityChart = { key: 'upload_quantities', label: '上传数量', icon: '', group: '上传明细', order: 1 };
+const chartTypes = computed(() => getChart(quantityChart.key) ? [quantityChart] : financialChartTypes);
+
 // 图表切换条: 只列这份数据能出图的图表; 出不了的收进「还缺数据」并带原因
-const chartNav = computed(() => buildChartNav(chartTypes, getChart, dashboardResponse.value?.unavailableCharts ?? []));
+const chartNav = computed(() => buildChartNav(chartTypes.value, getChart, dashboardResponse.value?.unavailableCharts ?? []));
 
 // 当前选中的图这份数据出不了时, 自动切到第一张能出图的 (避免一打开就是空态)
 watch(chartNav, (nav) => {
@@ -574,7 +578,7 @@ watch(chartNav, (nav) => {
 
 const presentationSlides = computed<Slide[]>(() => {
   const slides: Slide[] = [{ type: 'cover' }];
-  for (const ct of chartTypes) {
+  for (const ct of chartTypes.value) {
     if (getChart(ct.key)) {
       slides.push({ type: 'chart', chartType: ct.key, title: ct.label });
     }
@@ -753,6 +757,8 @@ function forceRequestAnalysis(chartType: string) {
 }
 
 async function requestAnalysis(chartType: string) {
+  // 数量图没有财务分析上下文，自动选中时也不发分析请求。
+  if (chartType === quantityChart.key) return;
   // Guard: skip if component has been unmounted (user navigated away)
   // Prevents TypeError: Failed to fetch when pending requests are cancelled.
   if (isComponentUnmounted) return;
@@ -1150,7 +1156,7 @@ async function generateConclusions() {
     const allAnalysis = Object.entries(analysisByType.value)
       .filter(([, text]) => text)
       .map(([type, text]) => {
-        const ct = chartTypes.find(c => c.key === type);
+        const ct = chartTypes.value.find(c => c.key === type);
         return `【${ct?.label || type}】\n${text}`;
       })
       .join('\n\n');
@@ -1908,6 +1914,7 @@ onBeforeUnmount(() => {
                 {{ tableVisibleByType[ct.key] ? '隐藏表格' : '数据表' }}
               </el-button>
               <el-button
+                v-if="ct.key !== quantityChart.key"
                 size="small"
                 text
                 type="primary"
@@ -2246,6 +2253,7 @@ onBeforeUnmount(() => {
                     {{ tableVisibleByType[activeTab] ? '隐藏表格' : '数据表' }}
                   </el-button>
                   <el-button
+                    v-if="activeTab !== quantityChart.key"
                     size="small"
                     text
                     type="primary"
@@ -2340,8 +2348,8 @@ onBeforeUnmount(() => {
             </div>
           </el-card>
 
-          <!-- AI Analysis (always visible) + Follow-up conversation -->
-          <el-card shadow="hover" style="margin-top: 16px" class="analysis-card-tab">
+          <!-- Financial analysis + follow-up conversation -->
+          <el-card v-if="activeTab !== quantityChart.key" shadow="hover" style="margin-top: 16px" class="analysis-card-tab">
             <template #header>
               <div class="chart-card-header">
                 <span>AI 分析</span>
