@@ -108,7 +108,8 @@ function currentQuery(): DashboardQuery {
 }
 function restoreLastApplied(options: { preserveSource?: boolean } = {}) {
   const applied = queryHistory.lastApplied();
-  if (!applied) return;
+  // Selecting another upload clears the dashboard and invalidates its query snapshot.
+  if (!applied || (options.preserveSource && !dashboardResponse.value)) return;
   if (!options.preserveSource) {
     uploadId.value = applied.uploadId;
     uploadIdInput.value = applied.uploadIdInput;
@@ -153,7 +154,15 @@ async function loadAvailableUploads() {
   }
 }
 
+function clearSourceFilters() {
+  slicerFilters.value = {};
+  activeFilter.value = null;
+  drillDownVisible.value = false;
+  drillBreadcrumb.value = [];
+}
+
 function selectUpload(id: number | null) {
+  clearSourceFilters();
   uploadId.value = id;
   uploadIdInput.value = '';
   isInDemoMode.value = false;
@@ -626,7 +635,7 @@ async function generate(useDemo?: boolean) {
   }
   // If not explicitly passed, use tracked demo mode
   if (useDemo === undefined) useDemo = isInDemoMode.value;
-  if (useDemo) isInDemoMode.value = true;
+  const switchingSource = useDemo !== isInDemoMode.value;
   const id = uploadId.value ?? (uploadIdInput.value ? parseInt(uploadIdInput.value, 10) : null);
   if (!useDemo && !id) {
     ElMessage.warning(t('common.dashboard.analysis.pbi.noData'));
@@ -665,7 +674,7 @@ async function generate(useDemo?: boolean) {
   }
   // Fix 72: Pass slicer filters
   const activeSlicers = Object.entries(slicerFilters.value).filter(([, vals]) => vals.length > 0);
-  if (activeSlicers.length > 0) {
+  if (!switchingSource && activeSlicers.length > 0) {
     (payload as Record<string, unknown>).filters = Object.fromEntries(activeSlicers);
   }
 
@@ -678,6 +687,8 @@ async function generate(useDemo?: boolean) {
       // when the source came from uploadIdInput: exports and chart insight
       // must describe the loaded response, never a stale/unapplied input.
       uploadId.value = useDemo ? null : id;
+      if (switchingSource) clearSourceFilters();
+      isInDemoMode.value = useDemo;
       dashboardResponse.value = resp;
       queryHistory.commit(currentQuery());
       // Fix 72: Extract available filter dimensions from response

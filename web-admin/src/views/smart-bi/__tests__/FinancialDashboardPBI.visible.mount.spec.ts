@@ -9,11 +9,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { i18n } from '@/i18n';
 import FinancialDashboardPBI from '@/views/smart-bi/FinancialDashboardPBI.vue';
 
-const h = vi.hoisted(() => ({ get: vi.fn(), batchGenerate: vi.fn() }));
+const h = vi.hoisted(() => ({ get: vi.fn(), batchGenerate: vi.fn(), exportPDF: vi.fn() }));
 vi.mock('@/api/request', async original => ({ ...(await original<typeof import('@/api/request')>()), get: h.get }));
 vi.mock('@/api/smartbi/financial-dashboard', async original => ({
   ...(await original<typeof import('@/api/smartbi/financial-dashboard')>()),
   batchGenerate: h.batchGenerate,
+  exportPDF: h.exportPDF,
 }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F006', factoryType: 'FACTORY' }) }));
 vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canViewPrice: true, canWrite: () => false }) }));
@@ -49,7 +50,7 @@ describe('FinancialDashboardPBI', () => {
     h.get.mockResolvedValue({ success: true, data: [{
       id: 705, fileName: '财务报表.xlsx', originalFileName: '财务报表.xlsx', sheetName: '利润表',
       tableType: 'FINANCE', rowCount: 12, columnCount: 4, status: 'COMPLETED', createdAt: '2026-12-18T00:00:00Z',
-    }] });
+    }, { id: 706, fileName: '另一份.xlsx', originalFileName: '另一份.xlsx', sheetName: '余额表' }] });
     const view = mount(FinancialDashboardPBI, { global: { plugins: [ElementPlus] } });
     await flushPromises();
     const sourceSelect = view.get('[data-testid="financial-upload-select"]');
@@ -66,7 +67,8 @@ describe('FinancialDashboardPBI', () => {
     option!.click();
     await flushPromises();
     expect(sourceSelect.text()).toContain('财务报表.xlsx · 利润表');
-    h.batchGenerate.mockResolvedValueOnce({ success: true, charts: [] });
+    const result = { success: true, charts: [], availableDimensions: [{ name: '区域', values: ['华东', '华北'] }] };
+    h.batchGenerate.mockResolvedValue(result);
     const generate = view.findAll('button').find(button => button.text() === '生成看板');
     expect(generate).toBeDefined();
     await generate!.trigger('click');
@@ -75,6 +77,49 @@ describe('FinancialDashboardPBI', () => {
     expect(h.batchGenerate.mock.calls[0][0].upload_id).toBe(705);
     expect(h.batchGenerate.mock.calls[0][0]).not.toHaveProperty('raw_data');
     expect(sourceSelect.text()).toContain('财务报表.xlsx · 利润表');
-    view.unmount();
+    onTestFinished(() => view.unmount());
+    await view.get('.slicer-group .el-check-tag').trigger('click');
+    await flushPromises();
+    expect(h.batchGenerate.mock.lastCall![0].filters).toEqual({ 区域: ['华东'] });
+
+    const command = async (label: string, value: string) => {
+      const menu = view.findAllComponents({ name: 'ElDropdown' }).find(item => item.text().includes(label));
+      expect(menu).toBeDefined();
+      menu!.vm.$emit('command', value);
+      await flushPromises();
+    };
+    h.batchGenerate.mockResolvedValueOnce({ success: false });
+    await command('更多', 'demo');
+    expect(h.batchGenerate.mock.lastCall![0]).toHaveProperty('raw_data');
+    expect.soft(h.batchGenerate.mock.lastCall![0]).not.toHaveProperty('filters');
+    expect.soft(view.find('.data-source-tag').exists()).toBe(false);
+    await generate!.trigger('click');
+    await flushPromises();
+    expect.soft(h.batchGenerate.mock.lastCall![0].upload_id).toBe(705);
+    expect.soft(h.batchGenerate.mock.lastCall![0].filters).toEqual({ 区域: ['华东'] });
+
+    await sourceSelect.trigger('click');
+    await flushPromises();
+    const second = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'))
+      .find(item => item.textContent?.includes('另一份.xlsx'));
+    expect(second).toBeDefined();
+    second!.click();
+    await flushPromises();
+    h.batchGenerate.mockRejectedValueOnce(new Error('offline'));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await generate!.trigger('click');
+      await flushPromises();
+      expect(h.batchGenerate.mock.lastCall![0].upload_id).toBe(706);
+      expect.soft(h.batchGenerate.mock.lastCall![0]).not.toHaveProperty('filters');
+    }
+    h.exportPDF.mockResolvedValueOnce(null);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await command('导出报告', 'pdf');
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(h.exportPDF).toHaveBeenCalledWith(expect.objectContaining({ upload_id: 706 }));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
