@@ -245,11 +245,11 @@ def _grouped(rows, key):
     return groups
 
 
-def _name(value):
+def _name(value, *, product=False):
     value = value.translate(str.maketrans({"|": "¦", "*": "∗", "`": "´", "<": "‹", ">": "›",
                                           "\ue000": "", "\ue001": ""}))
     words = " ".join(value.split())
-    return words if len(words) <= 36 else words[:35] + "…"
+    return words if product or len(words) <= 36 else words[:35] + "…"
 
 
 _LABEL = re.compile(r"\ue000\d+\ue001")
@@ -329,9 +329,9 @@ def production_answer(snapshot, window, locale, now):
     labels = {}
     lines = []
 
-    def label(value):
+    def label(value, *, product=False):
         token = f"\ue000{len(labels)}\ue001"
-        labels[token] = _name(value)
+        labels[token] = _name(value, product=product)
         return token
 
     def output(text):
@@ -344,7 +344,7 @@ def production_answer(snapshot, window, locale, now):
         lines.append((text, values))
 
     def product_label(name, product):
-        return label(f"{name} · {product}" if snapshot.blacklake and name != product else name)
+        return label(f"{name} · {product}" if snapshot.blacklake and name != product else name, product=True)
 
     observed = [row.day for row in snapshot.rows if row.day]
     fallback = external_production.business_today()
@@ -368,13 +368,15 @@ def production_answer(snapshot, window, locale, now):
         qty = summary.totals[amount]
         heading = f"{number(qty)} {shown_unit}"
         headline_facts.append(qty)
-        if summary.ranked:
+        # Keep long names and per-unit leaders in the length-budgeted rankings.
+        if len(measured) == 1 and summary.ranked:
             name, sku, top = summary.ranked[0]
             item = product_label(name, sku)
-            heading += tr(f"，产量最高 {item} {number(top)} {shown_unit}",
-                          f", top product {item} {number(top)} {shown_unit}",
-                          f", primo prodotto {item} {number(top)} {shown_unit}")
-            headline_facts.append(top)
+            if len(labels[item]) <= 36:
+                heading += tr(f"，产量最高 {item} {number(top)} {shown_unit}",
+                              f", top product {item} {number(top)} {shown_unit}",
+                              f", primo prodotto {item} {number(top)} {shown_unit}")
+                headline_facts.append(top)
         headings.append(heading)
     if headings:
         headline = f"{span} · {measure} " + " / ".join(headings)
@@ -383,6 +385,9 @@ def production_answer(snapshot, window, locale, now):
                            f"; other units of measure: {omitted}",
                            f"; altre unità di misura: {omitted}")
             headline_facts.append(omitted)
+        if len(measured) > 1 and any(summary.ranked for summary in measured):
+            headline += tr("；产量最高的产品按单位分别排名", "; top products are ranked by unit",
+                           "; i prodotti principali sono classificati per unità di misura")
         add(headline + ".", *headline_facts)
     else:
         add(f"{span} · " + tr("生产汇总。", "Production summary.", "Riepilogo di produzione."))

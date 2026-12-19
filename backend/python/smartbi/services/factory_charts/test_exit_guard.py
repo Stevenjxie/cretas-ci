@@ -248,7 +248,15 @@ async def test_r2_joint_wording_matches_main(choose):
         return
     fixture = Path(__file__).with_name("fixtures") / "exit_guard_r2_joint_main.json"
     # The recorded sources and status still apply with the current aggregate labels.
-    assert result == json.loads(fixture.read_text(encoding="utf-8"))
+    expected_controls = json.loads(fixture.read_text(encoding="utf-8"))
+    # B293 removes only the repeated single-chart heading. Compare the
+    # entire response against the recorded main data, including every value.
+    for control in expected_controls.values():
+        answer = control["answer"]
+        if answer.count("需关注：") == 2 and "分析：需关注：" in answer:
+            assert answer.count("；需关注：") == 1
+            control["answer"] = answer.replace("；需关注：", "；", 1)
+    assert result == expected_controls
 
 
 @pytest.mark.parametrize(("question", "locale", "start"), [
@@ -336,6 +344,13 @@ async def test_same_fixture_as_main(choose, monkeypatch):
     # field in the recorded main-branch comparison.
     for question, label in {"10月采购": "2026年10月", "3月31日60件新品产量": "2026年3月"}.items():
         main[question]["period"]["label"] = label
+    # B293 removes only the repeated single-chart heading. Compare the
+    # entire response against the recorded main data, including every value.
+    for control in main.values():
+        answer = control["answer"]
+        if answer.count("需关注：") == 2 and "分析：需关注：" in answer:
+            assert answer.count("；需关注：") == 1
+            control["answer"] = answer.replace("；需关注：", "；", 1)
     assert main.keys() == observed.keys()
     for question, result in observed.items():
         if question in EXPECTED_WINDOW:
