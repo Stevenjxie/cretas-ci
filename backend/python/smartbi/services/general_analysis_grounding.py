@@ -11,7 +11,9 @@ from fractions import Fraction
 import pandas as pd
 
 from smartbi.services.llm_guard import _MONEY_CLAIM
-from smartbi.services.row_level_qa import MONTH_SCOPE_COL, ExecResult, _date_column, _to_num, append_program_correction
+from smartbi.services.row_level_qa import (
+    MONTH_SCOPE_COL, ExecResult, _date_column, _fmt, _to_num, append_program_correction,
+)
 
 
 ANSWER_RULES = (
@@ -122,18 +124,17 @@ _NEGATED_HALF = re.compile(
     r"(?:没有|并未|并没有)\s*(?:超过一半|过半)|\b(?:not exceeding|no more than) half\b", re.I,
 )
 _AGGREGATE = re.compile(r"(?:合计|总计|共计|一共|总共|小计|共|累计|\b(?:total(?:led|ed)?|subtotal|in tutto|totale)\b)", re.I)
-_EXPLICIT_COUNT_TOTAL = re.compile(r"^\s*\**\s*(?:共有|共计|一共|总计|\btotal\s*[:=]|\bin tutto\b)\s*\**", re.I)
+_EXPLICIT_COUNT_TOTAL = re.compile(
+    r"^\s*\**\s*(?:(?:共有|共计|一共|总计|\bin tutto\b)(?:\s*[:：])?|\btotal\s*[:=])\s*\**", re.I
+)
 _ROLLUP = re.compile(rf"(?P<n>{_NUMBER})\s*\**\s*(?P<unit>kg|公斤|吨|分钟|小时|元|欧元|"
                      r"(?:minutes?|hours?|euros?|tonnes?|chilogrammi|minuti|ore)\b)", re.I)
 _TEXT = {
     "zh-CN": ("源表没有该指标的阈值，以上只描述范围与极值。",
-              "分组数量、占比或合计已按源表核对更正。",
               "源表缺少可绘制所问指标的数据，本次未出图。", "作业人数"),
     "en-US": ("The source has no threshold for this metric. The answer describes only its range and extremes.",
-              "Group counts, shares, or totals were corrected using the source.",
               "The requested metric cannot be charted from the available source columns.", "staff count"),
     "it-IT": ("La fonte non indica soglie per questa metrica. La risposta descrive solo l'intervallo e gli estremi.",
-              "I conteggi, le quote o i totali sono stati corretti in base alla fonte.",
               "Le colonne disponibili non consentono di tracciare la metrica richiesta.", "numero di addetti"),
 }
 _UNCONFIRMED_VERDICT = {
@@ -690,22 +691,69 @@ class _GroupClaimAudit:
         return sentence
 
 
-def _correct_explicit_count_total(sentence: str, result: ExecResult | None, query: str) -> str:
-    if result is None or not _EXPLICIT_COUNT_TOTAL.match(sentence):
-        return sentence
+def _is_complete_count_breakdown(suffix: str, result: ExecResult, column: str, unit: str) -> bool:
+    """A bare list must account for every group, including any hidden by a limit."""
+    if (not suffix.startswith(("，", ",")) or result.mode != "grouped" or len(result.group_by) != 1
+            or not result.rows or result.group_count != len(result.rows)):
+        return False
+    details = [part.strip() for part in re.split(r"[、，,]", suffix[1:])]
+    if len(details) != len(result.rows):
+        return False
+    index = result.columns.index(column)
+    if sum(row[index] for row in result.rows) != result.totals[column]:
+        return False
+    expected = {f"{str(row[0]).strip()}{_fmt(row[index])}{unit}" for row in result.rows}
+    return len(expected) == len(details) and expected == set(details)
+
+
+def _correct_explicit_count_total(sentence: str, result: ExecResult | None, query: str) -> tuple[str, str | None]:
+    if result is None or not (prefix := _EXPLICIT_COUNT_TOTAL.match(sentence)):
+        return sentence, None
     counts = [column for column, func in result.metric_functions.items() if func == "count"]
     if len(counts) != 1:
-        return sentence
+        return sentence, None
     column = counts[0]
     total = result.totals.get(column)
     if total is None and result.mode == "aggregate" and result.rows:
         total = result.rows[0][result.columns.index(column)]
     claim = _COUNT.search(sentence)
     if (total is None or claim is None or not _COUNTING_UNIT.fullmatch(claim["unit"])
-            or not _unit_matches(claim["unit"], f"{column} {query}") or _matches(total, claim)):
-        return sentence
+            or not _unit_matches(claim["unit"], f"{column} {query}")):
+        return sentence, None
+    # A qualifier on either side of the count may describe only a subset.
+    # Filtered aggregates already carry the scope used for their count.
+    if result.mode != "aggregate" or not result.filters_desc:
+        # A comma followed by 其中 introduces a breakdown of the preceding total.
+        suffix = sentence[claim.end():].strip(" \t*。.!！；;")
+        if (sentence[prefix.end():claim.start()].strip()
+                or (suffix and not re.match(r"[，,]\s*其中", suffix)
+                    and not _is_complete_count_breakdown(suffix, result, column, claim["unit"]))):
+            return sentence, None
+    if _matches(total, claim):
+        return sentence, column
     start, end = claim.span("n")
-    return f"{sentence[:start]}{int(total)}{sentence[end:]}"
+    return f"{sentence[:start]}{int(total)}{sentence[end:]}", column
+
+
+def _deduplicate_count_note(answer: str, result: ExecResult, column: str, locale: str) -> str:
+    """Remove only the verified count from the trailing row-level totals note."""
+    if not result.asks_total or column not in result.totals:
+        return answer
+    heading = append_program_correction("", "", locale)
+    body, marker, note = answer.rpartition("\n\n" + heading)
+    if not marker:
+        return answer
+    total = result.totals[column]
+    line = {
+        "zh-CN": f"全表 {column} = {_fmt(total)}。",
+        "en-US": f"Source total ({column}) = {total:.15g}.",
+        "it-IT": f"Totale della fonte ({column}) = {total:.15g}.",
+    }[locale]
+    lines = note.split("\n")
+    if line not in lines:
+        return answer
+    lines.remove(line)
+    return body + marker + "\n".join(lines) if lines else body
 
 
 def _rewrite_vague_share(sentence: str, result: ExecResult | None, locale: str, window: tuple | None) -> str:
@@ -893,7 +941,8 @@ def reconcile_free_answer(answer: str, frame: pd.DataFrame, locale: str, *,
                           query: str = "", result: ExecResult | None = None,
                           missing_chart: bool = False, full_source: bool = False,
                           include_notes: bool = True, field_meta=None) -> tuple[str, bool]:
-    threshold_note, group_note, chart_note, staff = _TEXT[locale]
+    threshold_note, chart_note, staff = _TEXT[locale]
+    verified_count = None
     factory = any(_FACTORY.search(str(name).replace("_", " ")) for name in frame)
     use_staff_term = factory and not any(_TRAFFIC.search(str(name)) for name in frame)
     deadline_values = list(_source_values(frame, _DEADLINE_FIELD))
@@ -909,7 +958,7 @@ def reconcile_free_answer(answer: str, frame: pd.DataFrame, locale: str, *,
     share_window = (_verified_query_window(frame, field_meta, query, result, full_source)
                     if _VAGUE_SHARE.search(answer) else None)
     parts = []
-    needs_threshold_note = corrected_group = corrected_total = in_advice = deadline_section = advice_section = False
+    needs_threshold_note = in_advice = deadline_section = advice_section = False
     retained_verdict = removed_deadline_item = False
     for line in answer.splitlines(keepends=True):
         if line.lstrip().startswith("#"):
@@ -943,21 +992,23 @@ def reconcile_free_answer(answer: str, frame: pd.DataFrame, locale: str, *,
                 parts.append(_DAILY_CORRECTION[locale] + (" " if sentence.endswith(" ") else ""))
                 continue
             sentence = _rewrite_vague_share(sentence, result, locale, share_window)
-            corrected = _correct_explicit_count_total(sentence, result, query)
-            corrected_total |= corrected != sentence
-            sentence = corrected
+            # Verified values replace the claims in place, including in the final response.
+            sentence, count_column = _correct_explicit_count_total(sentence, result, query)
+            count_sentence = sentence
             if audit is not None:
-                checked = audit.rewrite(sentence)
-                corrected_group |= checked != sentence
-                sentence = checked
+                sentence = audit.rewrite(sentence)
             if screening is not None:
                 sentence = screening.rewrite(sentence)
             if judgment is not None:
                 sentence, missing = judgment.rewrite(sentence, advice_section)
                 needs_threshold_note |= missing
                 retained_verdict |= missing and _JUDGMENT.search(sentence) is not None
+            if count_column and sentence == count_sentence:
+                verified_count = count_column
             parts.append(sentence)
     cleaned = "".join(parts)
+    if verified_count and result is not None:
+        cleaned = _deduplicate_count_note(cleaned, result, verified_count, locale)
     if removed_deadline_item:
         cleaned = re.sub(rf"(?mi)^#{{1,6}}[ \t*]*(?:{_DEADLINE_LABEL})[ \t*]*\n(?:[ \t]*\n)*(?=^#{{1,6}}\s|\Z)",
                          "", cleaned)
@@ -967,12 +1018,6 @@ def reconcile_free_answer(answer: str, frame: pd.DataFrame, locale: str, *,
         threshold_note = _UNCONFIRMED_VERDICT[locale]
     if needs_threshold_note and threshold_note not in cleaned:
         cleaned = f"{cleaned.rstrip()}\n\n{threshold_note}".lstrip()
-    if corrected_group:
-        cleaned = append_program_correction(cleaned, group_note, locale)
-    elif corrected_total:
-        notice = {"zh-CN": "合计已按源表重新计算。", "en-US": "The total was recalculated from the source.",
-                  "it-IT": "Il totale è stato ricalcolato usando i dati della fonte."}[locale]
-        cleaned = append_program_correction(cleaned, notice, locale)
     if missing_chart:
         cleaned = f"{cleaned.rstrip()}\n\n{chart_note}".lstrip()
     return cleaned, cleaned != answer
