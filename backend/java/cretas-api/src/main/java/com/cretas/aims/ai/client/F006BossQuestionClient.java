@@ -21,8 +21,6 @@ import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /** Text-only pilot. Service identity is supplied by Java, never by the prompt. */
@@ -40,30 +38,7 @@ public class F006BossQuestionClient {
     public record Answer(String content, String provider, String model, String finishReason,
                          String correlationId, Usage usage) { }
 
-    /** Per-request handle; cancellation before socket creation is retained. */
-    public static final class Cancellation {
-        private final AtomicBoolean cancelled = new AtomicBoolean();
-        private final AtomicReference<Call> active = new AtomicReference<>();
-
-        public void cancel() {
-            cancelled.set(true);
-            Call call = active.get();
-            if (call != null) call.cancel();
-        }
-
-        public boolean isCancelled() {
-            return cancelled.get();
-        }
-
-        private void attach(Call call) {
-            active.set(call);
-            if (cancelled.get()) call.cancel();
-        }
-
-        private void detach(Call call) {
-            active.compareAndSet(call, null);
-        }
-    }
+    public static final class Cancellation extends com.cretas.aims.client.HttpCallCancellation { }
 
     public F006BossQuestionClient(
             @Qualifier("pythonAiBaseUrl") String baseUrl,

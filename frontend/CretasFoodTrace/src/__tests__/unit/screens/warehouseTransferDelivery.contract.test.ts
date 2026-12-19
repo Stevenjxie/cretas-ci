@@ -14,6 +14,18 @@ jest.mock('../../../utils/permissionHelper', () => ({ hasModulePermission: () =>
 jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ goBack: jest.fn() }), useRoute: () => ({ params: { transferId: 'T1' } }) }));
 const TransferDetailScreen = require('../../../screens/factory-admin/inventory/TransferDetailScreen').default;
 
+// 挂载后会读两次交付状态: 首次一次, 恢复请求号后 (requestKey/pending 变化) 再一次; 第二次开始时录入行会先消失再出现。
+// 只等「录入行出现」会撞上两次之间的那一帧 (r411/r482/r551 偶发红), 所以等第二次已发出且录入行在场。
+const mountSettled = async (): Promise<ReturnType<typeof render>> => {
+  const before = mockGetDelivery.mock.calls.length;
+  const view = render(React.createElement(TransferDetailScreen));
+  await waitFor(() => {
+    expect(mockGetDelivery.mock.calls.length).toBeGreaterThanOrEqual(before + 2);
+    expect(view.getByTestId('warehouse-delivery-qty-1')).toBeTruthy();
+  });
+  return view;
+};
+
 describe('warehouse delivery contract', () => {
   beforeEach(async () => { await AsyncStorage.clear(); jest.clearAllMocks(); mockCanWriteWarehouse = true; });
   it('uses incremental quantities and prevents over-receipt', () => {
@@ -67,15 +79,13 @@ describe('warehouse delivery contract', () => {
     mockGetTransfer.mockResolvedValue({ success: true, data: { id: 'T1', transferNumber: 'TRF-1', transferType: 'WAREHOUSE_TO_WAREHOUSE', sourceFactoryId: 'F1', targetFactoryId: 'F1', status: 'APPROVED', totalAmount: 0, transferDate: '', items: [] } });
     mockGetDelivery.mockResolvedValue({ success: true, data: delivery(0.1) });
     mockReceive.mockImplementation(async (_id: string, payload: { requestKey: string; itemQuantities: Record<number, number> }) => ({ success: true, data: delivery(0.1 - payload.itemQuantities[1], payload.requestKey) }));
-    const first = render(React.createElement(TransferDetailScreen));
-    await waitFor(() => expect(first.getByTestId('warehouse-delivery-qty-1')).toBeTruthy());
+    const first = await mountSettled();
     fireEvent.changeText(first.getByTestId('warehouse-delivery-qty-1'), '0.04');
     fireEvent.press(first.getByTestId('warehouse-delivery-submit'));
     await waitFor(() => expect(mockReceive).toHaveBeenCalledTimes(1));
     const firstKey = mockReceive.mock.calls[0][1].requestKey;
     first.unmount();
-    const second = render(React.createElement(TransferDetailScreen));
-    await waitFor(() => expect(second.getByTestId('warehouse-delivery-qty-1')).toBeTruthy());
+    const second = await mountSettled();
     fireEvent.changeText(second.getByTestId('warehouse-delivery-qty-1'), '0.06');
     fireEvent.press(second.getByTestId('warehouse-delivery-submit'));
     await waitFor(() => expect(mockReceive).toHaveBeenCalledTimes(2));
@@ -88,8 +98,7 @@ describe('warehouse delivery contract', () => {
     mockCanWriteWarehouse = false;
     mockGetTransfer.mockResolvedValue({ success: true, data: { id: 'T1', transferNumber: 'TRF-1', transferType: 'WAREHOUSE_TO_WAREHOUSE', sourceFactoryId: 'F1', targetFactoryId: 'F1', status: 'APPROVED', totalAmount: 0, transferDate: '', items: [] } });
     mockGetDelivery.mockResolvedValue({ success: true, data: { supported: true, staged: true, stage: '部分待收', transferId: 'T1', transferNumber: 'TRF-1', inTransitByUnit: {}, items: [{ id: 1, itemName: '原料', unit: 'kg', sourceBatchId: 'SRC', shippedQuantity: 0.1, receivedQuantity: 0, pendingQuantity: 0.1, receipts: [] }] } });
-    const view = render(React.createElement(TransferDetailScreen));
-    await waitFor(() => expect(view.getByTestId('warehouse-delivery-qty-1')).toBeTruthy());
+    const view = await mountSettled();
     expect(view.queryByTestId('warehouse-delivery-submit')).toBeNull();
     expect(view.queryByText('确认仓内发运')).toBeNull();
     expect(mockReceive).not.toHaveBeenCalled();
@@ -105,14 +114,12 @@ describe('warehouse delivery contract', () => {
     mockReceive.mockImplementation(async (_id: string, payload: { requestKey: string }) => ({ success: true, data: delivery(payload.requestKey) }));
     const defaultSetItem = (AsyncStorage.setItem as jest.Mock).getMockImplementation()!;
     (AsyncStorage.setItem as jest.Mock).mockImplementation(async (key: string, value: string) => { if (key.includes('warehouse-delivery-pending') && value.includes('"state":"resolved"')) throw new Error('storage full'); return defaultSetItem(key, value); });
-    const first = render(React.createElement(TransferDetailScreen));
-    await waitFor(() => expect(first.getByTestId('warehouse-delivery-qty-1')).toBeTruthy());
+    const first = await mountSettled();
     fireEvent.changeText(first.getByTestId('warehouse-delivery-qty-1'), '0.04');
     fireEvent.press(first.getByTestId('warehouse-delivery-submit'));
     await waitFor(() => expect(mockReceive).toHaveBeenCalledTimes(1));
     first.unmount();
-    const second = render(React.createElement(TransferDetailScreen));
-    await waitFor(() => expect(second.getByTestId('warehouse-delivery-qty-1')).toBeTruthy());
+    const second = await mountSettled();
     fireEvent.changeText(second.getByTestId('warehouse-delivery-qty-1'), '0.06');
     fireEvent.press(second.getByTestId('warehouse-delivery-submit'));
     await new Promise(resolve => setTimeout(resolve, 50));

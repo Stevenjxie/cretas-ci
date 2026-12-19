@@ -57,6 +57,97 @@ def assert_transport(events, done):
     assert_chart_stream(events, done["charts"])
 
 
+@pytest.mark.parametrize("disconnect_at", ["awaiting_compute", "sending_progress", None])
+async def test_upload_response_joins_computation_before_releasing_stream_resources(disconnect_at):
+    from smartbi.api import chat
+
+    started = asyncio.Event()
+    disconnected = asyncio.Event()
+    release_compute = asyncio.Event()
+    trace = []
+    sent = []
+
+    async def compute():
+        started.set()
+        try:
+            await release_compute.wait()
+            trace.append("compute result")
+        finally:
+            await asyncio.sleep(0)
+            trace.append("compute released")
+
+    async def release_lease():
+        # Repeated cancellation from Starlette must not interrupt teardown.
+        await asyncio.sleep(0)
+        trace.append("lease released")
+
+    async def source(leases):
+        leases.push_async_callback(release_lease)
+        async with chat._stream_compute_task(compute()) as task:
+            await started.wait()
+            if disconnect_at == "awaiting_compute":
+                disconnected.set()
+            else:
+                yield chat._sse_event("status", "正在汇总")
+            await asyncio.shield(task)
+        yield chat._sse_event("done", {"success": True})
+
+    async def send(message):
+        body = message.get("body", b"")
+        if b"event: status" in body:
+            assert "compute released" not in trace
+            if disconnect_at == "sending_progress":
+                disconnected.set()
+                await asyncio.Event().wait()
+            release_compute.set()
+        sent.append(body)
+
+    async def receive():
+        await disconnected.wait()
+        return {"type": "http.disconnect"}
+
+    response = chat._ClosingAnalysisStream(chat._analysis_events_with_cleanup(source), media_type="text/event-stream")
+    try:
+        await asyncio.wait_for(response({"type": "http"}, receive, send), timeout=2)
+        expected = ["compute released", "lease released"]
+        if disconnect_at is None:
+            expected.insert(0, "compute result")
+        assert trace == expected
+        assert any(b"event: done" in frame for frame in sent) is (disconnect_at is None)
+    finally:
+        release_compute.set()
+
+
+async def test_cold_upload_compute_timeout_ends_heartbeat_loop(monkeypatch):
+    from smartbi.services import upload_aggregate_cache
+
+    calls = []
+    heartbeats = []
+
+    async def no_cached_bundle(*args):
+        return None
+
+    async def timed_out(*args):
+        calls.append("compute")
+        raise TimeoutError("test aggregate timeout")
+
+    def observe(event):
+        if event[0] == "status" and "首次查询较慢" in event[1]:
+            heartbeats.append(event)
+            assert len(heartbeats) <= 1, "Completed aggregate task keeps emitting heartbeat"
+
+    monkeypatch.setattr(upload_aggregate_cache, "load_bundle_from_db", no_cached_bundle)
+    monkeypatch.setattr(upload_aggregate_cache, "compute_upload_aggregates", timed_out)
+    events, done, _, _ = await asyncio.wait_for(
+        post(monkeypatch, "请统计物料表产量", "", "zh-CN", plans=[{**TOTAL, "publish": "exact"}],
+             request_options={"upload_explicitly_selected": True}, observe_event=observe),
+        timeout=4,
+    )
+    assert calls == ["compute"]
+    assert not heartbeats
+    assert_transport(events, done)
+
+
 async def select_and_publish(monkeypatch, question, locale, *, plans=(TOTAL,), rows=ROWS, response=None, **options):
     from smartbi.api import chat
 

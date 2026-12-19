@@ -162,6 +162,20 @@ fi
 run_fastlane "$risk_repo" --base-sha "$risk_base" --confirm YES-DIRECT-MAIN \
     --allow-high-risk YES-HIGH-RISK-REVIEWED > "$TMP_ROOT/risk.log"
 
+for topic in gates workflow; do
+    topic_repo=$(create_fixture "$topic")
+    topic_base=$(git -C "$topic_repo" rev-parse origin/main)
+    mkdir -p "$topic_repo/docs/agent-rules"
+    path="docs/agent-rules/$topic.md"
+    printf '# policy\n' > "$topic_repo/$path"
+    git -C "$topic_repo" add "$path"
+    git -C "$topic_repo" commit --quiet -m policy
+    if run_fastlane "$topic_repo" --base-sha "$topic_base" --confirm YES-DIRECT-MAIN --dry-run > "$TMP_ROOT/$topic.log" 2>&1; then
+        fail "$path bypassed high-risk review"
+    fi
+    grep -Fq 'High-risk files require PR' "$TMP_ROOT/$topic.log" || fail "wrong rejection for $path"
+done
+
 dry_repo=$(create_fixture dry)
 dry_base=$(git -C "$dry_repo" rev-parse origin/main)
 dry_remote_before=$(git --git-dir="$TMP_ROOT/dry-remote.git" rev-parse main)
