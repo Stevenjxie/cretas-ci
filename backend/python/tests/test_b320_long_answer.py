@@ -70,19 +70,25 @@ def test_grouped_total_before_semicolon_keeps_following_detail(separator):
 
 
 @pytest.mark.parametrize("separator", ["，", ","])
-def test_grouped_total_before_comma_keeps_breakdown(separator):
+@pytest.mark.parametrize("detail", ["其中上海2趟", "上海2趟、北京6趟", "北京6趟，上海2趟"])
+def test_grouped_total_before_comma_keeps_breakdown(separator, detail):
     frame = pd.DataFrame({"城市": ["上海"] * 2 + ["北京"] * 6})
     plan = validate_plan({"group_by": ["城市"], "metrics": [{"name": "趟", "func": "count"}]}, frame)
     result = execute_plan(frame, plan, question="按城市统计，一共多少趟？")
-    checked, appended = reconcile_answer_with_totals(f"共有5趟{separator}其中上海2趟。", result)
+    checked, appended = reconcile_answer_with_totals(f"共有5趟{separator}{detail}。", result)
     assert appended and "全表 趟 = 8。" in checked
     checked, _ = strip_code_separators(checked, result)
     assert reconcile_free_answer(checked, frame, "zh-CN", result=result) == (
-        f"共有8趟{separator}其中上海2趟。", True,
+        f"共有8趟{separator}{detail}。", True,
     )
 
 
 @pytest.mark.parametrize("body", [
+    "共有2趟，未登记2趟。",
+    "共有2趟，未登记1趟、已登记2趟。",
+    "共有2趟，未登记2趟、未登记2趟。",
+    "共有2趟，未登记2趟、已登记1件。",
+    "共有2趟，未登记2趟、已登记1趟未审核。",
     "共有2趟未登记，其中上海1趟。",
     "共有未登记的2趟,其中上海1趟。",
     "共有2趟未登记；其余已登记。",

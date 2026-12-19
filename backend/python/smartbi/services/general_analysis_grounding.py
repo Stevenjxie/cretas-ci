@@ -689,6 +689,21 @@ class _GroupClaimAudit:
         return sentence
 
 
+def _is_complete_count_breakdown(suffix: str, result: ExecResult, column: str, unit: str) -> bool:
+    """A bare list must account for every group, including any hidden by a limit."""
+    if (not suffix.startswith(("，", ",")) or result.mode != "grouped" or len(result.group_by) != 1
+            or not result.rows or result.group_count != len(result.rows)):
+        return False
+    details = [part.strip() for part in re.split(r"[、，,]", suffix[1:])]
+    if len(details) != len(result.rows):
+        return False
+    index = result.columns.index(column)
+    if sum(row[index] for row in result.rows) != result.totals[column]:
+        return False
+    expected = {f"{str(row[0]).strip()}{_fmt(row[index])}{unit}" for row in result.rows}
+    return len(expected) == len(details) and expected == set(details)
+
+
 def _correct_explicit_count_total(sentence: str, result: ExecResult | None, query: str) -> tuple[str, str | None]:
     if result is None or not (prefix := _EXPLICIT_COUNT_TOTAL.match(sentence)):
         return sentence, None
@@ -709,7 +724,8 @@ def _correct_explicit_count_total(sentence: str, result: ExecResult | None, quer
         # A comma followed by 其中 introduces a breakdown of the preceding total.
         suffix = sentence[claim.end():].strip(" \t*。.!！；;")
         if (sentence[prefix.end():claim.start()].strip()
-                or (suffix and not re.match(r"[，,]\s*其中", suffix))):
+                or (suffix and not re.match(r"[，,]\s*其中", suffix)
+                    and not _is_complete_count_breakdown(suffix, result, column, claim["unit"]))):
             return sentence, None
     if _matches(total, claim):
         return sentence, column
