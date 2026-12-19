@@ -150,7 +150,7 @@ public class UploadAnalysisEntryStreamContractTest {
 
     @Test
     void uploadTransportCancelsAQuietUpstreamOnTimeoutAndDisconnect() throws Exception {
-        for (String signal : List.of("timeout", "error", "heartbeat", "blockedHeartbeat")) {
+        for (String signal : List.of("blockedTimeout", "timeout", "error", "heartbeat", "blockedHeartbeat")) {
             try (var upstream = new MockWebServer()) {
                 var h = new Harness(false);
                 var breaker = h.useHttpUpstream(upstream);
@@ -161,12 +161,12 @@ public class UploadAnalysisEntryStreamContractTest {
                 try {
                     var brokenPipe = new AtomicBoolean();
                     var writeFailed = new AtomicBoolean();
-                    var heartbeatEntered = new CountDownLatch(1);
+                    var writeEntered = new CountDownLatch(1);
                     var releaseWrite = new CountDownLatch(1);
                     var blockWrite = new AtomicBoolean();
                     MvcResult initial = submit(h.mvc(breakableSocket(brokenPipe, writeFailed, () -> {
                         if (blockWrite.compareAndSet(true, false)) {
-                            heartbeatEntered.countDown();
+                            writeEntered.countDown();
                             try {
                                 releaseWrite.await();
                             } catch (InterruptedException interrupted) {
@@ -184,9 +184,11 @@ public class UploadAnalysisEntryStreamContractTest {
                         assertThat(upstream.takeRequest(5, TimeUnit.SECONDS)).isNotNull();
                         // Control: a quiet but connected downstream leaves the HTTP read active.
                         assertThat(worker.isDone()).isFalse();
-                        if ("blockedHeartbeat".equals(signal)) {
+                        if ("blockedHeartbeat".equals(signal) || "blockedTimeout".equals(signal)) {
                             blockWrite.set(true);
-                            assertThat(heartbeatEntered.await(8, TimeUnit.SECONDS)).isTrue();
+                            if ("blockedHeartbeat".equals(signal)) {
+                                assertThat(writeEntered.await(8, TimeUnit.SECONDS)).isTrue();
+                            }
                             assertThat(worker.isDone()).isFalse();
                             var context = (MockAsyncContext) initial.getRequest().getAsyncContext();
                             var timeout = new FutureTask<Void>(() -> {
@@ -195,6 +197,7 @@ public class UploadAnalysisEntryStreamContractTest {
                             });
                             Thread.ofVirtual().start(timeout);
                             try {
+                                assertThat(writeEntered.await(2, TimeUnit.SECONDS)).isTrue();
                                 // The servlet may still be draining the write, but the Python read must be gone.
                                 worker.get(2, TimeUnit.SECONDS);
                             } finally {
@@ -214,7 +217,7 @@ public class UploadAnalysisEntryStreamContractTest {
                         assertThat(writeFailed.get()).isEqualTo("heartbeat".equals(signal));
                         assertThat(breaker.getMetrics()).containsEntry("totalFailures", 0L);
                         String wire = initial.getResponse().getContentAsString(StandardCharsets.UTF_8);
-                        if ("timeout".equals(signal)) {
+                        if ("timeout".equals(signal) || "blockedTimeout".equals(signal)) {
                             assertThat(wire).containsOnlyOnce("event:result").containsOnlyOnce("event:complete")
                                     .contains("超时");
                         } else {

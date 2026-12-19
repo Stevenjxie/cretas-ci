@@ -137,6 +137,7 @@ public class SseStreamingService {
     /** Serializes writes with the timeout callback. Disconnect can signal cancellation without taking the write lock. */
     private static final class StreamLifecycle {
         private final F006BossQuestionClient.Cancellation cancellation;
+        private final F006BossQuestionClient.Cancellation timeoutDelivery = new F006BossQuestionClient.Cancellation();
         private final ReentrantLock heartbeatWrite = new ReentrantLock();
         private boolean terminalStarted;
         private volatile boolean terminalFinished;
@@ -147,6 +148,11 @@ public class SseStreamingService {
 
         private boolean closed() {
             return terminalFinished || cancellation.isCancelled();
+        }
+
+        private void disconnect() {
+            timeoutDelivery.cancel();
+            cancellation.cancel();
         }
     }
 
@@ -463,10 +469,11 @@ public class SseStreamingService {
 
     private StreamLifecycle registerStreamLifecycle(SseEmitter emitter, F006BossQuestionClient.Cancellation cancellation) {
         return streamLifecycles.computeIfAbsent(emitter, key -> {
-            key.onCompletion(cancellation::cancel);
-            key.onTimeout(cancellation::cancel);
-            key.onError(error -> cancellation.cancel());
-            return new StreamLifecycle(cancellation);
+            var lifecycle = new StreamLifecycle(cancellation);
+            key.onCompletion(lifecycle::disconnect);
+            key.onTimeout(lifecycle::disconnect);
+            key.onError(error -> lifecycle.disconnect());
+            return lifecycle;
         });
     }
 
@@ -2976,6 +2983,8 @@ public class SseStreamingService {
     private void sendTimeoutResponse(SseEmitter emitter, String sessionId, long startedAt, StreamLifecycle lifecycle) {
         synchronized (lifecycle) {
             if (lifecycle.closed()) return;
+            // Stop the worker before any servlet I/O. Only this writer may finish the timed-out stream.
+            lifecycle.cancellation.cancel();
             String language = RequestLocaleContext.currentLanguage();
             AiDecisionTrace.current().timeout();
             String guidance = AiOutputLanguage.foreign(language) ? AiOutputLanguage.unavailable(language)
@@ -2985,19 +2994,19 @@ public class SseStreamingService {
                 if (result == null) {
                     result = IntentExecuteResponse.builder().intentRecognized(false).status("FAILED").sessionId(sessionId)
                             .message(guidance).formattedText(guidance).executedAt(LocalDateTime.now()).build();
-                    sendSseEvent(emitter, "result", result);
+                    writeSseEvent(emitter, "result", result, lifecycle.timeoutDelivery);
+                    lifecycle.terminalStarted = true;
                 }
                 Map<String, Object> complete = new LinkedHashMap<>();
                 complete.put("status", result.getStatus() == null ? "COMPLETED" : result.getStatus());
                 if (result.getSessionId() != null) complete.put("sessionId", result.getSessionId());
                 complete.put("fullContent", result.getFormattedText() == null ? result.getMessage() : result.getFormattedText());
                 complete.put("totalLatencyMs", System.currentTimeMillis() - startedAt);
-                sendSseEvent(emitter, "complete", complete);
-                if (!lifecycle.cancellation.isCancelled()) completeStream(emitter);
+                writeSseEvent(emitter, "complete", complete, lifecycle.timeoutDelivery);
+                lifecycle.terminalFinished = true;
+                if (!lifecycle.timeoutDelivery.isCancelled()) completeStream(emitter);
             } catch (IOException | IllegalStateException disconnected) {
                 log.debug("SSE timeout response could not be delivered: {}", disconnected.getMessage());
-            } finally {
-                lifecycle.cancellation.cancel();
             }
         }
     }
