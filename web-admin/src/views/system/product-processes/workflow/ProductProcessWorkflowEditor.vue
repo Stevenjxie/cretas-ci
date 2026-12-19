@@ -183,12 +183,13 @@
           </span>
           <template v-if="previewingVersion === null">
             <span v-for="line in bomVersionLines" :key="line.productId" class="version-chip">
-              {{ line.productName }}：<template v-if="line.activeVersion == null">{{ workflowText('production.workflow_apply.no_bom') }}</template>
+              {{ line.productName }}：<template v-if="line.activeVersion == null && line.draftVersion != null">{{ bomDraftStatus(line.draftVersion) }}</template>
+              <template v-else-if="line.activeVersion == null">{{ workflowText('production.workflow_apply.no_bom') }}</template>
               <template v-else>BOM v{{ line.activeVersion }}<template v-if="line.draftVersion != null"> → {{ workflowText('production.workflow_apply.bom_draft', { version: line.draftVersion }) }}</template></template>
             </span>
           </template>
           <span v-if="pendingAnchorMove" class="version-chip version-chip--move">
-            建议存放在「{{ pendingAnchorMove.name }}」
+            {{ anchorSuggestion.summary }}
           </span>
           <span class="version-status-more">{{ bomVersionPanelOpen ? workflowText('production.workflow_apply.collapse') : workflowText('production.workflow_apply.details') }}</span>
         </button>
@@ -219,18 +220,14 @@
               data-testid="bom-draft-activate"
               @click="activateBomDraft(line.notice)"
             >
-              生效该草稿 →
+              {{ bomDraftAction }} →
             </el-button>
           </p>
           <p v-if="pendingAnchorMove" class="version-status-row" data-testid="pending-anchor-move">
-            <strong>存放位置</strong>
-            系统建议将当前图存放在「{{ pendingAnchorMove.name }}」名下（系统研判：{{ workflowClassificationLabel }}）。
-            发布会保留当前存放位置、版本历史和历史身份；生产计划按真实终端产出 SKU 通过既有路线解析。
+            <strong>{{ anchorSuggestion.label }}</strong>
+            {{ anchorSuggestion.detail }}
           </p>
-          <p class="version-status-hint">
-            画布上的辅料 / 包材显示的是可编辑版本的内容；用量与锅序直接在下方工序的
-            辅料 / 包材 cell 上改，发布时系统会重新执行权威检查并自动同步。
-          </p>
+          <p class="version-status-hint">{{ bomVersionHint }}</p>
         </div>
       </div>
 
@@ -249,7 +246,7 @@
               v-for="issue in workflowBomSyncIssues"
               :key="[issue.code, issue.repairProductTypeId, issue.materialTypeId, issue.processNodeId, issue.field].join(':')"
             >
-              {{ issue.materialName && !issue.message.includes(issue.materialName) ? `${issue.materialName}：` : '' }}{{ issue.message }}
+              {{ bomIssueText(issue) }}
               <span v-if="issue.action">（{{ issue.action }}）</span>
               <el-button
                 v-if="canEdit && issue.code === 'BOM_SUBSTITUTE_CYCLE' && issue.repairProductTypeId && issue.processNodeId && issue.materialTypeId"
@@ -1151,6 +1148,23 @@
   </div>
 </template>
 
+<script lang="ts">
+import { createI18n } from 'vue-i18n';
+import { pseudoLocale, pseudoMessage } from '@/i18n/pseudoLocale';
+
+const draftActionZh = '生效该草稿';
+const bomDraftI18n = createI18n({
+  legacy: false,
+  fallbackLocale: 'zh',
+  messages: {
+    zh: { activateDraft: draftActionZh },
+    en: { activateDraft: 'Activate this draft' },
+    it: { activateDraft: 'Attiva questa bozza' },
+    ...(import.meta.env.DEV ? { [pseudoLocale]: { activateDraft: pseudoMessage(draftActionZh) } } : {}),
+  },
+});
+</script>
+
 <script setup lang="ts">
 
 import { computed, h, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
@@ -1177,6 +1191,8 @@ import { useRouter } from 'vue-router';
 import { get, patch, post, put } from '@/api/request';
 import { i18n } from '@/i18n';
 import { useT } from '@/i18n-pilot/useT';
+import { effectiveLocale } from '@/i18n/preferences';
+import { localeChain } from '@/i18n/localeRegistry';
 import { getUnitCatalog, type UnitCatalogItem } from '@/api/unitContract';
 import {
   createWorkProcess,
@@ -1347,6 +1363,7 @@ import {
 import {
   reconcileProcessPortQuantities,
   reconcileWorkflowUnits,
+  visibleWorkflowLabel,
   workflowReportingUnit,
   type WorkflowUnitContext,
   type WorkflowUnitIssue,
@@ -1459,6 +1476,12 @@ const workflowBomSyncPreflight = ref<WorkflowBomSyncPreflight | null>(null);
 // Rejection details from the shared AI compiler are part of the review surface;
 // dry-run must not drop them merely because it has no persistence side effect.
 const workflowAiRejectionWarnings = ref<string[]>([]);
+function bomIssueText(issue: WorkflowBomSyncIssue): string {
+  const name = visibleWorkflowLabel(issue.materialName);
+  return name && name !== issue.materialTypeId && !issue.message.includes(name)
+    ? `${name}：${issue.message}` : issue.message;
+}
+
 const workflowBomSyncIssues = computed(() => (
   workflowBomSyncBlockingIssues(workflowBomSyncPreflight.value, workflowText)
 ));
@@ -1698,7 +1721,7 @@ const bomProductionMismatchProducts = computed<BomProductTarget[]>(() => {
     .filter((node) => node.data?.kind === 'FINISHED_GOOD' && node.data?.skuId)
     .map((node) => ({
       id: String(node.data.skuId),
-      name: String(node.data.name || node.data.skuId),
+      name: String(node.data.name || ''),
     }))
     .filter((target) => {
       if (seen.has(target.id)) return false;
@@ -1766,7 +1789,9 @@ const bomVersionLines = computed<BomVersionLine[]>(() => {
     if (!line) {
       line = {
         productId: id,
-        productName: name,
+        productName: visibleWorkflowLabel(name)
+          || (id === props.productTypeId && visibleWorkflowLabel(props.productName))
+          || workflowText('production.workflow_apply.unnamed_material'),
         activeVersion: activeBomByProduct.value[id]?.version ?? null,
         draftVersion: null,
         activeIsEmpty: false,
@@ -1820,11 +1845,17 @@ const bomStatusBySku = computed<Record<string, BomVersionLine>>(() => {
  */
 function bomBubbleText(line: BomVersionLine): string {
   const unpriced = bomUnpricedCountByProduct.value[line.productId] ?? 0;
-  const suffix = unpriced > 0 ? ` · ${unpriced} 项辅料缺价` : '';
+  const en = bomLanguage.value === 'en';
+  const it = bomLanguage.value === 'it';
+  const missingPrice = en ? `Unpriced auxiliary materials: ${unpriced}`
+    : it ? `Materiali ausiliari senza prezzo: ${unpriced}` : `${unpriced} 项辅料缺价`;
+  const suffix = unpriced > 0 ? ` · ${missingPrice}` : '';
   // 预览历史工艺版本时不显示今天的 BOM 状态 (D-S2-11): 那是现在的配方, 不是这个版本当时的。
   if (previewingVersion.value !== null) return '';
+  if (line.draftVersion != null) return bomDraftStatus(line.draftVersion) + suffix;
   if (line.activeVersion == null) return workflowText('production.workflow_apply.bom_not_created');
-  if (line.draftVersion != null) return `BOM 草稿 v${line.draftVersion} 未生效${suffix}`;
+  if (en) return `Active BOM v${line.activeVersion}${suffix}`;
+  if (it) return `Distinta base attiva v${line.activeVersion}${suffix}`;
   return `BOM 生效 v${line.activeVersion}${suffix}`;
 }
 
@@ -1836,14 +1867,55 @@ function bomBubbleNeedsAction(line: BomVersionLine | undefined): boolean {
   return previewingVersion.value === null && !!line && (line.activeVersion == null || line.draftVersion != null);
 }
 
+const bomLanguage = computed(() => new Intl.Locale(localeChain(effectiveLocale.value)[0].intl).language);
+function bomDraftStatus(version: number): string {
+  if (bomLanguage.value === 'en') return `BOM draft v${version} is not active`;
+  if (bomLanguage.value === 'it') return `Bozza v${version} della distinta base non attiva`;
+  return `BOM 草稿 v${version} 未生效`;
+}
+
+const bomDraftAction = computed(() => bomDraftI18n.global.t('activateDraft', {}, {
+  locale: effectiveLocale.value === pseudoLocale ? pseudoLocale : bomLanguage.value,
+}));
+const bomVersionHint = computed(() => {
+  if (bomLanguage.value === 'en') {
+    return 'The canvas shows auxiliary materials and packaging from the editable version. Edit quantities and batch order in the corresponding cells of the process steps below. On publication, the system reruns the authoritative checks and syncs automatically.';
+  }
+  if (bomLanguage.value === 'it') {
+    return 'Il diagramma mostra i materiali ausiliari e gli imballaggi della versione modificabile. Modifica le quantità e la sequenza dei lotti nelle celle corrispondenti delle fasi qui sotto. Alla pubblicazione, il sistema ripete i controlli definitivi e sincronizza i dati automaticamente.';
+  }
+  return '画布上的辅料 / 包材显示的是可编辑版本的内容；用量与锅序直接在下方工序的 辅料 / 包材 cell 上改，发布时系统会重新执行权威检查并自动同步。';
+});
+
 /** 每行右侧的一句话状态, 按严重度取最该说的那一句 (不叠加, 一行只说一件事)。 */
 function bomVersionLineText(line: BomVersionLine): string {
   if (line.activeVersion == null) {
+    if (line.draftVersion != null) return bomDraftStatus(line.draftVersion);
+    if (bomLanguage.value === 'en') {
+      return 'No active BOM. Configure auxiliary materials or packaging in the cells below to automatically create the first draft.';
+    }
+    if (bomLanguage.value === 'it') {
+      return 'Nessuna distinta base attiva. Configura i materiali ausiliari o gli imballaggi nelle celle qui sotto per creare automaticamente la prima bozza.';
+    }
     return '还没有生效 BOM —— 在下方辅料 / 包材 cell 上配置即可自动建首版草稿';
+  }
+  if (bomLanguage.value === 'en') {
+    const parts = [`Active BOM v${line.activeVersion}`];
+    if (line.activeIsEmpty) parts.push(' (no auxiliary materials or packaging configured)');
+    if (line.draftVersion != null) parts.push(` · ${bomDraftStatus(line.draftVersion)}`);
+    if (line.mismatched) parts.push(' · Differs from the enabled workflow. Syncs automatically on publication.');
+    return parts.join('');
+  }
+  if (bomLanguage.value === 'it') {
+    const parts = [`Distinta base attiva v${line.activeVersion}`];
+    if (line.activeIsEmpty) parts.push(' (nessun materiale ausiliario o imballaggio configurato)');
+    if (line.draftVersion != null) parts.push(` · ${bomDraftStatus(line.draftVersion)}`);
+    if (line.mismatched) parts.push(' · Differisce dal flusso di lavoro attivo. Sincronizzazione automatica alla pubblicazione.');
+    return parts.join('');
   }
   const parts: string[] = [`BOM 生效 v${line.activeVersion}`];
   if (line.activeIsEmpty) parts.push('（还没配辅料 / 包材）');
-  if (line.draftVersion != null) parts.push(`· BOM 草稿 v${line.draftVersion} 未生效`);
+  if (line.draftVersion != null) parts.push(`· ${bomDraftStatus(line.draftVersion)}`);
   if (line.mismatched) parts.push('· 与已启用工艺不一致，发布时自动同步');
   return parts.join('');
 }
@@ -1865,19 +1937,46 @@ function toggleBomVersionPanel(): void {
   bomVersionPanelOpen.value = !bomVersionPanelOpen.value;
 }
 
+function bomActivationText(name: string, version: number | string) {
+  if (bomLanguage.value === 'en') return {
+    title: 'Activate BOM draft', confirm: 'Activate', cancel: 'Cancel',
+    body: `Draft v${version} will become the only active BOM for ${name}. `
+      + 'Plans with no production reports will use the new settings. Plans where reporting has started will keep their current settings. Activate this draft?',
+    success: `BOM draft activated for ${name}`,
+    failed: 'Activation failed. See the BOM page for details.',
+    retry: 'Activation failed. Try again later.',
+  };
+  if (bomLanguage.value === 'it') return {
+    title: 'Attiva la bozza della distinta base', confirm: 'Attiva', cancel: 'Annulla',
+    body: `La bozza v${version} diventerà l’unica distinta base attiva per ${name}. `
+      + 'I piani per cui non è iniziata la consuntivazione della produzione useranno le nuove impostazioni. Gli altri manterranno quelle attuali. Attivare la bozza?',
+    success: `Bozza della distinta base attivata per ${name}`,
+    failed: 'Attivazione non riuscita. Consulta la pagina della distinta base per i dettagli.',
+    retry: 'Attivazione non riuscita. Riprova più tardi.',
+  };
+  return {
+    title: '生效 BOM 草稿', confirm: '生效', cancel: '取消',
+    body: `激活后 ${name} 草稿 v${version} 将成为唯一生效 BOM。`
+      + '未开始正式报工的计划会同步采用新配置；已开始报工的计划保留原配置。确认生效？',
+    success: `${name} 草稿已生效`,
+    failed: '生效失败，请到 BOM 页查看具体原因',
+    retry: '生效失败，请稍后重试',
+  };
+}
+
 /**
  * 生效是影响生产的动作，与 BOM 页一样先确认再执行。
  * 不在这里自己判「能不能生效」—— 后端做权威校验, 前端复述一遍只会两处口径打架。
  */
 async function activateBomDraft(notice: DraftBomNotice | undefined): Promise<void> {
   if (!notice || activatingBomDraft.value) return;
+  const name = bomStatusBySku.value[notice.productTypeId]?.productName
+    || workflowText('production.workflow_apply.unnamed_material');
+  const copy = bomActivationText(name, notice.draftVersion ?? '-');
   try {
-    await ElMessageBox.confirm(
-      `激活后 ${notice.productName} 草稿 v${notice.draftVersion ?? '-'} 将成为唯一生效 BOM。`
-      + '未开始正式报工的计划会同步采用新配置；已开始报工的计划保留原配置。确认生效？',
-      '生效 BOM 草稿',
-      { confirmButtonText: '生效', cancelButtonText: '取消', type: 'warning' },
-    );
+    await ElMessageBox.confirm(copy.body, copy.title, {
+      confirmButtonText: copy.confirm, cancelButtonText: copy.cancel, type: 'warning',
+    });
   } catch {
     return;
   }
@@ -1886,14 +1985,14 @@ async function activateBomDraft(notice: DraftBomNotice | undefined): Promise<voi
   try {
     const response = await bomRecipeApi.activate(props.factoryId, notice.recipeId);
     if (!response?.success) {
-      ElMessage.error(response?.message || '生效失败，请到 BOM 页查看具体原因');
+      ElMessage.error(visibleWorkflowLabel(response?.message) || copy.failed);
       return;
     }
-    ElMessage.success(`${notice.productName} 草稿已生效`);
+    ElMessage.success(copy.success);
     await loadBomOverlayData();
     await loadProductBom({ force: true });
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '生效失败，请稍后重试');
+    ElMessage.error((error instanceof Error && visibleWorkflowLabel(error.message)) || copy.retry);
   } finally {
     activatingBomDraft.value = false;
   }
@@ -2689,6 +2788,30 @@ const pendingAnchorMove = computed<{ skuId: string; name: string } | null>(() =>
     if (data?.skuId && !nameBySku.has(data.skuId)) nameBySku.set(data.skuId, data.name || data.skuId);
   });
   return { skuId: targetSkuId, name: nameBySku.get(targetSkuId) ?? targetSkuId };
+});
+
+const anchorSuggestion = computed(() => {
+  const name = visibleWorkflowLabel(pendingAnchorMove.value?.name) || workflowText('production.workflow_apply.unnamed_material');
+  const split = derivedWorkflowClassification.value.type === 'RAW_SPLIT';
+  if (bomLanguage.value === 'en') {
+    return {
+      summary: `Suggested location: “${name}”`,
+      label: 'Storage location',
+      detail: `The system recommends saving this diagram under “${name}” (${split ? 'raw material split' : 'single-output product'}). Publishing preserves the current location, version history and historical identifiers. Production plans use existing routes for the actual final output SKU.`,
+    };
+  }
+  if (bomLanguage.value === 'it') {
+    return {
+      summary: `Posizione suggerita: «${name}»`,
+      label: 'Posizione di salvataggio',
+      detail: `Il sistema consiglia di salvare il diagramma sotto «${name}» (${split ? 'suddivisione della materia prima' : 'prodotto con una sola uscita'}). La pubblicazione conserva la posizione attuale, la cronologia delle versioni e gli identificativi storici. I piani di produzione usano i percorsi esistenti per lo SKU effettivo in uscita finale.`,
+    };
+  }
+  return {
+    summary: `建议存放在「${name}」`,
+    label: '存放位置',
+    detail: `系统建议将当前图存放在「${name}」名下（系统研判：${workflowClassificationLabel.value}）。 发布会保留当前存放位置、版本历史和历史身份；生产计划按真实终端产出 SKU 通过既有路线解析。`,
+  };
 });
 
 // 2026-08-11: 逐产品的「需要动手」现在由成品 Cell 上的气泡就近提示, 顶部不再抢版面自动展开
@@ -3685,11 +3808,11 @@ async function loadProductBom(options: { force?: boolean } = {}): Promise<void> 
   const ownerId = props.productTypeId;
   const graphOutputs = flowNodes.value
     .filter((node) => node.data?.kind === 'FINISHED_GOOD' && node.data?.skuId)
-    .map((node) => ({ id: String(node.data.skuId), name: String(node.data.name || node.data.skuId) }));
+    .map((node) => ({ id: String(node.data.skuId), name: String(node.data.name || '') }));
   // BOM 目标由画布产出决定；只有旧图尚无产出时才用非原料锚点兼容加载。
   const targets = graphOutputs.length > 0
     ? graphOutputs
-    : rawOwnerMode.value ? [] : [{ id: ownerId, name: props.productName || ownerId }];
+    : rawOwnerMode.value ? [] : [{ id: ownerId, name: props.productName || '' }];
   const uniqueTargets = targets.filter((target, index, list) =>
     list.findIndex((candidate) => candidate.id === target.id) === index);
   const loadKey = `${factoryId}:${ownerId}:${uniqueTargets.map((target) => target.id).sort().join(',')}`;

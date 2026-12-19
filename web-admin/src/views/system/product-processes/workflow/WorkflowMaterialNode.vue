@@ -286,7 +286,7 @@ import {
 } from './rawMaterialCatalog';
 import WorkflowSkuPicker, { type WorkflowSkuPickerOption } from './WorkflowSkuPicker.vue';
 import type { MaterialNodeData, ProductProcessNodeKind } from './types';
-import { workflowMaterialName } from './workflowUnits';
+import { visibleWorkflowLabel, workflowMaterialName } from './workflowUnits';
 import { useT } from '@/i18n-pilot/useT';
 
 /**
@@ -360,7 +360,8 @@ const isConnectDimmed = computed(() => !!props.connectingFromKind && !isValidCon
 
 const skuLabel = computed(() => {
   const code = props.data.skuCode || props.data.skuId;
-  return code?.includes('RMT_') ? workflowMaterialName(props.data) : code || t('production.workflow_apply.not_selected');
+  if (!code) return t('production.workflow_apply.not_selected');
+  return visibleWorkflowLabel(code) || workflowMaterialName(props.data);
 });
 
 const emit = defineEmits<{

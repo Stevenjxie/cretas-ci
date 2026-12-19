@@ -1,9 +1,10 @@
 import { flushPromises, mount, shallowMount } from '@vue/test-utils';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElAlert, ElMessage, ElMessageBox } from 'element-plus';
 import { defineComponent, nextTick, type VNode } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n, loadLocaleModule } from '@/i18n';
 import { setExplicitLocale } from '@/i18n/preferences';
+import { pseudoLocale, pseudoMessage } from '@/i18n/pseudoLocale';
 import ProductProcessWorkflowEditor from '../ProductProcessWorkflowEditor.vue';
 import { reconcileWorkflowUnits } from '../workflowUnits';
 import WorkflowMaterialNode from '../WorkflowMaterialNode.vue';
@@ -164,6 +165,310 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
     code: 'PROCESS_CATEGORY_REQUIRED', nodeId: 'process', portId: null,
     messageKey: 'process_category', actionKey: 'process_category_action', parameters: { node: 'Cut' },
   };
+
+  it.each(['en-US', 'it-IT'] as const)('keeps empty conflicts actionable in %s', async (locale) => {
+    setExplicitLocale(locale);
+    const wrapper = mountEditor();
+    try {
+      await flushPromises();
+      const vm = wrapper.vm as unknown as { publishWorkflow: () => Promise<void> };
+      apiMocks.getWorkflowBomSyncPreflight.mockResolvedValue({
+        success: true, data: workflowBomPreflight('CONFLICT'),
+      });
+      await vm.publishWorkflow();
+      await flushPromises();
+      const alert = () => wrapper.get('[data-testid="workflow-bom-sync-preflight"]');
+      expect(alert().text()).toContain(locale === 'en-US' ? 'prevents automatic sync' : 'impedisce la sincronizzazione automatica');
+      expect(alert().text()).toContain(i18n.global.t('production.workflow_apply.preflight_resolution'));
+      expect(alert().text()).not.toMatch(/\p{Script=Han}|production\.workflow_/u);
+      expect(apiMocks.publishAndActivateProductProcessWorkflow).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+      setExplicitLocale();
+    }
+  });
+
+  it.each(['en-US', 'it-IT'] as const)('hides internal material IDs in %s', async (locale) => {
+    setExplicitLocale(locale);
+    const uuid = '640d37e7-a556-4ab5-9431-060dcb4bb7af';
+    const unknown = locale === 'en-US' ? 'Unknown material' : 'Materiale sconosciuto';
+    const node = shallowMount(WorkflowMaterialNode, {
+      props: { data: { name: 'Farina', skuId: uuid }, kind: 'RAW_MATERIAL', canWrite: false,
+        rawMaterialOptions: [], semiOptions: [], finishedOptions: [] },
+    });
+    try {
+      expect.soft(node.get('.identity-row strong').text()).toBe('Farina');
+      await node.setProps({ data: { name: uuid, skuId: 'RMT_internal', skuCode: 'RM-42' } });
+      expect.soft(node.get('.material-name').text()).toBe(unknown);
+      expect(node.get('.identity-row strong').text()).toBe('RM-42');
+    } finally {
+      node.unmount();
+      setExplicitLocale();
+    }
+  });
+
+  it.each(['en-US', 'it-IT'] as const)('renders conflict details without internal material labels in %s', async (locale) => {
+    setExplicitLocale(locale);
+    const wrapper = mountEditor();
+    try {
+      await flushPromises();
+      const message = locale === 'en-US' ? 'Incompatible units' : 'Unità incompatibili';
+      const issues = ['RMT_private', 'Farina'].map((materialName, index) => ({
+        code: 'BOM_WORKFLOW_UPGRADE_UNIT_INCOMPATIBLE', materialTypeId: 'RMT_' + index,
+        materialName, processNodeId: 'process', field: 'unit', message, action: null,
+      }));
+      apiMocks.getWorkflowBomSyncPreflight.mockResolvedValue({
+        success: true, data: workflowBomPreflight('CONFLICT', issues),
+      });
+      await (wrapper.vm as unknown as { publishWorkflow: () => Promise<void> }).publishWorkflow();
+      await flushPromises();
+      const rows = wrapper.findAll('[data-testid="workflow-bom-sync-preflight"] li');
+      expect(rows).toHaveLength(2);
+      expect(rows[0].text()).toContain(message);
+      expect(rows[0].text()).not.toContain('RMT_');
+      expect(rows[1].text()).toContain('Farina');
+      expect(apiMocks.publishAndActivateProductProcessWorkflow).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+      setExplicitLocale();
+    }
+  });
+
+  it.each(['en-US', 'it-IT'] as const)('uses the product name for missing BOM instead of a UUID in %s', async (locale) => {
+    setExplicitLocale(locale);
+    const uuid = '640d37e7-a556-4ab5-9431-060dcb4bb7af';
+    const graph = definition(uuid, 'DRAFT', 1, 43);
+    graph.nodes[2].data.name = uuid;
+    apiMocks.getProductProcessWorkflow.mockResolvedValue({ success: true, data: graph });
+    const get = apiMocks.get.getMockImplementation()!;
+    apiMocks.get.mockImplementation((url: string) => url.includes('/bom/recipes/by-product/')
+      ? Promise.resolve({ success: true, data: null }) : get(url));
+    const wrapper = mountEditor(uuid);
+    try {
+      await flushPromises();
+      const text = wrapper.get('[data-testid="workflow-version-status-toggle"]').text();
+      expect(text).toContain(locale === 'en-US' ? 'No BOM' : 'Distinta base assente');
+      expect(text).not.toContain(uuid);
+      expect(text).toContain('Product A');
+      await wrapper.get('[data-testid="workflow-version-status-toggle"]').trigger('click');
+      const row = wrapper.get('[data-testid="workflow-version-status-row"]').text();
+      expect(row).toContain('Product A');
+      expect(row).not.toContain(uuid);
+      expect(row).not.toMatch(/\p{Script=Han}|RMT_/u);
+      expect(row).toContain(locale === 'en-US'
+        ? 'No active BOM. Configure auxiliary materials or packaging in the cells below to automatically create the first draft.'
+        : 'Nessuna distinta base attiva. Configura i materiali ausiliari o gli imballaggi nelle celle qui sotto per creare automaticamente la prima bozza.');
+      const detail = wrapper.get('.version-status-detail');
+      expect(detail.get('.version-status-hint').text()).toBe(locale === 'en-US'
+        ? 'The canvas shows auxiliary materials and packaging from the editable version. Edit quantities and batch order in the corresponding cells of the process steps below. On publication, the system reruns the authoritative checks and syncs automatically.'
+        : 'Il diagramma mostra i materiali ausiliari e gli imballaggi della versione modificabile. Modifica le quantità e la sequenza dei lotti nelle celle corrispondenti delle fasi qui sotto. Alla pubblicazione, il sistema ripete i controlli definitivi e sincronizza i dati automaticamente.');
+      expect(detail.text()).not.toMatch(/\p{Script=Han}|RMT_/u);
+      expect(detail.text()).not.toContain(uuid);
+      setExplicitLocale();
+      await flushPromises();
+      expect(detail.get('.version-status-hint').text()).toBe('画布上的辅料 / 包材显示的是可编辑版本的内容；用量与锅序直接在下方工序的 辅料 / 包材 cell 上改，发布时系统会重新执行权威检查并自动同步。');
+      expect(detail.text()).toContain('Product A');
+      expect(detail.text()).not.toContain(uuid);
+      expect(detail.text()).not.toContain('RMT_');
+      expect(wrapper.get('[data-testid="workflow-version-status-row"]').text())
+        .toContain('还没有生效 BOM —— 在下方辅料 / 包材 cell 上配置即可自动建首版草稿');
+    } finally {
+      wrapper.unmount();
+      setExplicitLocale();
+    }
+  });
+
+  it('shows an existing BOM draft without an active version across locale changes', async () => {
+    apiMocks.getProductProcessWorkflow.mockResolvedValue({ success: true, data: definition('PT-A', 'DRAFT', 1, 43) });
+    const draft = { id: 'RMT_draft', version: 4, status: 'DRAFT', items: [] };
+    const get = apiMocks.get.getMockImplementation()!;
+    apiMocks.get.mockImplementation((url: string) => {
+      if (url.endsWith('/seasoning/workspace')) return Promise.resolve({ success: true, data: { processes: [] } });
+      if (!url.includes('/bom/recipes/by-product/')) return get(url);
+      return Promise.resolve({ success: true, data: url.endsWith('/versions') ? [draft] : null });
+    });
+    const wrapper = mountEditor();
+    try {
+      await flushPromises();
+      const vm = wrapper.vm as unknown as {
+        bomStatusBySku: Record<string, unknown>;
+        bomBubbleText: (line: unknown) => string;
+      };
+      const toggle = wrapper.get('[data-testid="workflow-version-status-toggle"]');
+      await toggle.trigger('click');
+      for (const [locale, status, action] of [
+        ['en-US', 'BOM draft v4 is not active', 'Activate this draft'],
+        ['it-IT', 'Bozza v4 della distinta base non attiva', 'Attiva questa bozza'],
+        ['zh-CN', 'BOM 草稿 v4 未生效', '生效该草稿'],
+        [pseudoLocale, 'BOM 草稿 v4 未生效', pseudoMessage('生效该草稿')],
+        ['en-US', 'BOM draft v4 is not active', 'Activate this draft'],
+      ] as const) {
+        await setExplicitLocale(locale);
+        await flushPromises();
+        const line = vm.bomStatusBySku['PT-A'];
+        expect(line).toMatchObject({ activeVersion: null, draftVersion: 4 });
+        expect.soft(vm.bomBubbleText(line)).toBe(status);
+        expect.soft(toggle.text()).toContain(status);
+        const row = wrapper.get('[data-testid="workflow-version-status-row"]');
+        expect.soft(row.text()).toContain(status);
+        expect.soft(row.text()).not.toMatch(/first draft|prima bozza|首版草稿/);
+        expect(row.get('[data-testid="bom-draft-activate"]').text()).toBe(`${action} →`);
+      }
+    } finally {
+      wrapper.unmount();
+      setExplicitLocale();
+    }
+  });
+
+  it.each(['en-US', 'it-IT'] as const)('protects BOM draft activation in %s', async (locale) => {
+    setExplicitLocale(locale);
+    const en = locale === 'en-US';
+    const name = en ? '640d37e7-a556-4ab5-9431-060dcb4bb7af' : 'RMT_private';
+    const graph = definition('PT-A', 'DRAFT', 1, 43);
+    graph.nodes[2].data.name = name;
+    apiMocks.getProductProcessWorkflow.mockResolvedValue({ success: true, data: graph });
+    const active = { id: 'active', version: 3, status: 'ACTIVE', items: [] };
+    const draft = { id: 'RMT_draft', version: 4, status: 'DRAFT', items: [] };
+    const get = apiMocks.get.getMockImplementation()!;
+    apiMocks.get.mockImplementation((url: string) => {
+      if (url.endsWith('/seasoning/workspace')) return Promise.resolve({ success: true, data: { processes: [] } });
+      if (!url.includes('/bom/recipes/by-product/')) return get(url);
+      return Promise.resolve({ success: true, data: url.endsWith('/versions') ? [draft, active] : active });
+    });
+    const success = vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: vi.fn() }) as never);
+    const error = vi.spyOn(ElMessage, 'error').mockImplementation(() => ({ close: vi.fn() }) as never);
+    const wrapper = mountEditor();
+    try {
+      await flushPromises();
+      const vm = wrapper.vm as unknown as {
+        bomStatusBySku: Record<string, unknown>;
+        bomBubbleText: (line: unknown) => string;
+      };
+      expect.soft(vm.bomBubbleText(vm.bomStatusBySku['PT-A'])).toBe(en
+        ? 'BOM draft v4 is not active' : 'Bozza v4 della distinta base non attiva');
+      await wrapper.get('[data-testid="workflow-version-status-toggle"]').trigger('click');
+      const click = async () => {
+        await wrapper.get('[data-testid="bom-draft-activate"]').trigger('click');
+        await flushPromises();
+      };
+      vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel');
+      await click();
+      expect(apiMocks.post).not.toHaveBeenCalled();
+      const [body, title, options] = vi.mocked(ElMessageBox.confirm).mock.calls[0];
+      expect.soft(body).toContain('Product A');
+      expect.soft(body).toContain('v4');
+      expect.soft(body).toContain(en ? 'only active BOM' : 'unica distinta base attiva');
+      expect.soft(body).not.toMatch(/\p{Script=Han}|RMT_|640d37e7/u);
+      expect.soft(title).toBe(en ? 'Activate BOM draft' : 'Attiva la bozza della distinta base');
+      expect.soft(options).toMatchObject({
+        confirmButtonText: en ? 'Activate' : 'Attiva', cancelButtonText: en ? 'Cancel' : 'Annulla', type: 'warning',
+      });
+      await click();
+      expect(apiMocks.post).toHaveBeenCalledTimes(1);
+      expect(apiMocks.post.mock.calls[0][0]).toBe('/F006/bom/recipes/RMT_draft/activate');
+      expect.soft(success).toHaveBeenCalledWith(en ? 'BOM draft activated for Product A' : 'Bozza della distinta base attivata per Product A');
+      apiMocks.post.mockResolvedValueOnce({ success: false });
+      await click();
+      expect.soft(error).toHaveBeenLastCalledWith(en ? 'Activation failed. See the BOM page for details.'
+        : 'Attivazione non riuscita. Consulta la pagina della distinta base per i dettagli.');
+      apiMocks.post.mockRejectedValueOnce(null);
+      await click();
+      expect.soft(error).toHaveBeenLastCalledWith(en ? 'Activation failed. Try again later.'
+        : 'Attivazione non riuscita. Riprova più tardi.');
+    } finally {
+      wrapper.unmount();
+      success.mockRestore();
+      error.mockRestore();
+      setExplicitLocale();
+    }
+  });
+
+  it.each(['en-US', 'it-IT'] as const)('localizes an unnamed second output without a BOM in %s', async (locale) => {
+    setExplicitLocale(locale);
+    const graph = definition('PT-A', 'DRAFT', 1, 43);
+    graph.nodes.push({
+      ...graph.nodes[2], id: 'finished-b',
+      data: { ...graph.nodes[2].data, skuId: 'PT-B', name: '' },
+    });
+    apiMocks.getProductProcessWorkflow.mockResolvedValue({ success: true, data: graph });
+    const get = apiMocks.get.getMockImplementation()!;
+    apiMocks.get.mockImplementation((url: string) => url.includes('/bom/recipes/by-product/')
+      ? Promise.resolve({ success: true, data: null }) : get(url));
+    const wrapper = mountEditor();
+    try {
+      await flushPromises();
+      const detail = wrapper.get('.version-status-detail');
+      const rows = detail.findAll('[data-testid="workflow-version-status-row"]');
+      expect(rows).toHaveLength(2);
+      expect(rows[1].get('strong').text()).toBe(locale === 'en-US' ? 'Unnamed material' : 'Materiale senza nome');
+      expect(rows[1].text()).toContain(locale === 'en-US' ? 'No active BOM' : 'Nessuna distinta base attiva');
+      expect(detail.text()).not.toContain('PT-B');
+      expect(wrapper.get('[data-testid="workflow-version-status-toggle"]').text()).not.toContain('PT-B');
+    } finally {
+      wrapper.unmount();
+      setExplicitLocale();
+    }
+  });
+
+  it.each(['en-US', 'it-IT'] as const)('localizes mixed BOM versions per product in %s', async (locale) => {
+    setExplicitLocale(locale);
+    const uuid = '640d37e7-a556-4ab5-9431-060dcb4bb7af';
+    const graph = definition(uuid, 'DRAFT', 1, 43);
+    graph.nodes[2].data.name = uuid;
+    graph.nodes[0].data.name = 'RMT_private';
+    graph.nodes.push({
+      ...graph.nodes[2], id: 'finished-b',
+      data: { ...graph.nodes[2].data, skuId: 'PT-B', name: 'Product B' },
+    });
+    apiMocks.getProductProcessWorkflow.mockResolvedValue({ success: true, data: graph });
+    const active = { id: 'RMT_active', version: 3, status: 'ACTIVE', items: [] };
+    const draft = { id: 'RMT_draft', version: 4, status: 'DRAFT', items: [] };
+    const get = apiMocks.get.getMockImplementation()!;
+    apiMocks.get.mockImplementation((url: string) => {
+      if (url.endsWith('/seasoning/workspace')) return Promise.resolve({ success: true, data: { processes: [] } });
+      if (!url.includes('/bom/recipes/by-product/')) return get(url);
+      const isB = url.includes('/PT-B/');
+      return Promise.resolve({ success: true, data: url.endsWith('/versions')
+        ? (isB ? [draft, active] : []) : (isB ? active : null) });
+    });
+    const wrapper = mountEditor(uuid);
+    try {
+      await flushPromises();
+      const detail = wrapper.get('.version-status-detail');
+      const rows = detail.findAll('[data-testid="workflow-version-status-row"]');
+      expect(rows).toHaveLength(2);
+      const [a, b] = ['Product A', 'Product B'].map(name => rows.find(row => row.get('strong').text() === name)!);
+      const button = '[data-testid="bom-draft-activate"]';
+      const english = locale === 'en-US';
+      const summary = wrapper.get('[data-testid="workflow-version-status-toggle"]').text();
+      expect(summary).toContain(english ? 'Suggested location' : 'Posizione suggerita');
+      expect(summary).not.toMatch(/\p{Script=Han}|RMT_|PT-B/u);
+      expect(summary).not.toContain(uuid);
+      expect(detail.get('[data-testid="pending-anchor-move"]').text())
+        .toContain(english ? 'raw material split' : 'suddivisione della materia prima');
+      expect(a.text()).toContain(english ? 'No active BOM' : 'Nessuna distinta base attiva');
+      expect(a.text()).not.toMatch(/v[34]/);
+      expect(a.find(button).exists()).toBe(false);
+      expect.soft(b.get(button).text()).toBe(english ? 'Activate this draft →' : 'Attiva questa bozza →');
+      expect.soft(b.text()).toContain(english ? 'Active BOM v3' : 'Distinta base attiva v3');
+      expect(b.text()).toContain(english ? 'no auxiliary materials or packaging configured'
+        : 'nessun materiale ausiliario o imballaggio configurato');
+      expect.soft(b.text()).toContain(english ? 'BOM draft v4 is not active' : 'Bozza v4 della distinta base non attiva');
+      expect.soft(detail.text()).not.toMatch(/\p{Script=Han}|RMT_|PT-B/u);
+      expect(detail.text()).not.toContain(uuid);
+      setExplicitLocale();
+      await flushPromises();
+      expect(a.text()).toContain('还没有生效 BOM');
+      expect(detail.text()).toContain('系统研判：原料分流');
+      expect(b.text()).toContain('BOM 生效 v3（还没配辅料 / 包材）· BOM 草稿 v4 未生效');
+      expect(b.get(button).text()).toBe('生效该草稿 →');
+      expect(detail.text()).not.toContain(uuid);
+      expect(detail.text()).not.toMatch(/RMT_|PT-B/);
+    } finally {
+      wrapper.unmount();
+      setExplicitLocale();
+    }
+  });
 
   it('renders missing BOM and completeness status in Italian', async () => {
     setExplicitLocale('it-IT');
@@ -609,6 +914,19 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
       wrapper.findAll('[data-testid="workflow-version-status-row"]')
         .map((row) => row.text()).join(' | '),
     ).toContain('与已启用工艺不一致');
+    try {
+      for (const locale of ['en-US', 'it-IT'] as const) {
+        setExplicitLocale(locale);
+        await flushPromises();
+        const row = wrapper.get('[data-testid="workflow-version-status-row"]').text();
+        expect.soft(row).toContain(locale === 'en-US'
+          ? 'Differs from the enabled workflow. Syncs automatically on publication.'
+          : 'Differisce dal flusso di lavoro attivo. Sincronizzazione automatica alla pubblicazione.');
+        expect.soft(row).not.toMatch(/\p{Script=Han}/u);
+      }
+    } finally {
+      setExplicitLocale();
+    }
   });
 
   it('cancels a pending autosave when publish starts and does not recreate a draft after success', async () => {
@@ -856,12 +1174,14 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
   // 不再有独立启用按钮, 该 UI 路径不存在。发布→启用的一步行为由上面第一个测试覆盖。
 });
 
-function mountEditor() {
+function mountEditor(productTypeId = 'PT-A') {
   return shallowMount(ProductProcessWorkflowEditor, {
-    global: { stubs: { WorkflowCompletenessBadge: false, WorkflowCompletenessList: false } },
+    global: {
+      stubs: { WorkflowCompletenessBadge: false, WorkflowCompletenessList: false, ElAlert },
+    },
     props: {
       factoryId: 'F006',
-      productTypeId: 'PT-A',
+      productTypeId,
       productName: 'Product A',
       canWrite: true,
     },
