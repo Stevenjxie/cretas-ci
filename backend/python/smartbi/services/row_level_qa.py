@@ -3245,17 +3245,20 @@ def _dropped_share_day(question, plan, frame, field_meta):
     if not day:
         return None
     roles = {f.get("original_name"): f for f in field_meta or []}
-    for scope in scopes:
+
+    def binds_day(scope):
         if scope.window and (scope.window.start or scope.window.end):
-            return None
+            return True
         for col, op, value in scope.filters:
-            if op not in ("==", "!=", ">", ">=", "<", "<=") or not isinstance(value, str):
+            if op not in ("==", "!=", ">", ">=", "<", "<=", "contains") or not isinstance(value, str):
                 continue
             match = _CALENDAR.fullmatch(value)
             if match and _calendar_parts(match)[2] is not None and (
                     _has_date_role(frame[col], roles.get(col)) or _valid_date_prefix(frame[col], value)):
-                return None
-    return day
+                return True
+        return False
+
+    return None if all(binds_day(scope) for scope in scopes) else day
 
 
 def _validate_plan_comparisons(plan, question, *, bound):

@@ -156,6 +156,27 @@ GROUP_SHARE = {
 DAY_FILTER = {"col": "日期", "op": ">=", "value": "2026-10-02"}
 
 
+@pytest.mark.parametrize("side", ["numerator", "denominator"])
+async def test_share_refuses_day_bound_on_only_one_side(side):
+    scope = SHARE_A[side]
+    operation = {**SHARE_A, side: {**scope, "filters": [*scope.get("filters", []), DAY_FILTER]}}
+    outcome, calls = await _ask("10月2日以后产品A产量占总产量多少", {
+        "intent": "compute", "publish": "exact", "operation": operation,
+    })
+    assert outcome.kind == "refuse", outcome.text
+    assert len(calls) == 1 and "10月2日" in outcome.text
+    assert not outcome.answer and not outcome.facts and outcome.result is None
+
+
+async def test_share_accepts_common_day_contains():
+    operation = {**SHARE_A, "filters": [{**DAY_FILTER, "op": "contains"}]}
+    outcome, _ = await _ask("10月2日产品A产量占总产量多少", {
+        "intent": "compute", "publish": "exact", "operation": operation,
+    })
+    assert outcome.kind == "computed", outcome.text
+    assert "19.80" in outcome.text
+
+
 @pytest.mark.parametrize("question", [
     "10月2日以后各产品产量分别占多少",
     "各产品的产量占总产量的百分比，只统计10月2日以后。",
