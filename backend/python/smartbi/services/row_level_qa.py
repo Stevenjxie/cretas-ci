@@ -3241,29 +3241,41 @@ def _dropped_share_day(question, plan, frame, field_meta):
 
     from smartbi.services.upload_daily_ask import _CALENDAR, _calendar_parts
 
-    requested = [(m[0], parts) for m in _CALENDAR.finditer(question)
-                 if (parts := _calendar_parts(m))[2] is not None]
+    requested = []
+    for match in _CALENDAR.finditer(question):
+        parts = _calendar_parts(match)
+        if parts[2] is None:
+            continue
+        suffix = question[match.end():].lstrip()
+        allowed = None
+        if suffix.startswith(("以后", "之后")):
+            allowed = (">", ">=")
+        elif suffix.startswith(("以前", "之前")):
+            allowed = ("<", "<=")
+        requested.append((match[0], parts, allowed))
     if not requested:
         return None
     roles = {f.get("original_name"): f for f in field_meta or []}
 
     def bound_days(scope):
         if scope.window:
-            for boundary in (scope.window.start, scope.window.end):
+            for boundary, op in ((scope.window.start, ">="), (scope.window.end, "<=")):
                 if boundary:
-                    yield boundary.year, boundary.month, boundary.day
+                    yield (boundary.year, boundary.month, boundary.day), op
         for col, op, value in scope.filters:
             if op not in ("==", "!=", ">", ">=", "<", "<=", "contains") or not isinstance(value, str):
                 continue
             match = _CALENDAR.fullmatch(value)
             if match and _calendar_parts(match)[2] is not None and (
                     _has_date_role(frame[col], roles.get(col)) or _valid_date_prefix(frame[col], value)):
-                yield _calendar_parts(match)
+                yield _calendar_parts(match), op
 
     for scope in scopes:
         dates = set(bound_days(scope))
-        for literal, (year, month, day) in requested:
-            if not any((year is None or year == y) and (month, day) == (m, d) for y, m, d in dates):
+        for literal, (year, month, day), allowed in requested:
+            if not any((allowed is None or op in allowed)
+                       and (year is None or year == y) and (month, day) == (m, d)
+                       for (y, m, d), op in dates):
                 return literal
     return None
 

@@ -155,9 +155,15 @@ GROUP_SHARE = {
 }
 DAY_FILTER = {"col": "日期", "op": ">=", "value": "2026-10-02"}
 WRONG_DAY = {**DAY_FILTER, "value": "2026-10-01"}
+REVERSED_DAY = {**DAY_FILTER, "op": "<="}
 
 
 @pytest.mark.parametrize("plan", [
+    {**GROUP_SHARE, "filters": [REVERSED_DAY]},
+    {"operation": {**SHARE_A, "window": {"col": "日期", "end": "2026-10-02"}}},
+    {"operation": {**SHARE_A,
+                   "numerator": {**SHARE_A["numerator"], "filters": [*SHARE_A["numerator"]["filters"], DAY_FILTER]},
+                   "denominator": {**SHARE_A["denominator"], "filters": [REVERSED_DAY]}}},
     {**GROUP_SHARE, "filters": [WRONG_DAY]},
     {"operation": {**SHARE_A, "filters": [WRONG_DAY]}},
     {"operation": {**SHARE_A, "window": {"col": "日期", "start": "2026-10-01"}}},
@@ -175,6 +181,7 @@ async def test_share_refuses_wrong_day(plan):
 
 
 @pytest.mark.parametrize("period,missing", [
+    ("10月2日以前", "10月2日"),
     ("2025年10月2日以后", "2025年10月2日"),
     ("10月2日至10月3日", "10月3日"),
 ])
