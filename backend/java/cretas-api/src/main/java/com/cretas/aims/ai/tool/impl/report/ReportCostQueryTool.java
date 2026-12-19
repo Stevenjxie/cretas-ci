@@ -209,7 +209,7 @@ public class ReportCostQueryTool extends AbstractBusinessTool {
             return buildSimpleResult(msg, data);
         }
 
-        if (showAmounts) {
+        if (showAmounts && current.costedBatches > 0) {
             data.put("totals", current.totalsMap());
             data.put("composition", current.compositionList());
             data.put("products", current.productRows(MAX_PRODUCTS));
@@ -268,7 +268,7 @@ public class ReportCostQueryTool extends AbstractBusinessTool {
                 continue;
             }
             agg.batchCount++;
-            if (Boolean.TRUE.equals(b.getCostIncomplete()) || b.getTotalCost() == null) {
+            if (Boolean.TRUE.equals(b.getCostIncomplete()) || b.getTotalCost() == null || b.getMaterialCost() == null) {
                 agg.incompleteBatches++;
                 continue;
             }
@@ -287,7 +287,7 @@ public class ReportCostQueryTool extends AbstractBusinessTool {
 
         void add(ProductionBatch b) {
             costedBatches++;
-            material = material.add(nz(b.getMaterialCost()));
+            material = material.add(b.getMaterialCost());
             labor = labor.add(nz(b.getLaborCost()));
             equipment = equipment.add(nz(b.getEquipmentCost()));
             other = other.add(nz(b.getOtherCost()));

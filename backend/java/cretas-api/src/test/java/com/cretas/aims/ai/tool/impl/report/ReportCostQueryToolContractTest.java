@@ -236,6 +236,35 @@ class ReportCostQueryToolContractTest {
     }
 
     @Test
+    void missingMaterialDoesNotProduceZeroAmountsOrShares() throws Exception {
+        ProductionBatch missing = batch("酱鸭", "0", "100", "0", "0", "10", "盒", ProductionBatchStatus.COMPLETED, false);
+        missing.setMaterialCost(null);
+        thisMonth.add(missing);
+        JsonNode reply = run("{}").get("data");
+        JsonNode data = reply.get("data");
+        assertEquals(1, data.get("costIncompleteBatchCount").asInt());
+        assertTrue(reply.get("message").asText().contains("没有成本齐全的批次"));
+        for (String field : List.of("totals", "composition", "charts", "comparison")) {
+            assertFalse(data.has(field), field);
+        }
+    }
+
+    @Test
+    void recordedZeroMaterialRemainsValidAndMissingMaterialCannotDiluteShares() throws Exception {
+        thisMonth.add(batch("酱鸭", "0", "100", "0", "0", "10", "盒", ProductionBatchStatus.COMPLETED, false));
+        thisMonth.add(batch("卤牛肉", "100", "0", "0", "0", "10", "盒", ProductionBatchStatus.COMPLETED, false));
+        ProductionBatch missing = batch("酱鸭", "0", "100", "0", "0", "10", "盒", ProductionBatchStatus.COMPLETED, false);
+        missing.setMaterialCost(null);
+        thisMonth.add(missing);
+        lastPeriod.add(missing);
+        JsonNode data = run("{}").get("data").get("data");
+        assertEquals(200, data.get("totals").get("totalCost").asInt());
+        assertEquals(50, data.get("composition").get(0).get("sharePct").asInt());
+        assertEquals(1, data.get("previousCostIncompleteBatchCount").asInt());
+        assertEquals(0, data.get("previousCostedBatchCount").asInt());
+    }
+
+    @Test
     void mixedUnits_areNeverAddedTogether() throws Exception {
         thisMonth.add(batch("酱鸭", "100", "0", "0", "0", "10", "盒", ProductionBatchStatus.COMPLETED, false));
         thisMonth.add(batch("酱鸭", "100", "0", "0", "0", "5", "kg", ProductionBatchStatus.COMPLETED, false));
