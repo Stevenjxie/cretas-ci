@@ -706,8 +706,10 @@ def _correct_explicit_count_total(sentence: str, result: ExecResult | None, quer
     # A qualifier on either side of the count may describe only a subset.
     # Filtered aggregates already carry the scope used for their count.
     if result.mode != "aggregate" or not result.filters_desc:
+        # A comma followed by 其中 introduces a breakdown of the preceding total.
+        suffix = sentence[claim.end():].strip(" \t*。.!！；;")
         if (sentence[prefix.end():claim.start()].strip()
-                or sentence[claim.end():].strip(" \t*。.!！；;")):
+                or (suffix and not re.match(r"[，,]\s*其中", suffix))):
             return sentence, None
     if _matches(total, claim):
         return sentence, column
