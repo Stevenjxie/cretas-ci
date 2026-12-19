@@ -276,6 +276,41 @@ def test_maintenance_denies_unrelated_operations(repo, method, args):
     session.rollback.assert_called_once()
 
 
+@pytest.mark.parametrize("kwargs", [{}, {"factory_id": "F001"}])
+def test_db_cost_uses_current_factory(repo, kwargs):
+    token = ctx.set_factory_id("F001")
+    try:
+        repo.save_cost_record("m", 1, 2, 0.1, **kwargs)
+        session = repo.SessionLocal.return_value
+        session.add.assert_called_once()
+        assert session.add.call_args.args[0].factory_id == "F001"
+        session.commit.assert_called_once()
+    finally:
+        ctx.reset_factory_id(token)
+
+
+@pytest.mark.parametrize("target", ["F002", "", " "])
+def test_db_cost_rejects_wrong_factory_before_add(repo, target):
+    token = ctx.set_factory_id("F001")
+    try:
+        with pytest.raises(ctx.TenantContextMissingError):
+            repo.save_cost_record("m", 1, 2, 0.1, target)
+        repo.SessionLocal.return_value.add.assert_not_called()
+    finally:
+        ctx.reset_factory_id(token)
+
+
+@pytest.mark.parametrize("factory", [None, "F001"])
+def test_db_cost_requires_context_even_in_maintenance(repo, factory):
+    from smartbi.database.factory_scope import tracking_sync_maintenance
+
+    with pytest.raises(ctx.TenantContextMissingError):
+        repo.save_cost_record("m", 1, 2, 0.1, factory)
+    with tracking_sync_maintenance(), pytest.raises(ctx.TenantContextMissingError):
+        repo.save_cost_record("m", 1, 2, 0.1, factory)
+    repo.SessionLocal.return_value.add.assert_not_called()
+
+
 def test_reject_before_thread_dispatch(monkeypatch):
     engine = MagicMock()
     monkeypatch.setattr(drill, "_get_sync_engine", engine)

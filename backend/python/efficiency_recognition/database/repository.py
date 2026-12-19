@@ -649,10 +649,13 @@ class EfficiencyRepository:
         skipped: bool = False
     ):
         """Save API cost record."""
+        scope = require_factory(tenant_ctx.get_factory_id())
+        if factory_id is not None:
+            require_factory(factory_id)
         if self._use_database:
             with self.get_session() as session:
                 record = EfficiencyCostRecord(
-                    factory_id=factory_id,
+                    factory_id=scope,
                     model_name=model_name,
                     analysis_type=analysis_type,
                     camera_id=camera_id,
@@ -665,9 +668,6 @@ class EfficiencyRepository:
                 )
                 session.add(record)
         else:
-            scope = self._memory_factory()
-            if factory_id is not None:
-                require_factory(factory_id)
             self._cost_records.append({
                 "model_name": model_name,
                 "input_tokens": input_tokens,
