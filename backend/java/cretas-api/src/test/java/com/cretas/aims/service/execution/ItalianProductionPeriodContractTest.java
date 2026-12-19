@@ -38,6 +38,22 @@ class ItalianProductionPeriodContractTest {
     }
 
     @Test
+    void relativeDayComparisonPreventsSingleOctoberFallback() {
+        LocalDate today = LocalDate.of(2026, 12, 19);
+        for (String input : new String[]{"Produzione in ottobre rispetto a oggi",
+                "Rispetto a IERI, produzione in ottobre?",
+                "Produzione in ottobre rispetto a domani",
+                "Produzione in ottobre rispetto all'altro ieri",
+                "Produzione in ottobre rispetto all'altroieri",
+                "Produzione in ottobre rispetto ad avantieri",
+                "Produzione in ottobre rispetto a dopodomani"}) {
+            assertNull(TimeRangeFilter.explicitCalendarRange(input, today), input);
+            assertFalse(preprocessor.preprocessRulesOnly(input, today.atStartOfDay()).hasTimeRange(), input);
+            assertFalse(TimeRangeFilter.mentionsTime(input), input);
+        }
+    }
+
+    @Test
     void relativeMonthComparisonPreventsSingleOctoberFallback() {
         for (String input : new String[]{"Produzione in ottobre rispetto al mese scorso",
                 "Rispetto allo scorso MESE, produzione in ottobre?",
