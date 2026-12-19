@@ -280,6 +280,34 @@ async def test_share_requires_each_explicit_date(period, missing):
     assert missing in outcome.text and outcome.result is None
 
 
+@pytest.mark.parametrize("period,bounds", [
+    ("10月2日", [{**DAY_FILTER, "op": "=="}]),
+    ("10月2日至10月3日", [DAY_FILTER, END_FILTER]),
+])
+async def test_share_whole_table_denominator(period, bounds):
+    numerator = SHARE_A["numerator"]
+    operation = {**SHARE_A, "numerator": {**numerator, "filters": [*numerator["filters"], *bounds]}}
+    outcome, calls = await _ask(period + "产品A产量占整张表总产量多少", {
+        "intent": "compute", "publish": "exact", "operation": operation,
+    })
+    assert outcome.kind == "computed", outcome.text
+    assert len(calls) == 1 and "13.99" in outcome.text  # 5 / 35.75
+    assert "19.80" not in outcome.text and "43.36" not in outcome.text
+
+
+@pytest.mark.parametrize("subject,total,common", [
+    ("10月2日产品A产量", "整张表总产量", []),
+    ("10月2日产品A产量", "整张表总产量", [{**DAY_FILTER, "op": "=="}]),
+    ("产品A产量", "整张表10月2日总产量", []),
+])
+async def test_share_whole_table_denominator_rejects_wrong_scope(subject, total, common):
+    outcome, _ = await _ask(subject + "占" + total + "多少", {
+        "intent": "compute", "publish": "exact", "operation": {**SHARE_A, "filters": common},
+    })
+    assert outcome.kind == "refuse", outcome.text
+    assert "10月2日" in outcome.text and outcome.result is None
+
+
 @pytest.mark.parametrize("side", ["numerator", "denominator"])
 async def test_share_refuses_day_bound_on_only_one_side(side):
     scope = SHARE_A[side]

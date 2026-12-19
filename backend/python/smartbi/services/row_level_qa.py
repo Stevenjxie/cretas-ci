@@ -3281,6 +3281,22 @@ def _dropped_share_day(question, plan, frame, field_meta):
     if not requested:
         return None
 
+    # Only an explicit whole-table qualifier on the denominator separates
+    # its scope. A bare total still shares every requested date.
+    if operation and operation.kind == "share":
+        left, separator, right = question.partition("占")
+        if separator and previous.end() <= len(left) and "占" not in right:
+            target = "".join(right.split())
+            denominator = operation.denominator
+            for qualifier in ("整张表", "整表", "全表"):
+                if target.startswith(qualifier):
+                    metric = target[len(qualifier):].removeprefix("的")
+                    if metric.startswith((denominator.col, "总" + denominator.col)):
+                        if denominator.filters or denominator.window:
+                            return requested[0][0]
+                        scopes = (operation.numerator,)
+                    break
+
     def bound_days(scope):
         if scope.window:
             for boundary, op in ((scope.window.start, ">="), (scope.window.end, "<=")):
