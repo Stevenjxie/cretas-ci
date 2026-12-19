@@ -439,6 +439,15 @@ public class QcReleaseService {
                 .build());
     }
 
+    /** 盘盈实物照常入账。调用方已锁定耗尽批次并排除召回和隔离来源，只有无扣留时才由数量规则恢复可售。 */
+    public void applyStocktakePlanHold(String factoryId, FinishedGoodsBatch batch) {
+        if (planQcFailed(() -> assertPlanQcNotFailed(factoryId, batch))) {
+            batch.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
+        } else if (openDeviations(factoryId, QcReleaseRecord.TargetType.FINISHED_GOODS, null, null, batch) > 0) {
+            batch.setStatus(FinishedGoodsBatch.Status.PENDING_INSPECTION);
+        }
+    }
+
     /** 发货 / 调拨调出共用。调用方须先锁定成品行。 */
     public void assertFinishedGoodsHoldsClear(String factoryId, FinishedGoodsBatch batch) {
         assertFinishedStockHoldsClear(factoryId, batch, null);

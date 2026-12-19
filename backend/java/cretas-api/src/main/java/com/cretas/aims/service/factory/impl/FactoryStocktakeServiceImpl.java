@@ -92,6 +92,9 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
     @Autowired
     private com.cretas.aims.service.quality.FinishedGoodsRecallGuard finishedGoodsRecallGuard;
 
+    @Autowired(required = false)
+    private com.cretas.aims.service.quality.release.QcReleaseService qcReleaseService;
+
     private final FactoryStocktakeRepository stocktakeRepo;
     private final FactoryStocktakeItemRepository stocktakeItemRepo;
     private final MaterialBatchRepository materialBatchRepo;
@@ -1069,12 +1072,16 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
                     .reason("成品盘点生效 [" + stocktake.getStocktakeNo() + "] 差异: " + item.getDifferenceType())
                     .referenceType("STOCKTAKE").operatorId(userId).build());
             batch.setProducedQuantity(after);
-            if (realized.signum() > 0 && FinishedGoodsBatch.Status.DEPLETED.equals(batch.getStatus())
-                    && finishedGoodsRecallGuard.staysDefectiveOnRestore(batch)) {
-                batch.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
-            } else {
-                batch.reconcileQuantityStatus(realized);
+            if (realized.signum() > 0 && FinishedGoodsBatch.Status.DEPLETED.equals(batch.getStatus())) {
+                if (finishedGoodsRecallGuard.staysDefectiveOnRestore(batch)) {
+                    batch.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
+                } else if (batch.getAvailableQuantity().signum() > 0
+                        && batch.getProductionPlanId() != null && !batch.getProductionPlanId().isBlank()) {
+                    Objects.requireNonNull(qcReleaseService, "QcReleaseService")
+                            .applyStocktakePlanHold(factoryId, batch);
+                }
             }
+            batch.reconcileQuantityStatus(realized);
             finishedGoodsBatchRepo.save(batch);
         }
         if (voucherService != null) {
