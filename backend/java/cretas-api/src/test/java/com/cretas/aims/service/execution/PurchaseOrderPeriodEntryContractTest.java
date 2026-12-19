@@ -130,12 +130,17 @@ class PurchaseOrderPeriodEntryContractTest {
     @ValueSource(strings = {"procurement_manager", "viewer"})
     void explicitPurchaseMonthsReachBothServicesAfterRecognition(String role) throws Exception {
         setUpForRole(role);
+        // The shared harness only stubs viewer admission. Both roles had list access in the receipt.
+        for (AIIntentConfig intent : List.of(list, summary)) {
+            when(harness.permissionGate.check(eq(intent), eq(actor.id()), eq(role)))
+                    .thenReturn(IntentPermissionGate.PermissionCheck.allowed());
+        }
         canViewPurchasePrices = role.equals("procurement_manager");
         LocalDate november = LocalDate.of(2026, 11, 1);
         LocalDate december = november.plusMonths(1);
         LocalDate yearEnd = december.plusMonths(1).minusDays(1);
         when(purchases.searchPurchaseOrdersForChat(eq(actor.factoryId()), isNull(), eq(november),
-                eq(december.minusDays(1)), isNull(), anyBoolean(), eq(1), eq(20)))
+                eq(december.minusDays(1)), isNull(), eq(role.equals("viewer")), eq(1), eq(20)))
                 .thenReturn(PageResponse.of(List.of(), 1, 20, 22L));
         when(ledger.summarizePurchaseOrders(actor.factoryId(), december, yearEnd, null, false, canViewPurchasePrices))
                 .thenReturn(new ListSummaryService.PurchaseOrderTotals(6,
