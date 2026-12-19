@@ -20,6 +20,7 @@ import AttachmentDropZone from '@/components/attachment/AttachmentDropZone.vue';
 import DeliverySignatureReceipt from './components/DeliverySignatureReceipt.vue';
 import InvoicePdfDownload from '@/components/finance/InvoicePdfDownload.vue';
 import type { Attachment } from '@/api/attachment';
+import { physicalReturnsByProduct } from './salesReturnAvailability';
 import { getSalesOrderDocumentTrace } from '@/api/documentTrace';
 import { useCreateAndReturn } from '@/composables/useCreateAndReturn';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -1338,6 +1339,7 @@ function openReturnDialog() {
 }
 
 async function handleCreateReturn() {
+  if (returnSubmitting.value) return;
   const selectedItems = returnForm.value.items.filter((i) => i.selected && i.quantity > 0);
   if (selectedItems.length === 0) {
     ElMessage.warning('请至少选择一行并填写退货数量');
@@ -1367,7 +1369,9 @@ async function handleCreateReturn() {
   }
   returnSubmitting.value = true;
   try {
-    const res = await post(`/${factoryId.value}/return-orders`, {
+    const fid = factoryId.value;
+    if (!fid) return;
+    const payload = {
       returnType: 'SALES_RETURN',
       counterpartyId: order.value?.customerId || '',
       sourceOrderId: orderId.value,
@@ -1388,7 +1392,36 @@ async function handleCreateReturn() {
         unitPrice: it.unitPrice,
         reason: it.reason,
       })),
-    });
+    };
+    if (payload.withGoods) {
+      // Snapshot both input and conversion before awaiting the trace so only the checked DTO can be sent.
+      const lines = selectedItems.map(it => ({ ...it }));
+      const returned = await physicalReturnsByProduct(fid, payload.sourceOrderId).catch((): null => null);
+      if (!returned || fid !== factoryId.value || payload.sourceOrderId !== orderId.value) {
+        ElMessage.warning(t('common.calibrationDetail.loadFailed', { label: t('common.create_return.text_56eb0ea57338') }));
+        return;
+      }
+      for (const it of lines) {
+        const used = returned.get(it.productTypeId) ?? 0;
+        if (!used) continue;
+        const count = returnForm.value.items.filter(row => row.productTypeId === it.productTypeId).length;
+        if (count !== 1) {
+          ElMessage.warning(`${it.itemName} (${t('common.ask.count', { count })}) · ${t('common.create_return.text_56eb0ea57338')} ${t('common.create_return.sales_unit_pending_short_20261218')}`);
+          return;
+        }
+        const snapshot = { sourceUnit: it.unit, baseUnit: it.baseUnit,
+          packagingSpecId: it.packagingSpecId, packagingFactor: it.packagingFactor };
+        const factor = returnUnitOptions(snapshot).length === 2 ? Number(it.packagingFactor) : 1;
+        const remaining = returnQuantityLimitInSelectedUnit(
+          Math.max(0, it.maxQuantity - used / factor), it.selectedUnit, snapshot);
+        if (it.quantity > remaining) {
+          const quantity = `${remaining} ${localizedUnit(it.selectedUnit)}`;
+          ElMessage.warning(`${it.itemName} · ${t('common.create_return.text_00752d9c39c4', { quantity })}`);
+          return;
+        }
+      }
+    }
+    const res = await post(`/${fid}/return-orders`, payload);
     if (res.success) {
       ElMessage.success('退货单已创建 (DRAFT 草稿). 在销售退货页继续提交审批.');
       returnDialogVisible.value = false;
@@ -1696,7 +1729,10 @@ async function openBatchAllocDialog(deliveryId: string, deliveryNumber: string) 
       const productTypeId = String(it.productTypeId);
       const deliveredQuantity = Number(it.deliveredQuantity || 0);
       const orderLines = (order.value?.items ?? []) as DeliveryAllocationLine[];
-      const orderLine = orderLines.find(line => String(line.id) === String(it.salesOrderItemId));
+      const orderItemId = String(it.salesOrderItemId ?? '').trim();
+      const orderLine = orderItemId ? orderLines.find(line =>
+        String(line.id ?? '') === orderItemId && String(line.productTypeId) === productTypeId
+      ) : undefined;
       // 历史子发运行可能没有订单行 ID 或名称快照。同产品行的名称一致时可以按 SKU 回填。
       const namesForSku = new Set(orderLines.filter(line => String(line.productTypeId) === productTypeId)
         .map(line => line.productName?.trim()).filter(Boolean));
