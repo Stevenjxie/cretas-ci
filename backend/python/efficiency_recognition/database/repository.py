@@ -9,11 +9,12 @@ import os
 import uuid
 import logging
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Tuple
 from contextlib import contextmanager
 from urllib.parse import quote
 
-from smartbi.tenant_ctx import PLATFORM_SCOPE
+from smartbi import tenant_ctx
+from smartbi.database.factory_scope import bind_factory, bind_tracking, require_factory, tracking_factory
 
 logger = logging.getLogger(__name__)
 
@@ -83,9 +84,9 @@ class EfficiencyRepository:
             # In-memory fallback
             self._tracking_records: Dict[str, Dict] = {}
             self._trajectories: Dict[str, List[Dict]] = {}
-            self._camera_topology: Dict[str, Dict] = {}
-            self._scene_understandings: Dict[str, Dict] = {}
-            self._change_history: Dict[str, List[Dict]] = {}
+            self._camera_topology: Dict[Tuple[str, str, str], Dict] = {}
+            self._scene_understandings: Dict[Tuple[str, str], Dict] = {}
+            self._change_history: Dict[Tuple[str, str], List[Dict]] = {}
             self._cost_records: List[Dict] = []
 
     def _get_database_url(self) -> Optional[str]:
@@ -124,19 +125,21 @@ class EfficiencyRepository:
             Base.metadata.create_all(bind=self.engine)
             logger.info("Efficiency recognition tables initialized")
 
-    @contextmanager
     def get_session(self):
-        """Get database session context manager."""
+        """General sessions always require a real factory."""
+        return self._session(tracking=False)
+
+    @contextmanager
+    def _session(self, *, tracking: bool):
         if not self._use_database or not self.SessionLocal:
             raise RuntimeError("Database not available")
 
         session = self.SessionLocal()
         try:
-            # This repository serves the internal-only efficiency API, which
-            # searches for matching tracks and cameras across factory IDs.
-            session.execute(text(
-                "SELECT set_config('app.factory_id', :scope, true), set_config('app.smartbi_platform_scope', 'on', true)"
-            ), {"scope": PLATFORM_SCOPE})
+            if tracking:
+                bind_tracking(session)
+            else:
+                bind_factory(session, tenant_ctx.get_factory_id())
             yield session
             session.commit()
         except Exception:
@@ -152,6 +155,32 @@ class EfficiencyRepository:
 
     # ==================== Tracking Features ====================
 
+    @staticmethod
+    def _require_tracking_write(factory_id):
+        tracking_factory()
+        require_factory(factory_id)
+
+    @staticmethod
+    def _tracking_query(session, model, factory_id=None):
+        query = session.query(model)
+        scope = tracking_factory()
+        if scope is not None:
+            query = query.filter(model.factory_id == scope)
+        if factory_id is not None and factory_id != scope:
+            query = query.filter(model.factory_id == factory_id)
+        return query
+
+    def _tracking_for_write(self, session, tracking_id, factory_id):
+        record = self._tracking_query(session, WorkerTrackingFeature, factory_id).filter_by(
+            tracking_id=tracking_id
+        ).first()
+        if record is None:
+            # IDs are globally unique. Check for a collision without loading another factory's data.
+            occupied = session.query(WorkerTrackingFeature).filter_by(tracking_id=tracking_id).exists()
+            if session.query(occupied).scalar():
+                raise tenant_ctx.TenantContextMissingError("Tracking factory mismatch")
+        return record
+
     def save_tracking_feature(
         self,
         tracking_id: str,
@@ -162,9 +191,10 @@ class EfficiencyRepository:
         confidence: float = 0.0
     ) -> str:
         """Save or update tracking feature."""
+        self._require_tracking_write(factory_id)
         if self._use_database:
-            with self.get_session() as session:
-                existing = session.query(WorkerTrackingFeature).filter_by(tracking_id=tracking_id).first()
+            with self._session(tracking=True) as session:
+                existing = self._tracking_for_write(session, tracking_id, factory_id)
 
                 if existing:
                     # Update existing
@@ -201,9 +231,10 @@ class EfficiencyRepository:
 
                 return tracking_id
         else:
-            # In-memory
             if tracking_id in self._tracking_records:
                 record = self._tracking_records[tracking_id]
+                if record.get("factory_id") != factory_id:
+                    raise tenant_ctx.TenantContextMissingError("Tracking factory mismatch")
                 record.update({
                     "features": features,
                     "last_camera_id": camera_id,
@@ -236,8 +267,11 @@ class EfficiencyRepository:
         confidence: float = 0.0
     ):
         """Save trajectory point."""
+        self._require_tracking_write(factory_id)
         if self._use_database:
-            with self.get_session() as session:
+            with self._session(tracking=True) as session:
+                if self._tracking_for_write(session, tracking_id, factory_id) is None:
+                    raise tenant_ctx.TenantContextMissingError("Matching tracking feature required")
                 point = WorkerTrajectory(
                     id=str(uuid.uuid4()),
                     factory_id=factory_id,
@@ -250,9 +284,13 @@ class EfficiencyRepository:
                 )
                 session.add(point)
         else:
+            record = self._tracking_records.get(tracking_id)
+            if record is None or record.get("factory_id") != factory_id:
+                raise tenant_ctx.TenantContextMissingError("Matching tracking feature required")
             if tracking_id not in self._trajectories:
                 self._trajectories[tracking_id] = []
             self._trajectories[tracking_id].append({
+                "factory_id": factory_id,
                 "camera_id": camera_id,
                 "timestamp": timestamp,
                 "position": position,
@@ -263,11 +301,15 @@ class EfficiencyRepository:
     def get_tracking_record(self, tracking_id: str) -> Optional[Dict]:
         """Get tracking record by ID."""
         if self._use_database:
-            with self.get_session() as session:
-                record = session.query(WorkerTrackingFeature).filter_by(tracking_id=tracking_id).first()
+            with self._session(tracking=True) as session:
+                record = self._tracking_query(session, WorkerTrackingFeature).filter_by(
+                    tracking_id=tracking_id
+                ).first()
                 return record.to_dict() if record else None
         else:
-            return self._tracking_records.get(tracking_id)
+            scope = tracking_factory()
+            record = self._tracking_records.get(tracking_id)
+            return record if scope is None or (record and record.get("factory_id") == scope) else None
 
     def get_recent_tracking_candidates(
         self,
@@ -279,18 +321,16 @@ class EfficiencyRepository:
         cutoff_time = datetime.utcnow() - timedelta(seconds=time_window_seconds)
 
         if self._use_database:
-            with self.get_session() as session:
-                query = session.query(WorkerTrackingFeature).filter(
+            with self._session(tracking=True) as session:
+                query = self._tracking_query(session, WorkerTrackingFeature, factory_id).filter(
                     WorkerTrackingFeature.last_seen_time >= cutoff_time,
                     WorkerTrackingFeature.deleted_at.is_(None)
                 )
-                if factory_id:
-                    query = query.filter(WorkerTrackingFeature.factory_id == factory_id)
 
                 return [r.to_dict() for r in query.all()]
         else:
             results = []
-            for record in self._tracking_records.values():
+            for record in self.get_all_tracking_records(factory_id):
                 if record.get("last_seen_time", datetime.min) >= cutoff_time:
                     results.append(record)
             return results
@@ -298,41 +338,49 @@ class EfficiencyRepository:
     def get_all_tracking_records(self, factory_id: Optional[str] = None) -> List[Dict]:
         """Get all tracking records."""
         if self._use_database:
-            with self.get_session() as session:
-                query = session.query(WorkerTrackingFeature).filter(
+            with self._session(tracking=True) as session:
+                query = self._tracking_query(session, WorkerTrackingFeature, factory_id).filter(
                     WorkerTrackingFeature.deleted_at.is_(None)
                 )
-                if factory_id:
-                    query = query.filter(WorkerTrackingFeature.factory_id == factory_id)
                 return [r.to_dict() for r in query.all()]
         else:
-            return list(self._tracking_records.values())
+            scope = tracking_factory()
+            return [
+                record for record in self._tracking_records.values()
+                if (scope is None or record.get("factory_id") == scope)
+                and (factory_id is None or record.get("factory_id") == factory_id)
+            ]
 
     def link_tracking_to_worker(self, tracking_id: str, worker_id: int) -> bool:
         """Link tracking record to system worker."""
         if self._use_database:
-            with self.get_session() as session:
-                record = session.query(WorkerTrackingFeature).filter_by(tracking_id=tracking_id).first()
+            with self._session(tracking=True) as session:
+                record = self._tracking_query(session, WorkerTrackingFeature).filter_by(
+                    tracking_id=tracking_id
+                ).first()
                 if record:
                     record.worker_id = worker_id
                     return True
                 return False
         else:
-            if tracking_id in self._tracking_records:
-                self._tracking_records[tracking_id]["worker_id"] = worker_id
+            record = self.get_tracking_record(tracking_id)
+            if record is not None:
+                record["worker_id"] = worker_id
                 return True
             return False
 
     def get_trajectory(self, tracking_id: str) -> List[Dict]:
         """Get trajectory for tracking ID."""
         if self._use_database:
-            with self.get_session() as session:
-                points = session.query(WorkerTrajectory).filter_by(
+            with self._session(tracking=True) as session:
+                points = self._tracking_query(session, WorkerTrajectory).filter_by(
                     tracking_id=tracking_id
                 ).order_by(WorkerTrajectory.enter_time).all()
                 return [p.to_dict() for p in points]
         else:
-            return self._trajectories.get(tracking_id, [])
+            scope = tracking_factory()
+            return [point for point in self._trajectories.get(tracking_id, [])
+                    if scope is None or point.get("factory_id") == scope]
 
     def get_tracking_statistics(self, factory_id: Optional[str] = None) -> Dict[str, Any]:
         """Get tracking statistics."""
@@ -340,12 +388,10 @@ class EfficiencyRepository:
         active_threshold = now - timedelta(minutes=30)
 
         if self._use_database:
-            with self.get_session() as session:
-                query = session.query(WorkerTrackingFeature).filter(
+            with self._session(tracking=True) as session:
+                query = self._tracking_query(session, WorkerTrackingFeature, factory_id).filter(
                     WorkerTrackingFeature.deleted_at.is_(None)
                 )
-                if factory_id:
-                    query = query.filter(WorkerTrackingFeature.factory_id == factory_id)
 
                 records = query.all()
                 total = len(records)
@@ -354,7 +400,7 @@ class EfficiencyRepository:
                 badge_identified = sum(1 for r in records if r.badge_number)
 
                 # Trajectory count
-                traj_count = session.query(WorkerTrajectory).count()
+                traj_count = self._tracking_query(session, WorkerTrajectory, factory_id).count()
 
                 return {
                     "total_tracks": total,
@@ -366,7 +412,7 @@ class EfficiencyRepository:
                     "database_enabled": True
                 }
         else:
-            records = list(self._tracking_records.values())
+            records = self.get_all_tracking_records(factory_id)
             total = len(records)
             active = sum(1 for r in records if r.get("last_seen_time", datetime.min) >= active_threshold)
             linked = sum(1 for r in records if r.get("worker_id") is not None)
@@ -376,11 +422,19 @@ class EfficiencyRepository:
                 "active_tracks": active,
                 "linked_to_workers": linked,
                 "unlinked_tracks": total - linked,
-                "total_trajectory_points": sum(len(t) for t in self._trajectories.values()),
+                "total_trajectory_points": sum(
+                    1 for key in self._trajectories for point in self.get_trajectory(key)
+                    if factory_id is None or point.get("factory_id") == factory_id
+                ),
                 "database_enabled": False
             }
 
     # ==================== Camera Topology ====================
+
+    @staticmethod
+    def _memory_factory():
+        # Non-tracking operations have the same scope as get_session().
+        return require_factory(tenant_ctx.get_factory_id())
 
     def save_camera_topology(
         self,
@@ -391,12 +445,13 @@ class EfficiencyRepository:
         direction: str = "BIDIRECTIONAL"
     ):
         """Save camera topology relationship."""
-        key = f"{camera_a_id}_{camera_b_id}"
+        scope = require_factory(tenant_ctx.get_factory_id())
+        require_factory(factory_id)
 
         if self._use_database:
             with self.get_session() as session:
                 existing = session.query(CameraTopology).filter_by(
-                    factory_id=factory_id,
+                    factory_id=scope,
                     camera_a_id=camera_a_id,
                     camera_b_id=camera_b_id
                 ).first()
@@ -408,7 +463,7 @@ class EfficiencyRepository:
                 else:
                     topology = CameraTopology(
                         id=str(uuid.uuid4()),
-                        factory_id=factory_id,
+                        factory_id=scope,
                         camera_a_id=camera_a_id,
                         camera_b_id=camera_b_id,
                         transition_time_seconds=transition_time_seconds,
@@ -416,7 +471,7 @@ class EfficiencyRepository:
                     )
                     session.add(topology)
         else:
-            self._camera_topology[key] = {
+            self._camera_topology[scope, camera_a_id, camera_b_id] = {
                 "camera_a_id": camera_a_id,
                 "camera_b_id": camera_b_id,
                 "transition_time_seconds": transition_time_seconds,
@@ -427,14 +482,20 @@ class EfficiencyRepository:
         """Get all camera topology relationships."""
         if self._use_database:
             with self.get_session() as session:
+                scope = tenant_ctx.get_factory_id()
                 query = session.query(CameraTopology).filter(
+                    CameraTopology.factory_id == scope,
                     CameraTopology.deleted_at.is_(None)
                 )
-                if factory_id:
+                if factory_id is not None:
                     query = query.filter(CameraTopology.factory_id == factory_id)
                 return [t.to_dict() for t in query.all()]
         else:
-            return list(self._camera_topology.values())
+            scope = self._memory_factory()
+            if factory_id is not None and factory_id != scope:
+                return []
+            return [row for (factory, _, _), row in self._camera_topology.items()
+                    if factory == scope]
 
     # ==================== Scene Understanding ====================
 
@@ -451,12 +512,15 @@ class EfficiencyRepository:
         captured_at: datetime
     ) -> str:
         """Save scene understanding."""
+        scope = require_factory(tenant_ctx.get_factory_id())
+        require_factory(factory_id)
         scene_id = str(uuid.uuid4())
 
         if self._use_database:
             with self.get_session() as session:
                 # Mark previous as not current
                 session.query(CameraSceneUnderstanding).filter_by(
+                    factory_id=scope,
                     camera_id=camera_id,
                     is_current=True
                 ).update({"is_current": False})
@@ -477,7 +541,7 @@ class EfficiencyRepository:
                 )
                 session.add(understanding)
         else:
-            self._scene_understandings[camera_id] = {
+            self._scene_understandings[scope, camera_id] = {
                 "scene_id": scene_id,
                 "camera_id": camera_id,
                 "factory_id": factory_id,
@@ -496,13 +560,15 @@ class EfficiencyRepository:
         """Get current scene understanding for camera."""
         if self._use_database:
             with self.get_session() as session:
+                scope = require_factory(tenant_ctx.get_factory_id())
                 record = session.query(CameraSceneUnderstanding).filter_by(
+                    factory_id=scope,
                     camera_id=camera_id,
                     is_current=True
                 ).first()
                 return record.to_dict() if record else None
         else:
-            return self._scene_understandings.get(camera_id)
+            return self._scene_understandings.get((self._memory_factory(), camera_id))
 
     def save_scene_change(
         self,
@@ -517,6 +583,8 @@ class EfficiencyRepository:
         detected_at: datetime
     ) -> str:
         """Save scene change detection result."""
+        scope = require_factory(tenant_ctx.get_factory_id())
+        require_factory(factory_id)
         change_id = str(uuid.uuid4())
 
         if self._use_database:
@@ -535,9 +603,7 @@ class EfficiencyRepository:
                 )
                 session.add(change)
         else:
-            if camera_id not in self._change_history:
-                self._change_history[camera_id] = []
-            self._change_history[camera_id].append({
+            self._change_history.setdefault((scope, camera_id), []).append({
                 "change_id": change_id,
                 "camera_id": camera_id,
                 "factory_id": factory_id,
@@ -562,13 +628,16 @@ class EfficiencyRepository:
         """Get scene change history for camera."""
         if self._use_database:
             with self.get_session() as session:
-                query = session.query(SceneChangeHistory).filter_by(camera_id=camera_id)
+                scope = require_factory(tenant_ctx.get_factory_id())
+                query = session.query(SceneChangeHistory).filter_by(
+                    factory_id=scope, camera_id=camera_id
+                )
                 if only_applied is not None:
                     query = query.filter_by(applied=only_applied)
                 query = query.order_by(SceneChangeHistory.detected_at.desc()).limit(limit)
                 return [c.to_dict() for c in query.all()]
         else:
-            changes = self._change_history.get(camera_id, [])
+            changes = self._change_history.get((self._memory_factory(), camera_id), [])
             if only_applied is not None:
                 changes = [c for c in changes if c.get("applied") == only_applied]
             return sorted(changes, key=lambda c: c.get("detected_at", datetime.min), reverse=True)[:limit]
@@ -588,10 +657,13 @@ class EfficiencyRepository:
         skipped: bool = False
     ):
         """Save API cost record."""
+        scope = require_factory(tenant_ctx.get_factory_id())
+        if factory_id is not None:
+            require_factory(factory_id)
         if self._use_database:
             with self.get_session() as session:
                 record = EfficiencyCostRecord(
-                    factory_id=factory_id,
+                    factory_id=scope,
                     model_name=model_name,
                     analysis_type=analysis_type,
                     camera_id=camera_id,
@@ -610,7 +682,7 @@ class EfficiencyRepository:
                 "output_tokens": output_tokens,
                 "total_tokens": input_tokens + output_tokens,
                 "cost_rmb": cost_rmb,
-                "factory_id": factory_id,
+                "factory_id": scope,
                 "analysis_type": analysis_type,
                 "camera_id": camera_id,
                 "optimization_mode": optimization_mode,
@@ -624,10 +696,12 @@ class EfficiencyRepository:
 
         if self._use_database:
             with self.get_session() as session:
+                scope = tenant_ctx.get_factory_id()
                 query = session.query(EfficiencyCostRecord).filter(
+                    EfficiencyCostRecord.factory_id == scope,
                     EfficiencyCostRecord.recorded_at >= cutoff
                 )
-                if factory_id:
+                if factory_id is not None:
                     query = query.filter(EfficiencyCostRecord.factory_id == factory_id)
 
                 records = query.all()
@@ -644,7 +718,13 @@ class EfficiencyRepository:
                     "database_enabled": True
                 }
         else:
-            records = [r for r in self._cost_records if r.get("recorded_at", datetime.min) >= cutoff]
+            scope = self._memory_factory()
+            records = [
+                r for r in self._cost_records
+                if r.get("factory_id") == scope
+                and (factory_id is None or factory_id == scope)
+                and r.get("recorded_at", datetime.min) >= cutoff
+            ]
             return {
                 "total_calls": len(records),
                 "total_tokens": sum(r.get("total_tokens", 0) for r in records),

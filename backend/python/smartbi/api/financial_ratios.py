@@ -15,22 +15,12 @@ from typing import Optional
 
 from fastapi import APIRouter, Query, Request
 from common.tenant_identity import scoped_factory
+from smartbi.database.factory_scope import bind_report, report_connection as _get_db_connection
 from fastapi.responses import JSONResponse
 from smartbi.services.dashboard_price_projection import price_projected_route
 
 router = APIRouter(route_class=price_projected_route())
 logger = logging.getLogger(__name__)
-
-
-def _get_db_connection():
-    """Get database connection from smartbi config."""
-    try:
-        from smartbi.database.connection import get_connection, is_postgres_enabled
-        if is_postgres_enabled():
-            return get_connection()
-    except Exception as e:
-        logger.warning(f"DB connection failed: {e}")
-    return None
 
 
 def _safe_ratio(
@@ -88,7 +78,11 @@ async def get_financial_ratios(
                 content={"success": False, "data": None, "message": "财务数据库不可用，未生成财务比率"},
             )
 
-        result = _compute_ratios_from_db(conn, factory_id, start_date, end_date)
+        try:
+            result = _compute_ratios_from_db(conn, factory_id, start_date, end_date)
+        finally:
+            if hasattr(conn, "close"):
+                conn.close()
         if result is None:
             return JSONResponse(
                 status_code=422,
@@ -112,6 +106,7 @@ def _compute_ratios_from_db(conn, factory_id: str, start_date: Optional[str], en
     cursor = None
     try:
         cursor = conn.cursor()
+        bind_report(cursor, factory_id)
         query = """
         SELECT
             SUM(CASE WHEN record_type = 'REVENUE' THEN actual_amount END) as revenue,
