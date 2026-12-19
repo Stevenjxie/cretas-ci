@@ -2967,22 +2967,25 @@ public class SseStreamingService {
 
     private void streamTimeout(SseEmitter emitter, String sessionId, long startedAt) {
         StreamLifecycle lifecycle = streamLifecycles.get(emitter);
-        // A heartbeat may be stuck in servlet I/O while holding the event monitor.
-        // Never queue another write behind it before cancelling the upstream read.
-        if (!lifecycle.heartbeatWrite.tryLock()) {
+        if (lifecycle.closed()) return;
+        // Cancel the upstream read before waiting for an in-flight heartbeat.
+        // The heartbeat still owns the event monitor until its write succeeds or disconnects.
+        boolean acquired = lifecycle.heartbeatWrite.tryLock();
+        if (!acquired) {
             lifecycle.cancellation.cancel();
-            return;
         }
         try {
-            sendTimeoutResponse(emitter, sessionId, startedAt, lifecycle);
+            sendTimeoutResponse(emitter, sessionId, startedAt, lifecycle, acquired);
         } finally {
-            lifecycle.heartbeatWrite.unlock();
+            if (acquired) lifecycle.heartbeatWrite.unlock();
         }
     }
 
-    private void sendTimeoutResponse(SseEmitter emitter, String sessionId, long startedAt, StreamLifecycle lifecycle) {
+    private void sendTimeoutResponse(SseEmitter emitter, String sessionId, long startedAt,
+                                     StreamLifecycle lifecycle, boolean acquiredHeartbeatLock) {
         synchronized (lifecycle) {
-            if (lifecycle.closed()) return;
+            if (lifecycle.terminalFinished || lifecycle.timeoutDelivery.isCancelled()) return;
+            if (acquiredHeartbeatLock && lifecycle.cancellation.isCancelled()) return;
             // Stop the worker before any servlet I/O. Only this writer may finish the timed-out stream.
             lifecycle.cancellation.cancel();
             String language = RequestLocaleContext.currentLanguage();
@@ -3021,7 +3024,7 @@ public class SseStreamingService {
                 try {
                     emitter.send(SseEmitter.event().comment("keepalive"));
                 } catch (IOException | IllegalStateException disconnected) {
-                    lifecycle.cancellation.cancel();
+                    lifecycle.disconnect();
                 } finally {
                     lifecycle.heartbeatWrite.unlock();
                 }

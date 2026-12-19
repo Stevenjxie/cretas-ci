@@ -217,9 +217,12 @@ public class UploadAnalysisEntryStreamContractTest {
                         assertThat(writeFailed.get()).isEqualTo("heartbeat".equals(signal));
                         assertThat(breaker.getMetrics()).containsEntry("totalFailures", 0L);
                         String wire = initial.getResponse().getContentAsString(StandardCharsets.UTF_8);
-                        if ("timeout".equals(signal) || "blockedTimeout".equals(signal)) {
+                        if ("timeout".equals(signal) || "blockedTimeout".equals(signal) || "blockedHeartbeat".equals(signal)) {
                             assertThat(wire).containsOnlyOnce("event:result").containsOnlyOnce("event:complete")
-                                    .contains("超时");
+                                    .containsSubsequence("event:result", "超时", "event:complete");
+                            if ("blockedHeartbeat".equals(signal)) {
+                                assertThat(wire).containsSubsequence(":keepalive", "event:result");
+                            }
                         } else {
                             assertThat(wire).doesNotContain("event:result", "event:complete");
                         }
