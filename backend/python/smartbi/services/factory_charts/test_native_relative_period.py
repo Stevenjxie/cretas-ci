@@ -958,6 +958,20 @@ async def test_current_stock_subtype_routes_to_only_that_balance(topic, label):
         assert all(not fact["candidateId"] for fact in stock["facts"])
 
 
+async def test_finished_current_stock_word_order_preserves_source_and_context():
+    result = await ask("成品当前库存", role="viewer")
+    assert result["question"] == "成品当前库存"
+    assert {(f["label"], f["value"], f["unit"]) for f in result["facts"]} == {
+        ("成品库存", "123", "袋"), ("成品库存", "456", "盒")}
+    assert all(f["candidateId"] for f in result["facts"])
+    follow = await ask("半成品当前库存？", role="viewer", contextId=result["contextId"])
+    assert [(f["label"], f["value"]) for f in follow["facts"]] == [("半成品库存", "52")]
+    history = await ask("上周成品当前库存")
+    assert not history["facts"]
+    change = await ask("成品当前库存变化")
+    assert not change["facts"] and "系统没有保存按日库存" in change["answer"]
+
+
 async def test_current_material_balances_keep_negative_and_zero_units(monkeypatch):
     original = sources.load
 
@@ -1027,6 +1041,58 @@ async def test_current_finished_goods_reports_signed_balances_and_missing_quanti
     scoped_b = await ask("现在成品库存多少", analysisSubject=subject_b)
     assert scoped_b["analysisSubject"] and scoped_b["limitations"] == []
     assert {fact["unit"] for fact in scoped_b["facts"]} == {"箱"}
+
+    rows[:] = [rows[2]]
+    missing = await ask("成品当前库存")
+    assert "1 个成品批次数量缺失" in missing["answer"]
+    assert missing["status"] == "unavailable" and not missing["facts"]
+
+
+async def test_wip_followup_drills_from_balance_to_available_batches(monkeypatch):
+    from .test_operational_sources import FakePool
+
+    async def get_pool():
+        return FakePool({
+            "sales_order_items i": [], "smart_bi_department_data": [],
+            "production_reports pr": [], "semi_finished_inventory_transactions tx": [],
+            "semi_finished_inventory sfi": [
+                {"工序批次号": "WIP-A", "可用量": 17, "单位": "kg", "状态": "AVAILABLE"},
+                {"工序批次号": "WIP-B", "可用量": 35, "单位": "kg", "状态": "AVAILABLE"},
+                {"工序批次号": "WIP-C", "可用量": 0, "单位": "kg", "状态": "AVAILABLE"},
+                {"工序批次号": "WIP-D", "可用量": 321, "单位": "kg", "状态": "RETURNED"},
+            ],
+        }, [])
+
+    original_load = sources.load
+
+    async def without_placeholder_wip(*args, **kwargs):
+        datasets, errors, gaps = await original_load(*args, **kwargs)
+        return [ds for ds in datasets if not ds.source.startswith("wip-inventory ·")], errors, gaps
+
+    monkeypatch.setattr(sources, "load", without_placeholder_wip)
+    monkeypatch.setattr(operational_sources.config, "get_cretas_pool", get_pool)
+    monkeypatch.setattr(operational_sources, "load", STOCK_LOADERS[operational_sources])
+    first = await ask("成品当前库存", role="viewer")
+    assert {fact["label"] for fact in first["facts"]} == {"成品库存"}
+    follow = await ask("半成品当前库存？", role="viewer", contextId=first["contextId"])
+    fact, = follow["facts"]
+    assert (fact["label"], fact["value"], fact["unit"]) == ("半成品库存", "52", "kg")
+    assert fact["candidateId"]
+    charts = {chart["id"]: chart for chart in follow["recommendations"]}
+    chart = charts[fact["candidateId"]]
+    assert chart["id"].startswith(native_period.QUANTITY_CHART_PREFIXES["wip-inventory"])
+    assert chart["unit"] == fact["unit"]
+    assert chart["detailContext"]["drilldown"] is True
+    async with AsyncClient(transport=ASGITransport(app=app_for(role="viewer")), base_url="http://test") as client:
+        detail = await client.post("/factory-details", json={"context_id": chart["detailContext"]["id"]})
+    assert detail.status_code == 200, detail.text
+    rows = detail.json()["data"]["rows"]
+    assert sorted((row["工序批次号"], row["可用量"], row["单位"], row["状态"]) for row in rows) == [
+        ("WIP-A", 17, "kg", "AVAILABLE"),
+        ("WIP-B", 35, "kg", "AVAILABLE"),
+        ("WIP-C", 0, "kg", "AVAILABLE"),
+    ]
+    assert sum(row["可用量"] for row in rows) == int(fact["value"])
 
 
 async def test_mixed_stock_facts_link_only_to_same_unit_details():
