@@ -134,7 +134,7 @@ jobs:
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7]
     # 2026-11-14: 正常一片 ≤16 分钟; 卡死会拖到平台 55 分钟取消。30 分钟必然是异常。
-    # 2026-11-29: 35 = 下面 step 在自建机上的 30 分钟 + 签出/装 JDK/收尾; 托管机仍由 step 22 分钟先拦。
+    # 2026-11-29: 35 = 下面 step 在自建机上的 30 分钟 + 签出/装 JDK/收尾; 托管机由 step 28 分钟先拦 (2026-12-17 前是 22)。
     timeout-minutes: 35
     # GitHub-hosted (public repo: 4 vCPU / 16 GB): one shared surefire fork (Maven default) at 6g (2026-11-19: 10g→6g, 上下文缓存上限 8, 见 step 内根因)。
     # 下面 2026-11-14 那段是降到 10g 时的历史记录。
@@ -254,8 +254,9 @@ jobs:
       # 2) 这里的 step 超时是第二道: 正常一片 ≤16 分钟 (含编译/下依赖), 25 分钟必然是卡死。
       # 2026-11-29 (备用仓库 #2884): mini 上 4 片并发 + 同机 llama-server 占约 3 核时, 两片 0 失败跑到 22 分钟被掐
       #   (同头前一轮 9-17 分钟)。自建机放宽到 30 分钟; 卡死仍由 fork 内 7 分钟看门狗先拦。托管机不变。
+      # 2026-12-17: 托管机 22 → 28。12-16 有 18/307 片跑到 21 分钟以上, r406/r550 测试已成功 (r550 日志 BUILD SUCCESS) 仍被掐。
       - name: Compile all Java tests and run high-signal gates
-        timeout-minutes: ${{ runner.environment == 'github-hosted' && 22 || 30 }}
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 28 || 30 }}
         working-directory: backend/java/cretas-api
         env:
           MAVEN_OPTS: -Xmx2g
