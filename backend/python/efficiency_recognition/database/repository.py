@@ -9,7 +9,7 @@ import os
 import uuid
 import logging
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Tuple
 from contextlib import contextmanager
 from urllib.parse import quote
 
@@ -84,9 +84,9 @@ class EfficiencyRepository:
             # In-memory fallback
             self._tracking_records: Dict[str, Dict] = {}
             self._trajectories: Dict[str, List[Dict]] = {}
-            self._camera_topology: Dict[str, Dict] = {}
-            self._scene_understandings: Dict[str, Dict] = {}
-            self._change_history: Dict[str, List[Dict]] = {}
+            self._camera_topology: Dict[Tuple[str, str, str], Dict] = {}
+            self._scene_understandings: Dict[Tuple[str, str], Dict] = {}
+            self._change_history: Dict[Tuple[str, str], List[Dict]] = {}
             self._cost_records: List[Dict] = []
 
     def _get_database_url(self) -> Optional[str]:
@@ -428,6 +428,11 @@ class EfficiencyRepository:
 
     # ==================== Camera Topology ====================
 
+    @staticmethod
+    def _memory_factory():
+        # Non-tracking operations have the same scope as get_session().
+        return require_factory(tenant_ctx.get_factory_id())
+
     def save_camera_topology(
         self,
         factory_id: str,
@@ -437,7 +442,6 @@ class EfficiencyRepository:
         direction: str = "BIDIRECTIONAL"
     ):
         """Save camera topology relationship."""
-        key = f"{camera_a_id}_{camera_b_id}"
 
         if self._use_database:
             with self.get_session() as session:
@@ -462,7 +466,9 @@ class EfficiencyRepository:
                     )
                     session.add(topology)
         else:
-            self._camera_topology[key] = {
+            scope = self._memory_factory()
+            require_factory(factory_id)
+            self._camera_topology[scope, camera_a_id, camera_b_id] = {
                 "camera_a_id": camera_a_id,
                 "camera_b_id": camera_b_id,
                 "transition_time_seconds": transition_time_seconds,
@@ -480,7 +486,11 @@ class EfficiencyRepository:
                     query = query.filter(CameraTopology.factory_id == factory_id)
                 return [t.to_dict() for t in query.all()]
         else:
-            return list(self._camera_topology.values())
+            scope = self._memory_factory()
+            if factory_id is not None and factory_id != scope:
+                return []
+            return [row for (factory, _, _), row in self._camera_topology.items()
+                    if factory == scope]
 
     # ==================== Scene Understanding ====================
 
@@ -523,7 +533,9 @@ class EfficiencyRepository:
                 )
                 session.add(understanding)
         else:
-            self._scene_understandings[camera_id] = {
+            scope = self._memory_factory()
+            require_factory(factory_id)
+            self._scene_understandings[scope, camera_id] = {
                 "scene_id": scene_id,
                 "camera_id": camera_id,
                 "factory_id": factory_id,
@@ -548,7 +560,7 @@ class EfficiencyRepository:
                 ).first()
                 return record.to_dict() if record else None
         else:
-            return self._scene_understandings.get(camera_id)
+            return self._scene_understandings.get((self._memory_factory(), camera_id))
 
     def save_scene_change(
         self,
@@ -581,9 +593,9 @@ class EfficiencyRepository:
                 )
                 session.add(change)
         else:
-            if camera_id not in self._change_history:
-                self._change_history[camera_id] = []
-            self._change_history[camera_id].append({
+            scope = self._memory_factory()
+            require_factory(factory_id)
+            self._change_history.setdefault((scope, camera_id), []).append({
                 "change_id": change_id,
                 "camera_id": camera_id,
                 "factory_id": factory_id,
@@ -614,7 +626,7 @@ class EfficiencyRepository:
                 query = query.order_by(SceneChangeHistory.detected_at.desc()).limit(limit)
                 return [c.to_dict() for c in query.all()]
         else:
-            changes = self._change_history.get(camera_id, [])
+            changes = self._change_history.get((self._memory_factory(), camera_id), [])
             if only_applied is not None:
                 changes = [c for c in changes if c.get("applied") == only_applied]
             return sorted(changes, key=lambda c: c.get("detected_at", datetime.min), reverse=True)[:limit]
@@ -650,13 +662,16 @@ class EfficiencyRepository:
                 )
                 session.add(record)
         else:
+            scope = self._memory_factory()
+            if factory_id is not None:
+                require_factory(factory_id)
             self._cost_records.append({
                 "model_name": model_name,
                 "input_tokens": input_tokens,
                 "output_tokens": output_tokens,
                 "total_tokens": input_tokens + output_tokens,
                 "cost_rmb": cost_rmb,
-                "factory_id": factory_id,
+                "factory_id": scope,
                 "analysis_type": analysis_type,
                 "camera_id": camera_id,
                 "optimization_mode": optimization_mode,
@@ -690,7 +705,13 @@ class EfficiencyRepository:
                     "database_enabled": True
                 }
         else:
-            records = [r for r in self._cost_records if r.get("recorded_at", datetime.min) >= cutoff]
+            scope = self._memory_factory()
+            records = [
+                r for r in self._cost_records
+                if r.get("factory_id") == scope
+                and (factory_id is None or factory_id == scope)
+                and r.get("recorded_at", datetime.min) >= cutoff
+            ]
             return {
                 "total_calls": len(records),
                 "total_tokens": sum(r.get("total_tokens", 0) for r in records),

@@ -22,6 +22,72 @@ def repo():
     return obj
 
 
+@pytest.fixture
+def memory_repo(repo):
+    repo._use_database = False
+    repo._camera_topology = {}
+    repo._scene_understandings = {}
+    repo._change_history = {}
+    repo._cost_records = []
+    return repo
+
+
+def save_camera_data(repo, factory, value):
+    now = datetime.utcnow()
+    repo.save_camera_topology(factory, "cam", "next", value)
+    repo.save_scene_understanding("cam", factory, factory, [], [], [], "", 1, now)
+    repo.save_scene_change("cam", factory, factory, {}, "", "low", [], 1, now)
+    repo.save_cost_record("model", value, 0, 1, factory)
+
+
+@pytest.mark.parametrize("method,args", [
+    ("get_camera_topology", ()),
+    ("get_current_scene_understanding", ("cam",)),
+    ("get_scene_change_history", ("cam",)),
+    ("get_cost_summary", ()),
+    ("save_camera_topology", ("B", "cam", "next")),
+    ("save_scene_understanding", ("cam", "B", "", [], [], [], "", 1, datetime.utcnow())),
+    ("save_scene_change", ("cam", "B", "", {}, "", "low", [], 1, datetime.utcnow())),
+    ("save_cost_record", ("model", 1, 0, 1, "B")),
+])
+def test_memory_non_tracking_requires_factory(memory_repo, method, args):
+    from smartbi.database.factory_scope import tracking_sync_maintenance
+
+    token = ctx.set_factory_id("A")
+    try:
+        save_camera_data(memory_repo, "A", 10)
+        if method.startswith("save_"):
+            with pytest.raises(ctx.TenantContextMissingError):
+                getattr(memory_repo, method)(*args)
+    finally:
+        ctx.reset_factory_id(token)
+    with pytest.raises(ctx.TenantContextMissingError):
+        getattr(memory_repo, method)(*args)
+    with tracking_sync_maintenance(), pytest.raises(ctx.TenantContextMissingError):
+        getattr(memory_repo, method)(*args)
+
+
+def test_memory_shared_camera_isolation(memory_repo):
+    for factory, value in (("A", 10), ("B", 20)):
+        token = ctx.set_factory_id(factory)
+        try:
+            save_camera_data(memory_repo, factory, value)
+        finally:
+            ctx.reset_factory_id(token)
+    token = ctx.set_factory_id("A")
+    try:
+        assert [t["transition_time_seconds"] for t in memory_repo.get_camera_topology()] == [10]
+        assert memory_repo.get_camera_topology("B") == []
+        assert memory_repo.get_current_scene_understanding("cam")["scene_description"] == "A"
+        assert [c["change_summary"] for c in memory_repo.get_scene_change_history("cam")] == ["A"]
+        assert memory_repo.get_cost_summary()["total_tokens"] == 10
+        assert memory_repo.get_cost_summary(factory_id="B")["total_calls"] == 0
+        memory_repo.save_cost_record("model", 3, 0, 1)
+        assert memory_repo.get_cost_summary(factory_id="A")["total_tokens"] == 13
+    finally:
+        ctx.reset_factory_id(token)
+
+
 def test_memory_tracking_scope(repo):
     from smartbi.database.factory_scope import tracking_sync_maintenance
 
