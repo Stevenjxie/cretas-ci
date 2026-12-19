@@ -35,9 +35,9 @@ const UPPER_CODE = /\b[A-Z][A-Z_]{3,}\b/g;
 export function sanitizeFactoryAiText(input: string): string {
   if (!input) return '';
   let text = input.replace(SNAKE_IDENTIFIER, (m) => FIELD_LABELS[m.toLowerCase()] ?? '');
-  // 仅用实际匹配到的分段编号判断数字，双连字符后的数字不属于前一个编号。
+  // 只看当前编号，末尾的纯数字段也可能是状态码后缀，不能单凭它保留英文。
   text = text.replace(CODE_TOKEN, token =>
-    /\d/.test(token) ? token : token.replace(UPPER_CODE, ''));
+    /\d/.test(token.replace(/-\d+$/, '')) ? token : token.replace(UPPER_CODE, ''));
   // 同一个中文标签连写 (indicator_code、indicator_codes → 指标、指标) 只留一个
   text = text.replace(/([一-鿿]{1,8})(?:[、，,]\s*\1)+(?![一-鿿])/g, '$1');
   text = text

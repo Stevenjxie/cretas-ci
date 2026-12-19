@@ -34,6 +34,11 @@ describe('sanitizeFactoryAiText (对话标准 V3)', () => {
       .toBe('批次 QA-SWEEP1210-NO-RECALL-76219');
     expect(sanitizeFactoryAiText('状态 DEMO 已结束')).toBe('状态 已结束');
   });
+  it('仅末尾附数字的状态码仍清洗英文，保留数字和同句批号', () => {
+    expect(sanitizeFactoryAiText('状态 FAILED-500')).toBe('状态 -500');
+    expect(sanitizeFactoryAiText('批次 DEMO-20261105-PB-024 状态 SERVER-ERROR-503'))
+      .toBe('批次 DEMO-20261105-PB-024 状态 --503');
+  });
   it('双连字符后的数字不能让前面的英文状态码保留下来', () => {
     expect(sanitizeFactoryAiText('状态 FAILED-ERROR--1')).toBe('状态 ---1');
   });
