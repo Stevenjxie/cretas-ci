@@ -11,7 +11,7 @@ from fractions import Fraction
 import pandas as pd
 
 from smartbi.services.llm_guard import _MONEY_CLAIM
-from smartbi.services.row_level_qa import MONTH_SCOPE_COL, ExecResult, _date_column, _to_num, append_program_correction
+from smartbi.services.row_level_qa import MONTH_SCOPE_COL, ExecResult, _date_column, _to_num
 
 
 ANSWER_RULES = (
@@ -127,13 +127,10 @@ _ROLLUP = re.compile(rf"(?P<n>{_NUMBER})\s*\**\s*(?P<unit>kg|公斤|吨|分钟|�
                      r"(?:minutes?|hours?|euros?|tonnes?|chilogrammi|minuti|ore)\b)", re.I)
 _TEXT = {
     "zh-CN": ("源表没有该指标的阈值，以上只描述范围与极值。",
-              "分组数量、占比或合计已按源表核对更正。",
               "源表缺少可绘制所问指标的数据，本次未出图。", "作业人数"),
     "en-US": ("The source has no threshold for this metric. The answer describes only its range and extremes.",
-              "Group counts, shares, or totals were corrected using the source.",
               "The requested metric cannot be charted from the available source columns.", "staff count"),
     "it-IT": ("La fonte non indica soglie per questa metrica. La risposta descrive solo l'intervallo e gli estremi.",
-              "I conteggi, le quote o i totali sono stati corretti in base alla fonte.",
               "Le colonne disponibili non consentono di tracciare la metrica richiesta.", "numero di addetti"),
 }
 _UNCONFIRMED_VERDICT = {
@@ -893,7 +890,7 @@ def reconcile_free_answer(answer: str, frame: pd.DataFrame, locale: str, *,
                           query: str = "", result: ExecResult | None = None,
                           missing_chart: bool = False, full_source: bool = False,
                           include_notes: bool = True, field_meta=None) -> tuple[str, bool]:
-    threshold_note, group_note, chart_note, staff = _TEXT[locale]
+    threshold_note, chart_note, staff = _TEXT[locale]
     factory = any(_FACTORY.search(str(name).replace("_", " ")) for name in frame)
     use_staff_term = factory and not any(_TRAFFIC.search(str(name)) for name in frame)
     deadline_values = list(_source_values(frame, _DEADLINE_FIELD))
@@ -909,7 +906,7 @@ def reconcile_free_answer(answer: str, frame: pd.DataFrame, locale: str, *,
     share_window = (_verified_query_window(frame, field_meta, query, result, full_source)
                     if _VAGUE_SHARE.search(answer) else None)
     parts = []
-    needs_threshold_note = corrected_group = corrected_total = in_advice = deadline_section = advice_section = False
+    needs_threshold_note = in_advice = deadline_section = advice_section = False
     retained_verdict = removed_deadline_item = False
     for line in answer.splitlines(keepends=True):
         if line.lstrip().startswith("#"):
@@ -943,13 +940,10 @@ def reconcile_free_answer(answer: str, frame: pd.DataFrame, locale: str, *,
                 parts.append(_DAILY_CORRECTION[locale] + (" " if sentence.endswith(" ") else ""))
                 continue
             sentence = _rewrite_vague_share(sentence, result, locale, share_window)
-            corrected = _correct_explicit_count_total(sentence, result, query)
-            corrected_total |= corrected != sentence
-            sentence = corrected
+            # Verified values replace the claims in place, including in the final response.
+            sentence = _correct_explicit_count_total(sentence, result, query)
             if audit is not None:
-                checked = audit.rewrite(sentence)
-                corrected_group |= checked != sentence
-                sentence = checked
+                sentence = audit.rewrite(sentence)
             if screening is not None:
                 sentence = screening.rewrite(sentence)
             if judgment is not None:
@@ -967,12 +961,6 @@ def reconcile_free_answer(answer: str, frame: pd.DataFrame, locale: str, *,
         threshold_note = _UNCONFIRMED_VERDICT[locale]
     if needs_threshold_note and threshold_note not in cleaned:
         cleaned = f"{cleaned.rstrip()}\n\n{threshold_note}".lstrip()
-    if corrected_group:
-        cleaned = append_program_correction(cleaned, group_note, locale)
-    elif corrected_total:
-        notice = {"zh-CN": "合计已按源表重新计算。", "en-US": "The total was recalculated from the source.",
-                  "it-IT": "Il totale è stato ricalcolato usando i dati della fonte."}[locale]
-        cleaned = append_program_correction(cleaned, notice, locale)
     if missing_chart:
         cleaned = f"{cleaned.rstrip()}\n\n{chart_note}".lstrip()
     return cleaned, cleaned != answer
