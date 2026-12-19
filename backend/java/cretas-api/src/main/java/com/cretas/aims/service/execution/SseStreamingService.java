@@ -137,7 +137,10 @@ public class SseStreamingService {
     private static final class StreamLifecycle {
         private final F006BossQuestionClient.Cancellation cancellation;
         private volatile boolean disconnected;
-        private boolean terminalStarted;
+        // The worker may consume lastStreamedResult for tracing before timeout acquires this lock.
+        private IntentExecuteResponse deliveredResult;
+        private boolean writingTimeout;
+        private boolean emitterCompleted;
         private volatile boolean terminalFinished;
 
         private StreamLifecycle(F006BossQuestionClient.Cancellation cancellation) {
@@ -2970,29 +2973,30 @@ public class SseStreamingService {
         // The writer keeps the monitor until delivery succeeds or the peer disconnects.
         lifecycle.cancellation.cancel();
         synchronized (lifecycle) {
-            if (lifecycle.terminalFinished || lifecycle.disconnected) return;
+            if (lifecycle.terminalFinished || lifecycle.disconnected || lifecycle.emitterCompleted) return;
             String language = RequestLocaleContext.currentLanguage();
             AiDecisionTrace.current().timeout();
             String guidance = AiOutputLanguage.foreign(language) ? AiOutputLanguage.unavailable(language)
                     : "AI 响应超时，暂时无法完成查询。请缩小查询范围、指定日期或指标后重试。";
-            IntentExecuteResponse result = lifecycle.terminalStarted ? lastStreamedResult.get(emitter) : null;
+            IntentExecuteResponse result = lifecycle.deliveredResult;
+            lifecycle.writingTimeout = true;
             try {
                 if (result == null) {
                     result = IntentExecuteResponse.builder().intentRecognized(false).status("FAILED").sessionId(sessionId)
                             .message(guidance).formattedText(guidance).executedAt(LocalDateTime.now()).build();
-                    writeSseEvent(emitter, "result", result, lifecycle);
-                    lifecycle.terminalStarted = true;
+                    sendSseEvent(emitter, "result", result);
                 }
                 Map<String, Object> complete = new LinkedHashMap<>();
                 complete.put("status", result.getStatus() == null ? "COMPLETED" : result.getStatus());
                 if (result.getSessionId() != null) complete.put("sessionId", result.getSessionId());
                 complete.put("fullContent", result.getFormattedText() == null ? result.getMessage() : result.getFormattedText());
                 complete.put("totalLatencyMs", System.currentTimeMillis() - startedAt);
-                writeSseEvent(emitter, "complete", complete, lifecycle);
-                lifecycle.terminalFinished = true;
+                sendSseEvent(emitter, "complete", complete);
                 if (!lifecycle.disconnected) completeStream(emitter);
             } catch (IOException | IllegalStateException disconnected) {
                 log.debug("SSE timeout response could not be delivered: {}", disconnected.getMessage());
+            } finally {
+                lifecycle.writingTimeout = false;
             }
         }
     }
@@ -3146,11 +3150,15 @@ public class SseStreamingService {
             return;
         }
         synchronized (lifecycle) {
-            if (lifecycle.closed()) return;
+            // Only the timeout callback holding this monitor may write after upstream cancellation.
+            if (lifecycle.disconnected || lifecycle.emitterCompleted || lifecycle.terminalFinished
+                    || (lifecycle.cancellation.isCancelled() && !lifecycle.writingTimeout)) return;
             boolean terminalEnd = "complete".equals(eventName) || "error".equals(eventName);
             writeSseEvent(emitter, eventName, data, lifecycle);
-            if (terminalEnd || "result".equals(eventName)) lifecycle.terminalStarted = true;
-            if (terminalEnd) lifecycle.terminalFinished = true;
+            if (terminalEnd) {
+                lifecycle.terminalFinished = true;
+                lifecycle.deliveredResult = null;
+            }
         }
     }
 
@@ -3189,6 +3197,21 @@ public class SseStreamingService {
      * 先把名字闸扣住的 token 结尾放出去 (r3 P3, 否则最后几个字会丢)。发过终止事件的流这里已经没有扣住的字。
      */
     void completeStream(SseEmitter emitter) {
+        StreamLifecycle lifecycle = streamLifecycles.get(emitter);
+        if (lifecycle == null) {
+            finishEmitter(emitter);
+            return;
+        }
+        synchronized (lifecycle) {
+            if (lifecycle.emitterCompleted || lifecycle.disconnected) return;
+            // A cancelled worker must leave the emitter open for the pending timeout response.
+            if (lifecycle.cancellation.isCancelled() && !lifecycle.terminalFinished) return;
+            lifecycle.emitterCompleted = true;
+            finishEmitter(emitter);
+        }
+    }
+
+    private void finishEmitter(SseEmitter emitter) {
         ModelNameExitGate.Stream tokens = modelNameStreams.remove(emitter);
         if (tokens != null) {
             String tail = tokens.flush();
@@ -3221,6 +3244,7 @@ public class SseStreamingService {
             throw disconnected;
         }
         if ("result".equals(eventName) && data instanceof IntentExecuteResponse streamed) {
+            if (lifecycle != null) lifecycle.deliveredResult = streamed;
             lastStreamedResult.put(emitter, streamed); // read back once, when the streamed run ends
         } else if ("complete".equals(eventName) && data instanceof Map<?, ?> done
                 && done.get("status") instanceof String completeStatus) {

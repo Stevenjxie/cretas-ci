@@ -149,6 +149,46 @@ public class UploadAnalysisEntryStreamContractTest {
     }
 
     @Test
+    void timeoutDuringResultWriteCompletesDeliveredResultBeforeClosing() throws Exception {
+        var service = new Harness(false).service;
+        var emitter = mock(SseEmitter.class);
+        var cancellation = new com.cretas.aims.ai.client.F006BossQuestionClient.Cancellation();
+        Object lifecycle = ReflectionTestUtils.invokeMethod(service, "registerStreamLifecycle", emitter, cancellation);
+        var cancelled = new CountDownLatch(1);
+        var call = mock(okhttp3.Call.class);
+        doAnswer(inv -> { cancelled.countDown(); return null; }).when(call).cancel();
+        cancellation.attach(call);
+        var frames = new StringBuilder();
+        var timeout = new FutureTask<Void>(() -> {
+            ReflectionTestUtils.invokeMethod(service, "streamTimeout", emitter, "session", System.currentTimeMillis());
+            return null;
+        });
+        doAnswer(inv -> {
+            SseEmitter.SseEventBuilder frame = inv.getArgument(0);
+            String wire = frame.build().stream().map(part -> String.valueOf(part.getData()))
+                    .collect(java.util.stream.Collectors.joining());
+            if (wire.contains("event:result")) {
+                Thread.ofVirtual().start(timeout);
+                assertThat(cancelled.await(2, TimeUnit.SECONDS)).isTrue();
+            }
+            frames.append(wire);
+            return null;
+        }).when(emitter).send(any(SseEmitter.SseEventBuilder.class));
+        doAnswer(inv -> { frames.append("[closed]"); return null; }).when(emitter).complete();
+        // Force the worker to win every lock reacquisition, including trace cleanup.
+        synchronized (lifecycle) {
+            ReflectionTestUtils.invokeMethod(service, "streamTerminalResponse", emitter,
+                    IntentExecuteResponse.builder().status("COMPLETED").formattedText("delivered").build(),
+                    System.currentTimeMillis());
+            ((Map<?, ?>) ReflectionTestUtils.getField(service, "lastStreamedResult")).remove(emitter);
+        }
+        timeout.get(2, TimeUnit.SECONDS);
+        assertThat(frames.toString()).containsOnlyOnce("event:result").containsOnlyOnce("event:complete")
+                .containsOnlyOnce("[closed]").containsSubsequence("event:result", "event:complete",
+                        "fullContent", "delivered", "[closed]").doesNotContain("FAILED", "event:error");
+    }
+
+    @Test
     void uploadTransportCancelsAQuietUpstreamOnTimeoutAndDisconnect() throws Exception {
         for (String signal : List.of("blockedEvent", "blockedTimeout", "timeout", "error", "heartbeat", "blockedHeartbeat")) {
             try (var upstream = new MockWebServer()) {
