@@ -85,6 +85,11 @@ public interface ConversationService {
         return null;
     }
 
+    default String startClarificationChoice(String factoryId, Long userId, String originalInput,
+                                            List<CandidateInfo> options, String shownMessage, String priorSlotSessionId) {
+        return startClarificationChoice(factoryId, userId, originalInput, options, shownMessage);
+    }
+
     /**
      * 这句回复是不是在回答某个澄清选项会话。对上: 会话记为完成并返回「选中的意图 + 原话」, 调用方按
      * 「点了按钮」处理; 没对上 (用户换话了): 会话作废, 返回空。不是澄清选项会话 / 找不到 / 过期 → 空。
@@ -150,6 +155,9 @@ public interface ConversationService {
      * @return 是否成功
      */
     boolean cancelConversation(String factoryId, Long userId, String sessionId);
+
+    /** Close only the unfinished slot explicitly linked to a settled clarification. */
+    default void closeClarificationSlot(String factoryId, Long userId, String sessionId) { }
 
     /**
      * 获取活跃会话
@@ -240,6 +248,7 @@ public interface ConversationService {
         private String intentCode;
         private String originalInput;
         private List<String> candidateCodes;
+        private String priorSlotSessionId;
     }
 
     /**
