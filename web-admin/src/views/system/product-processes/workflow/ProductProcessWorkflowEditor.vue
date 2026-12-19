@@ -249,7 +249,7 @@
               v-for="issue in workflowBomSyncIssues"
               :key="[issue.code, issue.repairProductTypeId, issue.materialTypeId, issue.processNodeId, issue.field].join(':')"
             >
-              {{ issue.materialName && !issue.message.includes(issue.materialName) ? `${issue.materialName}：` : '' }}{{ issue.message }}
+              {{ bomIssueText(issue) }}
               <span v-if="issue.action">（{{ issue.action }}）</span>
               <el-button
                 v-if="canEdit && issue.code === 'BOM_SUBSTITUTE_CYCLE' && issue.repairProductTypeId && issue.processNodeId && issue.materialTypeId"
@@ -1347,6 +1347,7 @@ import {
 import {
   reconcileProcessPortQuantities,
   reconcileWorkflowUnits,
+  visibleWorkflowLabel,
   workflowReportingUnit,
   type WorkflowUnitContext,
   type WorkflowUnitIssue,
@@ -1459,6 +1460,12 @@ const workflowBomSyncPreflight = ref<WorkflowBomSyncPreflight | null>(null);
 // Rejection details from the shared AI compiler are part of the review surface;
 // dry-run must not drop them merely because it has no persistence side effect.
 const workflowAiRejectionWarnings = ref<string[]>([]);
+function bomIssueText(issue: WorkflowBomSyncIssue): string {
+  const name = visibleWorkflowLabel(issue.materialName);
+  return name && name !== issue.materialTypeId && !issue.message.includes(name)
+    ? `${name}：${issue.message}` : issue.message;
+}
+
 const workflowBomSyncIssues = computed(() => (
   workflowBomSyncBlockingIssues(workflowBomSyncPreflight.value, workflowText)
 ));
@@ -1766,7 +1773,9 @@ const bomVersionLines = computed<BomVersionLine[]>(() => {
     if (!line) {
       line = {
         productId: id,
-        productName: name,
+        productName: visibleWorkflowLabel(name)
+          || (id === props.productTypeId && visibleWorkflowLabel(props.productName))
+          || workflowText('production.workflow_apply.unnamed_material'),
         activeVersion: activeBomByProduct.value[id]?.version ?? null,
         draftVersion: null,
         activeIsEmpty: false,

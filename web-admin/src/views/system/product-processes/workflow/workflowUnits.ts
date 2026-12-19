@@ -31,9 +31,14 @@ export interface WorkflowUnitContext {
 
 const { t } = useT();
 
+export function visibleWorkflowLabel(value?: string | null): string {
+  const label = value?.trim() ?? '';
+  return label.includes('RMT_') || /[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/i.test(label) ? '' : label;
+}
+
 export function workflowMaterialName(material: MaterialNodeData): string {
-  const name = material.name?.trim();
-  return name && name !== material.skuId && !name.includes('RMT_')
+  const name = visibleWorkflowLabel(material.name);
+  return name && name !== material.skuId
     ? name : t('production.workflow_apply.unknown_material');
 }
 

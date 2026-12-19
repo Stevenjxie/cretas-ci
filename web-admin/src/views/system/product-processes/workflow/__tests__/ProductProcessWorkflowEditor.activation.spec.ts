@@ -1,5 +1,5 @@
 import { flushPromises, mount, shallowMount } from '@vue/test-utils';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElAlert, ElMessage, ElMessageBox } from 'element-plus';
 import { defineComponent, nextTick, type VNode } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n, loadLocaleModule } from '@/i18n';
@@ -164,6 +164,96 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
     code: 'PROCESS_CATEGORY_REQUIRED', nodeId: 'process', portId: null,
     messageKey: 'process_category', actionKey: 'process_category_action', parameters: { node: 'Cut' },
   };
+
+  it.each(['en-US', 'it-IT'] as const)('keeps empty conflicts actionable in %s', async (locale) => {
+    setExplicitLocale(locale);
+    const wrapper = mountEditor();
+    try {
+      await flushPromises();
+      const vm = wrapper.vm as unknown as { publishWorkflow: () => Promise<void> };
+      apiMocks.getWorkflowBomSyncPreflight.mockResolvedValue({
+        success: true, data: workflowBomPreflight('CONFLICT'),
+      });
+      await vm.publishWorkflow();
+      await flushPromises();
+      const alert = () => wrapper.get('[data-testid="workflow-bom-sync-preflight"]');
+      expect(alert().text()).toContain(locale === 'en-US' ? 'prevents automatic sync' : 'impedisce la sincronizzazione automatica');
+      expect(alert().text()).toContain(i18n.global.t('production.workflow_apply.preflight_resolution'));
+      expect(alert().text()).not.toMatch(/\p{Script=Han}|production\.workflow_/u);
+      expect(apiMocks.publishAndActivateProductProcessWorkflow).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+      setExplicitLocale();
+    }
+  });
+
+  it.each(['en-US', 'it-IT'] as const)('hides internal material IDs in %s', async (locale) => {
+    setExplicitLocale(locale);
+    const uuid = '640d37e7-a556-4ab5-9431-060dcb4bb7af';
+    const unknown = locale === 'en-US' ? 'Unknown material' : 'Materiale sconosciuto';
+    const node = shallowMount(WorkflowMaterialNode, {
+      props: { data: { name: 'Farina', skuId: uuid }, kind: 'RAW_MATERIAL', canWrite: false,
+        rawMaterialOptions: [], semiOptions: [], finishedOptions: [] },
+    });
+    try {
+      expect.soft(node.get('.identity-row strong').text()).toBe('Farina');
+      await node.setProps({ data: { name: uuid, skuId: 'RMT_internal', skuCode: 'RM-42' } });
+      expect.soft(node.get('.material-name').text()).toBe(unknown);
+      expect(node.get('.identity-row strong').text()).toBe('RM-42');
+    } finally {
+      node.unmount();
+      setExplicitLocale();
+    }
+  });
+
+  it.each(['en-US', 'it-IT'] as const)('renders conflict details without internal material labels in %s', async (locale) => {
+    setExplicitLocale(locale);
+    const wrapper = mountEditor();
+    try {
+      await flushPromises();
+      const message = locale === 'en-US' ? 'Incompatible units' : 'Unità incompatibili';
+      const issues = ['RMT_private', 'Farina'].map((materialName, index) => ({
+        code: 'BOM_WORKFLOW_UPGRADE_UNIT_INCOMPATIBLE', materialTypeId: 'RMT_' + index,
+        materialName, processNodeId: 'process', field: 'unit', message, action: null,
+      }));
+      apiMocks.getWorkflowBomSyncPreflight.mockResolvedValue({
+        success: true, data: workflowBomPreflight('CONFLICT', issues),
+      });
+      await (wrapper.vm as unknown as { publishWorkflow: () => Promise<void> }).publishWorkflow();
+      await flushPromises();
+      const rows = wrapper.findAll('[data-testid="workflow-bom-sync-preflight"] li');
+      expect(rows).toHaveLength(2);
+      expect(rows[0].text()).toContain(message);
+      expect(rows[0].text()).not.toContain('RMT_');
+      expect(rows[1].text()).toContain('Farina');
+      expect(apiMocks.publishAndActivateProductProcessWorkflow).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+      setExplicitLocale();
+    }
+  });
+
+  it.each(['en-US', 'it-IT'] as const)('uses the product name for missing BOM instead of a UUID in %s', async (locale) => {
+    setExplicitLocale(locale);
+    const uuid = '640d37e7-a556-4ab5-9431-060dcb4bb7af';
+    const graph = definition(uuid, 'DRAFT', 1, 43);
+    graph.nodes[2].data.name = uuid;
+    apiMocks.getProductProcessWorkflow.mockResolvedValue({ success: true, data: graph });
+    const get = apiMocks.get.getMockImplementation()!;
+    apiMocks.get.mockImplementation((url: string) => url.includes('/bom/recipes/by-product/')
+      ? Promise.resolve({ success: true, data: null }) : get(url));
+    const wrapper = mountEditor(uuid);
+    try {
+      await flushPromises();
+      const text = wrapper.get('[data-testid="workflow-version-status-toggle"]').text();
+      expect(text).toContain(locale === 'en-US' ? 'No BOM' : 'Distinta base assente');
+      expect(text).not.toContain(uuid);
+      expect(text).toContain('Product A');
+    } finally {
+      wrapper.unmount();
+      setExplicitLocale();
+    }
+  });
 
   it('renders missing BOM and completeness status in Italian', async () => {
     setExplicitLocale('it-IT');
@@ -856,12 +946,14 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
   // 不再有独立启用按钮, 该 UI 路径不存在。发布→启用的一步行为由上面第一个测试覆盖。
 });
 
-function mountEditor() {
+function mountEditor(productTypeId = 'PT-A') {
   return shallowMount(ProductProcessWorkflowEditor, {
-    global: { stubs: { WorkflowCompletenessBadge: false, WorkflowCompletenessList: false } },
+    global: {
+      stubs: { WorkflowCompletenessBadge: false, WorkflowCompletenessList: false, ElAlert },
+    },
     props: {
       factoryId: 'F006',
-      productTypeId: 'PT-A',
+      productTypeId,
       productName: 'Product A',
       canWrite: true,
     },
