@@ -206,9 +206,7 @@ def build_aliyun_intent_prompt(matcher, query: str, role: Optional[str],
     choices = [(str(r['intent_code']), intent_text(r)[:80]) for r in real]
     choices += [(NONE_KEY, SPECIAL_OPTIONS[0]['intent_name'] + '：' + SPECIAL_OPTIONS[0]['description']),
                 (CLARIFY_KEY, SPECIAL_OPTIONS[1]['intent_name'] + '：' + SPECIAL_OPTIONS[1]['description'])]
-    # 正文里的候选清单按原顺序 (与离线重放同形), 选项字典按固定打乱后的顺序
-    listed = options[:len(real)]
-    return _state_text(query, role, history, listed, notes), choices
+    return _state_text(query, role, history, real, notes), choices
 
 
 async def aliyun_intent(matcher, query: str, role: Optional[str], options: List[Dict[str, Any]], history,
