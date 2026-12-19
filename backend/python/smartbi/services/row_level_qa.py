@@ -1095,11 +1095,15 @@ def _has_date_role(s: pd.Series, role: Optional[dict]) -> bool:
 
 def _valid_date_prefix(s: pd.Series, value: str) -> bool:
     """仅对有效 ISO 日期值允许按月或按日匹配。"""
+    return _is_iso_date_column(s) and pd.notna(pd.to_datetime(value, errors="coerce"))
+
+
+def _is_iso_date_column(s: pd.Series) -> bool:
     values = s.dropna().astype(str).str.strip()
     if values.empty or not values.str.fullmatch(_ISO_DATE_VALUE_RE).all():
         return False
     dates = pd.to_datetime(values.str[:10], format="%Y-%m-%d", errors="coerce")
-    return dates.notna().all() and pd.notna(pd.to_datetime(value, errors="coerce"))
+    return dates.notna().all()
 
 
 class ValueNotFound(PlanError):
@@ -3241,6 +3245,16 @@ def _dropped_share_day(question, plan, frame, field_meta):
 
     from smartbi.services.upload_daily_ask import _CALENDAR, _calendar_parts
 
+    roles = {f.get("original_name"): f for f in field_meta or []}
+
+    def named_date_column(prefix):
+        # Prefer the longest explicit field name, e.g. 生产日期 over 日期.
+        prefix = prefix.rstrip(" \t\n:：=<>≥≤为是在从自的")
+        candidates = (col for col in frame.columns
+                      if isinstance(col, str) and col and prefix.endswith(col)
+                      and (_has_date_role(frame[col], roles.get(col)) or _is_iso_date_column(frame[col])))
+        return max(candidates, key=len, default=None)
+
     requested = []
     ranges = set()
     previous = None
@@ -3261,11 +3275,11 @@ def _dropped_share_day(question, plan, frame, field_meta):
             if connector in {"到", "至", "-", "–", "—", "~", "～", "to", "through", "until", "al", "fino al"} or (
                     between and connector in {"和", "与", "and", "e"}):
                 ranges.add(len(requested) - 1)
-        requested.append((match[0], parts, allowed))
+        prefix = question[previous.end() if previous else 0:match.start()]
+        requested.append((match[0], parts, allowed, named_date_column(prefix)))
         previous = match
     if not requested:
         return None
-    roles = {f.get("original_name"): f for f in field_meta or []}
 
     def bound_days(scope):
         if scope.window:
@@ -3284,13 +3298,14 @@ def _dropped_share_day(question, plan, frame, field_meta):
         dates = {}
         for col, parts, op in bound_days(scope):
             dates.setdefault((col, parts), set()).add(op)
-        for i, (literal, (year, month, day), allowed) in enumerate(requested):
+        for i, (literal, (year, month, day), allowed, required_col) in enumerate(requested):
             if i - 1 in ranges and i not in ranges:
                 continue
             if i in ranges:
-                end_literal, (ey, em, ed), _ = requested[i + 1]
+                end_literal, (ey, em, ed), _, _ = requested[i + 1]
                 starts = {(col, y) for (col, (y, m, d)), ops in dates.items()
-                          if ">=" in ops and (year is None or year == y) and (month, day) == (m, d)}
+                          if (required_col is None or col == required_col)
+                          and ">=" in ops and (year is None or year == y) and (month, day) == (m, d)}
                 if not starts:
                     return literal
                 if not any("<=" in ops and (ey is None or ey == y) and (em, ed) == (m, d)
@@ -3299,7 +3314,9 @@ def _dropped_share_day(question, plan, frame, field_meta):
                            for (col, (y, m, d)), ops in dates.items()):
                     return end_literal
                 continue
-            for (_, (y, m, d)), ops in dates.items():
+            for (col, (y, m, d)), ops in dates.items():
+                if required_col is not None and col != required_col:
+                    continue
                 if (year is not None and year != y) or (month, day) != (m, d):
                     continue
                 if allowed is not None:

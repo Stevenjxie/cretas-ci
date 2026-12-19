@@ -183,6 +183,50 @@ async def test_share_refuses_wrong_day(plan):
 END_FILTER = {**REVERSED_DAY, "value": "2026-10-03"}
 
 
+@pytest.mark.parametrize("period,bounds", [
+    ("10月2日", [{**DAY_FILTER, "op": "=="}]),
+    ("10月2日以后", [DAY_FILTER]),
+    ("10月2日至10月3日", [DAY_FILTER, END_FILTER]),
+])
+@pytest.mark.parametrize("wrong", ["both", "numerator", "denominator", "group", None])
+async def test_share_named_date_column(period, bounds, wrong):
+    frame = FRAME.rename(columns={"日期": "生产日期"}).assign(交货日期=FRAME["日期"].iloc[::-1].tolist())
+    meta = [{"original_name": col, "is_time": True} for col in ("生产日期", "交货日期")] + META[1:]
+    operation = dict(SHARE_A)
+    for name in ("numerator", "denominator"):
+        scope = SHARE_A[name]
+        col = "交货日期" if wrong in ("both", name) else "生产日期"
+        filters = [{**item, "col": col} for item in bounds]
+        operation[name] = {**scope, "filters": [*scope.get("filters", []), *filters]}
+    plan = {"intent": "compute", "publish": "exact", "operation": operation}
+    question = "生产日期" + period + "产品A产量占总产量多少"
+    if wrong == "group":
+        plan = {**GROUP_SHARE, "filters": [{**item, "col": "交货日期"} for item in bounds]}
+        question = "生产日期" + period + "各产品产量分别占多少"
+    outcome = await answer_row_level(question, frame, list(frame.columns), _planner(plan, []), meta,
+                                     bind_answer=True)
+    if wrong:
+        assert outcome.kind == "refuse", outcome.text
+        assert "10月2日" in outcome.text and outcome.result is None
+        assert not outcome.answer and not outcome.facts
+    else:
+        assert outcome.kind == "computed" and "19.80" in outcome.text
+
+
+@pytest.mark.parametrize("field,accepted", [("生产日期", False), ("日期", True), ("", True)])
+async def test_share_window_respects_explicit_date_field(field, accepted):
+    frame = FRAME.assign(生产日期=FRAME["日期"].iloc[::-1].tolist())
+    meta = [{**META[0], "is_time": True}, *META[1:]]
+    window = {"col": "日期", "start": "2026-10-02", "end": "2026-10-03"}
+    plan = {"intent": "compute", "publish": "exact", "operation": {**SHARE_A, "window": window}}
+    outcome = await answer_row_level(field + "10月2日至10月3日产品A产量占总产量多少", frame,
+                                     list(frame.columns), _planner(plan, []), meta, bind_answer=True)
+    if accepted:
+        assert outcome.kind == "computed" and "19.80" in outcome.text
+    else:
+        assert outcome.kind == "refuse" and outcome.result is None and not outcome.facts
+
+
 @pytest.mark.parametrize("side", ["both", "numerator", "denominator", "group"])
 @pytest.mark.parametrize("lower,upper", [("<=", "<="), (">=", ">="), ("<=", ">="), (">", "<="), (">=", "<")])
 async def test_share_refuses_wrong_range_bounds(side, lower, upper):
