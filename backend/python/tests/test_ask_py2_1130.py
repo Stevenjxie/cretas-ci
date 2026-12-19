@@ -146,3 +146,60 @@ def test_the_planner_prompt_offers_the_unresolved_condition_way_out():
     prompt = build_plan_prompt(COMPOUND + NIGHT, FRAME)
     daily = build_plan_prompt(COMPOUND + NIGHT, FRAME, daily=True)
     assert "unresolved_condition" in prompt and "unresolved_condition" in daily
+
+
+GROUP_SHARE = {
+    "intent": "compute", "publish": "exact", "group_by": ["产品"],
+    "metrics": [{"func": "sum", "col": "产量", "name": "总产量"}],
+    "include_group_share": True,
+}
+DAY_FILTER = {"col": "日期", "op": ">=", "value": "2026-10-02"}
+
+
+@pytest.mark.parametrize("question", [
+    "10月2日以后各产品产量分别占多少",
+    "各产品的产量占总产量的百分比，只统计10月2日以后。",
+])
+@pytest.mark.parametrize("plan", [
+    GROUP_SHARE,
+    {"intent": "compute", "publish": "exact", "operation": SHARE_A},
+])
+async def test_share_cannot_publish_when_planner_drops_explicit_day(question, plan):
+    outcome, calls = await _ask(question, plan)
+    assert outcome.kind == "refuse", outcome.text
+    assert len(calls) == 1 and "10月2日" in outcome.text
+    assert not outcome.answer and not outcome.facts and outcome.result is None
+
+
+@pytest.mark.parametrize("plan", [
+    {**GROUP_SHARE, "filters": [DAY_FILTER]},
+    {"intent": "compute", "publish": "exact", "operation": {**SHARE_A, "filters": [DAY_FILTER]}},
+])
+async def test_share_scoped_to_explicit_day_uses_filtered_total(plan):
+    outcome, _ = await _ask("10月2日以后各产品产量分别占多少", plan)
+    assert outcome.kind == "computed", outcome.text
+    if plan.get("include_group_share"):
+        shares = [fact for group in outcome.result.supplemental_facts.values() for fact in group]
+        assert sorted((float(f.numerator.value), float(f.denominator.value)) for f in shares) == [
+            (5, 25.25), (20.25, 25.25),
+        ]
+    else:
+        assert "19.80" in outcome.text
+    assert "43.36" not in outcome.text
+
+
+def test_percentage_with_date_is_already_refused_at_fixed_rollup_entry():
+    _assert_rollup_refuses_without_a_number("各产品的产量占总产量的百分比，只统计10月2日以后。")
+
+
+async def test_c6_stream_never_publishes_unfiltered_shares(monkeypatch):
+    from tests.test_upload_daily_ask import assert_complete, post
+
+    monkeypatch.setattr("smartbi.services.row_level_qa._PLAN_CACHE", {})
+    events, done, _, planner = await post(
+        monkeypatch, "10月2日以后各产品产量分别占多少", FRAME.to_dict("records"),
+        plans=[GROUP_SHARE], answer="43.36% / 56.64%", locale="zh-CN",
+    )
+    assert_complete(events, done)
+    assert planner and "10月2日" in done["answer"]
+    assert not done["charts"] and "%" not in done["answer"]

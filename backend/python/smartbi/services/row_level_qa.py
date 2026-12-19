@@ -3229,6 +3229,35 @@ async def _answer_row_plan(question, df, field_names, llm_call, field_meta, uplo
                               bind_answer=bind_answer, previous_question=previous_question)
 
 
+def _dropped_share_day(question, plan, frame, field_meta):
+    """Check validated share scopes only. A note or a product filter cannot bind a day."""
+    operation = plan.get("operation")
+    if operation and operation.kind == "share":
+        scopes = (operation.numerator, operation.denominator)
+    elif plan.get("include_group_share"):
+        scopes = (UploadScope("", tuple((f["col"], f["op"], f.get("value")) for f in plan["filters"])),)
+    else:
+        return None
+
+    from smartbi.services.upload_daily_ask import _CALENDAR, _calendar_parts
+
+    day = next((m[0] for m in _CALENDAR.finditer(question) if _calendar_parts(m)[2] is not None), None)
+    if not day:
+        return None
+    roles = {f.get("original_name"): f for f in field_meta or []}
+    for scope in scopes:
+        if scope.window and (scope.window.start or scope.window.end):
+            return None
+        for col, op, value in scope.filters:
+            if op not in ("==", "!=", ">", ">=", "<", "<=") or not isinstance(value, str):
+                continue
+            match = _CALENDAR.fullmatch(value)
+            if match and _calendar_parts(match)[2] is not None and (
+                    _has_date_role(frame[col], roles.get(col)) or _valid_date_prefix(frame[col], value)):
+                return None
+    return day
+
+
 def _validate_plan_comparisons(plan, question, *, bound):
     filters = [(item["op"], item["value"]) for item in plan.get("filters", ())]
     if bound and (operation := plan.get("operation")):
@@ -3419,6 +3448,8 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
                     return outcome
                 return RowLevelOutcome("uncomputed", plan=plan)
             vplan = validate_plan(plan, df)
+            if bind_answer and (dropped_day := _dropped_share_day(question, vplan, df, field_meta)):
+                return _dropped_value_refusal(dropped_day, plan)
             _validate_plan_comparisons(vplan, question, bound=bind_answer)
             if bind_answer and (missing_week := _missing_iso_week(df, vplan)):
                 # A valid but absent period must not be replanned into a different week.
