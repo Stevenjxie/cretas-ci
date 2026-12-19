@@ -18,10 +18,12 @@ const analyze = vi.fn();
 const upload = vi.fn();
 const setOption = vi.fn();
 
-vi.mock('@/api/smartbi', () => ({
+const { uploadPost } = vi.hoisted(() => ({ uploadPost: vi.fn() }));
+vi.mock('@/api/smartbi/common', () => ({ request: { post: uploadPost } }));
+vi.mock('@/api/smartbi', async () => ({
   uploadAndAnalyze: (...args: unknown[]) => upload(...args),
   enrichSheetAnalysis: (...args: unknown[]) => analyze(...args),
-  uploadFileAsync: vi.fn(async () => ({ success: true, uploadId: 91 })),
+  uploadFileAsync: (await import('@/api/smartbi/upload')).uploadFileAsync,
   pollUploadStatus: (...a: unknown[]) => status(...a),
   confirmUploadAndPersist: (...args: unknown[]) => confirmSave(...args),
   detectTableRegions: (...args: unknown[]) => detect(...args),
@@ -30,7 +32,7 @@ vi.mock('@/store/modules/permission', () => ({
   usePermissionStore: () => ({ canViewPrice: true, canWrite: () => true }),
 }));
 vi.mock('@/store/modules/auth', () => ({
-  useAuthStore: () => ({ factoryId: 'F_TEST', user: { factoryId: 'F_TEST' } }),
+  useAuthStore: () => ({ factoryId: 'F_TEST', user: { factoryUser: { factoryId: 'F_TEST' } } }),
 }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('@/utils/echarts', () => ({
@@ -130,10 +132,25 @@ function cells(wrapper: VueWrapper, header: string): string[] {
 }
 
 beforeEach(() => {
+  uploadPost.mockReset().mockResolvedValue({ data: { success: true, uploadId: 91 } });
   status.mockReset();
   confirmSave.mockReset();
   analyze.mockReset().mockResolvedValue({ success: true, aiAnalysis: '已完成' });
   setOption.mockClear();
+});
+
+it('uploads the large file and row limit without supplying a factory override', async () => {
+  const wrapper = await parseLarge({});
+  expect(uploadPost).toHaveBeenCalledTimes(1);
+  const [url, body] = uploadPost.mock.calls[0];
+  expect(url).toBe('/smartbi-api/api/smartbi/excel/auto-parse-async');
+  expect(body).toBeInstanceOf(FormData);
+  expect(body.get('file')).toMatchObject({ name: 'big.csv' });
+  expect(body.get('max_rows')).toBe('500000');
+  expect(body.has('factory_id')).toBe(false);
+  expect(body.has('factoryId')).toBe(false);
+  expect(status.mock.calls[0]?.[0]).toBe(91);
+  wrapper.unmount();
 });
 
 async function confirmPreview() {
