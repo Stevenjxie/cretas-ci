@@ -6,6 +6,8 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.NotBlank;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -37,6 +39,16 @@ public class ProductTypeDTO {
     @NotBlank(message = "单位不能为空")
     private String unit;
     private BigDecimal unitPrice;
+    @PositiveOrZero
+    @Digits(integer = 13, fraction = 2)
+    private BigDecimal inventoryWarningThreshold;
+    @JsonIgnore
+    private boolean inventoryWarningThresholdPresent;
+    @PositiveOrZero
+    @Digits(integer = 13, fraction = 2)
+    private BigDecimal minimumOrderQuantity;
+    @JsonIgnore
+    private boolean minimumOrderQuantityPresent;
     private Integer productionTimeMinutes;
     private Integer shelfLifeDays;
     /** 单锅产能 (配料单按锅配料): 1 锅产出数量, 与计划产量同单位。配料单算锅数据此。 */
@@ -261,6 +273,16 @@ public class ProductTypeDTO {
     @Schema(description = "产品编码(前端别名)")
     public String getProductCode() {
         return code;
+    }
+
+    public void setInventoryWarningThreshold(BigDecimal value) {
+        this.inventoryWarningThreshold = value;
+        this.inventoryWarningThresholdPresent = true;
+    }
+
+    public void setMinimumOrderQuantity(BigDecimal value) {
+        this.minimumOrderQuantity = value;
+        this.minimumOrderQuantityPresent = true;
     }
 
     public void setStandardCost(BigDecimal standardCost) {

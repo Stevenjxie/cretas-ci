@@ -359,7 +359,7 @@ async function handleSubmit(): Promise<void> {
       :closable="false"
       style="margin-bottom: 12px"
       :title="t('common.create_return.text_c401b0541759', { order: sourceOrderNumber || sourceOrderId, counterpartyLabel: counterpartyLabel, counterparty: counterpartyName || counterpartyId })"
-      :description="isPurchaseReturn ? t('common.create_return.text_4d32c4647371', { menuPath: menuPathLabel }) : t('common.create_return.text_7eda7fce0eb3', { menuPath: menuPathLabel })"
+      :description="isPurchaseReturn ? t('common.create_return.text_7f1c354e1656', { menuPath: menuPathLabel }) : t('common.create_return.text_7eda7fce0eb3', { menuPath: menuPathLabel })"
     />
 
     <el-form
@@ -377,19 +377,19 @@ async function handleSubmit(): Promise<void> {
       <el-form-item :label="t('common.create_return.text_14692eb1e9db')" required>
         <el-radio-group v-model="form.withGoods">
           <el-radio :value="true">
-            {{ isPurchaseReturn ? t('common.create_return.text_bcc76a74148b')
+            {{ isPurchaseReturn ? t('common.create_return.text_ca01b1bb3ce1')
               : t('common.create_return.text_c13e37b8acbe') }}
           </el-radio>
           <el-radio :value="false">{{ t('common.create_return.refund_without_goods_20261218') }}</el-radio>
         </el-radio-group>
         <div class="hint-text">
           <span v-if="form.withGoods && isPurchaseReturn">
-            {{ t('common.create_return.text_4d29d13eefd2') }}
+            {{ t('common.create_return.text_19356f7b42d4') }}
           </span>
           <span v-else-if="form.withGoods">
             {{ t('common.create_return.text_627bc207eaab') }}
           </span>
-          <span v-else>{{ t('common.create_return.text_2af35d6a6ac3') }}</span>
+          <span v-else>{{ t('common.create_return.text_870115c219f0') }}</span>
         </div>
       </el-form-item>
 
