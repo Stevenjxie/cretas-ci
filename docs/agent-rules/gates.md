@@ -2,6 +2,16 @@
 
 以下为搬迁前 AGENTS.md 原文；命中对应情形时执行。
 
+## 合并
+
+- 不带红合并；因为必需检查失败时不能证明变更满足门禁。
+
+## 发布
+
+- 发布只走 `./scripts/deploy/release-cretas.sh`：合并前候选树 `--phase build ... --stage-backend YES-STAGE`，合并后 clean `origin/main` `--phase deploy ... --no-prefer-ci-artifact --confirm-prod YES-PROD`；Web dist 缓存、哈希与蓝绿由脚本强制，不复制、不削弱、不手工重做；因为手拼发布会绕过备份和校验。
+
+发布细则见下方硬门禁第 3–7 条。
+
 ## 硬门禁摘要（全文与判据在 `docs/ops/codex-agents-reference.md`）
 
 1. **JPA 门禁**：改 Repository 方法、`@Query`/JPQL/HQL、Entity 字段或枚举映射，必须新增或更新真实 JPA Context 测试（优先 `*RepositoryQueryValidationTest`）并通过；Mockito、纯编译、`-DskipTests` 不算。CI `JPA repository query startup gate` 必须完成并通过才可合并；基础设施异常无法完成时，须同一 commit 本地跑等价真实 JPA Context 测试取得成功证据，否则不得绕过。
