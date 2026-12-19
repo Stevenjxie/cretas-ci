@@ -1827,11 +1827,17 @@ const bomStatusBySku = computed<Record<string, BomVersionLine>>(() => {
  */
 function bomBubbleText(line: BomVersionLine): string {
   const unpriced = bomUnpricedCountByProduct.value[line.productId] ?? 0;
-  const suffix = unpriced > 0 ? ` · ${unpriced} 项辅料缺价` : '';
+  const en = bomLanguage.value === 'en';
+  const it = bomLanguage.value === 'it';
+  const missingPrice = en ? `Unpriced auxiliary materials: ${unpriced}`
+    : it ? `Materiali ausiliari senza prezzo: ${unpriced}` : `${unpriced} 项辅料缺价`;
+  const suffix = unpriced > 0 ? ` · ${missingPrice}` : '';
   // 预览历史工艺版本时不显示今天的 BOM 状态 (D-S2-11): 那是现在的配方, 不是这个版本当时的。
   if (previewingVersion.value !== null) return '';
   if (line.activeVersion == null) return workflowText('production.workflow_apply.bom_not_created');
-  if (line.draftVersion != null) return `BOM 草稿 v${line.draftVersion} 未生效${suffix}`;
+  if (line.draftVersion != null) return bomDraftStatus(line.draftVersion) + suffix;
+  if (en) return `Active BOM v${line.activeVersion}${suffix}`;
+  if (it) return `Distinta base attiva v${line.activeVersion}${suffix}`;
   return `BOM 生效 v${line.activeVersion}${suffix}`;
 }
 
@@ -1844,6 +1850,12 @@ function bomBubbleNeedsAction(line: BomVersionLine | undefined): boolean {
 }
 
 const bomLanguage = computed(() => new Intl.Locale(localeChain(effectiveLocale.value)[0].intl).language);
+function bomDraftStatus(version: number): string {
+  if (bomLanguage.value === 'en') return `BOM draft v${version} is not active`;
+  if (bomLanguage.value === 'it') return `Bozza v${version} della distinta base non attiva`;
+  return `BOM 草稿 v${version} 未生效`;
+}
+
 const bomDraftAction = computed(() => {
   if (bomLanguage.value === 'en') return 'Activate this draft';
   if (bomLanguage.value === 'it') return 'Attiva questa bozza';
@@ -1873,20 +1885,20 @@ function bomVersionLineText(line: BomVersionLine): string {
   if (bomLanguage.value === 'en') {
     const parts = [`Active BOM v${line.activeVersion}`];
     if (line.activeIsEmpty) parts.push(' (no auxiliary materials or packaging configured)');
-    if (line.draftVersion != null) parts.push(` · BOM draft v${line.draftVersion} is not active`);
+    if (line.draftVersion != null) parts.push(` · ${bomDraftStatus(line.draftVersion)}`);
     if (line.mismatched) parts.push(' · Differs from the enabled workflow. Syncs automatically on publication.');
     return parts.join('');
   }
   if (bomLanguage.value === 'it') {
     const parts = [`Distinta base attiva v${line.activeVersion}`];
     if (line.activeIsEmpty) parts.push(' (nessun materiale ausiliario o imballaggio configurato)');
-    if (line.draftVersion != null) parts.push(` · Bozza v${line.draftVersion} della distinta base non attiva`);
+    if (line.draftVersion != null) parts.push(` · ${bomDraftStatus(line.draftVersion)}`);
     if (line.mismatched) parts.push(' · Differisce dal flusso di lavoro attivo. Sincronizzazione automatica alla pubblicazione.');
     return parts.join('');
   }
   const parts: string[] = [`BOM 生效 v${line.activeVersion}`];
   if (line.activeIsEmpty) parts.push('（还没配辅料 / 包材）');
-  if (line.draftVersion != null) parts.push(`· BOM 草稿 v${line.draftVersion} 未生效`);
+  if (line.draftVersion != null) parts.push(`· ${bomDraftStatus(line.draftVersion)}`);
   if (line.mismatched) parts.push('· 与已启用工艺不一致，发布时自动同步');
   return parts.join('');
 }
@@ -1908,19 +1920,46 @@ function toggleBomVersionPanel(): void {
   bomVersionPanelOpen.value = !bomVersionPanelOpen.value;
 }
 
+function bomActivationText(name: string, version: number | string) {
+  if (bomLanguage.value === 'en') return {
+    title: 'Activate BOM draft', confirm: 'Activate', cancel: 'Cancel',
+    body: `Draft v${version} will become the only active BOM for ${name}. `
+      + 'Plans with no production reports will use the new settings. Plans where reporting has started will keep their current settings. Activate this draft?',
+    success: `BOM draft activated for ${name}`,
+    failed: 'Activation failed. See the BOM page for details.',
+    retry: 'Activation failed. Try again later.',
+  };
+  if (bomLanguage.value === 'it') return {
+    title: 'Attiva la bozza della distinta base', confirm: 'Attiva', cancel: 'Annulla',
+    body: `La bozza v${version} diventerà l’unica distinta base attiva per ${name}. `
+      + 'I piani per cui non è iniziata la consuntivazione della produzione useranno le nuove impostazioni. Gli altri manterranno quelle attuali. Attivare la bozza?',
+    success: `Bozza della distinta base attivata per ${name}`,
+    failed: 'Attivazione non riuscita. Consulta la pagina della distinta base per i dettagli.',
+    retry: 'Attivazione non riuscita. Riprova più tardi.',
+  };
+  return {
+    title: '生效 BOM 草稿', confirm: '生效', cancel: '取消',
+    body: `激活后 ${name} 草稿 v${version} 将成为唯一生效 BOM。`
+      + '未开始正式报工的计划会同步采用新配置；已开始报工的计划保留原配置。确认生效？',
+    success: `${name} 草稿已生效`,
+    failed: '生效失败，请到 BOM 页查看具体原因',
+    retry: '生效失败，请稍后重试',
+  };
+}
+
 /**
  * 生效是影响生产的动作，与 BOM 页一样先确认再执行。
  * 不在这里自己判「能不能生效」—— 后端做权威校验, 前端复述一遍只会两处口径打架。
  */
 async function activateBomDraft(notice: DraftBomNotice | undefined): Promise<void> {
   if (!notice || activatingBomDraft.value) return;
+  const name = bomStatusBySku.value[notice.productTypeId]?.productName
+    || workflowText('production.workflow_apply.unnamed_material');
+  const copy = bomActivationText(name, notice.draftVersion ?? '-');
   try {
-    await ElMessageBox.confirm(
-      `激活后 ${notice.productName} 草稿 v${notice.draftVersion ?? '-'} 将成为唯一生效 BOM。`
-      + '未开始正式报工的计划会同步采用新配置；已开始报工的计划保留原配置。确认生效？',
-      '生效 BOM 草稿',
-      { confirmButtonText: '生效', cancelButtonText: '取消', type: 'warning' },
-    );
+    await ElMessageBox.confirm(copy.body, copy.title, {
+      confirmButtonText: copy.confirm, cancelButtonText: copy.cancel, type: 'warning',
+    });
   } catch {
     return;
   }
@@ -1929,14 +1968,14 @@ async function activateBomDraft(notice: DraftBomNotice | undefined): Promise<voi
   try {
     const response = await bomRecipeApi.activate(props.factoryId, notice.recipeId);
     if (!response?.success) {
-      ElMessage.error(response?.message || '生效失败，请到 BOM 页查看具体原因');
+      ElMessage.error(visibleWorkflowLabel(response?.message) || copy.failed);
       return;
     }
-    ElMessage.success(`${notice.productName} 草稿已生效`);
+    ElMessage.success(copy.success);
     await loadBomOverlayData();
     await loadProductBom({ force: true });
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '生效失败，请稍后重试');
+    ElMessage.error((error instanceof Error && visibleWorkflowLabel(error.message)) || copy.retry);
   } finally {
     activatingBomDraft.value = false;
   }

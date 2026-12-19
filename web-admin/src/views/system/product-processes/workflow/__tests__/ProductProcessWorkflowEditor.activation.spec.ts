@@ -277,6 +277,69 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
     }
   });
 
+  it.each(['en-US', 'it-IT'] as const)('protects BOM draft activation in %s', async (locale) => {
+    setExplicitLocale(locale);
+    const en = locale === 'en-US';
+    const name = en ? '640d37e7-a556-4ab5-9431-060dcb4bb7af' : 'RMT_private';
+    const graph = definition('PT-A', 'DRAFT', 1, 43);
+    graph.nodes[2].data.name = name;
+    apiMocks.getProductProcessWorkflow.mockResolvedValue({ success: true, data: graph });
+    const active = { id: 'active', version: 3, status: 'ACTIVE', items: [] };
+    const draft = { id: 'RMT_draft', version: 4, status: 'DRAFT', items: [] };
+    const get = apiMocks.get.getMockImplementation()!;
+    apiMocks.get.mockImplementation((url: string) => {
+      if (url.endsWith('/seasoning/workspace')) return Promise.resolve({ success: true, data: { processes: [] } });
+      if (!url.includes('/bom/recipes/by-product/')) return get(url);
+      return Promise.resolve({ success: true, data: url.endsWith('/versions') ? [draft, active] : active });
+    });
+    const success = vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: vi.fn() }) as never);
+    const error = vi.spyOn(ElMessage, 'error').mockImplementation(() => ({ close: vi.fn() }) as never);
+    const wrapper = mountEditor();
+    try {
+      await flushPromises();
+      const vm = wrapper.vm as unknown as {
+        bomStatusBySku: Record<string, unknown>;
+        bomBubbleText: (line: unknown) => string;
+      };
+      expect.soft(vm.bomBubbleText(vm.bomStatusBySku['PT-A'])).toBe(en
+        ? 'BOM draft v4 is not active' : 'Bozza v4 della distinta base non attiva');
+      await wrapper.get('[data-testid="workflow-version-status-toggle"]').trigger('click');
+      const click = async () => {
+        await wrapper.get('[data-testid="bom-draft-activate"]').trigger('click');
+        await flushPromises();
+      };
+      vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel');
+      await click();
+      expect(apiMocks.post).not.toHaveBeenCalled();
+      const [body, title, options] = vi.mocked(ElMessageBox.confirm).mock.calls[0];
+      expect.soft(body).toContain('Product A');
+      expect.soft(body).toContain('v4');
+      expect.soft(body).toContain(en ? 'only active BOM' : 'unica distinta base attiva');
+      expect.soft(body).not.toMatch(/\p{Script=Han}|RMT_|640d37e7/u);
+      expect.soft(title).toBe(en ? 'Activate BOM draft' : 'Attiva la bozza della distinta base');
+      expect.soft(options).toMatchObject({
+        confirmButtonText: en ? 'Activate' : 'Attiva', cancelButtonText: en ? 'Cancel' : 'Annulla', type: 'warning',
+      });
+      await click();
+      expect(apiMocks.post).toHaveBeenCalledTimes(1);
+      expect(apiMocks.post.mock.calls[0][0]).toBe('/F006/bom/recipes/RMT_draft/activate');
+      expect.soft(success).toHaveBeenCalledWith(en ? 'BOM draft activated for Product A' : 'Bozza della distinta base attivata per Product A');
+      apiMocks.post.mockResolvedValueOnce({ success: false });
+      await click();
+      expect.soft(error).toHaveBeenLastCalledWith(en ? 'Activation failed. See the BOM page for details.'
+        : 'Attivazione non riuscita. Consulta la pagina della distinta base per i dettagli.');
+      apiMocks.post.mockRejectedValueOnce(null);
+      await click();
+      expect.soft(error).toHaveBeenLastCalledWith(en ? 'Activation failed. Try again later.'
+        : 'Attivazione non riuscita. Riprova più tardi.');
+    } finally {
+      wrapper.unmount();
+      success.mockRestore();
+      error.mockRestore();
+      setExplicitLocale();
+    }
+  });
+
   it.each(['en-US', 'it-IT'] as const)('localizes mixed BOM versions per product in %s', async (locale) => {
     setExplicitLocale(locale);
     const uuid = '640d37e7-a556-4ab5-9431-060dcb4bb7af';
