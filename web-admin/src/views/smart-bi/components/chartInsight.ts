@@ -80,6 +80,8 @@ export interface ChartWithMeta {
   title?: string;
   meta?: ChartMeta | null;
   datasetId?: number;
+  /** Upload-backed source when the chart has no materialized dataset projection. */
+  uploadId?: number;
   businessQueryId?: 'blacklake_good_daily' | 'blacklake_good_rank';
   amountsHidden?: boolean;
   config?: {
@@ -1258,6 +1260,7 @@ interface Tier2Request {
   series_metric?: string;
   data_version?: string;
   dataset_id?: number;
+  upload_id?: number;
   business_query_id?: ChartWithMeta['businessQueryId'];
   projected_stack?: boolean;
   stack_series?: Array<{ name: string; values: Array<number | null> }>;
@@ -1298,7 +1301,7 @@ export function chartFactRequest(
     || (item.unit ?? meta.unit) !== (series[0].unit ?? meta.unit))) return null;
   // An opaque chart can use the original first series, but only an upload
   // projection that the service can independently reproduce may use a stack total.
-  const stacked = Boolean(stackGroup && chart.datasetId && series.length > 1 && series.length <= 8
+  const stacked = Boolean(stackGroup && (chart.datasetId || chart.uploadId) && series.length > 1 && series.length <= 8
     && series.every(item => item.name && item.name.length <= 256));
   let values: Array<number | null>;
   let labels: string[];
@@ -1343,7 +1346,9 @@ export function chartFactRequest(
     // B484: 图下文字原来对没有数据源的图一律写「指标」且不带单位; 名称/单位只作显示, 服务端清洗后才用。
     // 单位不单独声明 (series_unit 由服务端核实, 见 chartInsight.spec), 写进显示名: 「日产量（kg）」
     ...((meta.metricName || meta.seriesMetric) && { series_metric: (meta.metricName || meta.seriesMetric) + (meta.unit ? `（${meta.unit}）` : '') }),
-    ...(chart.datasetId && { dataset_id: chart.datasetId }),
+    // A materialized dataset is the strongest source attestation.  Preserve it
+    // when present; otherwise forward the real upload that produced the chart.
+    ...(chart.datasetId ? { dataset_id: chart.datasetId } : chart.uploadId ? { upload_id: chart.uploadId } : {}),
     ...(chart.businessQueryId && { business_query_id: chart.businessQueryId }),
     ...(stackSeries && { projected_stack: true, stack_series: stackSeries }),
     ...(dataVersion !== undefined && { data_version: dataVersion }),

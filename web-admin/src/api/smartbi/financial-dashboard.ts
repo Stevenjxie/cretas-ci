@@ -79,7 +79,7 @@ export interface DashboardResponse {
   availableTypes: AvailableChartType[];
   /** 这份数据出不了的图: 缺哪一列 (column) / 要另一张表 (statement) */
   unavailableCharts?: { chartType: string; displayName: string; reason: string; gapKind: 'column' | 'statement' }[];
-  period: PeriodInfo;
+  period?: PeriodInfo;
   totalCharts: number;
   successCount: number;
   availableDimensions?: { name: string; values: string[] }[]; // Fix 72: Slicer dimensions
@@ -222,6 +222,8 @@ export interface ExcelExportRequest {
 export interface PDFExportRequest {
   headline?: DashboardHeadline | null;
   findings?: DashboardResponse['findings'];
+  /** Source upload used to produce the dashboard; retained for PDF provenance. */
+  upload_id?: number;
   chart_images: Record<string, string>;
   analysis_results: Record<string, string>;
   company_name?: string;

@@ -1292,6 +1292,54 @@ describe('fetchTier2Insight', () => {
   const finPerms: UserPermissions = { canViewFinance: true };
   const noFinPerms: UserPermissions = { canViewFinance: false };
 
+  it('forwards the real upload_id for source-backed inline charts', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true, data: null }),
+    } as unknown as Response);
+
+    const chart: ChartWithMeta = {
+      chartType: 'BAR',
+      uploadId: 705,
+      meta: { xDim: 'time', yMetric: 'quantity', aggregation: 'sum', domain: 'factory' },
+      config: { xAxis: { data: ['A', 'B'] }, series: [{ type: 'bar', data: [3, 7] }] },
+    };
+    await fetchTier2Insight(chart, finPerms, 'F001');
+
+    const body = JSON.parse(String(fetchSpy.mock.calls[0][1]?.body));
+    expect(body.upload_id).toBe(705);
+    expect(body.dataset_id).toBeUndefined();
+  });
+
+  it('keeps dataset_id as the authoritative source when both IDs exist', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true, data: null }),
+    } as unknown as Response);
+    const chart: ChartWithMeta = {
+      chartType: 'BAR', datasetId: 71, uploadId: 705,
+      meta: { xDim: 'time', yMetric: 'quantity', aggregation: 'sum', domain: 'factory' },
+      config: { xAxis: { data: ['A', 'B'] }, series: [{ type: 'bar', data: [3, 7] }] },
+    };
+    await fetchTier2Insight(chart, finPerms, 'F001');
+    const body = JSON.parse(String(fetchSpy.mock.calls[0][1]?.body));
+    expect(body.dataset_id).toBe(71);
+    expect(body.upload_id).toBeUndefined();
+  });
+
+  it('keeps upload-backed amounts hidden without finance permission', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const chart: ChartWithMeta = {
+      chartType: 'BAR', uploadId: 705,
+      meta: { xDim: 'time', yMetric: 'revenue', aggregation: 'sum', domain: 'finance' },
+      config: { xAxis: { data: ['A', 'B'] }, series: [{ type: 'bar', data: [3, 7] }] },
+    };
+    await expect(fetchTier2Insight(chart, noFinPerms, 'F001')).resolves.toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   const pieChart: ChartWithMeta = {
     chartType: 'PIE',
     meta: { xDim: 'channel', yMetric: 'revenue', aggregation: 'sum', domain: 'factory' },

@@ -269,8 +269,8 @@ describe('看板组件接上了失败回滚 (源码断言)', () => {
   it('接口返回失败和请求抛错两条路都退回', () => {
     const elseBranch = body.slice(body.indexOf('} else {'), body.indexOf('} catch (err) {'));
     const catchBranch = body.slice(body.indexOf('} catch (err) {'), body.indexOf('} finally {'));
-    expect(elseBranch).toContain('restoreLastApplied()');
-    expect(catchBranch).toContain('restoreLastApplied()');
+    expect(elseBranch).toContain('restoreLastApplied({ preserveSource: true })');
+    expect(catchBranch).toContain('restoreLastApplied({ preserveSource: true })');
   });
 });
 
@@ -289,14 +289,27 @@ describe('findingSections (分析结论与建议的规则部分)', () => {
   });
 });
 
+function expectSnapshotMetadata(src: string, start: number, call: string) {
+  const handler = src.slice(src.lastIndexOf('async function handleExport', start), start);
+  expect(handler.split('await ')[0]).toContain('const snapshot = captureExportSnapshot(dashboardResponse.value)');
+  const snapshot = src.split('function captureExportSnapshot(')[1].split('\n}')[0];
+  expect(snapshot).toContain('charts: response.charts');
+  const metadata = snapshot.split('metadata: {')[1];
+  expect(metadata).toContain('headline: response.headline ?? null');
+  expect(metadata).toContain('findings: response.findings ?? null');
+  expect(call).toContain('...snapshot.metadata');
+  expect(call).not.toMatch(/headline:|findings:|dashboardResponse\.value/);
+}
+
 describe('Excel 导出带上页首结论与规则结论 (源码断言)', () => {
   it('exportExcel 请求里传了这次看板的 headline 和 findings', () => {
     // 导出报告原来只有 KPI / 明细 / AI 分析, 页面上的结论带不出去
     const src = readFileSync(resolve(__dirname, '../FinancialDashboardPBI.vue'), 'utf8');
     const start = src.indexOf('await exportExcel({');
     const call = src.slice(start, src.indexOf('});', start));
-    expect(call).toContain('headline: dashboardResponse.value?.headline');
-    expect(call).toContain('findings: dashboardResponse.value?.findings');
+    expectSnapshotMetadata(src, start, call);
+    expect(src.slice(src.lastIndexOf('async function handleExportExcel', start), start))
+      .toContain('const charts = snapshot.charts.map');
   });
 });
 
@@ -305,8 +318,33 @@ describe('PPT/PDF 导出带上页面上的规则结论', () => {
     const src = readFileSync(resolve(__dirname, '../FinancialDashboardPBI.vue'), 'utf8');
     const start = src.indexOf(`await ${name}({`);
     const call = src.slice(start, src.indexOf('});', start));
-    expect(call).toContain('headline: dashboardResponse.value?.headline ?? null');
-    expect(call).toContain('findings: dashboardResponse.value?.findings ?? null');
+    expectSnapshotMetadata(src, start, call);
+    expect(src.slice(src.lastIndexOf('async function handleExport', start), start))
+      .toContain('const chartImages = collectChartImages(snapshot)');
+    expect(call).toContain('chart_images: chartImages');
+    expect(call).toContain('upload_id: snapshot.uploadId');
+  });
+
+  it('binds PDF and chart insight to the upload applied on success only', () => {
+    const src = readFileSync(resolve(__dirname, '../FinancialDashboardPBI.vue'), 'utf8');
+    const pdf = src.split('await exportPDF({')[1].split('});')[0];
+    const chart = src.split('function buildFinanceChartWithMeta(')[1].split('\n}')[0];
+    const generate = src.split('async function generate(')[1].split('\n}')[0];
+    const snapshot = src.split('function captureExportSnapshot(')[1].split('\n}')[0];
+    expect(snapshot).toContain('uploadId: uploadId.value ?? undefined');
+    expect(pdf).toContain('upload_id: snapshot.uploadId');
+    expect(chart).toContain('uploadId: uploadId.value ?? undefined');
+    expect(generate).toContain('uploadId.value ?? (uploadIdInput.value ? parseInt(');
+    expect(generate).toMatch(/if \(resp\.success\) \{(?:\s*\/\/[^\n]*)*\s*uploadId\.value = useDemo \? null : id;/);
+    expect(generate.match(/uploadId\.value\s*=/g)).toHaveLength(1);
+    expect(generate).toContain('restoreLastApplied({ preserveSource: true });');
+  });
+
+  it('clears the prior snapshot before switching source', () => {
+    const src = readFileSync(resolve(__dirname, '../FinancialDashboardPBI.vue'), 'utf8');
+    expect(src).toContain('dashboardResponse.value = null;');
+    expect(src).toContain('analysisByType.value = {};');
+    expect(src).toContain('if (!options.preserveSource)');
   });
 });
 
