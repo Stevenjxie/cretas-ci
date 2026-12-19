@@ -1,9 +1,9 @@
 """regulation 分类文档 (15篇) — 法规与管理办法"""
 
 from _recall_rules import (
-    RECALL_GRADES_AND_DEADLINES,
+    RECALL_CURRENT,
+    RECALL_LEGACY,
     RECALL_SOURCE,
-    RECALL_STARTUP_STEPS,
 )
 
 
@@ -59,15 +59,15 @@ DOCS_REGULATION = [
     # 28. 食品召回
     {
         "title": "食品召回管理办法 - 三级召回制度",
-        "content": f"""{RECALL_GRADES_AND_DEADLINES}
+        "content": f"""{RECALL_CURRENT}
 
 【第三条、第八条：召回情形及责任】发现食品不符合食品安全标准或有证据显示可能危害人体健康时，立即停止生产经营并依法实施召回。生产者主动召回；经营者应通知相关生产经营者和消费者并记录，问题因经营者造成时由经营者主动召回。委托生产由委托方召回，受托方配合。
 
-{RECALL_STARTUP_STEPS}
-
 【第十二至十四条】分别规定召回计划、召回通知及召回公告的内容。
 【第十六条】市场监督管理部门收到召回计划后，应及时在官方网站公示召回信息。
-【第二十四条】召回和处理结束后5日内向所在地县级市场监督管理部门报告。过程中一级每日、二级每5日、三级每10日报告；主动实施二级、三级召回可免过程报告。""",
+【第二十四条】召回和处理结束后5日内向所在地县级市场监督管理部门报告。过程中一级每日、二级每5日、三级每10日报告；主动实施二级、三级召回可免过程报告。
+
+{RECALL_LEGACY}""",
         "category": "regulation",
         "source": RECALL_SOURCE,
         "version": "2026",

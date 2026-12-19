@@ -23,10 +23,10 @@ import time
 import httpx
 
 from _recall_rules import (
-    RECALL_GRADES_AND_DEADLINES,
+    RECALL_CURRENT,
     RECALL_HANDLING,
+    RECALL_LEGACY,
     RECALL_SOURCE,
-    RECALL_STARTUP_STEPS,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -332,13 +332,13 @@ SEED_DOCUMENTS = [
     {
         "title": "食品安全法 - 食品召回制度",
         "content": (
+            f"{RECALL_CURRENT}\n\n"
             "《食品安全法》食品召回制度规定：\n\n"
             "第六十三条：\n"
             "食品生产者发现其生产的食品不符合食品安全标准或者有证据证明可能危害人体健康的，"
             "应当立即停止生产，召回已经上市销售的食品，通知相关生产经营者和消费者。\n\n"
-            f"{RECALL_GRADES_AND_DEADLINES}\n\n"
-            f"{RECALL_STARTUP_STEPS}\n\n"
-            f"{RECALL_HANDLING}"
+            f"{RECALL_HANDLING}\n\n"
+            f"{RECALL_LEGACY}"
         ),
         "category": "regulation",
         "source": f"《食品安全法》第六十三条；{RECALL_SOURCE}",

@@ -122,3 +122,22 @@ def test_recall_versions_keep_their_own_deadlines(documents, title):
     assert "一级24小时、二级36小时、三级48小时" in new
     assert "自报送召回计划之日起" in new
     assert "一级10日内、二级20日内、三级30日内" in new
+
+
+@pytest.mark.parametrize("title", ["食品安全法 - 食品召回制度", "食品召回管理办法 - 三级召回制度"])
+def test_recall_first_chunk_keeps_announcement_exception(documents, title):
+    from food_kb.services.document_ingester import DocumentIngester
+
+    doc = next(d for d in documents if d["title"] == title)
+    ingester = DocumentIngester()
+    chunks = ingester._chunk_document(
+        title, ingester._clean_text(doc["content"]), doc["category"],
+        doc["source"], doc.get("version"), doc.get("metadata"),
+    )
+    first = chunks[0].content
+    assert "第122号" in first
+    assert "向社会发布公告" in first
+    assert "确认食品未销售至消费者且通过召回通知即可实施召回时，可免于发布社会公告。" in first
+    assert "一级24小时、二级36小时、三级48小时" in first
+    assert "三级72小时" not in first
+    assert any("【旧版第12号令" in c.content and "三级72小时" in c.content for c in chunks[1:])
