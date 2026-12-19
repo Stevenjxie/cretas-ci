@@ -48,14 +48,22 @@ def bind_factory(executor, factory_id):
     ), {"scope": require_factory(factory_id), "platform": "off"})
 
 
-def bind_tracking(executor):
+def tracking_factory():
+    """Only the explicit offline maintenance scope can see all factories."""
     if ctx.get_factory_id() is None and _maintenance.get():
+        return None
+    return require_factory(ctx.get_factory_id())
+
+
+def bind_tracking(executor):
+    factory = tracking_factory()
+    if factory is None:
         executor.execute(text(
             "SELECT set_config('app.factory_id', :scope, true), "
             "set_config('app.smartbi_platform_scope', :platform, true)"
         ), {"scope": ctx.PLATFORM_SCOPE, "platform": "on"})
     else:
-        bind_factory(executor, ctx.get_factory_id())
+        bind_factory(executor, factory)
 
 
 def report_connection():

@@ -1,6 +1,6 @@
 import asyncio
 import json
-from datetime import date
+from datetime import date, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -20,6 +20,44 @@ def repo():
     obj._use_database = True
     obj.SessionLocal = MagicMock()
     return obj
+
+
+def test_memory_tracking_scope(repo):
+    from smartbi.database.factory_scope import tracking_sync_maintenance
+
+    repo._use_database = False
+    repo._tracking_records = {}
+    repo._trajectories = {}
+    now = datetime.utcnow()
+    with tracking_sync_maintenance():
+        for factory in ("A", "B"):
+            repo.save_tracking_feature(factory, factory, {}, "cam", now)
+            repo.save_trajectory_point("shared", factory, factory, now)
+        assert len(repo.get_all_tracking_records()) == 2
+        assert [r["factory_id"] for r in repo.get_all_tracking_records("B")] == ["B"]
+
+    with pytest.raises(ctx.TenantContextMissingError):
+        repo.get_all_tracking_records()
+    with pytest.raises(ctx.TenantContextMissingError):
+        repo.save_trajectory_point("shared", "A", "cam", now)
+
+    token = ctx.set_factory_id("A")
+    try:
+        assert [r["factory_id"] for r in repo.get_all_tracking_records()] == ["A"]
+        assert repo.get_all_tracking_records("B") == []
+        assert [r["factory_id"] for r in repo.get_recent_tracking_candidates("cam")] == ["A"]
+        assert repo.get_tracking_record("B") is None
+        assert not repo.link_tracking_to_worker("B", 1)
+        assert repo.link_tracking_to_worker("A", 1)
+        assert [p["camera_id"] for p in repo.get_trajectory("shared")] == ["A"]
+        stats = repo.get_tracking_statistics()
+        assert stats["total_tracks"] == stats["total_trajectory_points"] == 1
+        with pytest.raises(ctx.TenantContextMissingError):
+            repo.save_tracking_feature("B", "A", {}, "cam", now)
+        with pytest.raises(ctx.TenantContextMissingError):
+            repo.save_trajectory_point("shared", "B", "cam", now)
+    finally:
+        ctx.reset_factory_id(token)
 
 
 @pytest.mark.parametrize("factory", [None, " ", "__internal__", "PLATFORM", "__platform__"])

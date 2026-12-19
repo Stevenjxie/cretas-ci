@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from urllib.parse import quote
 
 from smartbi import tenant_ctx
-from smartbi.database.factory_scope import bind_factory, bind_tracking
+from smartbi.database.factory_scope import bind_factory, bind_tracking, require_factory, tracking_factory
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +155,11 @@ class EfficiencyRepository:
 
     # ==================== Tracking Features ====================
 
+    @staticmethod
+    def _require_tracking_write(factory_id):
+        tracking_factory()
+        require_factory(factory_id)
+
     def save_tracking_feature(
         self,
         tracking_id: str,
@@ -204,9 +209,11 @@ class EfficiencyRepository:
 
                 return tracking_id
         else:
-            # In-memory
+            self._require_tracking_write(factory_id)
             if tracking_id in self._tracking_records:
                 record = self._tracking_records[tracking_id]
+                if record.get("factory_id") != factory_id:
+                    raise tenant_ctx.TenantContextMissingError("Tracking factory mismatch")
                 record.update({
                     "features": features,
                     "last_camera_id": camera_id,
@@ -253,9 +260,11 @@ class EfficiencyRepository:
                 )
                 session.add(point)
         else:
+            self._require_tracking_write(factory_id)
             if tracking_id not in self._trajectories:
                 self._trajectories[tracking_id] = []
             self._trajectories[tracking_id].append({
+                "factory_id": factory_id,
                 "camera_id": camera_id,
                 "timestamp": timestamp,
                 "position": position,
@@ -270,7 +279,9 @@ class EfficiencyRepository:
                 record = session.query(WorkerTrackingFeature).filter_by(tracking_id=tracking_id).first()
                 return record.to_dict() if record else None
         else:
-            return self._tracking_records.get(tracking_id)
+            scope = tracking_factory()
+            record = self._tracking_records.get(tracking_id)
+            return record if scope is None or (record and record.get("factory_id") == scope) else None
 
     def get_recent_tracking_candidates(
         self,
@@ -293,7 +304,7 @@ class EfficiencyRepository:
                 return [r.to_dict() for r in query.all()]
         else:
             results = []
-            for record in self._tracking_records.values():
+            for record in self.get_all_tracking_records(factory_id):
                 if record.get("last_seen_time", datetime.min) >= cutoff_time:
                     results.append(record)
             return results
@@ -309,7 +320,12 @@ class EfficiencyRepository:
                     query = query.filter(WorkerTrackingFeature.factory_id == factory_id)
                 return [r.to_dict() for r in query.all()]
         else:
-            return list(self._tracking_records.values())
+            scope = tracking_factory()
+            return [
+                record for record in self._tracking_records.values()
+                if (scope is None or record.get("factory_id") == scope)
+                and (factory_id is None or record.get("factory_id") == factory_id)
+            ]
 
     def link_tracking_to_worker(self, tracking_id: str, worker_id: int) -> bool:
         """Link tracking record to system worker."""
@@ -321,8 +337,9 @@ class EfficiencyRepository:
                     return True
                 return False
         else:
-            if tracking_id in self._tracking_records:
-                self._tracking_records[tracking_id]["worker_id"] = worker_id
+            record = self.get_tracking_record(tracking_id)
+            if record is not None:
+                record["worker_id"] = worker_id
                 return True
             return False
 
@@ -335,7 +352,9 @@ class EfficiencyRepository:
                 ).order_by(WorkerTrajectory.enter_time).all()
                 return [p.to_dict() for p in points]
         else:
-            return self._trajectories.get(tracking_id, [])
+            scope = tracking_factory()
+            return [point for point in self._trajectories.get(tracking_id, [])
+                    if scope is None or point.get("factory_id") == scope]
 
     def get_tracking_statistics(self, factory_id: Optional[str] = None) -> Dict[str, Any]:
         """Get tracking statistics."""
@@ -369,7 +388,7 @@ class EfficiencyRepository:
                     "database_enabled": True
                 }
         else:
-            records = list(self._tracking_records.values())
+            records = self.get_all_tracking_records(factory_id)
             total = len(records)
             active = sum(1 for r in records if r.get("last_seen_time", datetime.min) >= active_threshold)
             linked = sum(1 for r in records if r.get("worker_id") is not None)
@@ -379,7 +398,10 @@ class EfficiencyRepository:
                 "active_tracks": active,
                 "linked_to_workers": linked,
                 "unlinked_tracks": total - linked,
-                "total_trajectory_points": sum(len(t) for t in self._trajectories.values()),
+                "total_trajectory_points": sum(
+                    1 for key in self._trajectories for point in self.get_trajectory(key)
+                    if factory_id is None or point.get("factory_id") == factory_id
+                ),
                 "database_enabled": False
             }
 
