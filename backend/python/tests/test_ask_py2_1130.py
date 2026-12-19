@@ -180,6 +180,51 @@ async def test_share_refuses_wrong_day(plan):
     assert not outcome.answer and not outcome.facts and outcome.result is None
 
 
+END_FILTER = {**REVERSED_DAY, "value": "2026-10-03"}
+
+
+@pytest.mark.parametrize("side", ["both", "numerator", "denominator", "group"])
+@pytest.mark.parametrize("lower,upper", [("<=", "<="), (">=", ">="), ("<=", ">="), (">", "<="), (">=", "<")])
+async def test_share_refuses_wrong_range_bounds(side, lower, upper):
+    wrong = [{**DAY_FILTER, "op": lower}, {**END_FILTER, "op": upper}]
+    operation = dict(SHARE_A)
+    for name in ("numerator", "denominator"):
+        scope = SHARE_A[name]
+        bounds = wrong if side in ("both", name) else [DAY_FILTER, END_FILTER]
+        operation[name] = {**scope, "filters": [*scope.get("filters", []), *bounds]}
+    plan = {"intent": "compute", "publish": "exact", "operation": operation}
+    if side == "group":
+        plan = {**GROUP_SHARE, "filters": wrong}
+    question = "各产品产量分别占多少" if side == "group" else "产品A产量占总产量多少"
+    outcome, calls = await _ask("10月2日至10月3日" + question, plan)
+    assert outcome.kind == "refuse", outcome.text
+    assert len(calls) == 1 and "10月" in outcome.text
+    assert "43.36" not in outcome.text
+    assert not outcome.answer and not outcome.facts and outcome.result is None
+
+
+@pytest.mark.parametrize("bounds", [
+    {"filters": [END_FILTER, DAY_FILTER]},
+    {"window": {"col": "日期", "start": "2026-10-02", "end": "2026-10-03"}},
+])
+async def test_share_accepts_closed_range(bounds):
+    plan = {"intent": "compute", "publish": "exact", "operation": {**SHARE_A, **bounds}}
+    meta = [{**META[0], "is_time": True}, *META[1:]]
+    outcome = await answer_row_level("10月2日至10月3日产品A产量占总产量多少", FRAME, list(FRAME.columns),
+                                     _planner(plan, []), meta, bind_answer=True)
+    assert outcome.kind == "computed", outcome.text
+    assert "19.80" in outcome.text and "43.36" not in outcome.text
+
+
+async def test_share_refuses_range_split_between_columns():
+    frame = FRAME.assign(交货日期=FRAME["日期"])
+    plan = {**GROUP_SHARE, "filters": [DAY_FILTER, {**END_FILTER, "col": "交货日期"}]}
+    outcome = await answer_row_level("10月2日至10月3日各产品产量分别占多少", frame, list(frame.columns),
+                                     _planner(plan, []), META, bind_answer=True)
+    assert outcome.kind == "refuse", outcome.text
+    assert "10月3日" in outcome.text and outcome.result is None
+
+
 @pytest.mark.parametrize("period,missing", [
     ("10月2日以前", "10月2日"),
     ("2025年10月2日以后", "2025年10月2日"),

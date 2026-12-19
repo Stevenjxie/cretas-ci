@@ -3242,6 +3242,8 @@ def _dropped_share_day(question, plan, frame, field_meta):
     from smartbi.services.upload_daily_ask import _CALENDAR, _calendar_parts
 
     requested = []
+    ranges = set()
+    previous = None
     for match in _CALENDAR.finditer(question):
         parts = _calendar_parts(match)
         if parts[2] is None:
@@ -3252,7 +3254,15 @@ def _dropped_share_day(question, plan, frame, field_meta):
             allowed = (">", ">=")
         elif suffix.startswith(("以前", "之前")):
             allowed = ("<", "<=")
+        # Keep closed calendar intervals distinct from independently qualified days.
+        if previous is not None and requested[-1][2] is None and allowed is None:
+            connector = question[previous.end():match.start()].strip().lower()
+            between = re.search(r"(?:介于|\b(?:between|tra|fra))\s*$", question[:previous.start()], re.I)
+            if connector in {"到", "至", "-", "–", "—", "~", "～", "to", "through", "until", "al", "fino al"} or (
+                    between and connector in {"和", "与", "and", "e"}):
+                ranges.add(len(requested) - 1)
         requested.append((match[0], parts, allowed))
+        previous = match
     if not requested:
         return None
     roles = {f.get("original_name"): f for f in field_meta or []}
@@ -3270,19 +3280,32 @@ def _dropped_share_day(question, plan, frame, field_meta):
                     _has_date_role(frame[col], roles.get(col)) or _valid_date_prefix(frame[col], value)):
                 yield col, _calendar_parts(match), op
 
-    single_day = len({parts for _, parts, _ in requested}) == 1
     for scope in scopes:
         dates = {}
         for col, parts, op in bound_days(scope):
             dates.setdefault((col, parts), set()).add(op)
-        for literal, (year, month, day), allowed in requested:
+        for i, (literal, (year, month, day), allowed) in enumerate(requested):
+            if i - 1 in ranges and i not in ranges:
+                continue
+            if i in ranges:
+                end_literal, (ey, em, ed), _ = requested[i + 1]
+                starts = {(col, y) for (col, (y, m, d)), ops in dates.items()
+                          if ">=" in ops and (year is None or year == y) and (month, day) == (m, d)}
+                if not starts:
+                    return literal
+                if not any("<=" in ops and (ey is None or ey == y) and (em, ed) == (m, d)
+                           and any(col == start_col and (sy or 0, month, day) <= (y or 0, m, d)
+                                   for start_col, sy in starts)
+                           for (col, (y, m, d)), ops in dates.items()):
+                    return end_literal
+                continue
             for (_, (y, m, d)), ops in dates.items():
                 if (year is not None and year != y) or (month, day) != (m, d):
                     continue
                 if allowed is not None:
                     if ops.intersection(allowed):
                         break
-                elif not single_day or ops & {"==", "contains"} or {">=", "<="} <= ops:
+                elif ops & {"==", "contains"} or {">=", "<="} <= ops:
                     break
             else:
                 return literal
