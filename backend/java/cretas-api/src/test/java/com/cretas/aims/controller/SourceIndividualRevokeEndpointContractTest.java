@@ -32,6 +32,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -144,5 +145,28 @@ class SourceIndividualRevokeEndpointContractTest {
         assertThat(cols[0]).isEqualTo("重复建档");
         assertThat(cols[1]).isEqualTo("42");
         assertThat(cols[2]).isNotNull();
+    }
+
+    @Test
+    @DisplayName("重复撤销返回 404，已撤销列表保留唯一的首次撤销记录")
+    void repeatedRevokePreservesOriginalAudit() throws Exception {
+        String id = newIndividual("H-4");
+        mvc.perform(withAuth(post(BASE + id + "/revoke")).content("{\"reason\":\"录入错误\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+        Object[] original = revokeColumns(id);
+        assertThat(original).doesNotContainNull();
+
+        mvc.perform(withAuth(post(BASE + id + "/revoke")).content("{\"reason\":\"再次提交\"}"))
+                .andExpect(status().isNotFound());
+        assertThat(revokeColumns(id)).containsExactly(original);
+
+        mvc.perform(withAuth(get(BASE + "revoked")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].id").value(id))
+                .andExpect(jsonPath("$.data[0].revokeReason").value("录入错误"))
+                .andExpect(jsonPath("$.data[0].revokedBy").value("42"))
+                .andExpect(jsonPath("$.data[0].revokedAt").isNotEmpty());
     }
 }
