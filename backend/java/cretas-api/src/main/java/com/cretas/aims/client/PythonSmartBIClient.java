@@ -705,8 +705,20 @@ public class PythonSmartBIClient {
         if (permit == null) {
             throw new IOException("Python SmartBI general analysis stream is unavailable");
         }
-        Call call = httpClient.newCall(builder.build());
-        if (cancellation != null) cancellation.attach(call);
+        Call call = null;
+        try {
+            call = httpClient.newCall(builder.build());
+            if (cancellation != null) cancellation.attach(call);
+            streamWithPermit(call, consumer, cancellation, permit);
+        } finally {
+            // Local setup failures leave the permit unsettled, just like cancellation.
+            circuitBreaker.releaseNeutral(permit);
+            if (cancellation != null && call != null) cancellation.detach(call);
+        }
+    }
+
+    private void streamWithPermit(Call call, GeneralAnalysisEventConsumer consumer,
+            HttpCallCancellation cancellation, PythonServiceCircuitBreaker.CallPermit permit) throws IOException {
         try {
             executeGeneralAnalysisStream(call, consumer);
             if (cancellation == null || !cancellation.isCancelled()) circuitBreaker.recordSuccess(permit);
@@ -725,10 +737,6 @@ public class PythonSmartBIClient {
             circuitBreaker.recordFailure(permit);
             serviceAvailable.set(false);
             throw new IOException("Python SmartBI general analysis stream is unavailable");
-        } finally {
-            // B674: any exit not settled above (an Error) frees the probe slot.
-            if (cancellation != null) cancellation.detach(call);
-            circuitBreaker.releaseNeutral(permit);
         }
     }
 
