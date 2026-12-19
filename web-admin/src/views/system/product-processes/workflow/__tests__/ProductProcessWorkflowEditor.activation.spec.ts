@@ -4,6 +4,7 @@ import { defineComponent, nextTick, type VNode } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n, loadLocaleModule } from '@/i18n';
 import { setExplicitLocale } from '@/i18n/preferences';
+import { pseudoLocale, pseudoMessage } from '@/i18n/pseudoLocale';
 import ProductProcessWorkflowEditor from '../ProductProcessWorkflowEditor.vue';
 import { reconcileWorkflowUnits } from '../workflowUnits';
 import WorkflowMaterialNode from '../WorkflowMaterialNode.vue';
@@ -299,6 +300,8 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
         ['en-US', 'BOM draft v4 is not active', 'Activate this draft'],
         ['it-IT', 'Bozza v4 della distinta base non attiva', 'Attiva questa bozza'],
         ['zh-CN', 'BOM 草稿 v4 未生效', '生效该草稿'],
+        [pseudoLocale, 'BOM 草稿 v4 未生效', pseudoMessage('生效该草稿')],
+        ['en-US', 'BOM draft v4 is not active', 'Activate this draft'],
       ] as const) {
         await setExplicitLocale(locale);
         await flushPromises();

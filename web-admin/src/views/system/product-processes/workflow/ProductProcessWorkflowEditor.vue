@@ -1148,6 +1148,23 @@
   </div>
 </template>
 
+<script lang="ts">
+import { createI18n } from 'vue-i18n';
+import { pseudoLocale, pseudoMessage } from '@/i18n/pseudoLocale';
+
+const draftActionZh = '生效该草稿';
+const bomDraftI18n = createI18n({
+  legacy: false,
+  fallbackLocale: 'zh',
+  messages: {
+    zh: { activateDraft: draftActionZh },
+    en: { activateDraft: 'Activate this draft' },
+    it: { activateDraft: 'Attiva questa bozza' },
+    ...(import.meta.env.DEV ? { [pseudoLocale]: { activateDraft: pseudoMessage(draftActionZh) } } : {}),
+  },
+});
+</script>
+
 <script setup lang="ts">
 
 import { computed, h, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
@@ -1857,11 +1874,9 @@ function bomDraftStatus(version: number): string {
   return `BOM 草稿 v${version} 未生效`;
 }
 
-const bomDraftAction = computed(() => {
-  if (bomLanguage.value === 'en') return 'Activate this draft';
-  if (bomLanguage.value === 'it') return 'Attiva questa bozza';
-  return '生效该草稿';
-});
+const bomDraftAction = computed(() => bomDraftI18n.global.t('activateDraft', {}, {
+  locale: effectiveLocale.value === pseudoLocale ? pseudoLocale : bomLanguage.value,
+}));
 const bomVersionHint = computed(() => {
   if (bomLanguage.value === 'en') {
     return 'The canvas shows auxiliary materials and packaging from the editable version. Edit quantities and batch order in the corresponding cells of the process steps below. On publication, the system reruns the authoritative checks and syncs automatically.';
