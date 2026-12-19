@@ -70,6 +70,7 @@ import {
   exportExcel,
   type ChartResult,
   type DashboardResponse,
+  type PeriodInfo,
   type FinancialDashboardRequest,
 } from '@/api/smartbi/financial-dashboard';
 import { getUploadHistory, type UploadHistoryItem } from '@/api/smartbi/upload';
@@ -273,7 +274,8 @@ const isGenerating = ref(false);
 const periodPopoverOpen = ref(false);
 // 条件格式 (收进「更多」后用对话框打开)
 const conditionalFormatOpen = ref(false);
-const dashboardResponse = ref<DashboardResponse | null>(null);
+type LoadedDashboard = DashboardResponse & { period: PeriodInfo };
+const dashboardResponse = ref<LoadedDashboard | null>(null);
 
 // Per-chart AI analysis state
 const analysisByType = ref<Record<string, string>>({});
@@ -672,12 +674,13 @@ async function generate(useDemo?: boolean) {
   conclusionsText.value = '';
   followUpsByType.value = {};
 
-  const payload: FinancialDashboardRequest = {
+  const requestedPeriod = {
     year: currentYear.value,
     period_type: periodType.value,
     start_month: startMonth.value,
     end_month: endMonth.value,
   };
+  const payload: FinancialDashboardRequest = { ...requestedPeriod };
   if (useDemo) {
     payload.raw_data = DEMO_RAW_DATA;
   } else if (id) {
@@ -700,7 +703,11 @@ async function generate(useDemo?: boolean) {
       uploadId.value = useDemo ? null : id;
       if (switchingSource) clearSourceFilters();
       isInDemoMode.value = useDemo;
-      dashboardResponse.value = resp;
+      // Quantity-only responses omit period. Keep the request that produced these charts.
+      dashboardResponse.value = {
+        ...resp,
+        period: resp.period ?? { ...requestedPeriod, label: '' },
+      };
       queryHistory.commit(currentQuery());
       // Fix 72: Extract available filter dimensions from response
       if (resp.availableDimensions) {
@@ -804,7 +811,7 @@ function setChartDomRef(chartType: string, el: Element | null) {
 }
 
 // A pending generation can replace the dashboard during any progress step.
-function captureExportSnapshot(response: DashboardResponse) {
+function captureExportSnapshot(response: LoadedDashboard) {
   return {
     charts: response.charts,
     uploadId: uploadId.value ?? undefined,

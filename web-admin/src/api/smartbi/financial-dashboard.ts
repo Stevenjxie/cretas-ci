@@ -79,7 +79,7 @@ export interface DashboardResponse {
   availableTypes: AvailableChartType[];
   /** 这份数据出不了的图: 缺哪一列 (column) / 要另一张表 (statement) */
   unavailableCharts?: { chartType: string; displayName: string; reason: string; gapKind: 'column' | 'statement' }[];
-  period: PeriodInfo;
+  period?: PeriodInfo;
   totalCharts: number;
   successCount: number;
   availableDimensions?: { name: string; values: string[] }[]; // Fix 72: Slicer dimensions

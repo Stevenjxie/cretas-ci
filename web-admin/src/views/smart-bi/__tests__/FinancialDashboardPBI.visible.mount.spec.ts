@@ -259,5 +259,18 @@ describe('FinancialDashboardPBI', () => {
     await flushPromises();
     expect(h.batchGenerate.mock.lastCall![0]).toMatchObject(next);
     await checkExports(next);
+
+    // Restricted quantity dashboards omit period. A later draft must not change exports.
+    h.batchGenerate.mockResolvedValueOnce({
+      success: true, amountsHidden: true, headline: null, findings: null,
+      charts: [{ chartType: 'upload_quantities', success: true, amountsHidden: true,
+        title: '数量', kpis: [], echartsOption: { series: [] } }],
+    });
+    selector.vm.$emit('update:modelValue', { type: 'year', year: 2024, value: '2024', allHistory: false });
+    await view.get('[data-testid="period-apply"]').trigger('click');
+    await flushPromises();
+    expect(h.batchGenerate.mock.lastCall![0]).toMatchObject(old);
+    chooseQuarter();
+    await checkExports(old);
   });
 });
