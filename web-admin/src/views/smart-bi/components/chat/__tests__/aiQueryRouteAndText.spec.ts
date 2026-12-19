@@ -34,6 +34,9 @@ describe('sanitizeFactoryAiText (对话标准 V3)', () => {
       .toBe('批次 QA-SWEEP1210-NO-RECALL-76219');
     expect(sanitizeFactoryAiText('状态 DEMO 已结束')).toBe('状态 已结束');
   });
+  it('双连字符后的数字不能让前面的英文状态码保留下来', () => {
+    expect(sanitizeFactoryAiText('状态 FAILED-ERROR--1')).toBe('状态 ---1');
+  });
   it('E21 原文: indicator_code、indicator_codes 不露英文', () => {
     const out = sanitizeFactoryAiText('还需要以下信息：indicator_code、indicator_codes');
     expect(out).toBe('还需要以下信息：指标');
