@@ -169,6 +169,11 @@ const entryStage = ref<InspectionStage>('IN_PROCESS');
 const objectTypes = computed(() => objectsByStage[entryStage.value]);
 const objectType = ref<InspectionObjectType>('PRODUCTION_BATCH');
 const countSampleUnit = computed(() => ['个', '件'].includes(dialogForm.value.sampleUnit));
+
+// Normalize derived values before they reach the inputs, balance check or request.
+function sampleAmount(value: number) {
+  return Number(value.toFixed(countSampleUnit.value ? 0 : 2));
+}
 const objectNumber = ref('');
 const selectedObject = ref<InspectionObject | null>(null);
 const materialMatches = ref<InspectionObject[]>([]);
@@ -330,9 +335,9 @@ function onSampleChange(v: number | null | undefined) {
   const pass = dialogForm.value.passCount;
   const fail = dialogForm.value.failCount;
   if (pass != null) {
-    dialogForm.value.failCount = Math.max(0, sample - Number(pass));
+    dialogForm.value.failCount = sampleAmount(Math.max(0, sample - Number(pass)));
   } else if (fail != null) {
-    dialogForm.value.passCount = Math.max(0, sample - Number(fail));
+    dialogForm.value.passCount = sampleAmount(Math.max(0, sample - Number(fail)));
   }
 }
 
@@ -343,9 +348,9 @@ function onPassChange(v: number | null | undefined) {
   const sample = dialogForm.value.sampleSize;
   const fail = dialogForm.value.failCount;
   if (sample != null) {
-    dialogForm.value.failCount = Math.max(0, Number(sample) - pass);
+    dialogForm.value.failCount = sampleAmount(Math.max(0, Number(sample) - pass));
   } else if (sample == null && fail != null) {
-    dialogForm.value.sampleSize = pass + Number(fail);
+    dialogForm.value.sampleSize = sampleAmount(pass + Number(fail));
   }
 }
 
@@ -356,9 +361,9 @@ function onFailChange(v: number | null | undefined) {
   const sample = dialogForm.value.sampleSize;
   const pass = dialogForm.value.passCount;
   if (sample != null) {
-    dialogForm.value.passCount = Math.max(0, Number(sample) - fail);
+    dialogForm.value.passCount = sampleAmount(Math.max(0, Number(sample) - fail));
   } else if (sample == null && pass != null) {
-    dialogForm.value.sampleSize = Number(pass) + fail;
+    dialogForm.value.sampleSize = sampleAmount(Number(pass) + fail);
   }
 }
 
@@ -382,15 +387,18 @@ const balanceStatus = computed<{ ok: boolean; msg: string }>(() => {
   const s = dialogForm.value.sampleSize;
   const p = dialogForm.value.passCount;
   const f = dialogForm.value.failCount;
+  if (countSampleUnit.value && [s, p, f].some(v => v != null && !Number.isInteger(v))) {
+    return { ok: false, msg: '计数单位仅支持整数，请重新填写抽样量、合格量和不合格量' };
+  }
   if (s == null || p == null || f == null) {
     return { ok: true, msg: '填入任意两个,第三个自动计算' };
   }
-  const sum = Number(p) + Number(f);
+  const sum = sampleAmount(Number(p) + Number(f));
   if (sum > Number(s)) {
     return { ok: false, msg: `合格 ${p} + 不合格 ${f} = ${sum} > 抽样 ${s} (请调整)` };
   }
   if (sum < Number(s)) {
-    return { ok: false, msg: `请填满合格+不合格数 (剩余 ${Number(s) - sum} 件未分类)` };
+    return { ok: false, msg: `请填满合格+不合格数 (剩余 ${sampleAmount(Number(s) - sum)} ${dialogForm.value.sampleUnit}未分类)` };
   }
   return { ok: true, msg: '数字一致' };
 });
@@ -886,6 +894,8 @@ function registerDefect(row: TableRow) {
         <CompatFormItem :label="t('quality.inspections_list.label_450bbcf1e258')" required>
           <CompatInputNumber
             v-model="dialogForm.passCount"
+            :precision="countSampleUnit ? 0 : 2"
+            :step="countSampleUnit ? 1 : 0.01"
             :min="0"
             :controls="false"
             style="width: 100%"
@@ -895,6 +905,8 @@ function registerDefect(row: TableRow) {
         <CompatFormItem :label="t('quality.inspections_list.label_92d2d8468286')" required>
           <CompatInputNumber
             v-model="dialogForm.failCount"
+            :precision="countSampleUnit ? 0 : 2"
+            :step="countSampleUnit ? 1 : 0.01"
             :min="0"
             :controls="false"
             style="width: 100%"

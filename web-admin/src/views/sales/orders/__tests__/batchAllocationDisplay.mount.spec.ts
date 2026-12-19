@@ -19,6 +19,60 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 
+function mountDetail() {
+  return mount(SalesOrderDetail, {
+    global: {
+      plugins: [ElementPlus],
+      stubs: {
+        DocumentTraceDrawer: true, UTabs: true, UModal: true, UButton: true, UBadge: true,
+        UEmpty: true, UAlert: true, UTable: true, UIcon: true, UInput: true, UFormField: true,
+        URadioGroup: true, UInputNumber: true, UTextarea: true, USelectMenu: true, UCheckbox: true,
+      },
+    },
+  });
+}
+
+async function openDialog(page: ReturnType<typeof mountDetail>) {
+  await flushPromises();
+  const vm = page.vm as unknown as { openBatchAllocDialog(id: string, number: string): Promise<void> };
+  await vm.openBatchAllocDialog('D1', 'SHIP-1');
+  await flushPromises();
+  const dialog = page.findAll('[role="dialog"]').find(node => node.text().includes('成品批次分配'));
+  expect(dialog).toBeDefined();
+  return dialog!;
+}
+
+it.each([
+  { lineId: undefined, sku: 'P1', expected: 'Delivery SKU' },
+  { lineId: 11, sku: 'P1', expected: 'Delivery SKU' },
+  { lineId: '22', sku: 'P1', expected: 'Second SKU' },
+  { lineId: null, sku: 'P2', expected: 'Unique SKU' },
+])('resolves $sku without borrowing another product name (line $lineId)', async ({ lineId, sku, expected }) => {
+  await loadLocaleModule('sales');
+  vi.mocked(get).mockImplementation(async (path: string) => {
+    let data: unknown = [];
+    if (path.endsWith('/sales/orders/SO1')) data = { id: 'SO1', status: 'APPROVED', items: [
+      { productTypeId: 'OTHER', productName: 'Unlinked SKU' },
+      { id: 11, productTypeId: 'OTHER', productName: 'Wrong SKU' },
+      { id: 21, productTypeId: 'P1', productName: 'First SKU' },
+      { id: 22, productTypeId: 'P1', productName: 'Second SKU' },
+      { id: 31, productTypeId: 'P2', productName: 'Unique SKU' },
+    ] };
+    if (path.endsWith('/sales/deliveries/D1')) data = { items: [
+      { id: 'I1', salesOrderItemId: lineId, productTypeId: sku, productName: 'Delivery SKU', deliveredQuantity: 2, unit: 'kg' },
+    ] };
+    return { success: true, data };
+  });
+  const page = mountDetail();
+  try {
+    const dialog = await openDialog(page);
+    expect(dialog.text()).toContain(expected);
+    expect(dialog.text()).not.toMatch(/Unlinked SKU|Wrong SKU|First SKU|未命名产品/);
+  } finally {
+    page.unmount();
+  }
+});
+
 const heldReason = 'LOT-QC 100 box — awaiting inspection. Request QC release.';
 it.each(['available', 'held', 'empty'])('allocation drawer shows the actual stock state (%s)', async (state) => {
   await loadLocaleModule('sales');
@@ -42,23 +96,9 @@ it.each(['available', 'held', 'empty'])('allocation drawer shows the actual stoc
     ];
     return { success: true, data };
   });
-  const page = mount(SalesOrderDetail, {
-    global: {
-      plugins: [ElementPlus],
-      stubs: {
-        DocumentTraceDrawer: true, UTabs: true, UModal: true, UButton: true, UBadge: true,
-        UEmpty: true, UAlert: true, UTable: true, UIcon: true, UInput: true, UFormField: true,
-        URadioGroup: true, UInputNumber: true, UTextarea: true, USelectMenu: true, UCheckbox: true,
-      },
-    },
-  });
+  const page = mountDetail();
   try {
-    await flushPromises();
-    const vm = page.vm as unknown as { openBatchAllocDialog(id: string, number: string): Promise<void> };
-    await vm.openBatchAllocDialog('D1', 'SHIP-1');
-    await flushPromises();
-    const dialog = page.findAll('[role="dialog"]').find(node => node.text().includes('成品批次分配'));
-    expect(dialog).toBeDefined();
+    const dialog = await openDialog(page);
     expect(dialog!.text()).toContain('Catalog SKU');
     expect(dialog!.text()).toContain('Stored SKU');
     if (state !== 'available') {
