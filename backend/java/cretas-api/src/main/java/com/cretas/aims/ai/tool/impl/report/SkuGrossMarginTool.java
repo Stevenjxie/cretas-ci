@@ -371,7 +371,6 @@ public class SkuGrossMarginTool extends AbstractBusinessTool {
             status = ShippedGrossProfitDTO.COST_PENDING;
             reason = OperatingReportGrossMarginQuery.pendingReason(pending);
             m.put("pendingProductionCostCount", pending);
-            m.put("definition", reason);
             if (missingPriceLines == lines) totalRevenue = null;
         } else if (lines == 0) {
             status = "NO_SALES";
