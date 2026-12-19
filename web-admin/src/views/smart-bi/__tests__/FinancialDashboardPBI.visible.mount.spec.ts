@@ -20,7 +20,7 @@ vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F006
 vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canViewPrice: true, canWrite: () => false }) }));
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: { upload_id: '7' } }), useRouter: () => ({}) }));
 vi.mock('@/utils/echarts', () => ({
-  default: { init: () => ({ setOption: vi.fn(), dispose: vi.fn(), resize: vi.fn(), on: vi.fn() }), getInstanceByDom: () => undefined },
+  default: { init: () => ({ setOption: vi.fn(), dispose: vi.fn(), resize: vi.fn(), on: vi.fn(), getDataURL: () => 'image-706' }), getInstanceByDom: () => undefined },
 }));
 
 describe('FinancialDashboardPBI', () => {
@@ -106,6 +106,11 @@ describe('FinancialDashboardPBI', () => {
     second!.click();
     await flushPromises();
     h.batchGenerate.mockRejectedValueOnce(new Error('offline'));
+    const uploadHeadline = { text: '上传摘要', tone: 'neutral' };
+    h.batchGenerate.mockResolvedValueOnce({
+      ...result, headline: uploadHeadline,
+      charts: [{ chartType: 'revenue', title: '收入', success: true, echartsOption: { series: [] } }],
+    });
     for (let attempt = 0; attempt < 2; attempt++) {
       await generate!.trigger('click');
       await flushPromises();
@@ -118,6 +123,24 @@ describe('FinancialDashboardPBI', () => {
       await command('导出报告', 'pdf');
       await vi.advanceTimersByTimeAsync(1500);
       expect(h.exportPDF).toHaveBeenCalledWith(expect.objectContaining({ upload_id: 706 }));
+
+      // Resolve the source switch between chart capture and PDF submission.
+      let finishDemo!: () => void;
+      h.batchGenerate.mockReturnValueOnce(new Promise(resolve => {
+        finishDemo = () => resolve({ ...result, headline: { text: '演示摘要', tone: 'neutral' } });
+      }));
+      await command('更多', 'demo');
+      h.exportPDF.mockResolvedValueOnce(null);
+      await command('导出报告', 'pdf');
+      await vi.advanceTimersByTimeAsync(300);
+      expect(h.exportPDF).toHaveBeenCalledTimes(1);
+      finishDemo();
+      await flushPromises();
+      expect(view.text()).toContain('演示摘要');
+      await vi.advanceTimersByTimeAsync(1200);
+      expect(h.exportPDF).toHaveBeenNthCalledWith(2, expect.objectContaining({
+        upload_id: 706, headline: uploadHeadline, chart_images: { revenue: 'image-706' },
+      }));
     } finally {
       vi.useRealTimers();
     }

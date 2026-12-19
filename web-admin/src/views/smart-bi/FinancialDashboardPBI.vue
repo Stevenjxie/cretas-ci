@@ -792,8 +792,27 @@ function setChartDomRef(chartType: string, el: Element | null) {
   }
 }
 
-function collectChartImages(): Record<string, string> {
-  return collectExportChartImages(dashboardResponse.value?.charts ?? [], chart => {
+// A pending generation can replace the dashboard during any progress step.
+function captureExportSnapshot(response: DashboardResponse) {
+  return {
+    charts: response.charts,
+    uploadId: uploadId.value ?? undefined,
+    chartAnnotations: safeClone(annotations.value),
+    metadata: {
+      analysis_results: { ...analysisByType.value },
+      headline: response.headline ?? null,
+      findings: response.findings ?? null,
+      company_name: '白垩纪科技',
+      year: currentYear.value,
+      period_type: periodType.value,
+      start_month: startMonth.value,
+      end_month: endMonth.value,
+    },
+  };
+}
+
+function collectChartImages(snapshot: ReturnType<typeof captureExportSnapshot>): Record<string, string> {
+  return collectExportChartImages(snapshot.charts, chart => {
     const container = document.createElement('div');
     container.setAttribute('aria-hidden', 'true');
     Object.assign(container.style, {
@@ -804,7 +823,7 @@ function collectChartImages(): Record<string, string> {
     try {
       const option = safeClone(chart.echartsOption ?? {});
       option.animation = false;
-      instance.setOption(withChartAnnotations(processEChartsOptions(option), annotations.value[chart.chartType] || []));
+      instance.setOption(withChartAnnotations(processEChartsOptions(option), snapshot.chartAnnotations[chart.chartType] || []));
       return instance.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#fff' });
     } finally {
       instance.dispose();
@@ -828,25 +847,18 @@ async function handleExportPPT() {
   isExportingPPT.value = true;
   startExportProgress('ppt');
   try {
+    const snapshot = captureExportSnapshot(dashboardResponse.value);
     exportStageText.value = '正在收集图表数据...';
     await advanceExportStep();
     await nextTick();
-    const chartImages = collectChartImages();
-    const analysisResults: Record<string, string> = { ...analysisByType.value };
+    const chartImages = collectChartImages(snapshot);
 
     await advanceExportStep();
     exportStageText.value = '正在生成PPT文件...';
     const blob = await exportPPT({
-      upload_id: uploadId.value ?? undefined,
-      year: currentYear.value,
-      period_type: periodType.value,
-      start_month: startMonth.value,
-      end_month: endMonth.value,
+      ...snapshot.metadata,
+      upload_id: snapshot.uploadId,
       chart_images: chartImages,
-      analysis_results: analysisResults,
-      headline: dashboardResponse.value?.headline ?? null,
-      findings: dashboardResponse.value?.findings ?? null,
-      company_name: '白垩纪科技',
     });
 
     await advanceExportStep();
@@ -855,7 +867,7 @@ async function handleExportPPT() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `财务分析看板_${currentYear.value}.pptx`;
+      link.download = `财务分析看板_${snapshot.metadata.year}.pptx`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       await advanceExportStep();
@@ -881,24 +893,17 @@ async function handleExportPDF() {
   isExportingPDF.value = true;
   startExportProgress('pdf');
   try {
+    const snapshot = captureExportSnapshot(dashboardResponse.value);
     exportStageText.value = '正在收集图表数据...';
     await advanceExportStep();
     await nextTick();
-    const chartImages = collectChartImages();
-    const analysisResults: Record<string, string> = { ...analysisByType.value };
+    const chartImages = collectChartImages(snapshot);
     await advanceExportStep();
     exportStageText.value = '正在生成PDF报告...';
     const blob = await exportPDF({
-      upload_id: uploadId.value ?? undefined,
+      ...snapshot.metadata,
+      upload_id: snapshot.uploadId,
       chart_images: chartImages,
-      analysis_results: analysisResults,
-      headline: dashboardResponse.value?.headline ?? null,
-      findings: dashboardResponse.value?.findings ?? null,
-      company_name: '白垩纪科技',
-      year: currentYear.value,
-      period_type: periodType.value,
-      start_month: startMonth.value,
-      end_month: endMonth.value,
     });
     await advanceExportStep();
     if (blob) {
@@ -906,7 +911,7 @@ async function handleExportPDF() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `财务分析报告_${currentYear.value}.pdf`;
+      link.download = `财务分析报告_${snapshot.metadata.year}.pdf`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       await advanceExportStep();
@@ -932,27 +937,20 @@ async function handleExportExcel() {
   isExportingExcel.value = true;
   startExportProgress('excel');
   try {
+    const snapshot = captureExportSnapshot(dashboardResponse.value);
     exportStageText.value = '正在整理数据...';
     await advanceExportStep();
-    const charts = dashboardResponse.value.charts.map(c => ({
+    const charts = snapshot.charts.map(c => ({
       chartType: c.chartType,
       title: c.title,
       kpis: c.kpis,
       tableData: c.tableData,
     }));
-    const analysisResults: Record<string, string> = { ...analysisByType.value };
     await advanceExportStep();
     exportStageText.value = '正在生成Excel文件...';
     const blob = await exportExcel({
+      ...snapshot.metadata,
       charts,
-      analysis_results: analysisResults,
-      headline: dashboardResponse.value?.headline ?? null,
-      findings: dashboardResponse.value?.findings ?? null,
-      company_name: '白垩纪科技',
-      year: currentYear.value,
-      period_type: periodType.value,
-      start_month: startMonth.value,
-      end_month: endMonth.value,
     });
     await advanceExportStep();
     if (blob) {
@@ -960,7 +958,7 @@ async function handleExportExcel() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `财务分析数据_${currentYear.value}.xlsx`;
+      link.download = `财务分析数据_${snapshot.metadata.year}.xlsx`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       await advanceExportStep();
