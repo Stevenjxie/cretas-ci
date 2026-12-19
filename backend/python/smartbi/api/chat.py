@@ -15,7 +15,7 @@ Part of SmartBI Phase 6: AI Chat Deep Integration.
 from common.ai_failures import failure_text
 import asyncio
 import hashlib
-from contextlib import AsyncExitStack, aclosing, contextmanager
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager, contextmanager
 from dataclasses import replace
 import json as _json
 import logging
@@ -30,6 +30,7 @@ from typing import Any, AsyncGenerator, Dict, Iterator, List, Literal, Optional,
 from smartbi.services.ask_chart_context import AskChartContext, answer_chart_context
 from uuid import UUID
 
+from anyio import CancelScope
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, StrictBool
@@ -115,6 +116,35 @@ def _spawn_chat_bg(coro) -> asyncio.Task:
     _CHAT_PENDING_BG_TASKS.add(task)
     task.add_done_callback(_CHAT_PENDING_BG_TASKS.discard)
     return task
+
+
+@asynccontextmanager
+async def _stream_compute_task(coro):
+    task = asyncio.create_task(coro)
+    try:
+        yield task
+    finally:
+        if not task.done():
+            task.cancel()
+            # Starlette cancels the response scope on disconnect. Join the task before
+            # the caller returns its database connection to the pool.
+            with CancelScope(shield=True):
+                await asyncio.gather(task, return_exceptions=True)
+
+
+async def _analysis_events_with_cleanup(source_factory):
+    leases = AsyncExitStack()
+    source = source_factory(leases)
+    try:
+        async for event in source:
+            yield event
+    finally:
+        # Disconnect can arrive while reading the next event or while sending one.
+        with CancelScope(shield=True):
+            try:
+                await source.aclose()
+            finally:
+                await leases.aclose()
 
 
 async def _log_template_hit_safe(pool, query, factory_id, upload_id, template_code, answer, wall_ms):
@@ -2601,14 +2631,9 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
         except Exception:
             logger.warning("[chat-session] displayed turn writeback failed", exc_info=True)
 
-    async def event_stream() -> AsyncGenerator[str, None]:
+    async def analysis_events(leases: AsyncExitStack) -> AsyncGenerator[str, None]:
         if automatic_upload is not None:
             yield auto_source_event()
-        async with AsyncExitStack() as leases:
-            async for event in analysis_events(leases):
-                yield event
-
-    async def analysis_events(leases: AsyncExitStack) -> AsyncGenerator[str, None]:
         from smartbi.services.upload_answer_binding import (
             BoundUploadAnswer, bind_upload_answer, bind_upload_product_share, publish_upload_charts,
             unavailable_upload_answer,
@@ -3212,17 +3237,15 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                         # this path is rare because γ-1c / upload-time materialization
                                         # pre-warms L2 — only first query against a brand-new upload
                                         # (before materialize completes) will land here.
-                                        _compute_task = asyncio.create_task(
-                                            _compute_aggs(conn, _pool_ref, upload_id, field_meta, len(data))
-                                        )
                                         _compute_start = time.time()
-                                        while True:
-                                            try:
-                                                _bundle = await asyncio.wait_for(
-                                                    asyncio.shield(_compute_task), timeout=10.0
-                                                )
-                                                break
-                                            except asyncio.TimeoutError:
+                                        async with _stream_compute_task(
+                                            _compute_aggs(conn, _pool_ref, upload_id, field_meta, len(data))
+                                        ) as _compute_task:
+                                            while True:
+                                                finished, _ = await asyncio.wait({_compute_task}, timeout=10.0)
+                                                if finished:
+                                                    _bundle = _compute_task.result()
+                                                    break
                                                 _elapsed = int(time.time() - _compute_start)
                                                 yield _sse_event(
                                                     "status",
@@ -4994,8 +5017,10 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             logger.error(f"[stream] General analysis stream failed: {e}", exc_info=True)
             yield _sse_event("error", _stream_failure_message(e))
 
-    return _analysis_stream_response(http_request, event_stream(), business_names(request.data),
-                                     prelocalized=production_synthesis, on_done=remember_displayed_turn if turn else None)
+    return _analysis_stream_response(http_request, _analysis_events_with_cleanup(analysis_events),
+                                     business_names(request.data),
+                                     prelocalized=production_synthesis, on_done=remember_displayed_turn if turn else None,
+                                     close_on_disconnect=selected_upload)
 
 
 async def _observe_done(events, on_done):
@@ -5006,13 +5031,25 @@ async def _observe_done(events, on_done):
             yield event
 
 
-def _analysis_stream_response(http_request, events, names=(), *, prelocalized=False, on_done=None):
+class _ClosingAnalysisStream(StreamingResponse):
+    async def stream_response(self, send):
+        try:
+            await super().stream_response(send)
+        finally:
+            # A disconnect may cancel the send while the generator is suspended at a yield.
+            with CancelScope(shield=True):
+                await self.body_iterator.aclose()
+
+
+def _analysis_stream_response(http_request, events, names=(), *, prelocalized=False, on_done=None,
+                              close_on_disconnect=False):
     locale = request_ai_locale(http_request)
     if locale != DEFAULT_AI_LOCALE and not prelocalized:
         events = _localized_chat_events(events, locale, _analysis_stream_scope(http_request), names)
     if on_done is not None:
         events = _observe_done(events, on_done)
-    return StreamingResponse(
+    response_type = _ClosingAnalysisStream if close_on_disconnect else StreamingResponse
+    return response_type(
         events,
         media_type="text/event-stream",
         headers={

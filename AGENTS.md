@@ -8,10 +8,8 @@
 - 环境阻塞时向 `C:/Users/Steve/agent-queue/issues.md` 追加一行：时间｜卡号｜类型｜现象｜处理留空，停止受阻任务，回执写「环境阻塞」；因为环境故障需单独追踪，不能当成产品未测到。
 - 生产测试数据仅在 F006 写入 `QA-` 标识，并遵守任务授权和写入门禁；因为测试数据必须可辨识且租户范围明确。
 - 不读取其他会话或子代理的原始记录；只读完成通知或指定回执，因为原始记录会造成上下文污染。
-- 不带红合并；因为必需检查失败时不能证明变更满足门禁。
-- 提交只包含明确列出的路径，使用 `git commit -- <paths>`；因为并发工作不能夹带其他改动。
+- 合并时读 [合并规则](docs/agent-rules/gates.md#合并)，提交时读 [开发流程](docs/agent-rules/workflow.md#开发流程)。
 - 能撤回的选择按推荐方案直接做，回执写一行选择、理由和撤回方式；因为可逆选择不应阻塞执行。
-- 发布只走 `./scripts/deploy/release-cretas.sh`：合并前候选树 `--phase build ... --stage-backend YES-STAGE`，合并后 clean `origin/main` `--phase deploy ... --no-prefer-ci-artifact --confirm-prod YES-PROD`；Web dist 缓存、哈希与蓝绿由脚本强制，不复制、不削弱、不手工重做；因为手拼发布会绕过备份和校验。
+- 发布任务卡必须引用 [发布规则](docs/agent-rules/gates.md#发布)。
 - 命中 JPA、CI 闸、发布、生产验收、业务写入或 SKU 等情形先读 [硬门禁](docs/agent-rules/gates.md)；因为这些操作有专门判据。
 - 涉及子代理、跨 Chat 或 worktree 交接、开发流程、UX Flow、LIUSHANMEN 或任务卡执行线时先读 [工作流规则](docs/agent-rules/workflow.md) 对应章节；因为各场景的边界和证据要求不同。
-- AI 一个入口，句意归 LLM 决策模型，不加句子规则；因为决策层统一，详见 [.claude 共用 AI 规则](.claude/rules/ai-intent-tool-skill-architecture.md)。
