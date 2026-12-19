@@ -42,7 +42,9 @@ describe('sanitizeFactoryAiText (对话标准 V3)', () => {
   it.each([
     ['503-SERVICE-UNAVAILABLE', '503--'],
     ['503-SERVICE-UNAVAILABLE-01', '503---01'],
-  ])('清洗数字开头的状态码 %s，保留批号、数字和标点', (code, cleaned) => {
+    ['HTTP-503-SERVICE-UNAVAILABLE', '-503--'],
+    ['500-SERVER-502-ERROR-01', '500--502--01'],
+  ])('清洗含纯数字段的状态码 %s，保留批号、数字和标点', (code, cleaned) => {
     const batch = '批次 QA-SWEEP1210-NO-RECALL-76219，状态：';
     const result = sanitizeFactoryAiText(batch + code);
     expect(result).toBe(batch + cleaned);
