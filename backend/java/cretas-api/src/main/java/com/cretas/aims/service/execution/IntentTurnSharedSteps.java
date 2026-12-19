@@ -1,5 +1,6 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.ai.tool.ReadReplyNotices;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.config.IntentKnowledgeBase.QuestionType;
@@ -284,6 +285,7 @@ public final class IntentTurnSharedSteps {
             return;
         }
         sanitizeInternalReasoningLeak(response);
+        restoreReadAnswerAfterNotices(response);
         String currentFT = response.getFormattedText();
         String msg = response.getMessage();
         boolean ftMissing = currentFT == null;
@@ -320,6 +322,21 @@ public final class IntentTurnSharedSteps {
         if (arApNotice != null) {
             response.setFormattedText(withArApNotice(response.getFormattedText(), arApNotice));
             response.setMessage(withArApNotice(response.getMessage(), arApNotice));
+        }
+    }
+
+    // 分发层在两个字段前加上分页、默认时间等提示后，整条 message 已不再匹配裸占位语。
+    // 只复用已格式化的答案，保留提示原文，不从原始数据重新拼接。
+    private static void restoreReadAnswerAfterNotices(IntentExecuteResponse response) {
+        String formatted = response.getFormattedText();
+        if (!"SUCCESS".equals(response.getStatus()) || formatted == null) return;
+        var notices = ReadReplyNotices.texts(response.getMetadata());
+        if (notices.isEmpty()) return;
+        String prefix = String.join("\n", notices) + "\n";
+        if (!(prefix + "操作已完成。").equals(response.getMessage()) || !formatted.startsWith(prefix)) return;
+        String answer = formatted.substring(prefix.length()).strip();
+        if (!answer.isEmpty() && !GENERIC_SHORT_REPLIES.contains(answer)) {
+            response.setMessage(formatted);
         }
     }
 

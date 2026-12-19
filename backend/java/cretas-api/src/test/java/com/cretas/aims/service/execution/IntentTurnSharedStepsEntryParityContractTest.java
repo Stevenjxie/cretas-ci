@@ -8,9 +8,11 @@ import com.cretas.aims.ai.client.F006BossQuestionClient;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.ChatCompletionFixture;
 import com.cretas.aims.ai.grounding.ChatBusinessFactGuard;
+import com.cretas.aims.ai.tool.ReadReplyNotices;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
+import com.cretas.aims.ai.tool.impl.material.MaterialBatchQueryTool;
 import com.cretas.aims.config.DashScopeConfig;
 import com.cretas.aims.config.IntentKnowledgeBase;
 import com.cretas.aims.config.IntentKnowledgeBase.QuestionType;
@@ -42,6 +44,7 @@ import com.cretas.aims.service.ResultValidatorService;
 import com.cretas.aims.service.RuleEngineService;
 import com.cretas.aims.service.SemanticCacheService;
 import com.cretas.aims.service.impl.ConversationServiceImpl;
+import com.cretas.aims.service.impl.ResultFormatterServiceImpl;
 import com.cretas.aims.service.intent.IntentConfigManagementService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
@@ -93,6 +96,63 @@ class IntentTurnSharedStepsEntryParityContractTest {
     private static final String APPROVAL_TOOL = "cost_variance_review";
     private static final String SKILL_WRITE_INTENT = "GOODS_ARRIVAL_CREATE";
     private static final String CHAT_REPLY = "降低成本可以从优化采购批量、减少损耗、提高设备稼动率入手。";
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Entry.class)
+    void pagedMaterialReadShowsBatchInsteadOfCompletionPlaceholder(Entry entry) throws Exception {
+        Harness h = new Harness(entry);
+        String input = "原材料库存还剩多少";
+        AIIntentConfig intent = h.intent("MATERIAL_BATCH_QUERY", "原料批次查询", "material_batch_query",
+                "LOW", ToolExecutor.AccessMode.READ);
+        intent.setIntentCategory("MATERIAL");
+        h.recognizerAnswers(IntentMatchResult.builder().userInput(input).bestMatch(intent)
+                .matchMethod(IntentMatchResult.MatchMethod.SEMANTIC).confidence(0.93)
+                .requiresConfirmation(false).questionType(QuestionType.OPERATIONAL_COMMAND).build());
+
+        ObjectMapper mapper = new ObjectMapper();
+        ReflectionTestUtils.setField(h.toolDispatch, "objectMapper", mapper);
+        doCallRealMethod().when(h.toolDispatch).parseToolResultToResponse(anyString(), any());
+        Map<String, Object> page = Map.of("currentPage", 1, "size", 1, "totalPages", 3, "totalElements", 3,
+                "content", List.of(Map.of("batchNumber", "RM-772", "materialName", "面粉",
+                        "currentQuantity", 17, "quantityUnit", "kg")));
+        IntentExecuteResponse parsed = h.toolDispatch.parseToolResultToResponse(
+                mapper.writeValueAsString(Map.of("success", true, "data", page)), intent);
+        IntentExecuteRequest request = IntentExecuteRequest.builder().userInput(input).mode("READ").build();
+        request.setReadTurnSnapshot(Map.of("page", 1, "size", 1));
+        ReflectionTestUtils.invokeMethod(ToolDispatchService.class, "attachReadNotices", request, parsed,
+                mock(MaterialBatchQueryTool.class, org.mockito.Mockito.CALLS_REAL_METHODS));
+        List<String> notices = ReadReplyNotices.texts(parsed.getMetadata());
+        assertThat(notices).hasSize(1);
+        h.toolReturns(parsed);
+        when(h.priceView.maskedViewFor(any(), any())).thenAnswer(inv -> inv.getArgument(0));
+        h.formatter = new ResultFormatterServiceImpl();
+        ReflectionTestUtils.setField(h.formatter, "priceView", h.priceView);
+
+        IntentExecuteResponse shown = h.send(request);
+
+        assertThat(h.executedIntents).containsExactly("MATERIAL_BATCH_QUERY");
+        assertThat(shown.getStatus()).isEqualTo("SUCCESS");
+        assertThat(shown.getAiMode()).isEqualTo("READ");
+        assertThat(shown.getFormattedText()).startsWith(notices.get(0)).containsOnlyOnce(notices.get(0))
+                .contains("RM-772", "17kg").doesNotContain("操作已完成");
+        assertThat(shown.getMessage()).isEqualTo(shown.getFormattedText());
+    }
+
+    @org.junit.jupiter.api.Test
+    void noticeDoesNotTurnBusinessTextOrFailureIntoAPlaceholder() {
+        List<String> notices = List.of("Showing the first page.", "Default period applied.");
+        var metadata = Map.<String, Object>of(ReadReplyNotices.METADATA_KEY, notices.stream()
+                .map(text -> Map.of("text", text)).toList());
+        String formatted = ReadReplyNotices.prefix("17 kg", notices);
+        for (String status : List.of("SUCCESS", "FAILED")) {
+            String message = ReadReplyNotices.prefix(
+                    "SUCCESS".equals(status) ? "已核对批次，操作已完成。" : "操作已完成。", notices);
+            IntentExecuteResponse response = IntentExecuteResponse.builder().status(status).metadata(metadata)
+                    .message(message).formattedText(formatted).build();
+            IntentTurnSharedSteps.applyTextFallback(response, null, FACTORY, true);
+            assertThat(response.getMessage()).isEqualTo(message);
+        }
+    }
 
     // ------------------------------------------------------------------ 2b 通用问法直答
 
