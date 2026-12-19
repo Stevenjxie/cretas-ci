@@ -5,7 +5,7 @@
 # ═══════════════════════════════════════════════════════════════════════════
 # 为什么 (票 CI-JAVA-GATE-CHECKS-PR-HEAD-NOT-MERGE-RESULT-20260907)
 # ═══════════════════════════════════════════════════════════════════════════
-# 三处 checkout 都写死 `ref: ${{ github.event.pull_request.head.sha }}`, 覆盖了 GitHub
+# 四处 checkout 都写死 `ref: ${{ github.event.pull_request.head.sha }}`, 覆盖了 GitHub
 # 默认的 merge ref。实测(#693): full-suite 的 run_head 恰好等于 PR head; #682 在该 run
 # 触发前 31 秒合进 main, 而那次日志里 #682 新增的类出现 0 次。
 #
@@ -15,7 +15,7 @@
 # 本测试两部分:
 #   A. 行为: 把 action 里那段 merge 脚本【真的抽出来跑】在临时 git 仓库上(正例 + 冲突 +
 #      base 缺失三种), ⛔ 不是 grep 一下就算数。
-#   B. 结构: 三处 pin 都必须配 merge action + fetch-depth: 0; action 不许写死 main。
+#   B. 结构: 四处 pin 都必须配 merge action + fetch-depth: 0; action 不许写死 main。
 set -uo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -195,7 +195,7 @@ ok "base 分支取不到 ⇒ 红, 且报错指名道姓"
 cd "$ROOT_DIR"
 
 # ---------------------------------------------------------------------------
-# B. 结构: 三处 pin 都要配上 merge action + fetch-depth: 0
+# B. 结构: 四处 pin 都要配上 merge action + fetch-depth: 0
 # ---------------------------------------------------------------------------
 # ⚠️ 必须**锚到结构行**: 内联之后, `pull_request.head.sha` 还会出现在 env 的 HEAD_SHA 行和
 #    注释里(实测把 3 数成 9) —— 又是「闸把自己的文本数进去」。只数 checkout 的 `ref:` 那一行。
@@ -210,7 +210,7 @@ DEPTH=$(awk '
     /^[[:space:]]*ref:.*pull_request\.head\.sha/         { pin = 1 }
     /^[[:space:]]*fetch-depth: 0[[:space:]]*$/           { depth = 1 }
     END { flush(); print n + 0 }' "$GATE" "$NIGHTLY")
-echo "READING: HEAD_SHA_PINS=$PINS INLINE_MERGE_STEPS=$CALLS FETCH_DEPTH0=$DEPTH (三者必须相等且为 3)"
+echo "READING: HEAD_SHA_PINS=$PINS INLINE_MERGE_STEPS=$CALLS FETCH_DEPTH0=$DEPTH (三者必须相等且为 4)"
 
 # 🔴 回归闸(2026-09-07 P0): ⛔ 这一步不许再写成本地 composite action。
 #    pull_request 下 workflow 定义从 base 读, 而 `uses: ./…` 的 action 从**工作区**读, 而工作区
@@ -227,15 +227,15 @@ REAL_REFS=$(printf '%s\n' '  - uses: ./.github/actions/example' '    uses: ./.gi
 echo "READING: LOCAL_COMPOSITE_ACTION_REFS=$LOCAL_ACTION_REFS (必须 0)"
 [ "$LOCAL_ACTION_REFS" -eq 0 ] \
     || fail "B: 又出现了 \`uses: ./.github/actions/…\` —— head 不含该目录的 PR 会 9 秒红(P0 回归)"
-[ "$PINS" -eq 3 ] || fail "B: 预期 3 处 pin head.sha, 实得 $PINS —— 新增的那处也要配 merge action"
+[ "$PINS" -eq 4 ] || fail "B: 预期 4 处 pin head.sha, 实得 $PINS —— 新增的那处也要配 merge action"
 [ "$CALLS" -eq "$PINS" ] \
     || fail "B: pin 了 $PINS 处但只有 $CALLS 处内联了 merge 步骤 ⇒ 有闸仍然跑在 PR 分支自己上"
 [ "$DEPTH" -eq "$PINS" ] \
     || fail "B: pin 了 $PINS 处但只有 $DEPTH 处 fetch-depth: 0 ⇒ 浅克隆合不了 base"
-ok "三处 pin 各自配齐内联 merge 步骤与 fetch-depth: 0"
+ok "四处 pin 各自配齐内联 merge 步骤与 fetch-depth: 0"
 
-# 内联的代价是**三份会漂**(形态 D)。这条闸是那个代价的对价: 三段 run 体必须逐字相同。
-python - "$GATE" "$NIGHTLY" <<'PY' || fail "B: 三处内联的 run 体不完全相同 —— 它们会各自漂走"
+# 内联的代价是**四份会漂**(形态 D)。这条闸是那个代价的对价: 四段 run 体必须逐字相同。
+python - "$GATE" "$NIGHTLY" <<'PY' || fail "B: 四处内联的 run 体不完全相同 —— 它们会各自漂走"
 import sys, textwrap
 bodies = []
 for path in sys.argv[1:]:
@@ -252,9 +252,9 @@ for path in sys.argv[1:]:
             body.append(m)
         bodies.append(textwrap.dedent("\n".join(body)).rstrip())
 print(f"READING: INLINE_BODIES={len(bodies)} identical={len(set(bodies)) == 1}")
-sys.exit(0 if len(bodies) == 3 and len(set(bodies)) == 1 else 1)
+sys.exit(0 if len(bodies) == 4 and len(set(bodies)) == 1 else 1)
 PY
-ok "三处内联的 run 体逐字相同"
+ok "四处内联的 run 体逐字相同"
 
 # ⛔ 不许写死 main: base 不是 main 的 PR 会被合错树。
 grep -qE "base\.sha" "$GATE" || fail "B: 内联步骤没有用 pull_request.base.sha"
@@ -276,7 +276,7 @@ ok "非 pull_request 事件整步跳过"
 # 本测试断言的是 java-gate-pr.yml / java-full-nightly.yml 的结构, 但它自己是由
 # ops-script-tests.yml 的 glob(`scripts/tests/*.sh`)跑的 —— 如果那个 workflow 的 paths
 # 不含被断言的文件, 那么**只动那些文件**的 PR 根本不会触发它。
-# 实测代价: 一个只动 `.github/actions/` 的 commit(删了 action 却留着三处 `uses:`)在 PR 上全绿,
+# 实测代价: 一个只动 `.github/actions/` 的 commit(删了 action 却留着四处 `uses:`)在 PR 上全绿,
 # 而它会让**每一个** PR 的 Java 闸 9 秒红。⇒ 闸断言谁的结构, 谁就必须在触发面里。
 # 2026-11-12 起 ops-script-tests 的 pull_request 触发面在 scripts/ci/trigger-paths/ops-script-tests.txt
 # (workflow 的 pull_request 不再带 paths, 由 changes 作业读这份清单判定)。
