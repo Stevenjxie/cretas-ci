@@ -938,7 +938,19 @@ async def _scope_clarification(request, http_request, factory_id, context, data,
     return response
 
 
+def _stock_scope_question(question: str) -> str:
+    # Normalize complete balance questions only for snapshot scope. Keep the
+    # original text for subject resolution, history, and the public response.
+    return {
+        '成品当前库存': '当前成品库存',
+        '半成品当前库存': '当前半成品库存',
+    }.get(native_period._stock_sentence(question), question)
+
+
 def _natural_analysis_period(request, question, base_scope, source, exact_ranges):
+    period_query = _stock_scope_question(request.question) if source == 'business' else request.question
+    if question == request.question:
+        question = period_query
     window_scope, error = native_period.resolve(question, base_scope, source=source, exact_ranges=exact_ranges)
     scope = window_scope
     if not error:
@@ -946,7 +958,7 @@ def _natural_analysis_period(request, question, base_scope, source, exact_ranges
             native_period.strip(question, source, exact_ranges=exact_ranges), window_scope)
     if not error:
         scope, error = native_period.finish(question, window_scope, scope, source)
-    if not native_period.requests_stock_snapshot(request.question):
+    if not native_period.requests_stock_snapshot(period_query):
         scope.pop(native_period.STOCK_KEY, None)
     hard_explicit = (request.period_type in {'year', 'month_range'} or
                      (request.period_type is None and any(value is not None for value in (
@@ -1041,7 +1053,8 @@ async def factory_analysis(request: FactoryAnalysisRequest, http_request: Reques
     if planned_scope is not None:
         scope = planned_scope
     else:
-        early_scope, early_error = native_period.resolve(request.question, scope, source=source, exact_ranges=exact_ranges)
+        period_query = _stock_scope_question(request.question) if source == 'business' else request.question
+        early_scope, early_error = native_period.resolve(period_query, scope, source=source, exact_ranges=exact_ranges)
         if not early_error:
             scope = early_scope
     rec_request = _recommendation_request(source, upload_id, factory_id, scope, guided=True,
@@ -1165,7 +1178,8 @@ async def _factory_analysis_turn(request: FactoryAnalysisRequest, http_request: 
             return _configured_blacklake_response(request, factory_id, context, result, request_ai_locale(http_request))
     locale = request_ai_locale(http_request)
     had_stock = context.source == 'business' and bool(base_scope.get(native_period.STOCK_KEY))
-    allow_stock = native_period.requests_stock_snapshot(request.question)
+    period_query = _stock_scope_question(request.question) if context.source == 'business' else request.question
+    allow_stock = native_period.requests_stock_snapshot(period_query)
     if had_stock and not allow_stock:
         base_scope.pop(native_period.STOCK_KEY, None)
         explicit_scope.pop(native_period.STOCK_KEY, None)
@@ -1174,7 +1188,7 @@ async def _factory_analysis_turn(request: FactoryAnalysisRequest, http_request: 
     discovery_scope = planned_scope if planned_scope is not None else base_scope
     if (planned_scope is None and context.source == 'business'
             and (had_stock or native_period.stock_topic(request.question)) and not scope_error):
-        early_scope, early_error = native_period.resolve(request.question, explicit_scope, source=context.source)
+        early_scope, early_error = native_period.resolve(period_query, explicit_scope, source=context.source)
         if not early_error:
             discovery_scope = early_scope
     base_request = _recommendation_request(context.source, context.upload_id, factory_id, discovery_scope,
@@ -1523,7 +1537,7 @@ async def _render_scoped_analysis(request: FactoryAnalysisRequest, http_request:
                                   recommendations=[], catalog=catalog, facts=[], limitations=[subject_error],
                                   context_id=context.context_id, subjects=subjects,
                                   follow_up_questions=factory_analysis_prompts(locale, 'product', 'cancel'))
-    stock_question = (context.source == 'business' and native_period.stock_question(request.question)
+    stock_question = (context.source == 'business' and native_period.stock_question(_stock_scope_question(request.question))
                       and conversation._joint_axes(request.question) <= {'production', 'inventory'})
     current_stock_scope = 'currentStock' in recommendation_data or (
         effective_scope.get(native_period.STOCK_KEY)
