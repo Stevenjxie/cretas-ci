@@ -37,6 +37,7 @@ const overviewFactory = computed(() => {
   }, permission) ? factoryId : null;
 });
 const accountScope = computed(() => JSON.stringify([authStore.user?.id, authStore.currentRole]));
+const pendingScope = computed(() => JSON.stringify([authStore.factoryId, accountScope.value]));
 const { data, cost, error, costError, costLoading, showNative } = useBlacklakeOverview(
   overviewFactory,
   computed(() => permission.canRead('analytics')),
@@ -81,12 +82,12 @@ const productionDashboardProps = computed(() => displaysProduction.value ? { sho
 <template>
   <div class="dashboard-container">
     <BlacklakeProductionOverview v-bind="{ data, cost, error, costError, costLoading }" />
-    <!-- issue #20: 我待审 widget — Phase 1 final closure for ADR-001 AC-3.
-         自动隐藏 (v-if total=0), 对无待审用户无干扰. -->
-    <PendingApprovalsWidget />
-    <!-- 客户 2026-07-30「审核后 库存没有过来」: 同厂调拨审批通过后还差一次「确认入库」库存才动,
-         客户不知道这一步, 单子一卡就是几周。首页主动摆出来 (仅仓储角色/超管可见, 无待办自动隐藏)。 -->
-    <PendingTransferConfirmWidget />
+    <!-- 两个待办组件仅在挂载时加载，切换身份时一起重建，避免旧响应写入新账号的视图。 -->
+    <template v-if="overviewFactory !== null">
+      <PendingApprovalsWidget :key="'approvals-' + pendingScope" />
+      <!-- 同厂调拨审批通过后还需确认入库，组件内部按仓储角色和超管权限显示。 -->
+      <PendingTransferConfirmWidget :key="'transfers-' + pendingScope" />
+    </template>
     <!-- Native dashboards fetch on mount and retain their own account data. -->
     <component
       v-if="!requiresAccountScope || overviewFactory !== null"

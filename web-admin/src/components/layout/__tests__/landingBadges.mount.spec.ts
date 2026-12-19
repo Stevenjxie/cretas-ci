@@ -39,7 +39,20 @@ function loadPermissions(role: string, id: number) {
   p.applyUserModuleAccess([]);
 }
 
-async function landing(role: string, pendingReceiving?: Promise<unknown>) {
+const approvals = '/F006/workflow/instances/pending';
+const transfers = '/F006/transfers';
+function pendingRows(url: string, id: number) {
+  const row = url === approvals
+    ? { instanceId: String(id), businessSummary: 'approval-' + id }
+    : { id, transferNumber: 'transfer-' + id, status: 'APPROVED', sourceFactoryId: 'F006', targetFactoryId: 'F006' };
+  return { success: true, data: { content: [row] } };
+}
+
+async function landing(
+  role: string,
+  pendingReceiving?: Promise<unknown>,
+  widgetResponse?: (url: string, id: number) => unknown,
+) {
   const pinia = createPinia();
   setActivePinia(pinia);
   identify(role, 1);
@@ -47,6 +60,9 @@ async function landing(role: string, pendingReceiving?: Promise<unknown>) {
   const error = vi.spyOn(ElMessage, 'error');
   overview.mockResolvedValue({ success: true, data: null });
   get.mockImplementation(async (url: string) => {
+    if (widgetResponse && (url === approvals || url === transfers)) {
+      return widgetResponse(url, Number(useAuthStore().user?.id));
+    }
     if (url === finance) return revenue(useAuthStore().user?.id === 1 ? 7310000 : 9420000);
     if (url === '/F006/reports/dashboard/overview') {
       return { success: true, data: { todayOutput: useAuthStore().user?.id === 1 ? 731 : 942 } };
@@ -94,6 +110,60 @@ afterEach(() => {
 });
 
 describe('B860 dashboard sidebar', () => {
+  it('removes pending rows while a same-role replacement waits for permissions', async () => {
+    const { wrapper } = await landing('warehouse_manager', undefined, pendingRows);
+    try {
+      expect(wrapper.text()).toContain('approval-1');
+      expect(wrapper.text()).toContain('transfer-1');
+      get.mockClear();
+      identify('warehouse_manager', 2);
+      await flushPromises();
+      expect(wrapper.text()).not.toContain('approval-1');
+      expect(wrapper.text()).not.toContain('transfer-1');
+      expect(get.mock.calls.some(([url]) => url === approvals || url === transfers)).toBe(false);
+      loadPermissions('warehouse_manager', 2);
+      await flushPromises();
+      expect(wrapper.text()).toContain('approval-2');
+      expect(wrapper.text()).toContain('transfer-2');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('isolates late pending responses across immediate account and role changes', async () => {
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const { wrapper } = await landing('warehouse_manager', undefined, async (url, id) => {
+      if (id === 1) await pending;
+      return pendingRows(url, id);
+    });
+    try {
+      for (const path of [approvals, transfers]) {
+        expect(get.mock.calls.some(([url]) => url === path)).toBe(true);
+      }
+      identify('warehouse_manager', 2);
+      loadPermissions('warehouse_manager', 2);
+      await flushPromises();
+      release();
+      await flushPromises();
+      expect(wrapper.text()).not.toContain('approval-1');
+      expect(wrapper.text()).not.toContain('transfer-1');
+      expect(wrapper.text()).toContain('approval-2');
+      expect(wrapper.text()).toContain('transfer-2');
+      get.mockClear();
+      identify('viewer', 3);
+      loadPermissions('viewer', 3);
+      await flushPromises();
+      expect(wrapper.text()).toContain('approval-3');
+      expect(wrapper.text()).not.toContain('approval-2');
+      expect(wrapper.text()).not.toContain('transfer-2');
+      expect(get.mock.calls.some(([url]) => url === transfers)).toBe(false);
+    } finally {
+      release();
+      wrapper.unmount();
+    }
+  });
+
   it('clears finance amounts until the next same-factory manager has permissions', async () => {
     const { wrapper } = await landing('finance_manager');
     try {
