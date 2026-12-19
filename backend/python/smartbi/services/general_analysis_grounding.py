@@ -11,7 +11,9 @@ from fractions import Fraction
 import pandas as pd
 
 from smartbi.services.llm_guard import _MONEY_CLAIM
-from smartbi.services.row_level_qa import MONTH_SCOPE_COL, ExecResult, _date_column, _to_num
+from smartbi.services.row_level_qa import (
+    MONTH_SCOPE_COL, ExecResult, _date_column, _fmt, _to_num, append_program_correction,
+)
 
 
 ANSWER_RULES = (
@@ -687,22 +689,45 @@ class _GroupClaimAudit:
         return sentence
 
 
-def _correct_explicit_count_total(sentence: str, result: ExecResult | None, query: str) -> str:
+def _correct_explicit_count_total(sentence: str, result: ExecResult | None, query: str) -> tuple[str, str | None]:
     if result is None or not _EXPLICIT_COUNT_TOTAL.match(sentence):
-        return sentence
+        return sentence, None
     counts = [column for column, func in result.metric_functions.items() if func == "count"]
     if len(counts) != 1:
-        return sentence
+        return sentence, None
     column = counts[0]
     total = result.totals.get(column)
     if total is None and result.mode == "aggregate" and result.rows:
         total = result.rows[0][result.columns.index(column)]
     claim = _COUNT.search(sentence)
     if (total is None or claim is None or not _COUNTING_UNIT.fullmatch(claim["unit"])
-            or not _unit_matches(claim["unit"], f"{column} {query}") or _matches(total, claim)):
-        return sentence
+            or not _unit_matches(claim["unit"], f"{column} {query}")):
+        return sentence, None
+    if _matches(total, claim):
+        return sentence, column
     start, end = claim.span("n")
-    return f"{sentence[:start]}{int(total)}{sentence[end:]}"
+    return f"{sentence[:start]}{int(total)}{sentence[end:]}", column
+
+
+def _deduplicate_count_note(answer: str, result: ExecResult, column: str, locale: str) -> str:
+    """Remove only the verified count from the trailing row-level totals note."""
+    if not result.asks_total or column not in result.totals:
+        return answer
+    heading = append_program_correction("", "", locale)
+    body, marker, note = answer.rpartition("\n\n" + heading)
+    if not marker:
+        return answer
+    total = result.totals[column]
+    line = {
+        "zh-CN": f"全表 {column} = {_fmt(total)}。",
+        "en-US": f"Source total ({column}) = {total:.15g}.",
+        "it-IT": f"Totale della fonte ({column}) = {total:.15g}.",
+    }[locale]
+    lines = note.split("\n")
+    if line not in lines:
+        return answer
+    lines.remove(line)
+    return body + marker + "\n".join(lines) if lines else body
 
 
 def _rewrite_vague_share(sentence: str, result: ExecResult | None, locale: str, window: tuple | None) -> str:
@@ -891,6 +916,7 @@ def reconcile_free_answer(answer: str, frame: pd.DataFrame, locale: str, *,
                           missing_chart: bool = False, full_source: bool = False,
                           include_notes: bool = True, field_meta=None) -> tuple[str, bool]:
     threshold_note, chart_note, staff = _TEXT[locale]
+    verified_count = None
     factory = any(_FACTORY.search(str(name).replace("_", " ")) for name in frame)
     use_staff_term = factory and not any(_TRAFFIC.search(str(name)) for name in frame)
     deadline_values = list(_source_values(frame, _DEADLINE_FIELD))
@@ -941,7 +967,8 @@ def reconcile_free_answer(answer: str, frame: pd.DataFrame, locale: str, *,
                 continue
             sentence = _rewrite_vague_share(sentence, result, locale, share_window)
             # Verified values replace the claims in place, including in the final response.
-            sentence = _correct_explicit_count_total(sentence, result, query)
+            sentence, count_column = _correct_explicit_count_total(sentence, result, query)
+            count_sentence = sentence
             if audit is not None:
                 sentence = audit.rewrite(sentence)
             if screening is not None:
@@ -950,8 +977,12 @@ def reconcile_free_answer(answer: str, frame: pd.DataFrame, locale: str, *,
                 sentence, missing = judgment.rewrite(sentence, advice_section)
                 needs_threshold_note |= missing
                 retained_verdict |= missing and _JUDGMENT.search(sentence) is not None
+            if count_column and sentence == count_sentence:
+                verified_count = count_column
             parts.append(sentence)
     cleaned = "".join(parts)
+    if verified_count and result is not None:
+        cleaned = _deduplicate_count_note(cleaned, result, verified_count, locale)
     if removed_deadline_item:
         cleaned = re.sub(rf"(?mi)^#{{1,6}}[ \t*]*(?:{_DEADLINE_LABEL})[ \t*]*\n(?:[ \t]*\n)*(?=^#{{1,6}}\s|\Z)",
                          "", cleaned)

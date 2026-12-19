@@ -2,7 +2,9 @@ import pandas as pd
 import pytest
 
 from smartbi.services.general_analysis_grounding import reconcile_free_answer
-from smartbi.services.row_level_qa import ExecResult
+from smartbi.services.row_level_qa import (
+    ExecResult, execute_plan, reconcile_answer_with_totals, strip_code_separators, validate_plan,
+)
 
 
 @pytest.mark.parametrize("locale,statement,unit", [
@@ -29,3 +31,39 @@ def test_verified_group_keeps_chart_warning_without_second_answer():
     )
     assert changed
     assert answer == "甲车间有2条记录。\n\n源表缺少可绘制所问指标的数据，本次未出图。"
+
+
+@pytest.mark.parametrize("locale,unit,statement", [
+    ("zh-CN", "趟", "共有 **5 趟**。"),
+    ("en-US", "records", "Total: 5 records."),
+    ("it-IT", "registrazioni", "In tutto 5 registrazioni."),
+])
+def test_grouped_total_through_chat_verification(locale, unit, statement):
+    frame = pd.DataFrame({"车间": ["甲", "甲", "乙"]})
+    plan = validate_plan({"group_by": ["车间"], "metrics": [{"name": unit, "func": "count"}]}, frame)
+    result = execute_plan(frame, plan, question="按车间统计，一共多少趟？")
+    assert result.asks_total and result.totals == {unit: 3}
+    expected = "## A\n" + statement.replace("5", "3") + "\n## B\nOK"
+    missing = "## B\nOK"
+    for body in ("## A\n" + statement + "\n## B\nOK", expected, missing):
+        checked, appended = reconcile_answer_with_totals(body, result, locale=locale)
+        assert appended and checked.startswith(body + "\n\n")
+        checked, _ = strip_code_separators(checked, result)
+        actual = reconcile_free_answer(checked, frame, locale, result=result)
+        if body == missing:
+            assert actual == (checked, False)
+        else:
+            assert actual == (expected, True)
+
+
+def test_grouped_count_keeps_other_requested_total_and_chart_note():
+    frame = pd.DataFrame({"车间": ["甲", "甲", "乙"], "重量": [1, 2, 3]})
+    plan = validate_plan({"group_by": ["车间"], "metrics": [
+        {"name": "趟", "func": "count"}, {"name": "重量", "func": "sum", "col": "重量"},
+    ]}, frame)
+    result = execute_plan(frame, plan, question="各车间一共多少趟，重量合计多少？")
+    checked, appended = reconcile_answer_with_totals("共有5趟。", result)
+    assert appended and "全表 趟 = 3。" in checked and "全表 重量 = 6。" in checked
+    assert reconcile_free_answer(checked, frame, "zh-CN", result=result, missing_chart=True) == (
+        "共有3趟。\n\n**更正（程序核对）**\n全表 重量 = 6。\n\n源表缺少可绘制所问指标的数据，本次未出图。", True,
+    )
