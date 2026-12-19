@@ -19,6 +19,21 @@ describe('chooseAiQueryRoute (问题 51)', () => {
 });
 
 describe('sanitizeFactoryAiText (对话标准 V3)', () => {
+  it('B042 成品和四个原料批号在回答与再次渲染时都完整保留', () => {
+    const answer = [
+      '批次 DEMO-20261105-PB-024 用了 4 个原料批次：',
+      ...[2, 3, 4, 7].map(n => `• 原料（批次 DEMO-20261105-MB-024-${n}）`),
+      '该批次出货 1 笔。',
+    ].join('\n');
+    const displayed = sanitizeFactoryAiText(answer);
+    expect(displayed).toBe(answer.replace('：\n', '\n'));
+    expect(sanitizeFactoryAiText(displayed)).toBe(displayed);
+  });
+  it('保留含数字的分段编号，仍移除独立状态码和内部字段', () => {
+    expect(sanitizeFactoryAiText('批次 QA-SWEEP1210-NO-RECALL-76219 FAILED TRACE_BATCH'))
+      .toBe('批次 QA-SWEEP1210-NO-RECALL-76219');
+    expect(sanitizeFactoryAiText('状态 DEMO 已结束')).toBe('状态 已结束');
+  });
   it('E21 原文: indicator_code、indicator_codes 不露英文', () => {
     const out = sanitizeFactoryAiText('还需要以下信息：indicator_code、indicator_codes');
     expect(out).toBe('还需要以下信息：指标');

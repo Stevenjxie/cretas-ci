@@ -29,12 +29,13 @@ const FIELD_LABELS: Record<string, string> = {
 };
 
 const SNAKE_IDENTIFIER = /\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b/g;
-const UPPER_CODE = /\b[A-Z][A-Z_]{3,}\b/g;
+// 先整体匹配带数字的分段编号，避免把连字符两侧的字母段单独当成状态码。
+const NUMBERED_ID_OR_UPPER_CODE = /\b((?=[A-Z0-9-]*\d)[A-Z0-9]+(?:-[A-Z0-9]+)+)\b|\b[A-Z][A-Z_]{3,}\b/g;
 
 export function sanitizeFactoryAiText(input: string): string {
   if (!input) return '';
   let text = input.replace(SNAKE_IDENTIFIER, (m) => FIELD_LABELS[m.toLowerCase()] ?? '');
-  text = text.replace(UPPER_CODE, '');
+  text = text.replace(NUMBERED_ID_OR_UPPER_CODE, '$1');
   // 同一个中文标签连写 (indicator_code、indicator_codes → 指标、指标) 只留一个
   text = text.replace(/([一-鿿]{1,8})(?:[、，,]\s*\1)+(?![一-鿿])/g, '$1');
   text = text
