@@ -144,18 +144,24 @@ public class CostLaborReviewService {
         }
 
         // A narrower filter must never turn a shared cost into a unique allocation.
-        var candidates = filter.process().isEmpty() && filter.productId().isEmpty() && filter.order().isEmpty()
-                ? source : reports.findForLaborReview(factoryId, filter.startDate(), filter.endDate(),
-                        "", "", "", scope.productTypeIdsOrSentinel(), scope.planIdsOrSentinel(),
-                        PageRequest.of(0, MAX_REPORTS + 1));
-        if (candidates.size() > MAX_REPORTS) return Optional.of(Map.of());
+        amounts.keySet().removeAll(ambiguous);
+        amounts.keySet().retainAll(source.stream().map(LaborKey::from).collect(Collectors.toSet()));
+        boolean filtered = !filter.process().isEmpty() || !filter.productId().isEmpty() || !filter.order().isEmpty();
         var seen = new HashSet<LaborKey>();
-        for (var candidate : candidates) {
-            var key = LaborKey.from(candidate);
-            if (!seen.add(key)) ambiguous.add(key);
+        // The display limit applies to source only. Check later pages for hidden duplicates.
+        for (int page = 0; !amounts.isEmpty(); page++) {
+            var candidates = filtered
+                    ? reports.findForLaborReview(factoryId, filter.startDate(), filter.endDate(),
+                            "", "", "", scope.productTypeIdsOrSentinel(), scope.planIdsOrSentinel(),
+                            PageRequest.of(page, MAX_REPORTS))
+                    : source;
+            for (var candidate : candidates) {
+                var key = LaborKey.from(candidate);
+                if (amounts.containsKey(key) && !seen.add(key)) amounts.remove(key);
+            }
+            if (!filtered || candidates.size() < MAX_REPORTS) break;
         }
         amounts.keySet().retainAll(seen);
-        amounts.keySet().removeAll(ambiguous);
         return Optional.of(amounts);
     }
 

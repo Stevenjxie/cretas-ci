@@ -93,6 +93,33 @@ class CostLaborReviewBlacklakeContractTest {
         assertThat(result.externalTotal()).isEqualByComparingTo("3.34");
     }
 
+    @Test void filteredReviewKeepsUniqueCostButRejectsDuplicateOnNextPage() {
+        var unique = report(10001, "WO", "Pack");
+        var shared = report(10000, "R", "Pack");
+        var all = new java.util.ArrayList<>(List.of(unique, shared));
+        for (int id = 9999; id > 1; id--) all.add(report(id, "OTHER", "Cut"));
+        all.add(report(1, "R", "Pack"));
+        when(reports.findForLaborReview(eq("F"), eq(day), eq(day), eq(""), eq(""), eq(""),
+                any(), any(), any())).thenAnswer(call -> {
+            org.springframework.data.domain.Pageable page = call.getArgument(8);
+            return all.stream().skip(page.getOffset()).limit(page.getPageSize()).toList();
+        });
+        when(reports.findForLaborReview(eq("F"), eq(day), eq(day), eq("p"), eq(""), eq(""),
+                any(), any(), any())).thenReturn(List.of(unique, shared));
+        snapshot("F");
+        var rates = mock(FactoryCostSettings.class);
+        when(rates.getLaborHourlyRate()).thenReturn(new BigDecimal("20"));
+        when(settings.findByFactoryId("F")).thenReturn(Optional.of(rates));
+
+        var result = service.review("F", new CostLaborReviewService.Filter(day, day, "p", "", ""), false);
+        assertThat(result.rows().getFirst().externalAmount()).isEqualByComparingTo("12.45");
+        assertThat(result.rows().getFirst().difference()).isEqualByComparingTo("7.55");
+        assertThat(result.rows().get(1).externalStatus().name()).isEqualTo("UNLINKABLE");
+        assertThat(result.rows().get(1).externalAmount()).isNull();
+        assertThat(result.externalTotal()).isEqualByComparingTo("12.45");
+        assertThat(result.differenceTotal()).isEqualByComparingTo("7.55");
+    }
+
     @Test void filteredReportCannotClaimSharedCost() {
         var one = report(1, "WO", "Pack");
         source(one, report(2, "WO", "Pack"));
