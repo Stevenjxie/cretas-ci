@@ -349,7 +349,7 @@ class DateFilterChatEntryContractTest {
                 .doesNotContain("测试地址", "18800009999", "9999", "华联食品", "NEAR-01", "远山", "OTHER-01");
         var result = mapper.valueToTree(response.getResultData());
         assertThat(result.toString()).doesNotContain("测试地址", "18800009999", "华联食品", "NEAR-01", "远山", "OTHER-01");
-        var matches = result.at("/data/_sameName");
+        var matches = result.path("_sameName");
         assertThat(matches.path("total").asInt()).isEqualTo(6);
         assertThat(matches.path("listed").findValuesAsText("id")).containsExactlyInAnyOrder(
                 "customer-1", "customer-2", "customer-3", "customer-4", "customer-5", "customer-6");
