@@ -154,6 +154,34 @@ GROUP_SHARE = {
     "include_group_share": True,
 }
 DAY_FILTER = {"col": "日期", "op": ">=", "value": "2026-10-02"}
+WRONG_DAY = {**DAY_FILTER, "value": "2026-10-01"}
+
+
+@pytest.mark.parametrize("plan", [
+    {**GROUP_SHARE, "filters": [WRONG_DAY]},
+    {"operation": {**SHARE_A, "filters": [WRONG_DAY]}},
+    {"operation": {**SHARE_A, "window": {"col": "日期", "start": "2026-10-01"}}},
+    {"operation": {**SHARE_A,
+                   "numerator": {**SHARE_A["numerator"], "filters": [*SHARE_A["numerator"]["filters"], DAY_FILTER]},
+                   "denominator": {**SHARE_A["denominator"], "filters": [WRONG_DAY]}}},
+])
+async def test_share_refuses_wrong_day(plan):
+    outcome, calls = await _ask("10月2日以后各产品产量分别占多少", {
+        "intent": "compute", "publish": "exact", **plan,
+    })
+    assert outcome.kind == "refuse", outcome.text
+    assert len(calls) == 1 and "10月2日" in outcome.text
+    assert not outcome.answer and not outcome.facts and outcome.result is None
+
+
+@pytest.mark.parametrize("period,missing", [
+    ("2025年10月2日以后", "2025年10月2日"),
+    ("10月2日至10月3日", "10月3日"),
+])
+async def test_share_requires_each_explicit_date(period, missing):
+    outcome, _ = await _ask(period + "各产品产量分别占多少", {**GROUP_SHARE, "filters": [DAY_FILTER]})
+    assert outcome.kind == "refuse", outcome.text
+    assert missing in outcome.text and outcome.result is None
 
 
 @pytest.mark.parametrize("side", ["numerator", "denominator"])
