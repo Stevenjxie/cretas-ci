@@ -425,7 +425,7 @@ public abstract class AbstractBusinessTool extends AbstractTool {
      * Auto-derive ActionType from tool name convention.
      * Tools named *_create → WRITE, *_delete → DELETE, *_update → UPDATE,
      * *_analyze / *_analysis → ANALYZE, *_notify → NOTIFY, *_generate → GENERATE.
-     * Everything else defaults to READ.
+     * Unclassified previews describe the confirmed operation, not the dry run.
      */
     @Override
     public ActionType getActionType() {
@@ -437,6 +437,7 @@ public abstract class AbstractBusinessTool extends AbstractTool {
         if (name.contains("_analyze") || name.contains("_analysis")) return ActionType.ANALYZE;
         if (name.contains("_notify") || name.contains("_alert")) return ActionType.NOTIFY;
         if (name.contains("_generate")) return ActionType.GENERATE;
+        if (supportsPreview() && ToolAccessModes.isWrite(this)) return ActionType.WRITE;
         return ActionType.READ;
     }
 
