@@ -3261,21 +3261,30 @@ def _dropped_share_day(question, plan, frame, field_meta):
         if scope.window:
             for boundary, op in ((scope.window.start, ">="), (scope.window.end, "<=")):
                 if boundary:
-                    yield (boundary.year, boundary.month, boundary.day), op
+                    yield scope.window.col, (boundary.year, boundary.month, boundary.day), op
         for col, op, value in scope.filters:
             if op not in ("==", "!=", ">", ">=", "<", "<=", "contains") or not isinstance(value, str):
                 continue
             match = _CALENDAR.fullmatch(value)
             if match and _calendar_parts(match)[2] is not None and (
                     _has_date_role(frame[col], roles.get(col)) or _valid_date_prefix(frame[col], value)):
-                yield _calendar_parts(match), op
+                yield col, _calendar_parts(match), op
 
+    single_day = len({parts for _, parts, _ in requested}) == 1
     for scope in scopes:
-        dates = set(bound_days(scope))
+        dates = {}
+        for col, parts, op in bound_days(scope):
+            dates.setdefault((col, parts), set()).add(op)
         for literal, (year, month, day), allowed in requested:
-            if not any((allowed is None or op in allowed)
-                       and (year is None or year == y) and (month, day) == (m, d)
-                       for (y, m, d), op in dates):
+            for (_, (y, m, d)), ops in dates.items():
+                if (year is not None and year != y) or (month, day) != (m, d):
+                    continue
+                if allowed is not None:
+                    if ops.intersection(allowed):
+                        break
+                elif not single_day or ops & {"==", "contains"} or {">=", "<="} <= ops:
+                    break
+            else:
                 return literal
     return None
 

@@ -203,6 +203,33 @@ async def test_share_refuses_day_bound_on_only_one_side(side):
     assert not outcome.answer and not outcome.facts and outcome.result is None
 
 
+@pytest.mark.parametrize("plan", [
+    {"operation": {**SHARE_A, "filters": [REVERSED_DAY]}},
+    {**GROUP_SHARE, "filters": [DAY_FILTER]},
+    {"operation": {**SHARE_A, "filters": [{**DAY_FILTER, "op": "!="}]}},
+    {"operation": {**SHARE_A, "window": {"col": "日期", "end": "2026-10-02"}}},
+])
+async def test_share_refuses_non_exact_single_day(plan):
+    question = "10月2日各产品产量分别占多少" if plan.get("include_group_share") else "10月2日产品A产量占总产量多少"
+    outcome, calls = await _ask(question, {"intent": "compute", "publish": "exact", **plan})
+    assert outcome.kind == "refuse", outcome.text
+    assert len(calls) == 1 and "10月2日" in outcome.text
+    assert "43.36" not in outcome.text
+    assert not outcome.answer and not outcome.facts and outcome.result is None
+
+
+@pytest.mark.parametrize("filters", [
+    [{**DAY_FILTER, "op": "=="}],
+    [DAY_FILTER, REVERSED_DAY],
+])
+async def test_share_accepts_exact_single_day(filters):
+    outcome, _ = await _ask("10月2日产品A产量占总产量多少", {
+        "intent": "compute", "publish": "exact", "operation": {**SHARE_A, "filters": filters},
+    })
+    assert outcome.kind == "computed", outcome.text
+    assert "19.80" in outcome.text and "43.36" not in outcome.text
+
+
 async def test_share_accepts_common_day_contains():
     operation = {**SHARE_A, "filters": [{**DAY_FILTER, "op": "contains"}]}
     outcome, _ = await _ask("10月2日产品A产量占总产量多少", {
