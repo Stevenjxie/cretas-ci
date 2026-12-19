@@ -9,6 +9,7 @@ import { usePermissionStore } from '@/store/modules/permission';
 import { useTaskBadgeStore } from '@/store/modules/taskBadges';
 import type { User } from '@/types/auth';
 import Dashboard from '@/views/dashboard/index.vue';
+import BlacklakeProductionOverview from '@/components/dashboard/BlacklakeProductionOverview.vue';
 import AppSidebar from '../AppSidebar.vue';
 
 const { get, overview } = vi.hoisted(() => ({ get: vi.fn(), overview: vi.fn() }));
@@ -34,7 +35,7 @@ function loadPermissions(role: string, id: number) {
   p.applyUserModuleAccess([]);
 }
 
-async function landing(role: string) {
+async function landing(role: string, pendingReceiving?: Promise<unknown>) {
   const pinia = createPinia();
   setActivePinia(pinia);
   identify(role, 1);
@@ -49,6 +50,11 @@ async function landing(role: string) {
       if (!usePermissionStore().canRead('warehouse')) {
         ElMessage.error('403');
         throw new Error('403');
+      }
+      if (pendingReceiving) {
+        const first = pendingReceiving;
+        pendingReceiving = undefined;
+        return first;
       }
       return { success: true, data: [{ id: 1 }, { id: 2 }] };
     }
@@ -80,6 +86,53 @@ afterEach(() => {
 });
 
 describe('B860 dashboard sidebar', () => {
+  it('isolates late viewer responses across same-factory logins inside the badge TTL', async () => {
+    let finishReceiving!: (value: unknown) => void;
+    let finishOverview!: (value: unknown) => void;
+    overview.mockImplementationOnce(() => new Promise(resolve => { finishOverview = resolve; }));
+    const { wrapper, error } = await landing('viewer', new Promise(resolve => { finishReceiving = resolve; }));
+    try {
+      const badges = useTaskBadgeStore();
+      expect(receivingCalls()).toHaveLength(1);
+      expect(badges.loading).toBe(true);
+      expect(overview).toHaveBeenCalledTimes(1);
+      get.mockClear();
+      overview.mockClear();
+      identify('finance_manager', 2);
+      await flushPromises();
+      expect(overview).not.toHaveBeenCalled();
+      loadPermissions('finance_manager', 2);
+      await refresh();
+      finishReceiving({ success: true, data: [{ id: 99 }] });
+      finishOverview({ success: false, message: 'stale viewer response' });
+      await flushPromises();
+      expect(badges.badge('warehouseReceiving')).toBeNull();
+      expect(receivingCalls()).toHaveLength(0);
+      expect(wrapper.getComponent(BlacklakeProductionOverview).props('error')).toBe('');
+      expect(overview).toHaveBeenCalledTimes(1);
+
+      let id = 2;
+      for (const role of ['cashier', 'viewer', 'quality_inspector', 'viewer', 'quality_manager']) {
+        get.mockClear();
+        overview.mockClear();
+        identify(role, ++id);
+        await flushPromises();
+        expect(badges.badge('warehouseReceiving')).toBeNull();
+        expect(overview).not.toHaveBeenCalled();
+        loadPermissions(role, id);
+        await refresh();
+        await badges.loadAll();
+        const allowed = role === 'viewer';
+        expect(receivingCalls(), role).toHaveLength(Number(allowed));
+        expect(overview, role).toHaveBeenCalledTimes(Number(allowed));
+        expect(wrapper.findAll('.menu-task-badge').map(b => b.text()), role).toEqual(allowed ? ['2'] : []);
+      }
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  }, 15000);
+
   it.each(['finance_manager', 'cashier', 'quality_inspector', 'quality_manager', 'warehouse_manager', 'viewer'])(
     '%s sends only authorized requests and renders the receiving count', async role => {
       const { wrapper, error } = await landing(role);

@@ -14,6 +14,7 @@
 import { computed, defineAsyncComponent, defineComponent, h } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
+import { navigationPermissionsReady } from '@/store/modules/navigationVisibility';
 import { getDashboardComponent } from '@/components/dashboard';
 import PendingApprovalsWidget from '@/components/dashboard/PendingApprovalsWidget.vue';
 import PendingTransferConfirmWidget from '@/components/dashboard/PendingTransferConfirmWidget.vue';
@@ -22,9 +23,23 @@ import { useBlacklakeOverview } from '@/composables/useBlacklakeOverview';
 
 const authStore = useAuthStore();
 const permission = usePermissionStore();
+// A same-factory login can leave both factoryId and analytics access unchanged.
+// Suspend the overview (and cancel its previous watch) until the snapshot matches.
+const overviewFactory = computed(() => {
+  if (authStore.isFactoryViewReadOnly) return '';
+  const factoryId = authStore.factoryId;
+  return navigationPermissionsReady({
+    actorId: String(authStore.user?.id || ''),
+    factoryId,
+    factoryType: authStore.factoryType,
+    role: authStore.currentRole,
+    isPlatform: authStore.isPlatform,
+  }, permission) ? factoryId : '';
+});
 const { data, cost, error, costError, costLoading, showNative } = useBlacklakeOverview(
-  computed(() => authStore.isFactoryViewReadOnly ? '' : authStore.factoryId),
+  overviewFactory,
   computed(() => permission.canRead('analytics')),
+  computed(() => JSON.stringify([authStore.user?.id, authStore.currentRole])),
 );
 
 // 获取当前角色对应的 Dashboard 组件名称（含工厂类型覆盖）
