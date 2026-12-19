@@ -131,6 +131,8 @@ jobs:
     runs-on: ${{ ((vars.CI_RUNNER_ALL_MINI == '1' || vars.CI_RUNNER_JAVA_MINI == '1') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted')) && 'cretas-mini' || ((matrix.shard == 3 || (matrix.shard == 2 && needs.changes.outputs.mini_window == 'full')) && github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v3' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest') }}
     strategy:
       fail-fast: false
+      # Share hosted slots across PRs without dropping any shards.
+      max-parallel: 4
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7]
     # 2026-11-14: 正常一片 ≤16 分钟; 卡死会拖到平台 55 分钟取消。30 分钟必然是异常。
@@ -311,6 +313,8 @@ jobs:
     # 分片 (2026-11-10): 类清单 scripts/ci/java-gate-pg-tests.txt (一行一类, 新类追加到文件末尾)。
     strategy:
       fail-fast: false
+      # Share hosted slots across PRs without dropping any shards.
+      max-parallel: 4
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6]
     # 25 -> 40 (2026-11-04): 近 29 次实测 job 总耗时 17-22 分(成功), 3 次 25.x 分被取消且 0 失败用例;
