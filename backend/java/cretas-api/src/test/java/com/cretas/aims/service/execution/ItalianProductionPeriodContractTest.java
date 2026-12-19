@@ -38,6 +38,16 @@ class ItalianProductionPeriodContractTest {
     }
 
     @Test
+    void yearBeforeMonthPreventsMostRecentOctoberFallback() {
+        for (String input : new String[]{"L'anno scorso quanti lotti sono stati prodotti in ottobre?",
+                "Lo scorso anno, quanti lotti sono stati prodotti in ottobre?",
+                "L’ANNO PROSSIMO, produzione in ottobre?"}) {
+            assertFalse(preprocessor.preprocessRulesOnly(input, NOW).hasTimeRange(), input);
+            assertFalse(TimeRangeFilter.mentionsTime(input), input);
+        }
+    }
+
+    @Test
     void doesNotInferASingleMonthFromNamesSubstringsOrComparisons() {
         for (String input : new String[]{"Cliente Ottobre", "in ottobrefest", "in ottobre e novembre", "in ottobre scorso",
                 QUESTION.replace("in ottobre", "in ottobre dello scorso anno")}) {

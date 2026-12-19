@@ -109,6 +109,8 @@ public final class TimeRangeFilter {
             .collect(Collectors.toUnmodifiableMap(m -> m.getDisplayName(TextStyle.FULL, Locale.ITALIAN), m -> m));
     private static final Pattern ITALIAN_MONTH = Pattern.compile(
             "(?iu)\\b(in\\h+)?(" + String.join("|", ITALIAN_MONTHS.keySet()) + ")\\b");
+    // 年份限定可以在句首，与月份相隔多个词。
+    private static final Pattern ITALIAN_YEAR = Pattern.compile("(?iu)\\banno\\b");
     private static final Pattern MONTH_MODIFIER = Pattern.compile(
             "(?iu)\\h*(?:scorso|passato|prossimo|di|del|dello|dell['’]anno)\\b");
 
@@ -116,6 +118,7 @@ public final class TimeRangeFilter {
     private static Month italianCalendarMonth(String text) {
         var match = ITALIAN_MONTH.matcher(text);
         if (!match.find() || match.group(1) == null || TIME_WORDS.matcher(text).find()
+                || ITALIAN_YEAR.matcher(text).find()
                 || MONTH_MODIFIER.matcher(text).region(match.end(), text.length()).lookingAt()) {
             return null;
         }
