@@ -227,10 +227,7 @@
             系统建议将当前图存放在「{{ pendingAnchorMove.name }}」名下（系统研判：{{ workflowClassificationLabel }}）。
             发布会保留当前存放位置、版本历史和历史身份；生产计划按真实终端产出 SKU 通过既有路线解析。
           </p>
-          <p class="version-status-hint">
-            画布上的辅料 / 包材显示的是可编辑版本的内容；用量与锅序直接在下方工序的
-            辅料 / 包材 cell 上改，发布时系统会重新执行权威检查并自动同步。
-          </p>
+          <p class="version-status-hint">{{ bomVersionHint }}</p>
         </div>
       </div>
 
@@ -1847,14 +1844,24 @@ function bomBubbleNeedsAction(line: BomVersionLine | undefined): boolean {
   return previewingVersion.value === null && !!line && (line.activeVersion == null || line.draftVersion != null);
 }
 
+const bomLanguage = computed(() => new Intl.Locale(localeChain(effectiveLocale.value)[0].intl).language);
+const bomVersionHint = computed(() => {
+  if (bomLanguage.value === 'en') {
+    return 'The canvas shows auxiliary materials and packaging from the editable version. Edit quantities and batch order in the corresponding cells of the process steps below. On publication, the system reruns the authoritative checks and syncs automatically.';
+  }
+  if (bomLanguage.value === 'it') {
+    return 'Il diagramma mostra i materiali ausiliari e gli imballaggi della versione modificabile. Modifica le quantità e la sequenza dei lotti nelle celle corrispondenti delle fasi qui sotto. Alla pubblicazione, il sistema ripete i controlli definitivi e sincronizza i dati automaticamente.';
+  }
+  return '画布上的辅料 / 包材显示的是可编辑版本的内容；用量与锅序直接在下方工序的 辅料 / 包材 cell 上改，发布时系统会重新执行权威检查并自动同步。';
+});
+
 /** 每行右侧的一句话状态, 按严重度取最该说的那一句 (不叠加, 一行只说一件事)。 */
 function bomVersionLineText(line: BomVersionLine): string {
   if (line.activeVersion == null) {
-    const language = new Intl.Locale(localeChain(effectiveLocale.value)[0].intl).language;
-    if (language === 'en') {
+    if (bomLanguage.value === 'en') {
       return 'No active BOM. Configure auxiliary materials or packaging in the cells below to automatically create the first draft.';
     }
-    if (language === 'it') {
+    if (bomLanguage.value === 'it') {
       return 'Nessuna distinta base attiva. Configura i materiali ausiliari o gli imballaggi nelle celle qui sotto per creare automaticamente la prima bozza.';
     }
     return '还没有生效 BOM —— 在下方辅料 / 包材 cell 上配置即可自动建首版草稿';

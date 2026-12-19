@@ -257,8 +257,18 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
       expect(row).toContain(locale === 'en-US'
         ? 'No active BOM. Configure auxiliary materials or packaging in the cells below to automatically create the first draft.'
         : 'Nessuna distinta base attiva. Configura i materiali ausiliari o gli imballaggi nelle celle qui sotto per creare automaticamente la prima bozza.');
+      const detail = wrapper.get('.version-status-detail');
+      expect(detail.get('.version-status-hint').text()).toBe(locale === 'en-US'
+        ? 'The canvas shows auxiliary materials and packaging from the editable version. Edit quantities and batch order in the corresponding cells of the process steps below. On publication, the system reruns the authoritative checks and syncs automatically.'
+        : 'Il diagramma mostra i materiali ausiliari e gli imballaggi della versione modificabile. Modifica le quantità e la sequenza dei lotti nelle celle corrispondenti delle fasi qui sotto. Alla pubblicazione, il sistema ripete i controlli definitivi e sincronizza i dati automaticamente.');
+      expect(detail.text()).not.toMatch(/\p{Script=Han}|RMT_/u);
+      expect(detail.text()).not.toContain(uuid);
       setExplicitLocale();
       await flushPromises();
+      expect(detail.get('.version-status-hint').text()).toBe('画布上的辅料 / 包材显示的是可编辑版本的内容；用量与锅序直接在下方工序的 辅料 / 包材 cell 上改，发布时系统会重新执行权威检查并自动同步。');
+      expect(detail.text()).toContain('Product A');
+      expect(detail.text()).not.toContain(uuid);
+      expect(detail.text()).not.toContain('RMT_');
       expect(wrapper.get('[data-testid="workflow-version-status-row"]').text())
         .toContain('还没有生效 BOM —— 在下方辅料 / 包材 cell 上配置即可自动建首版草稿');
     } finally {
