@@ -25,16 +25,27 @@ it.each([
   setExplicitLocale(locale);
   await loadLocaleModule('production');
   const date = '2026-11-27';
+  const report = {
+    reportDate: date, processId: 'p', processName: 'Pack', productId: 'sku', productName: 'Product',
+    orderId: 'o', orderNumber: 'WO-1', reporterId: 1, reporterName: 'Team', basis: 'TIME',
+    goodQuantity: null, outputUnit: null, workMinutes: 60, personHours: 1,
+    ruleStatus: 'MATCHED', ruleAmount: 20,
+  } as const;
   vi.mocked(getLaborReview).mockResolvedValue({
     success: true, message: '', data: {
       filter: { startDate: date, endDate: date, process: '', productId: '', order: '' },
       dataAsOf: `${date}T00:00:00Z`, currency: 'CNY', amountsMasked: false, protectedReportsExcluded: false,
       statusCounts: {
-        MATCHED: 0, UNMATCHED_RULE: 0, MISSING_HOURS: 0, MISSING_UNIT: 0, INCOMPARABLE_UNIT: 0,
+        MATCHED: 2, UNMATCHED_RULE: 0, MISSING_HOURS: 0, MISSING_UNIT: 0, INCOMPARABLE_UNIT: 0,
         MISSING_QUANTITY: 0, INVALID_QUANTITY: 0, RULE_DISABLED: 0, RULE_REVOKED: 0,
       },
-      externalStatusCounts: { NO_EXTERNAL_DATA: 0 },
-      ruleTotal: null, externalTotal: null, differenceTotal: null, rows: [],
+      externalStatusCounts: { NO_EXTERNAL_DATA: 0, LINKED: 1, UNLINKABLE: 1 },
+      ruleTotal: 40, externalTotal: 12.45, differenceTotal: 7.55,
+      rows: [
+        { ...report, reportId: 1, externalStatus: 'LINKED', externalAmount: 12.45, difference: 7.55 },
+        { ...report, reportId: 2, orderId: 'other', orderNumber: 'WO-2',
+          externalStatus: 'UNLINKABLE', externalAmount: null, difference: null },
+      ],
     },
   });
   vi.mocked(previewLaborImport).mockResolvedValue({
@@ -61,6 +72,14 @@ it.each([
   });
   await flushPromises();
   const { t } = useT();
+  const linked = page.findAll('tbody tr').find(row => row.text().includes('WO-1'));
+  const unmatched = page.findAll('tbody tr').find(row => row.text().includes('WO-2'));
+  expect(linked?.text()).toMatch(/12[.,]45/);
+  expect(linked?.text()).toMatch(/7[.,]55/);
+  expect(unmatched?.text()).toContain({ 'zh-CN': '无法关联', 'en-US': 'Cannot link', 'it-IT': 'Non associabile' }[locale]);
+  expect(unmatched?.text()).not.toMatch(/12[.,]45|7[.,]55/);
+  expect(page.text()).toContain({ 'zh-CN': '无法关联', 'en-US': 'Cannot link', 'it-IT': 'Non associabile' }[locale]);
+  expect(page.text()).toContain({ 'zh-CN': '已关联', 'en-US': 'Linked', 'it-IT': 'Associato' }[locale]);
   const click = async (key: string) => {
     const label = t(`production.costLaborReview.${key}`);
     const button = page.findAll('button').find(node => node.text() === label);

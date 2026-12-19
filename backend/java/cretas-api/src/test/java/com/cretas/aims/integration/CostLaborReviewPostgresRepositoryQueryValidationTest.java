@@ -191,6 +191,7 @@ class CostLaborReviewPostgresRepositoryQueryValidationTest {
     @EnableJpaRepositories(basePackageClasses = ProductionReportRepository.class,
             includeFilters = @Filter(type = FilterType.ASSIGNABLE_TYPE, classes = {
                     ProductionReportRepository.class, PieceRateRuleRepository.class, FactoryCostSettingsRepository.class,
+                    com.cretas.aims.repository.integration.ExternalSourceSnapshotRepository.class,
                     ProductionPlanRepository.class, ProductionBatchRepository.class, ProductTypeRepository.class,
                     ProductionSettlementRepository.class, ProductionSettlementOutputLineRepository.class,
                     FinishedGoodsBatchRepository.class, OperationLogRepository.class, AccountingPeriodRepository.class,
@@ -248,6 +249,8 @@ class CostLaborReviewPostgresRepositoryQueryValidationTest {
     @Autowired AccountingPeriodRepository accountingPeriods;
     @MockBean com.cretas.aims.service.production.CompletionInspectionGuard completionInspectionGuard;
     @MockBean ProcessSecretAccessService secretAccess;
+    @MockBean com.cretas.aims.service.integration.ExternalIntegrationService integrations;
+    @Autowired com.cretas.aims.repository.integration.ExternalSourceSnapshotRepository snapshots;
     @MockBean ProcessSecretAggregateExclusions secretExclusions;
     @MockBean BusinessRowScope rowScope;
     @MockBean AccountingPeriodService periods;
@@ -706,6 +709,35 @@ class CostLaborReviewPostgresRepositoryQueryValidationTest {
     private static CostLaborRateRuleService.Edit ruleEdit(Integer version, String rate, LocalDate date) {
         return new CostLaborRateRuleService.Edit(version, "S6C test", null, null, null,
                 CostLaborReviewService.Basis.PIECE, new BigDecimal(rate), "件", 0, date, null);
+    }
+
+    @Test
+    void linksByProjectedPlanNumberProcessNameAndDateWithinTheVisibleScope() {
+        when(integrations.hasActiveIntegration(FACTORY, com.cretas.aims.service.integration.ExternalSystem.BLACKLAKE))
+                .thenReturn(true);
+        var snapshot = com.cretas.aims.entity.integration.ExternalSourceSnapshot.builder()
+                .factoryId(FACTORY).system("blacklake").dataset("project_cost_process").rowCount(1)
+                .receivedAt(DATE.atTime(12, 0)).collectedAt(DATE.atTime(12, 0)).payloadSha256("a".repeat(64))
+                .payload("""
+                        [{"detailId":"1","costDate":"2026-11-27","workOrderCode":"S6A-ORDER-1",
+                          "processName":"B506 mixing","laborAmount":"3.335","durationSeconds":"3600"}]
+                        """).build();
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            snapshots.saveAndFlush(snapshot);
+            var entry = report("mix", "HOURS", null, 31L);
+            entry.setWorkProcessTaskId(em.find(ProductionReport.class, pieceId).getWorkProcessTaskId());
+            entry.setCustomFields(Map.of("processEntryProcessName", "B506 mixing"));
+            entry.setTotalWorkMinutes(60);
+            em.persist(entry);
+            em.flush();
+            var result = service.review(FACTORY, new CostLaborReviewService.Filter(
+                    DATE, DATE, "B506 mixing", "", "S6A-ORDER-1"), false);
+            assertThat(result.rows()).hasSize(1);
+            assertThat(result.rows().getFirst().externalStatus().name()).isEqualTo("LINKED");
+            assertThat(result.externalTotal()).isEqualByComparingTo("3.34");
+            assertThat(result.differenceTotal()).isEqualByComparingTo("46.66");
+        });
     }
 
     @Test

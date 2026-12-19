@@ -6,7 +6,8 @@ export const laborReviewStatuses = [
 ] as const;
 
 export type LaborReviewStatus = typeof laborReviewStatuses[number];
-export type LaborReviewExternalStatus = 'NO_EXTERNAL_DATA';
+export const laborExternalStatuses = ['LINKED', 'UNLINKABLE', 'NO_EXTERNAL_DATA'] as const;
+export type LaborReviewExternalStatus = typeof laborExternalStatuses[number];
 export type LaborRuleBasis = 'PIECE' | 'TIME';
 export type LaborRuleSource = 'COST_RULE' | 'PAYROLL_FALLBACK' | 'FACTORY_HOURLY_SETTINGS';
 

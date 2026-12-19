@@ -5,7 +5,8 @@ import { useT } from '@/i18n-pilot/useT';
 import { usePermissionStore } from '@/store/modules/permission';
 import { ApiError } from '@/types/api';
 import {
-  confirmLaborImport, downloadLaborImportTemplate, exportLaborReview, getLaborReview, laborReviewStatuses, previewLaborImport,
+  confirmLaborImport, downloadLaborImportTemplate, exportLaborReview, getLaborReview, laborExternalStatuses,
+  laborReviewStatuses, previewLaborImport,
   type LaborImportConfirmation, type LaborImportPreview, type LaborImportPreviewRow, type LaborReviewExternalStatus,
   type LaborReviewFilter, type LaborReviewResult, type LaborReviewStatus, type LaborReviewRow,
 } from '@/api/costLaborReview';
@@ -249,10 +250,12 @@ onBeforeUnmount(() => {
       </section>
       <section :aria-label="tx('externalStatus')">
         <h3 class="review-group-title">{{ tx('externalStatus') }}</h3>
-        <el-card class="review-external-metric" shadow="never">
-          <div class="review-label">{{ statusLabel('NO_EXTERNAL_DATA') }}</div>
-          <strong>{{ number(result.externalStatusCounts.NO_EXTERNAL_DATA) }}</strong>
-        </el-card>
+        <div class="review-metrics">
+          <el-card v-for="status in laborExternalStatuses" :key="status" shadow="never">
+            <div class="review-label">{{ statusLabel(status) }}</div>
+            <strong>{{ number(result.externalStatusCounts[status]) }}</strong>
+          </el-card>
+        </div>
       </section>
       <dl class="review-totals">
         <div v-for="{ key, value } in totals" :key="key">
@@ -391,8 +394,7 @@ onBeforeUnmount(() => {
 .review-note { margin-block: 8px; font-size: 13px; }
 .review-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 8px; margin-block: 12px; }
 .review-group-title { margin-block: 12px 8px; font-size: 14px; }
-.review-external-metric { width: fit-content; min-width: 125px; }
-.review-metrics strong, .review-external-metric strong { font-size: 22px; font-variant-numeric: tabular-nums; }
+.review-metrics strong { font-size: 22px; font-variant-numeric: tabular-nums; }
 .review-totals { display: flex; flex-wrap: wrap; gap: 12px 24px; margin-block: 14px; }
 .review-totals div { display: flex; gap: 8px; align-items: baseline; }
 .review-totals dd { margin: 0; font-weight: 600; }
