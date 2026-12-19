@@ -1,8 +1,12 @@
+import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
 
-import check_b652 as check
+_path = Path(__file__).resolve().parents[1] / "answer_sources" / "check_b652.py"
+_spec = importlib.util.spec_from_file_location("check_b652", _path)
+check = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(check)
 
 
 STOCK = "已设置安全库存的原材料暂无低库存预警项。\n来源：当前可见原料库存与安全库存设置，快照 2026-12-15T16:44:04Z"
