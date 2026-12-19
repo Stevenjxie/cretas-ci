@@ -188,7 +188,7 @@
             </span>
           </template>
           <span v-if="pendingAnchorMove" class="version-chip version-chip--move">
-            建议存放在「{{ pendingAnchorMove.name }}」
+            {{ anchorSuggestion.summary }}
           </span>
           <span class="version-status-more">{{ bomVersionPanelOpen ? workflowText('production.workflow_apply.collapse') : workflowText('production.workflow_apply.details') }}</span>
         </button>
@@ -219,13 +219,12 @@
               data-testid="bom-draft-activate"
               @click="activateBomDraft(line.notice)"
             >
-              生效该草稿 →
+              {{ bomDraftAction }} →
             </el-button>
           </p>
           <p v-if="pendingAnchorMove" class="version-status-row" data-testid="pending-anchor-move">
-            <strong>存放位置</strong>
-            系统建议将当前图存放在「{{ pendingAnchorMove.name }}」名下（系统研判：{{ workflowClassificationLabel }}）。
-            发布会保留当前存放位置、版本历史和历史身份；生产计划按真实终端产出 SKU 通过既有路线解析。
+            <strong>{{ anchorSuggestion.label }}</strong>
+            {{ anchorSuggestion.detail }}
           </p>
           <p class="version-status-hint">{{ bomVersionHint }}</p>
         </div>
@@ -1845,6 +1844,11 @@ function bomBubbleNeedsAction(line: BomVersionLine | undefined): boolean {
 }
 
 const bomLanguage = computed(() => new Intl.Locale(localeChain(effectiveLocale.value)[0].intl).language);
+const bomDraftAction = computed(() => {
+  if (bomLanguage.value === 'en') return 'Activate this draft';
+  if (bomLanguage.value === 'it') return 'Attiva questa bozza';
+  return '生效该草稿';
+});
 const bomVersionHint = computed(() => {
   if (bomLanguage.value === 'en') {
     return 'The canvas shows auxiliary materials and packaging from the editable version. Edit quantities and batch order in the corresponding cells of the process steps below. On publication, the system reruns the authoritative checks and syncs automatically.';
@@ -1865,6 +1869,20 @@ function bomVersionLineText(line: BomVersionLine): string {
       return 'Nessuna distinta base attiva. Configura i materiali ausiliari o gli imballaggi nelle celle qui sotto per creare automaticamente la prima bozza.';
     }
     return '还没有生效 BOM —— 在下方辅料 / 包材 cell 上配置即可自动建首版草稿';
+  }
+  if (bomLanguage.value === 'en') {
+    const parts = [`Active BOM v${line.activeVersion}`];
+    if (line.activeIsEmpty) parts.push(' (no auxiliary materials or packaging configured)');
+    if (line.draftVersion != null) parts.push(` · BOM draft v${line.draftVersion} is not active`);
+    if (line.mismatched) parts.push(' · Differs from the enabled workflow. Syncs automatically on publication.');
+    return parts.join('');
+  }
+  if (bomLanguage.value === 'it') {
+    const parts = [`Distinta base attiva v${line.activeVersion}`];
+    if (line.activeIsEmpty) parts.push(' (nessun materiale ausiliario o imballaggio configurato)');
+    if (line.draftVersion != null) parts.push(` · Bozza v${line.draftVersion} della distinta base non attiva`);
+    if (line.mismatched) parts.push(' · Differisce dal flusso di lavoro attivo. Sincronizzazione automatica alla pubblicazione.');
+    return parts.join('');
   }
   const parts: string[] = [`BOM 生效 v${line.activeVersion}`];
   if (line.activeIsEmpty) parts.push('（还没配辅料 / 包材）');
@@ -2714,6 +2732,30 @@ const pendingAnchorMove = computed<{ skuId: string; name: string } | null>(() =>
     if (data?.skuId && !nameBySku.has(data.skuId)) nameBySku.set(data.skuId, data.name || data.skuId);
   });
   return { skuId: targetSkuId, name: nameBySku.get(targetSkuId) ?? targetSkuId };
+});
+
+const anchorSuggestion = computed(() => {
+  const name = visibleWorkflowLabel(pendingAnchorMove.value?.name) || workflowText('production.workflow_apply.unnamed_material');
+  const split = derivedWorkflowClassification.value.type === 'RAW_SPLIT';
+  if (bomLanguage.value === 'en') {
+    return {
+      summary: `Suggested location: “${name}”`,
+      label: 'Storage location',
+      detail: `The system recommends saving this diagram under “${name}” (${split ? 'raw material split' : 'single-output product'}). Publishing preserves the current location, version history and historical identifiers. Production plans use existing routes for the actual final output SKU.`,
+    };
+  }
+  if (bomLanguage.value === 'it') {
+    return {
+      summary: `Posizione suggerita: «${name}»`,
+      label: 'Posizione di salvataggio',
+      detail: `Il sistema consiglia di salvare il diagramma sotto «${name}» (${split ? 'suddivisione della materia prima' : 'prodotto con una sola uscita'}). La pubblicazione conserva la posizione attuale, la cronologia delle versioni e gli identificativi storici. I piani di produzione usano i percorsi esistenti per lo SKU effettivo in uscita finale.`,
+    };
+  }
+  return {
+    summary: `建议存放在「${name}」`,
+    label: '存放位置',
+    detail: `系统建议将当前图存放在「${name}」名下（系统研判：${workflowClassificationLabel.value}）。 发布会保留当前存放位置、版本历史和历史身份；生产计划按真实终端产出 SKU 通过既有路线解析。`,
+  };
 });
 
 // 2026-08-11: 逐产品的「需要动手」现在由成品 Cell 上的气泡就近提示, 顶部不再抢版面自动展开
