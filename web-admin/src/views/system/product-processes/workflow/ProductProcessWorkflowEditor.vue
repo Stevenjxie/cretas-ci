@@ -1178,6 +1178,7 @@ import { get, patch, post, put } from '@/api/request';
 import { i18n } from '@/i18n';
 import { useT } from '@/i18n-pilot/useT';
 import { effectiveLocale } from '@/i18n/preferences';
+import { localeChain } from '@/i18n/localeRegistry';
 import { getUnitCatalog, type UnitCatalogItem } from '@/api/unitContract';
 import {
   createWorkProcess,
@@ -1849,10 +1850,11 @@ function bomBubbleNeedsAction(line: BomVersionLine | undefined): boolean {
 /** 每行右侧的一句话状态, 按严重度取最该说的那一句 (不叠加, 一行只说一件事)。 */
 function bomVersionLineText(line: BomVersionLine): string {
   if (line.activeVersion == null) {
-    if (effectiveLocale.value === 'en-US') {
+    const language = new Intl.Locale(localeChain(effectiveLocale.value)[0].intl).language;
+    if (language === 'en') {
       return 'No active BOM. Configure auxiliary materials or packaging in the cells below to automatically create the first draft.';
     }
-    if (effectiveLocale.value === 'it-IT') {
+    if (language === 'it') {
       return 'Nessuna distinta base attiva. Configura i materiali ausiliari o gli imballaggi nelle celle qui sotto per creare automaticamente la prima bozza.';
     }
     return '还没有生效 BOM —— 在下方辅料 / 包材 cell 上配置即可自动建首版草稿';

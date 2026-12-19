@@ -257,6 +257,10 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
       expect(row).toContain(locale === 'en-US'
         ? 'No active BOM. Configure auxiliary materials or packaging in the cells below to automatically create the first draft.'
         : 'Nessuna distinta base attiva. Configura i materiali ausiliari o gli imballaggi nelle celle qui sotto per creare automaticamente la prima bozza.');
+      setExplicitLocale();
+      await flushPromises();
+      expect(wrapper.get('[data-testid="workflow-version-status-row"]').text())
+        .toContain('还没有生效 BOM —— 在下方辅料 / 包材 cell 上配置即可自动建首版草稿');
     } finally {
       wrapper.unmount();
       setExplicitLocale();
