@@ -90,6 +90,27 @@ class PushRetryTest(unittest.TestCase):
 
 
 class ProjectionTest(unittest.TestCase):
+    def test_report_snapshot_excludes_order_amounts_and_financial_documents(self):
+        cycle = {"id": "fixture", "finished": "2026-11-15T00:01:00+00:00"}
+
+        def serialized(payload):
+            body = p.build_request({"source_factory_id": "local"}, cycle, payload)
+            return json.loads(p.encode_body(body))
+
+        expected = serialized(PAYLOAD)
+        self.assertEqual(len(expected["datasets"]["report_output"]), 2)
+        # Only report output is projected here. Exercise both source and row metadata.
+        for key, record in (
+            ("sales_order", {"orderNo": "SO-1", "orderDate": "2026-11-14",
+                             "productName": "牛肉", "quantity": "15", "amount": "9182.37"}),
+            ("invoice", {"invoiceNo": "INV-PRIVATE", "totalAmount": "3921.06"}),
+        ):
+            with self.subTest(source=key):
+                payload = json.loads(json.dumps(PAYLOAD))
+                payload["data"][key] = [record]
+                payload["data"]["output"][0].update(record)
+                self.assertEqual(serialized(payload), expected)
+
     def test_push_skips_all_rows_with_duplicate_cost_keys_and_still_posts_reports(self):
         payload = json.loads(json.dumps(PAYLOAD))
         cost = {"productCode": "CP1", "createdAt": "2026-11-14", "totalActualCost": "12.25"}
