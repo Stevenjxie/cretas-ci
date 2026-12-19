@@ -172,7 +172,7 @@ async function openWithBoxLine(wrapper: Wrapper): Promise<Vm> {
   return vm;
 }
 
-async function typeTaxIncludedPrice(wrapper: Wrapper, value: number) {
+async function typeTaxIncludedPrice(wrapper: Wrapper, value: number | null) {
   byPlaceholder(wrapper, 'CompatInputNumber', '未配置含税采购价').vm.$emit('update:modelValue', value);
   await flushPromises();
 }
@@ -206,6 +206,47 @@ describe('PROTO-DEMO-PO-TAX 采购单录入含税单价 → 提交载荷 (挂载
     harness.listSupplierMaterials.mockResolvedValue([BOX_RELATION]);
     harness.listSupplierPurchaseSpecs.mockResolvedValue([]);
     harness.post.mockResolvedValue({ success: true, data: { id: 'po-new' } });
+  });
+
+  it.each([
+    ['SUPPLIER_RELATION', 0.65, 0.71],
+    ['SUPPLIER_SPEC', 10, 10.9],
+    ['MANUAL', 20, 21.8],
+  ] as const)('补选税率、切换报价和清空手改价后按 %s 回显并提交', async (priceSource, unitPrice, gross) => {
+    harness.listSupplierPurchaseSpecs.mockResolvedValue(priceSource === 'SUPPLIER_RELATION' ? [] : [{
+      id: 'spec-box', name: '整箱', purchasePackageUnit: '箱', inventoryBaseUnit: '个',
+      factor: 20, quotedPrice: 10, active: true,
+    }]);
+    const wrapper = mountList();
+    const vm = await openWithBoxLine(wrapper);
+    const line = vm.form.items[0];
+    expect(line).toMatchObject({ unitPrice: 0.65, priceSource: 'SUPPLIER_RELATION' });
+    if (priceSource !== 'SUPPLIER_RELATION') {
+      const spec = byPlaceholder(wrapper, 'CompatSelect', '选择采购规格');
+      spec.vm.$emit('update:modelValue', 'spec-box');
+      spec.vm.$emit('change', 'spec-box');
+      await flushPromises();
+      expect(line).toMatchObject({ unitPrice: 10, priceSource: 'SUPPLIER_SPEC' });
+    }
+    await pickTaxRate(wrapper, 9);
+    if (priceSource === 'MANUAL') {
+      await typeTaxIncludedPrice(wrapper, 32.7);
+      expect(line).toMatchObject({ priceSource: 'MANUAL', unitPrice: 30 });
+      await typeTaxIncludedPrice(wrapper, null);
+      expect(line).toMatchObject({ priceSource: 'MISSING', unitPrice: null, taxIncludedUnitPrice: null });
+      await vm.handleCreate();
+      expect(purchaseCreates()).toHaveLength(0);
+      await typeTaxIncludedPrice(wrapper, gross);
+    }
+    expect(line).toMatchObject({ priceSource, unitPrice });
+    expect(byPlaceholder(wrapper, 'CompatInputNumber', '未配置含税采购价').props('modelValue')).toBe(gross);
+    await pickTaxRate(wrapper, '');
+    await pickTaxRate(wrapper, 9);
+    expect(line).toMatchObject({ priceSource, unitPrice, taxIncludedUnitPrice: gross });
+    await vm.handleCreate();
+    expect(purchaseCreates()).toHaveLength(1);
+    expect(purchaseCreates()[0][1]).toMatchObject({ items: [{ priceSource, unitPrice, taxRate: 9 }] });
+    wrapper.unmount();
   });
 
   it('保留负数和不足最小值的输入，在明细行显示错误且不请求；修正后原样提交', async () => {
