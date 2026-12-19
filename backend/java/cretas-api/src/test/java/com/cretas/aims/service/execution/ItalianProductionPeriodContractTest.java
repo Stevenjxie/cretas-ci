@@ -38,6 +38,22 @@ class ItalianProductionPeriodContractTest {
     }
 
     @Test
+    void relativeMonthComparisonPreventsSingleOctoberFallback() {
+        for (String input : new String[]{"Produzione in ottobre rispetto al mese scorso",
+                "Rispetto allo scorso MESE, produzione in ottobre?",
+                "Produzione in ottobre rispetto a questo mese",
+                "Produzione in ottobre rispetto ai mesi precedenti"}) {
+            assertFalse(preprocessor.preprocessRulesOnly(input, NOW).hasTimeRange(), input);
+            assertFalse(TimeRangeFilter.mentionsTime(input), input);
+        }
+        String single = "Produzione in ottobre";
+        var query = preprocessor.preprocessRulesOnly(single, NOW);
+        assertTrue(TimeRangeFilter.mentionsTime(single));
+        assertEquals(LocalDate.of(2026, 10, 1), query.getPrimaryTimeRange().getStart().toLocalDate());
+        assertEquals(LocalDate.of(2026, 10, 31), query.getPrimaryTimeRange().getEnd().toLocalDate());
+    }
+
+    @Test
     void pluralYearsPreventMostRecentOctoberFallback() {
         for (String input : new String[]{"Due anni fa quanti lotti sono stati prodotti in ottobre?",
                 "Produzione in ottobre, due ANNI fa?"}) {

@@ -109,8 +109,12 @@ public final class TimeRangeFilter {
             .collect(Collectors.toUnmodifiableMap(m -> m.getDisplayName(TextStyle.FULL, Locale.ITALIAN), m -> m));
     private static final Pattern ITALIAN_MONTH = Pattern.compile(
             "(?iu)\\b(in\\h+)?(" + String.join("|", ITALIAN_MONTHS.keySet()) + ")\\b");
-    // 年份限定可以在句首，与月份相隔多个词。
+    // 年份限定和相对月份可以出现在月名之前或之后，与月名相隔多个词。
     private static final Pattern ITALIAN_YEAR = Pattern.compile("(?iu)\\bann[oi]\\b");
+    private static final String RELATIVE_MONTH_MODIFIER =
+            "(?:scors[oi]|passat[oi]|prossim[oi]|quest[oi]|ultim[oi]|precedent[ei]|corrent[ei]|successiv[oi])";
+    private static final Pattern ITALIAN_RELATIVE_MONTH = Pattern.compile(
+            "(?iu)\\b(?:mes[ei]\\s+" + RELATIVE_MONTH_MODIFIER + "|" + RELATIVE_MONTH_MODIFIER + "\\s+mes[ei])\\b");
     private static final Pattern MONTH_MODIFIER = Pattern.compile(
             "(?iu)\\h*(?:scorso|passato|prossimo|di|del|dello|dell['’]anno)\\b");
 
@@ -119,6 +123,7 @@ public final class TimeRangeFilter {
         var match = ITALIAN_MONTH.matcher(text);
         if (!match.find() || match.group(1) == null || TIME_WORDS.matcher(text).find()
                 || ITALIAN_YEAR.matcher(text).find()
+                || ITALIAN_RELATIVE_MONTH.matcher(text).find()
                 || MONTH_MODIFIER.matcher(text).region(match.end(), text.length()).lookingAt()) {
             return null;
         }
