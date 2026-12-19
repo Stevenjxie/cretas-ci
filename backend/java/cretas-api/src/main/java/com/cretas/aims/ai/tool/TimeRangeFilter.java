@@ -110,7 +110,7 @@ public final class TimeRangeFilter {
     private static final Pattern ITALIAN_MONTH = Pattern.compile(
             "(?iu)\\b(in\\h+)?(" + String.join("|", ITALIAN_MONTHS.keySet()) + ")\\b");
     // 年份限定可以在句首，与月份相隔多个词。
-    private static final Pattern ITALIAN_YEAR = Pattern.compile("(?iu)\\banno\\b");
+    private static final Pattern ITALIAN_YEAR = Pattern.compile("(?iu)\\bann[oi]\\b");
     private static final Pattern MONTH_MODIFIER = Pattern.compile(
             "(?iu)\\h*(?:scorso|passato|prossimo|di|del|dello|dell['’]anno)\\b");
 
