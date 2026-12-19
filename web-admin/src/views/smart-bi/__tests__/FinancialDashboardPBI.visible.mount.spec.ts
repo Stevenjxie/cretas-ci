@@ -313,6 +313,22 @@ describe('FinancialDashboardPBI', () => {
     expect(view.findAll('.chart-switcher__group button').map(tab => tab.text())).toEqual(['上传数量']);
     expect(view.get('.chart-switcher__group button').attributes('aria-pressed')).toBe('true');
     expect(view.get('.generic-chart-canvas').attributes('aria-label')).toBe('上传数量图表');
+    const originalLocale = i18n.global.locale.value;
+    try {
+      for (const [locale, label, chartLabel] of [
+        ['en-US', 'Uploaded quantities', 'Uploaded quantities chart'],
+        ['it-IT', 'Quantità caricate', 'Grafico delle quantità caricate'],
+      ] as const) {
+        i18n.global.locale.value = locale;
+        await flushPromises();
+        expect(view.findAll('.chart-switcher__group button').map(tab => tab.text())).toEqual([label]);
+        expect(view.get('.generic-chart-canvas').attributes('aria-label')).toBe(chartLabel);
+        expect(view.find('.analysis-card-tab').exists()).toBe(false);
+      }
+    } finally {
+      i18n.global.locale.value = originalLocale;
+      await flushPromises();
+    }
     expect(view.find('[data-testid="chart-switcher-missing"]').exists()).toBe(false);
     expect(h.analyzeChart).not.toHaveBeenCalled();
     expect(view.find('.analysis-card-tab').exists()).toBe(false);

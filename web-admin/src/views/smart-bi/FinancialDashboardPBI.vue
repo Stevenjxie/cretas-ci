@@ -563,8 +563,16 @@ const financialChartTypes = [
 ];
 
 // 受限上传只返回数量图，两种看板不互列为「还缺数据」。
-const quantityChart = { key: 'upload_quantities', label: '上传数量', icon: '', group: '上传明细', order: 1 };
-const chartTypes = computed(() => getChart(quantityChart.key) ? [quantityChart] : financialChartTypes);
+const quantityCopy = computed(() => {
+  const language = new Intl.Locale(i18n.global.locale.value).language;
+  if (language === 'en') return { tab: 'Uploaded quantities', chart: 'Uploaded quantities chart', section: 'Upload details' };
+  if (language === 'it') return { tab: 'Quantità caricate', chart: 'Grafico delle quantità caricate', section: 'Dettagli del caricamento' };
+  return { tab: '上传数量', chart: '上传数量图表', section: '上传明细' };
+});
+const quantityChart = computed(() => ({
+  key: 'upload_quantities', label: quantityCopy.value.tab, icon: '', group: quantityCopy.value.section, order: 1,
+}));
+const chartTypes = computed(() => getChart(quantityChart.value.key) ? [quantityChart.value] : financialChartTypes);
 
 // 图表切换条: 只列这份数据能出图的图表; 出不了的收进「还缺数据」并带原因
 const chartNav = computed(() => buildChartNav(chartTypes.value, getChart, dashboardResponse.value?.unavailableCharts ?? []));
@@ -758,7 +766,7 @@ function forceRequestAnalysis(chartType: string) {
 
 async function requestAnalysis(chartType: string) {
   // 数量图没有财务分析上下文，自动选中时也不发分析请求。
-  if (chartType === quantityChart.key) return;
+  if (chartType === quantityChart.value.key) return;
   // Guard: skip if component has been unmounted (user navigated away)
   // Prevents TypeError: Failed to fetch when pending requests are cancelled.
   if (isComponentUnmounted) return;
@@ -1987,7 +1995,7 @@ onBeforeUnmount(() => {
           :ref="(el) => setChartDomRef(ct.key, el as Element | null)"
           class="generic-chart-canvas"
           role="img"
-          :aria-label="`${ct.label}图表`"
+          :aria-label="ct.key === quantityChart.key ? quantityCopy.chart : `${ct.label}图表`"
           title="单击: 高亮同名数据 | 双击: 添加标注"
         />
         <ul v-if="chartNotes(getChart(ct.key)).length" class="chart-data-notes" data-testid="chart-data-notes">
@@ -2280,7 +2288,7 @@ onBeforeUnmount(() => {
               class="generic-chart-canvas"
               style="height: 480px"
               role="img"
-              :aria-label="`${chartTypes.find(c => c.key === activeTab)?.label}图表`"
+              :aria-label="activeTab === quantityChart.key ? quantityCopy.chart : `${chartTypes.find(c => c.key === activeTab)?.label}图表`"
               title="单击: 高亮同名数据 | 双击: 添加标注"
             />
             <ul v-if="chartNotes(getChart(activeTab)).length" class="chart-data-notes" data-testid="chart-data-notes">
