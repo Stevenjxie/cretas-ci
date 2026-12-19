@@ -68,6 +68,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -88,12 +89,18 @@ public class SseStreamingService {
     private com.cretas.aims.service.intent.AiLevelIntentCachePolicy levelPolicy;
 
     private static final long SSE_TIMEOUT_MS = 120_000L;
+    private static final int SSE_WORKERS = 8;
 
     private final ExecutorService sseExecutor = new StreamExecutor();
+    private final ScheduledThreadPoolExecutor uploadHeartbeats = new ScheduledThreadPoolExecutor(
+            SSE_WORKERS, Thread.ofVirtual().name("intent-sse-upload-heartbeat").factory());
+    {
+        uploadHeartbeats.setRemoveOnCancelPolicy(true);
+    }
 
     private final class StreamExecutor extends ThreadPoolExecutor {
         private StreamExecutor() {
-            super(8, 8, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(), work -> {
+            super(SSE_WORKERS, SSE_WORKERS, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(), work -> {
                 Thread thread = new Thread(work, "intent-sse");
                 thread.setDaemon(true);
                 return thread;
@@ -129,7 +136,11 @@ public class SseStreamingService {
     /** Serializes writes with the timeout callback. Disconnect can signal cancellation without taking the write lock. */
     private static final class StreamLifecycle {
         private final F006BossQuestionClient.Cancellation cancellation;
-        private boolean terminalStarted;
+        private volatile boolean disconnected;
+        // The worker may consume lastStreamedResult for tracing before timeout acquires this lock.
+        private IntentExecuteResponse deliveredResult;
+        private boolean writingTimeout;
+        private boolean emitterCompleted;
         private volatile boolean terminalFinished;
 
         private StreamLifecycle(F006BossQuestionClient.Cancellation cancellation) {
@@ -138,6 +149,11 @@ public class SseStreamingService {
 
         private boolean closed() {
             return terminalFinished || cancellation.isCancelled();
+        }
+
+        private void disconnect() {
+            disconnected = true;
+            cancellation.cancel();
         }
     }
 
@@ -354,6 +370,7 @@ public class SseStreamingService {
     public void destroy() {
         log.info("关闭 SSE 执行器线程池...");
         sseExecutor.shutdown();
+        uploadHeartbeats.shutdownNow();
     }
 
     /**
@@ -453,10 +470,11 @@ public class SseStreamingService {
 
     private StreamLifecycle registerStreamLifecycle(SseEmitter emitter, F006BossQuestionClient.Cancellation cancellation) {
         return streamLifecycles.computeIfAbsent(emitter, key -> {
-            key.onCompletion(cancellation::cancel);
-            key.onTimeout(cancellation::cancel);
-            key.onError(error -> cancellation.cancel());
-            return new StreamLifecycle(cancellation);
+            var lifecycle = new StreamLifecycle(cancellation);
+            key.onCompletion(lifecycle::disconnect);
+            key.onTimeout(lifecycle::disconnect);
+            key.onError(error -> lifecycle.disconnect());
+            return lifecycle;
         });
     }
 
@@ -611,9 +629,10 @@ public class SseStreamingService {
                                     UploadAnalysisEntryService.CHOICE_PREFIX + pickVerification.uploadId())) {
                         request.setIntentCode(null);
                         request.setUserInput(settled.get().getOriginalInput());
-                        IntentExecuteResponse picked = uploadAnalysisEntry.stream(
-                                factoryId, request, userId, userRole, pickVerification.uploadId(),
-                                (eventName, eventData) -> sendSseEvent(emitter, eventName, eventData));
+                        closeOpenSlotSession(factoryId, userId, settled.get().getPriorSlotSessionId());
+                        IntentExecuteResponse picked = streamUpload(
+                                emitter, lifecycle, factoryId, request, userId, userRole, pickVerification.uploadId());
+                        if (lifecycle.closed()) return;
                         streamTerminalResponse(emitter, picked, startTime);
                         return;
                     }
@@ -794,6 +813,8 @@ public class SseStreamingService {
             Optional<com.cretas.aims.entity.conversation.ConversationSession> openAtStart = factoryPackConstrained
                     ? Optional.empty() : openSlotSession(factoryId, userId, request);
             boolean openTaskAtStart = openAtStart.isPresent();
+            String priorSlotSessionId = openAtStart.map(
+                    com.cretas.aims.entity.conversation.ConversationSession::getSessionId).orElse(null);
             if (!factoryPackConstrained
                     && streamSlotContinuation(emitter, factoryId, request, userId, userRole, startTime,
                             factoryPackRoute, openAtStart)) {
@@ -921,7 +942,7 @@ public class SseStreamingService {
             }
 
             String levelTicket = com.cretas.aims.client.AiLevelRequest.takeResponseTicket();
-            if (levelTicket != null) {
+            if (levelTicket != null && !(verifiedUpload != null && UploadAnalysisEntryService.choseUpload(matchResult))) {
                 sendSseEvent(emitter, "ai_turn", Map.of("turnId", levelTicket));
             }
             com.cretas.aims.service.intent.flywheel.IntentFlywheelTurnContext.noteRecognition(matchResult);
@@ -948,16 +969,16 @@ public class SseStreamingService {
                     streamTerminalResponse(emitter, buildFactoryPackNoMatch(factoryPackRoute, "intent-not-allowed"), startTime);
                 } else {
                     streamRecognitionClarification(emitter, factoryId, userId, userRole, request,
-                            matchResult, trustedFactoryActor, startTime);
+                            matchResult, trustedFactoryActor, startTime, priorSlotSessionId);
                 }
                 return;
             }
 
             // 这一次识别选了上传表: 逐块转发上传流, 恰好一个终态; 选了系统能力 / 先问则照原流程用这一次结果继续
             if (verifiedUpload != null && UploadAnalysisEntryService.choseUpload(matchResult)) {
-                IntentExecuteResponse uploadResult = uploadAnalysisEntry.stream(
-                        factoryId, request, userId, userRole, verifiedUpload,
-                        (eventName, eventData) -> sendSseEvent(emitter, eventName, eventData));
+                IntentExecuteResponse uploadResult = streamUpload(
+                        emitter, lifecycle, factoryId, request, userId, userRole, verifiedUpload);
+                if (lifecycle.closed()) return;
                 streamTerminalResponse(emitter, uploadResult, startTime);
                 return;
             }
@@ -967,7 +988,7 @@ public class SseStreamingService {
                 IntentExecuteResponse upClarify = buildClarificationResponseForStream(
                         matchResult, factoryId, userId, userRole, request.getMode());
                 upClarify = ClarificationCandidateService.attachChoiceSession(
-                        conversationService, upClarify, factoryId, userId, userInput);
+                        conversationService, upClarify, factoryId, userId, userInput, priorSlotSessionId);
                 streamTerminalResponse(emitter, upClarify, startTime);
                 return;
             }
@@ -1040,7 +1061,7 @@ public class SseStreamingService {
                         return;
                     }
                     streamClarification(emitter, matchResult, factoryId, userId, userRole, request.getMode(),
-                            userInput, trustedFactoryActor, fallback[0], startTime);
+                            userInput, trustedFactoryActor, fallback[0], startTime, priorSlotSessionId);
                 } else {
                     boolean[] kbAttempted = {false};
                     if (matchResult.getMatchMethod() != IntentMatchResult.MatchMethod.REJECTED
@@ -1083,7 +1104,7 @@ public class SseStreamingService {
                             if (emitter instanceof StreamTurnCollector.CollectingEmitter
                                     && kbClarificationNoticeEnabled && fallback[0] == KbFallback.CANNOT_CONFIRM) {
                                 streamClarification(emitter, matchResult, factoryId, userId, userRole, request.getMode(),
-                                        userInput, trustedFactoryActor, fallback[0], startTime);
+                                        userInput, trustedFactoryActor, fallback[0], startTime, priorSlotSessionId);
                                 return;
                             }
                             if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.SHADOW) {
@@ -1160,7 +1181,7 @@ public class SseStreamingService {
                 }
                 streamRecognitionClarification(emitter, factoryId, userId, userRole, request,
                         modelClarification != null ? modelClarification : matchResult,
-                        trustedFactoryActor, startTime);
+                        trustedFactoryActor, startTime, priorSlotSessionId);
                 return;
             }
 
@@ -1220,7 +1241,7 @@ public class SseStreamingService {
                 if (needsClarification) {
                     streamRecognitionClarification(emitter, factoryId, userId, userRole, request,
                             modelClarification != null ? modelClarification : matchResult,
-                            trustedFactoryActor, startTime);
+                            trustedFactoryActor, startTime, priorSlotSessionId);
                     return;
                 }
             }
@@ -2348,13 +2369,13 @@ public class SseStreamingService {
 
     private void streamRecognitionClarification(SseEmitter emitter, String factoryId, Long userId, String userRole,
                                                 IntentExecuteRequest request, IntentMatchResult match,
-                                                boolean trustedFactoryActor, long startTime) throws IOException {
+                                                boolean trustedFactoryActor, long startTime, String priorSlotSessionId) throws IOException {
         IntentExecuteResponse response = buildClarificationResponseForStream(
                 match, factoryId, userId, userRole, request.getMode());
         if (trustedFactoryActor) {
             String input = request.getUserInput();
             response = ClarificationCandidateService.attachChoiceSession(conversationService, response, factoryId, userId,
-                    input != null && !input.isBlank() ? input : match.getUserInput());
+                    input != null && !input.isBlank() ? input : match.getUserInput(), priorSlotSessionId);
         }
         streamTerminalResponse(emitter, response, startTime);
     }
@@ -2438,12 +2459,20 @@ public class SseStreamingService {
 
     /** 用户点了按钮 (显式意图码): 之前没答完的缺参追问作废。 */
     private void closeOpenSlotSession(String factoryId, Long userId, IntentExecuteRequest request, String reason) {
-        Optional<com.cretas.aims.entity.conversation.ConversationSession> open =
-                openSlotSession(factoryId, userId, request);
+        var open = openSlotSession(factoryId, userId, request);
         if (open.isPresent()) {
             log.info("[SSE][SlotContinuation] 关闭未答完的缺参追问: session={}, reason={}",
                     open.get().getSessionId(), reason);
             conversationService.cancelConversation(factoryId, userId, open.get().getSessionId());
+        }
+    }
+
+    private void closeOpenSlotSession(String factoryId, Long userId, String priorSlotSessionId) {
+        if (priorSlotSessionId == null) return;
+        try {
+            conversationService.closeClarificationSlot(factoryId, userId, priorSlotSessionId);
+        } catch (org.springframework.dao.OptimisticLockingFailureException concurrent) {
+            log.debug("[SSE][SlotContinuation] Session changed during upload selection: {}", priorSlotSessionId);
         }
     }
 
@@ -2939,13 +2968,18 @@ public class SseStreamingService {
 
     private void streamTimeout(SseEmitter emitter, String sessionId, long startedAt) {
         StreamLifecycle lifecycle = streamLifecycles.get(emitter);
+        if (lifecycle.closed()) return;
+        // Stop the upstream read before waiting for any in-flight SSE write.
+        // The writer keeps the monitor until delivery succeeds or the peer disconnects.
+        lifecycle.cancellation.cancel();
         synchronized (lifecycle) {
-            if (lifecycle.closed()) return;
+            if (lifecycle.terminalFinished || lifecycle.disconnected || lifecycle.emitterCompleted) return;
             String language = RequestLocaleContext.currentLanguage();
             AiDecisionTrace.current().timeout();
             String guidance = AiOutputLanguage.foreign(language) ? AiOutputLanguage.unavailable(language)
                     : "AI 响应超时，暂时无法完成查询。请缩小查询范围、指定日期或指标后重试。";
-            IntentExecuteResponse result = lifecycle.terminalStarted ? lastStreamedResult.get(emitter) : null;
+            IntentExecuteResponse result = lifecycle.deliveredResult;
+            lifecycle.writingTimeout = true;
             try {
                 if (result == null) {
                     result = IntentExecuteResponse.builder().intentRecognized(false).status("FAILED").sessionId(sessionId)
@@ -2958,12 +2992,35 @@ public class SseStreamingService {
                 complete.put("fullContent", result.getFormattedText() == null ? result.getMessage() : result.getFormattedText());
                 complete.put("totalLatencyMs", System.currentTimeMillis() - startedAt);
                 sendSseEvent(emitter, "complete", complete);
-                if (!lifecycle.cancellation.isCancelled()) completeStream(emitter);
+                if (!lifecycle.disconnected) completeStream(emitter);
             } catch (IOException | IllegalStateException disconnected) {
                 log.debug("SSE timeout response could not be delivered: {}", disconnected.getMessage());
             } finally {
-                lifecycle.cancellation.cancel();
+                lifecycle.writingTimeout = false;
             }
+        }
+    }
+
+    private IntentExecuteResponse streamUpload(SseEmitter emitter, StreamLifecycle lifecycle, String factoryId,
+                                               IntentExecuteRequest request, Long userId, String userRole,
+                                               Long uploadId) {
+        // Servlet containers discover a disconnected peer on a write, even when Python is silent.
+        var heartbeat = uploadHeartbeats.scheduleWithFixedDelay(() -> {
+            synchronized (lifecycle) {
+                if (lifecycle.closed()) return;
+                try {
+                    emitter.send(SseEmitter.event().comment("keepalive"));
+                } catch (IOException | IllegalStateException disconnected) {
+                    lifecycle.disconnect();
+                }
+            }
+        }, 5, 5, TimeUnit.SECONDS);
+        try {
+            return com.cretas.aims.client.PythonSmartBIClient.withGeneralAnalysisCancellation(lifecycle.cancellation,
+                    () -> uploadAnalysisEntry.stream(factoryId, request, userId, userRole, uploadId,
+                            (eventName, eventData) -> sendSseEvent(emitter, eventName, eventData)));
+        } finally {
+            heartbeat.cancel(false);
         }
     }
 
@@ -3093,11 +3150,15 @@ public class SseStreamingService {
             return;
         }
         synchronized (lifecycle) {
-            if (lifecycle.closed()) return;
+            // Only the timeout callback holding this monitor may write after upstream cancellation.
+            if (lifecycle.disconnected || lifecycle.emitterCompleted || lifecycle.terminalFinished
+                    || (lifecycle.cancellation.isCancelled() && !lifecycle.writingTimeout)) return;
             boolean terminalEnd = "complete".equals(eventName) || "error".equals(eventName);
-            writeSseEvent(emitter, eventName, data, lifecycle.cancellation);
-            if (terminalEnd || "result".equals(eventName)) lifecycle.terminalStarted = true;
-            if (terminalEnd) lifecycle.terminalFinished = true;
+            writeSseEvent(emitter, eventName, data, lifecycle);
+            if (terminalEnd) {
+                lifecycle.terminalFinished = true;
+                lifecycle.deliveredResult = null;
+            }
         }
     }
 
@@ -3112,23 +3173,23 @@ public class SseStreamingService {
      * 普通入口 /execute 经 {@link StreamTurnCollector} 也走这里 (result 对象原地改写)。
      */
     private void writeSseEvent(SseEmitter emitter, String eventName, Object data,
-                               F006BossQuestionClient.Cancellation cancellation) throws IOException {
+                               StreamLifecycle lifecycle) throws IOException {
         if ("token".equals(eventName) && data instanceof String token) {
             String safe = modelNameStreams.computeIfAbsent(emitter, e -> ModelNameExitGate.stream(MODEL_NAME_EXIT))
                     .feed(token);
             if (safe.isEmpty()) return;
-            writeWireEvent(emitter, eventName, safe, cancellation);
+            writeWireEvent(emitter, eventName, safe, lifecycle);
             return;
         }
         ModelNameExitGate.Stream tokens = modelNameStreams.get(emitter);
         if (tokens != null) {
             String tail = tokens.flush();
-            if (!tail.isEmpty()) writeWireEvent(emitter, "token", tail, cancellation);
+            if (!tail.isEmpty()) writeWireEvent(emitter, "token", tail, lifecycle);
         }
         if ("complete".equals(eventName) || "error".equals(eventName)) {
             modelNameStreams.remove(emitter);
         }
-        writeWireEvent(emitter, eventName, ModelNameExitGate.rewriteEventData(data, MODEL_NAME_EXIT), cancellation);
+        writeWireEvent(emitter, eventName, ModelNameExitGate.rewriteEventData(data, MODEL_NAME_EXIT), lifecycle);
     }
 
     /**
@@ -3136,6 +3197,21 @@ public class SseStreamingService {
      * 先把名字闸扣住的 token 结尾放出去 (r3 P3, 否则最后几个字会丢)。发过终止事件的流这里已经没有扣住的字。
      */
     void completeStream(SseEmitter emitter) {
+        StreamLifecycle lifecycle = streamLifecycles.get(emitter);
+        if (lifecycle == null) {
+            finishEmitter(emitter);
+            return;
+        }
+        synchronized (lifecycle) {
+            if (lifecycle.emitterCompleted || lifecycle.disconnected) return;
+            // A cancelled worker must leave the emitter open for the pending timeout response.
+            if (lifecycle.cancellation.isCancelled() && !lifecycle.terminalFinished) return;
+            lifecycle.emitterCompleted = true;
+            finishEmitter(emitter);
+        }
+    }
+
+    private void finishEmitter(SseEmitter emitter) {
         ModelNameExitGate.Stream tokens = modelNameStreams.remove(emitter);
         if (tokens != null) {
             String tail = tokens.flush();
@@ -3151,7 +3227,7 @@ public class SseStreamingService {
     }
 
     private void writeWireEvent(SseEmitter emitter, String eventName, Object data,
-                                F006BossQuestionClient.Cancellation cancellation) throws IOException {
+                                StreamLifecycle lifecycle) throws IOException {
         data = AiDecisionTrace.current().event(eventName, data, streamedIntentCode.get(emitter));
         String json;
         try {
@@ -3161,13 +3237,14 @@ public class SseStreamingService {
             throw new IOException("Failed to serialize SSE event data", e);
         }
         try {
-            if (cancellation != null && cancellation.isCancelled()) return;
+            if (lifecycle != null && lifecycle.disconnected) return;
             emitter.send(SseEmitter.event().name(eventName).data(json));
         } catch (IOException | IllegalStateException disconnected) {
-            if (cancellation != null) cancellation.cancel();
+            if (lifecycle != null) lifecycle.disconnect();
             throw disconnected;
         }
         if ("result".equals(eventName) && data instanceof IntentExecuteResponse streamed) {
+            if (lifecycle != null) lifecycle.deliveredResult = streamed;
             lastStreamedResult.put(emitter, streamed); // read back once, when the streamed run ends
         } else if ("complete".equals(eventName) && data instanceof Map<?, ?> done
                 && done.get("status") instanceof String completeStatus) {
@@ -3346,7 +3423,7 @@ public class SseStreamingService {
 
     private void streamClarification(
             SseEmitter emitter, IntentMatchResult matchResult, String factoryId, Long userId, String userRole,
-            String mode, String userInput, boolean trustedFactoryActor, KbFallback fallback, long startTime)
+            String mode, String userInput, boolean trustedFactoryActor, KbFallback fallback, long startTime, String priorSlotSessionId)
             throws IOException {
         if (kbClarificationNoticeEnabled && fallback == KbFallback.CANNOT_CONFIRM) {
             // B643: 走到这里的前提是决策模型自己判了「以上都不是」(NONE 居首) 且知识库检索到相关条目
@@ -3369,7 +3446,7 @@ public class SseStreamingService {
                 !"READ".equalsIgnoreCase(mode) || fallback == KbFallback.DISABLED || fallback == KbFallback.NO_HITS);
         if (trustedFactoryActor) {
             clarification = ClarificationCandidateService.attachChoiceSession(
-                    conversationService, clarification, factoryId, userId, userInput);
+                    conversationService, clarification, factoryId, userId, userInput, priorSlotSessionId);
         }
         streamTerminalResponse(emitter, clarification, startTime);
     }
