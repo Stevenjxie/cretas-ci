@@ -19,6 +19,20 @@ import static org.mockito.Mockito.*;
 
 class ActorDecisionIdentityContractTest {
     @Test
+    void missingActorOrFactoryRejectsBeforeAnyUserLookup() {
+        var users = mock(UserRepository.class);
+        var withoutFactory = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 7L, null, "user");
+
+        for (var actor : new AuthenticatedActor[]{null, withoutFactory}) {
+            assertThat(ActorIdentityGuard.resolveFactoryUser(users, 7L, actor)).isEmpty();
+            try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+                assertThat(ActorIdentityGuard.resolveFactoryUser(users, 7L)).isEmpty();
+            }
+        }
+        verifyNoInteractions(users);
+    }
+
+    @Test
     void blankFactoryIdentityCannotResolveAUser() {
         var users = mock(UserRepository.class);
         when(users.findById(7L)).thenReturn(Optional.of(new User()));
