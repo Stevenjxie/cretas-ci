@@ -289,14 +289,27 @@ describe('findingSections (分析结论与建议的规则部分)', () => {
   });
 });
 
+function expectSnapshotMetadata(src: string, start: number, call: string) {
+  const handler = src.slice(src.lastIndexOf('async function handleExport', start), start);
+  expect(handler.split('await ')[0]).toContain('const snapshot = captureExportSnapshot(dashboardResponse.value)');
+  const snapshot = src.split('function captureExportSnapshot(')[1].split('\n}')[0];
+  expect(snapshot).toContain('charts: response.charts');
+  const metadata = snapshot.split('metadata: {')[1];
+  expect(metadata).toContain('headline: response.headline ?? null');
+  expect(metadata).toContain('findings: response.findings ?? null');
+  expect(call).toContain('...snapshot.metadata');
+  expect(call).not.toMatch(/headline:|findings:|dashboardResponse\.value/);
+}
+
 describe('Excel 导出带上页首结论与规则结论 (源码断言)', () => {
   it('exportExcel 请求里传了这次看板的 headline 和 findings', () => {
     // 导出报告原来只有 KPI / 明细 / AI 分析, 页面上的结论带不出去
     const src = readFileSync(resolve(__dirname, '../FinancialDashboardPBI.vue'), 'utf8');
     const start = src.indexOf('await exportExcel({');
     const call = src.slice(start, src.indexOf('});', start));
-    expect(call).toContain('headline: dashboardResponse.value?.headline');
-    expect(call).toContain('findings: dashboardResponse.value?.findings');
+    expectSnapshotMetadata(src, start, call);
+    expect(src.slice(src.lastIndexOf('async function handleExportExcel', start), start))
+      .toContain('const charts = snapshot.charts.map');
   });
 });
 
@@ -305,8 +318,11 @@ describe('PPT/PDF 导出带上页面上的规则结论', () => {
     const src = readFileSync(resolve(__dirname, '../FinancialDashboardPBI.vue'), 'utf8');
     const start = src.indexOf(`await ${name}({`);
     const call = src.slice(start, src.indexOf('});', start));
-    expect(call).toContain('headline: dashboardResponse.value?.headline ?? null');
-    expect(call).toContain('findings: dashboardResponse.value?.findings ?? null');
+    expectSnapshotMetadata(src, start, call);
+    expect(src.slice(src.lastIndexOf('async function handleExport', start), start))
+      .toContain('const chartImages = collectChartImages(snapshot)');
+    expect(call).toContain('chart_images: chartImages');
+    expect(call).toContain('upload_id: snapshot.uploadId');
   });
 
   it('binds PDF and chart insight to the upload applied on success only', () => {
@@ -314,7 +330,9 @@ describe('PPT/PDF 导出带上页面上的规则结论', () => {
     const pdf = src.split('await exportPDF({')[1].split('});')[0];
     const chart = src.split('function buildFinanceChartWithMeta(')[1].split('\n}')[0];
     const generate = src.split('async function generate(')[1].split('\n}')[0];
-    expect(pdf).toContain('upload_id: uploadId.value ?? undefined');
+    const snapshot = src.split('function captureExportSnapshot(')[1].split('\n}')[0];
+    expect(snapshot).toContain('uploadId: uploadId.value ?? undefined');
+    expect(pdf).toContain('upload_id: snapshot.uploadId');
     expect(chart).toContain('uploadId: uploadId.value ?? undefined');
     expect(generate).toContain('uploadId.value ?? (uploadIdInput.value ? parseInt(');
     expect(generate).toMatch(/if \(resp\.success\) \{(?:\s*\/\/[^\n]*)*\s*uploadId\.value = useDemo \? null : id;/);
