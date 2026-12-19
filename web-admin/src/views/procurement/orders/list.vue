@@ -690,6 +690,13 @@ async function onTaxRateEdited(item: ProcurementOrderItem, rate: number | string
     if (rate === null || !dialogVisible.value || !form.value.items.includes(item)) return;
   }
   item.taxRate = rate;
+  // 档案缺税率时只有未税默认价或规格报价。补选税率先正算，保留原价精度和来源。
+  // 手动清空含税价时 onTaxIncludedPriceEdited 已同时清空未税价。
+  if (item.taxIncludedUnitPrice == null && hasConfiguredPrice(item.unitPrice)) {
+    syncTaxIncludedPrice(item);
+    item.lineAmount = null;
+    return;
+  }
   // 改税率: 含税单价是用户录的, 保持不变; 未税单价按新税率反算, 税额/含税金额随之重算。
   item.unitPrice = purchaseUntaxedUnitPrice(item.taxIncludedUnitPrice, item.taxRate);
   item.lineAmount = null;
