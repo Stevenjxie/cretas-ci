@@ -372,6 +372,52 @@ class StreamTurnCollectorEntryParityContractTest {
         }
     }
 
+    private static final String BATCH_EXAMPLE =
+            "培训举例用批次号AB123456，请解释追溯流程中供应商、产地和原料来源分别是什么意思";
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            BATCH_EXAMPLE, "请解释批次追溯流程里的供应商、产地和原料来源分别是什么意思"
+    })
+    void traceabilityKeywordsCannotOverrideConsultation(String input) throws Exception {
+        RAGRouteResult suggestion = new com.cretas.aims.service.impl.AgenticRAGRouterServiceImpl().route(input);
+        assertThat(suggestion.shouldConvertToIntent()).isTrue();
+        assertThat(suggestion.isHighConfidence()).isTrue();
+        assertThat(suggestion.isNeedsClarification()).isEqualTo(!input.equals(BATCH_EXAMPLE));
+        Map<Entry, Harness> runs = runAll(h -> {
+            h.intent(suggestion.getSuggestedIntent(), "追溯查询", "processing_batch_detail", ToolExecutor.AccessMode.READ);
+            h.recognizerAnswers(PythonDecisionResponses.read("advice", input));
+            when(h.rag.route(input)).thenReturn(suggestion);
+            h.chatReplies(CHAT_REPLY);
+        }, req(input));
+        assertSameStatusAndIntent(runs, "COMPLETED");
+        for (Harness h : runs.values()) {
+            verify(h.rag).route(input);
+            assertThat(h.recognitionCalls()).isEqualTo(1);
+            assertThat(h.llmChatCalls()).isEqualTo(1);
+            assertThat(h.toolLayerCalls()).isZero();
+            assertThat(h.toolBodyCalls()).isZero();
+        }
+    }
+
+    @Test
+    void decisionSelectedBatchDetailStillRunsOnBothEntries() throws Exception {
+        String input = "查询批次号AB123456的详情";
+        Map<Entry, Harness> runs = runAll(h -> {
+            AIIntentConfig batch = h.intent("PROCESSING_BATCH_DETAIL", "批次详情",
+                    "processing_batch_detail", ToolExecutor.AccessMode.READ);
+            h.recognizerAnswers(IntentMatchResult.builder().userInput(input).bestMatch(batch)
+                    .matchMethod(IntentMatchResult.MatchMethod.LLM).confidence(0.93)
+                    .questionType(QuestionType.OPERATIONAL_COMMAND).build());
+        }, req(input));
+        assertSameStatusAndIntent(runs, "SUCCESS");
+        for (Harness h : runs.values()) {
+            assertThat(h.executedIntents).containsExactly("PROCESSING_BATCH_DETAIL");
+            assertThat(h.recognitionCalls()).isEqualTo(1);
+            assertThat(h.llmChatCalls()).isZero();
+        }
+    }
+
     @Test
     void consultationTraceabilityCannotDispatchAWriteSuggestedByRag() throws Exception {
         String input = "请解释批次追溯的流程";

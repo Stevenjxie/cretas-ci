@@ -1186,25 +1186,15 @@ public class IntentExecutionOrchestrator {
                     // Classification is retained, but placeholder search results are not answers.
                     break;
                 case TRACEABILITY:
+                    // 关键词建议不能把已判定的咨询变成查批次或追问。仅保留只读拦写，不披露未选意图。
                     if (ragRouteResult.shouldConvertToIntent() && ragRouteResult.isHighConfidence()) {
-                        if (ragRouteResult.isNeedsClarification()) {
-                            return IntentExecuteResponse.builder()
-                                    .intentRecognized(false)
-                                    .status("NEED_CLARIFICATION")
-                                    .message(ragRouteResult.getClarificationQuestion())
-                                    .formattedText(ragRouteResult.getClarificationQuestion())
-                                    .executedAt(LocalDateTime.now())
-                                    .build();
+                        AIIntentConfig suggestion = getIntentForConversationAdmission(
+                                factoryId, ragRouteResult.getSuggestedIntent()).orElse(null);
+                        if (IntentTurnSharedSteps.readModeWriteBlocked(
+                                IntentExecuteRequest.builder().mode("READ").build(), suggestion,
+                                intentAccessModeFilter, writeGuardService) != null) {
+                            return IntentTurnSharedSteps.readModeWriteBlockedResponse(null);
                         }
-                        Map<String, Object> traceabilityContext = new HashMap<>(ragRouteResult.getExtractedParams());
-                        IntentExecuteRequest traceabilityRequest = IntentExecuteRequest.builder()
-                                .userInput(userInput)
-                                .intentCode(ragRouteResult.getSuggestedIntent())
-                                .context(traceabilityContext)
-                                .mode("READ")
-                                .previewOnly(request.getPreviewOnly())
-                                .build();
-                        return executeWithExplicitIntent(factoryId, traceabilityRequest, userId, userRole);
                     }
                     break;
                 case GENERAL:
