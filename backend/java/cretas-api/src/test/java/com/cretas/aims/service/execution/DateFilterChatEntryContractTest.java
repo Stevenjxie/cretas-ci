@@ -323,11 +323,16 @@ class DateFilterChatEntryContractTest {
         var directory = mock(com.cretas.aims.repository.FactoryEntityDirectoryRepository.class);
         var resolver = new com.cretas.aims.service.entity.FactoryEntityResolver(directory,
                 mock(com.cretas.aims.repository.intent.FlywheelMasterDataRepository.class));
-        when(customers.searchCustomersInActorScope(F, null)).thenReturn(java.util.stream.IntStream.rangeClosed(1, 6)
+        var candidates = new java.util.ArrayList<>(java.util.stream.IntStream.rangeClosed(1, 6)
                 .mapToObj(i -> com.cretas.aims.dto.customer.CustomerDTO.builder()
                         .id("customer-" + i).name("华联").customerCode("HL-" + i)
                         .shippingAddress("测试地址").phone("18800009999").isActive(true).build())
                 .toList());
+        candidates.add(0, com.cretas.aims.dto.customer.CustomerDTO.builder()
+                .id("near-id").name("华联食品").customerCode("NEAR-01").isActive(true).build());
+        candidates.add(com.cretas.aims.dto.customer.CustomerDTO.builder()
+                .id("other-id").name("远山").customerCode("OTHER-01").isActive(true).build());
+        when(customers.searchCustomersInActorScope(F, null)).thenReturn(candidates);
         CustomerSearchTool tool = withMapper(new CustomerSearchTool());
         ReflectionTestUtils.setField(tool, "businessRowScope", com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
         ReflectionTestUtils.setField(tool, "customerService", customers);
@@ -341,8 +346,13 @@ class DateFilterChatEntryContractTest {
         verifyNoInteractions(directory);
         verifyNoInteractions(cachedCalls);
         assertThat(response.getMessage()).contains("华联", "HL-1", "HL-2", "HL-3", "HL-4", "HL-5", "HL-6")
-                .doesNotContain("测试地址", "18800009999", "9999");
-        assertThat(mapper.writeValueAsString(response.getResultData())).doesNotContain("测试地址", "18800009999");
+                .doesNotContain("测试地址", "18800009999", "9999", "华联食品", "NEAR-01", "远山", "OTHER-01");
+        var result = mapper.valueToTree(response.getResultData());
+        assertThat(result.toString()).doesNotContain("测试地址", "18800009999", "华联食品", "NEAR-01", "远山", "OTHER-01");
+        var matches = result.path("_sameName");
+        assertThat(matches.path("total").asInt()).isEqualTo(6);
+        assertThat(matches.path("listed").findValuesAsText("id")).containsExactlyInAnyOrder(
+                "customer-1", "customer-2", "customer-3", "customer-4", "customer-5", "customer-6");
     }
 
     @Test
