@@ -50,6 +50,15 @@ describe('sanitizeFactoryAiText (对话标准 V3)', () => {
     expect(result).toBe(batch + cleaned);
     expect(sanitizeFactoryAiText(result)).toBe(result);
   });
+  it.each([
+    ['HTTP503-SERVICE-UNAVAILABLE', 'HTTP503--'],
+    ['SERVER-HTTP503-ERROR-01', '-HTTP503--01'],
+    ['SERVICE-UNAVAILABLE-503HTTP', '--503HTTP'],
+  ])('混合字母数字段不能豁免整个状态码 %s', (code, cleaned) => {
+    const result = sanitizeFactoryAiText('状态 ' + code);
+    expect(result).toBe('状态 ' + cleaned);
+    expect(sanitizeFactoryAiText(result)).toBe(result);
+  });
   it('双连字符后的数字不能让前面的英文状态码保留下来', () => {
     expect(sanitizeFactoryAiText('状态 FAILED-ERROR--1')).toBe('状态 ---1');
   });

@@ -31,13 +31,15 @@ const FIELD_LABELS: Record<string, string> = {
 const SNAKE_IDENTIFIER = /\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b/g;
 const CODE_TOKEN = /\b[A-Z0-9]+(?:-[A-Z0-9]+)+\b|\b[A-Z_]+\b/g;
 const UPPER_CODE = /\b[A-Z][A-Z_]{3,}\b/g;
+const DATED_BATCH = /-\d{8}-[A-Z]+-\d+(?:-|$)/;
+// QA 批号按完整结构识别，单个混合段也可能是 HTTP503 等状态标识。
+const QA_BATCH = /^QA-SWEEP\d+-(?:[A-Z]+-)+\d+$/;
 
 export function sanitizeFactoryAiText(input: string): string {
   if (!input) return '';
   let text = input.replace(SNAKE_IDENTIFIER, (m) => FIELD_LABELS[m.toLowerCase()] ?? '');
-  // 状态码任意位置都可能带数字。保留含字母数字混合段或日期-类型-流水号的批号。
   text = text.replace(CODE_TOKEN, token =>
-    /[A-Z]\d|\d[A-Z]|-\d{8}-[A-Z]+-\d+(?:-|$)/.test(token) ? token : token.replace(UPPER_CODE, ''));
+    DATED_BATCH.test(token) || QA_BATCH.test(token) ? token : token.replace(UPPER_CODE, ''));
   // 同一个中文标签连写 (indicator_code、indicator_codes → 指标、指标) 只留一个
   text = text.replace(/([一-鿿]{1,8})(?:[、，,]\s*\1)+(?![一-鿿])/g, '$1');
   text = text
