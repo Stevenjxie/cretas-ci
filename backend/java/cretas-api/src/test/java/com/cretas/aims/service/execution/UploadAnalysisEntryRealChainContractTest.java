@@ -93,6 +93,26 @@ class UploadAnalysisEntryRealChainContractTest {
         assertRankOrder("OPERATE");
     }
 
+    @Test
+    void materialClarificationRetainsOnlyTheVerifiedUploadAlternative() {
+        String question = "本月用了多少公斤";
+        String consumption = "BATCH_CONSUMPTION_QUERY";
+        var intent = AIIntentConfig.builder().intentCode(consumption).intentName("查物料用量")
+                .intentCategory("PRODUCTION").businessType("FACTORY").sensitivityLevel("LOW").isActive(true).build();
+        when(configService.getIntentByCode(F, consumption)).thenReturn(Optional.of(intent));
+        when(configService.hasPermission(F, consumption, ROLE)).thenReturn(true);
+        for (boolean stamped : List.of(false, true)) {
+            var picked = asked(consumption, UPLOAD).toBuilder().userInput(question)
+                    .timingMs(Map.of("purposeConfirmationOnly", 1L)).build();
+            var result = recognize(question, "READ", stamped, picked);
+            var shown = clarification.clarify(result, F, 22L, ROLE, "READ");
+            assertThat(shown.message()).contains("哪种物料", "公斤");
+            assertThat(shown.actions()).extracting(IntentExecuteResponse.SuggestedAction::getActionCode)
+                    .containsExactlyElementsOf(stamped ? List.of("SELECT_INTENT", "REPHRASE") : List.of("REPHRASE"));
+            assertThat(codes(shown)).containsExactlyElementsOf(stamped ? List.of(UPLOAD + ":" + UPLOAD_ID) : List.of());
+        }
+    }
+
     private void assertRankOrder(String mode) {
         ClarificationCandidateService.Clarification systemFirst = clarify(mode, true, SYSTEM, UPLOAD);
         assertThat(systemFirst.status()).isEqualTo("NEED_CLARIFICATION");
@@ -207,12 +227,17 @@ class UploadAnalysisEntryRealChainContractTest {
     }
 
     private IntentMatchResult recognize(String mode, boolean withVerifiedUpload, IntentMatchResult fromPython) {
+        return recognize(Q, mode, withVerifiedUpload, fromPython);
+    }
+
+    private IntentMatchResult recognize(String question, String mode, boolean withVerifiedUpload,
+                                        IntentMatchResult fromPython) {
         when(pythonClient.match(any(PythonIntentMatchRequest.class))).thenReturn(fromPython);
         if (!withVerifiedUpload) {
-            return service.recognizeIntentWithConfidence(Q, F, 3, 22L, ROLE, null, mode, null);
+            return service.recognizeIntentWithConfidence(question, F, 3, 22L, ROLE, null, mode, null);
         }
         try (var scope = UploadRecognitionScope.open(UPLOAD_ID)) {
-            return service.recognizeIntentWithConfidence(Q, F, 3, 22L, ROLE, null, mode, null);
+            return service.recognizeIntentWithConfidence(question, F, 3, 22L, ROLE, null, mode, null);
         }
     }
 
