@@ -39,6 +39,15 @@ describe('sanitizeFactoryAiText (对话标准 V3)', () => {
     expect(sanitizeFactoryAiText('批次 DEMO-20261105-PB-024 状态 SERVER-ERROR-503'))
       .toBe('批次 DEMO-20261105-PB-024 状态 --503');
   });
+  it.each([
+    ['503-SERVICE-UNAVAILABLE', '503--'],
+    ['503-SERVICE-UNAVAILABLE-01', '503---01'],
+  ])('清洗数字开头的状态码 %s，保留批号、数字和标点', (code, cleaned) => {
+    const batch = '批次 QA-SWEEP1210-NO-RECALL-76219，状态：';
+    const result = sanitizeFactoryAiText(batch + code);
+    expect(result).toBe(batch + cleaned);
+    expect(sanitizeFactoryAiText(result)).toBe(result);
+  });
   it('双连字符后的数字不能让前面的英文状态码保留下来', () => {
     expect(sanitizeFactoryAiText('状态 FAILED-ERROR--1')).toBe('状态 ---1');
   });
