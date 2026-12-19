@@ -249,7 +249,6 @@ export interface AsyncUploadStatus {
  */
 export async function uploadFileAsync(
   file: File,
-  factoryId: string,
   options?: {
     sheetIndex?: number;
     maxRows?: number;
@@ -260,7 +259,7 @@ export async function uploadFileAsync(
 ): Promise<{ success: boolean; uploadId?: number; bytesReceived?: number; error?: string }> {
   const formData = new FormData();
   formData.append('file', file);
-  formData.append('factory_id', factoryId);
+  // The async endpoint derives the factory from the authenticated request.
   if (options?.sheetIndex !== undefined) {
     formData.append('sheet_index', String(options.sheetIndex));
   }
@@ -300,7 +299,7 @@ export async function uploadFileAsync(
  * or timeout. Each poll fires onProgress so UI can show stage info.
  *
  * Usage:
- *   const { uploadId } = await uploadFileAsync(file, 'F001');
+ *   const { uploadId } = await uploadFileAsync(file);
  *   const final = await pollUploadStatus(uploadId, { onProgress: s => updateUI(s) });
  *   if (final.status === 'COMPLETED') {...}
  */
