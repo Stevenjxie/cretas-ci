@@ -1398,14 +1398,15 @@ async function handleCreateReturn() {
       const lines = selectedItems.map(it => ({ ...it }));
       const returned = await physicalReturnsByProduct(fid, payload.sourceOrderId).catch((): null => null);
       if (!returned || fid !== factoryId.value || payload.sourceOrderId !== orderId.value) {
-        ElMessage.warning('无法核实已退数量，请刷新订单后重试');
+        ElMessage.warning(t('common.calibrationDetail.loadFailed', { label: t('common.create_return.text_56eb0ea57338') }));
         return;
       }
       for (const it of lines) {
         const used = returned.get(it.productTypeId) ?? 0;
         if (!used) continue;
-        if (returnForm.value.items.filter(row => row.productTypeId === it.productTypeId).length !== 1) {
-          ElMessage.warning(`${it.itemName} 有多行同品发货，无法核实每行剩余可退量`);
+        const count = returnForm.value.items.filter(row => row.productTypeId === it.productTypeId).length;
+        if (count !== 1) {
+          ElMessage.warning(`${it.itemName} (${t('common.ask.count', { count })}) · ${t('common.create_return.text_56eb0ea57338')} ${t('common.create_return.sales_unit_pending_short_20261218')}`);
           return;
         }
         const snapshot = { sourceUnit: it.unit, baseUnit: it.baseUnit,
@@ -1414,7 +1415,8 @@ async function handleCreateReturn() {
         const remaining = returnQuantityLimitInSelectedUnit(
           Math.max(0, it.maxQuantity - used / factor), it.selectedUnit, snapshot);
         if (it.quantity > remaining) {
-          ElMessage.warning(`${it.itemName} 剩余可退 ${remaining} ${localizedUnit(it.selectedUnit)}，请调整退货数量`);
+          const quantity = `${remaining} ${localizedUnit(it.selectedUnit)}`;
+          ElMessage.warning(`${it.itemName} · ${t('common.create_return.text_00752d9c39c4', { quantity })}`);
           return;
         }
       }
