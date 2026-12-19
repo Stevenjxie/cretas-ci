@@ -182,6 +182,31 @@ class TradeDocumentPostgresContractTest {
     }
 
     @Test
+    void largestBatchAbsorbsTheCentEvenWhenAnotherFractionIsLarger() {
+        tx.executeWithoutResult(s -> fees.register("A", new BatchFeeService.Registration("residual",
+                new BigDecimal("1.07"), List.of("heavy", "small", "unnamed", "medium"))));
+        var detail = fees.detail("A", "residual", false);
+        // 90:3:2:1 kg. The 3 kg line has the largest fractional cent, but not the largest mass.
+        assertThat(detail.lines()).extracting(BatchFeeService.Line::batchNumber)
+                .containsExactly("unnamed", "heavy", "medium", "small");
+        assertThat(detail.lines()).extracting(BatchFeeService.Line::allocated)
+                .containsExactly("1.01", "0.03", "0.02", "0.01");
+        assertThat(detail.lines().stream().map(line -> new BigDecimal(line.allocated()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add)).isEqualByComparingTo(detail.amount());
+    }
+
+    @Test
+    void largestBatchAlsoAbsorbsExcessFromRoundingUp() {
+        tx.executeWithoutResult(s -> fees.register("A", new BatchFeeService.Registration("excess",
+                new BigDecimal("0.85"), List.of("heavy", "medium", "small", "unnamed"))));
+        var detail = fees.detail("A", "excess", false);
+        assertThat(detail.lines()).extracting(BatchFeeService.Line::allocated)
+                .containsExactly("0.79", "0.03", "0.02", "0.01");
+        assertThat(detail.lines().stream().map(line -> new BigDecimal(line.allocated()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add)).isEqualByComparingTo(detail.amount());
+    }
+
+    @Test
     void smallFeesBreakEqualRemaindersByActualMass() {
         tx.executeWithoutResult(s -> fees.register("A", new BatchFeeService.Registration("tiny",
                 new BigDecimal("0.03"), List.of("small", "medium", "heavy"))));
