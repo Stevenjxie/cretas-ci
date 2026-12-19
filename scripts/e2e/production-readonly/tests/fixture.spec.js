@@ -59,12 +59,18 @@ function pageHtml(pathname) {
   if (pathname === '/login') {
     return `<!doctype html><html><body>
       <form><input type="text" placeholder="用户名"><input type="password" placeholder="密码"><button type="submit">登录</button></form>
+      <div role="alert"></div>
       <script>
         localStorage.setItem('fixture-readonly-at-login', String(window.__CRETAS_READONLY_HARNESS__ === true));
         document.querySelector('form').addEventListener('submit', async (event) => {
           event.preventDefault();
           const response = await fetch('/api/mobile/auth/unified-login', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({ username: 'f006_admin', password: 'fixture-only' }) });
           const body = await response.json();
+          // A delayed dashboard navigation would interrupt the failure report download.
+          if (!response.ok || !body.success || !body.data) {
+            document.querySelector('[role="alert"]').textContent = body.message || 'Login failed';
+            return;
+          }
           localStorage.setItem('cretas_user', JSON.stringify(body.data));
           setTimeout(() => { location.href = '/dashboard'; }, 200);
         });
@@ -693,6 +699,19 @@ test.describe('production read-only harness local fixture', () => {
     await guard.dispose();
   });
 
+  test('rejected fixture login stays on the login page without creating a session', async ({ page }) => {
+    loginStatus = 500;
+    await page.goto(baseUrl + '/login');
+    const rejected = page.waitForResponse(response =>
+      response.url() === baseUrl + '/api/mobile/auth/unified-login');
+    await page.getByRole('button', { name: '登录' }).click();
+    expect((await rejected).status()).toBe(500);
+    await expect(page.getByRole('alert')).toHaveText('fixture login rejected');
+    expect(await page.evaluate(() => localStorage.getItem('cretas_user'))).toBeNull();
+    await expect(page).toHaveURL(baseUrl + '/login');
+    expect(businessWriteCount).toBe(0);
+  });
+
   test('persists a sanitized TOOL_ERROR report when bootstrap fails', async ({ page }) => {
     loginStatus = 500;
     const evidenceDir = path.resolve('test-results', 'production-readonly-fixture-failure');
@@ -714,6 +733,7 @@ test.describe('production read-only harness local fixture', () => {
     const persisted = require('node:fs').readFileSync(path.join(evidenceDir, 'report.json'), 'utf8');
     expect(persisted).not.toContain('f006_admin');
     expect(persisted).not.toContain('fixture-only');
+    await expect(page).toHaveURL(baseUrl + '/login');
   });
 
   test('rejects a genuine authenticated factory-name mismatch after the shell is ready', async ({ page }) => {
