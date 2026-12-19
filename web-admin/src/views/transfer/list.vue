@@ -191,7 +191,7 @@ async function retryDraftOptions() {
   await Promise.all([
     loadFactoryNetwork(),
     loadSourceWarehouses(),
-    optionLoadState.value.target === 'error' && form.value.targetFactoryId
+    (productionPlanId.value || optionLoadState.value.target === 'error') && form.value.targetFactoryId
       ? loadTargetWarehouses() : Promise.resolve(),
   ]);
 }
@@ -324,6 +324,9 @@ async function loadProductionPlanPrefill() {
       throw new Error('该生产计划的 BOM 没有可调拨原料，请先完善配方');
     }
     productionPlanPrefillRevision = productionPlanId.value;
+    if (sourceInventoryLoaded.value && !sourceInventoryLoading.value && !sourceInventoryError.value) {
+      await applyProductionPlanRequirements();
+    }
     if (!form.value.remark) form.value.remark = `生产计划 ${productionPlanLabel.value} 备料`;
   } catch (error) {
     productionPlanError.value = error instanceof Error ? error.message : '生产计划原料需求读取失败，请重试';
@@ -352,7 +355,6 @@ async function applyProductionPlanRequirements() {
         materialCategoryFilter: undefined,
         selectedItemId: '',
         itemName: requirement.itemName,
-        quantity: requirement.quantity,
         unit: requirement.unit,
         packagingOptions: [],
         _inventoryUnit: option.unit,
@@ -362,14 +364,17 @@ async function applyProductionPlanRequirements() {
         || buildTransferCategoryOptions([option], [])[0];
       if (category) applyTransferCategory(row, category);
       applySelectedOption(row, option);
+      // Category selection clears the row, including its quantity.
+      row.quantity = requirement.quantity;
       return row;
     })
     .filter((row): row is TransferCreateRow => row !== null);
   form.value.items = rows;
-  await Promise.all(rows.map((row) => row.materialTypeId ? handleMaterialChange(form.value.items.indexOf(row), row.materialTypeId) : Promise.resolve()));
+  await Promise.all(rows.map((row, index) => row.materialTypeId ? handleMaterialChange(index, row.materialTypeId) : Promise.resolve()));
 }
 
 async function handleSourceWarehouseChange() {
+  productionPlanMissingMaterials.value = [];
   form.value.items.forEach((row) => {
     row.selectionCategory = '';
     row.materialCategoryFilter = undefined;
@@ -599,10 +604,15 @@ async function handleMaterialChange(idx: number, selectedId: string) {
 function applyTransferPackaging(row: TransferCreateRow, specId: string) {
   const selected = row.packagingOptions?.find((spec) => spec.id === specId);
   if (!selected) return;
+  // BOM demand is in base units. Preserve it when selecting a package.
+  const baseDemand = productionPlanId.value && row.quantity != null ? transferBaseQuantity(row) : undefined;
   row.materialPackagingSpecId = selected.id;
   row.unit = selected.packageUnit;
   row._inventoryUnit = selected.baseUnit;
   row._packageFactor = Number(selected.conversionFactor);
+  if (baseDemand != null) {
+    row.quantity = row._packageFactor > 0 ? baseDemand / row._packageFactor : undefined;
+  }
 }
 
 function transferBaseQuantity(row: TransferCreateRow): number {

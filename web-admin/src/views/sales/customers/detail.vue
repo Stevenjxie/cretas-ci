@@ -321,6 +321,27 @@ onMounted(async () => {
   padding: 16px;
   border-radius: 4px;
 }
+/* Keep the customer tab names intact without changing tabs inside a panel. */
+.business-tabs :deep(> [role="tablist"]) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.business-tabs :deep(> [role="tablist"] > [role="tab"]) {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+.business-tabs :deep(> [role="tablist"] > [role="tab"] > [data-slot="label"]) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+/* The shared sliding indicator only tracks horizontal movement. */
+.business-tabs :deep(> [role="tablist"] > [data-slot="indicator"]) {
+  display: none;
+}
+.business-tabs :deep(> [role="tablist"] > [aria-selected="true"]) {
+  box-shadow: inset 0 -2px currentColor;
+}
 .customer-tab-groups {
   display: flex;
   flex-wrap: wrap;
