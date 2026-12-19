@@ -1696,7 +1696,10 @@ async function openBatchAllocDialog(deliveryId: string, deliveryNumber: string) 
       const productTypeId = String(it.productTypeId);
       const deliveredQuantity = Number(it.deliveredQuantity || 0);
       const orderLines = (order.value?.items ?? []) as DeliveryAllocationLine[];
-      const orderLine = orderLines.find(line => String(line.id) === String(it.salesOrderItemId));
+      const orderItemId = String(it.salesOrderItemId ?? '').trim();
+      const orderLine = orderItemId ? orderLines.find(line =>
+        String(line.id ?? '') === orderItemId && String(line.productTypeId) === productTypeId
+      ) : undefined;
       // 历史子发运行可能没有订单行 ID 或名称快照。同产品行的名称一致时可以按 SKU 回填。
       const namesForSku = new Set(orderLines.filter(line => String(line.productTypeId) === productTypeId)
         .map(line => line.productName?.trim()).filter(Boolean));
