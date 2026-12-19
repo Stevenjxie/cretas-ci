@@ -1,6 +1,11 @@
 package com.cretas.aims.aspect;
 
+import com.cretas.aims.service.reports.OperatingReportCollector;
 import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.engine.spi.SessionImplementor;
+import org.hibernate.resource.jdbc.internal.LogicalConnectionManagedImpl;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
@@ -51,8 +56,18 @@ public class OsivSafeIsolationAspect {
 
     private final TransactionAttributeSource attributes = new AnnotationTransactionAttributeSource(false);
 
+    private final ObjectProvider<EntityManagerFactory> primary;
+
+    public OsivSafeIsolationAspect(@Qualifier("primaryEntityManagerFactory") ObjectProvider<EntityManagerFactory> primary) {
+        this.primary = primary;
+    }
+
     @Around(POINTCUT)
     public Object beginOutsideTheRequestSession(ProceedingJoinPoint joinPoint) throws Throwable {
+        if (joinPoint.getTarget() instanceof OperatingReportCollector
+                && "collect".equals(joinPoint.getSignature().getName()) && declaresIsolation(joinPoint)) {
+            return collectOutsideRequest(joinPoint);
+        }
         if (TransactionSynchronizationManager.isActualTransactionActive() || !declaresIsolation(joinPoint)) {
             return joinPoint.proceed();
         }
@@ -67,6 +82,38 @@ public class OsivSafeIsolationAspect {
             return joinPoint.proceed();
         } finally {
             detached.forEach(TransactionSynchronizationManager::bindResource);
+        }
+    }
+
+    // Only the primary request session belongs to this collector. Another manager's
+    // transaction must neither hide an idle OSIV session nor be suspended here.
+    private Object collectOutsideRequest(ProceedingJoinPoint call) throws Throwable {
+        var factory = primary.getObject();
+        if (!(TransactionSynchronizationManager.getResource(factory) instanceof EntityManagerHolder holder)
+                || holder.isSynchronizedWithTransaction()) {
+            return call.proceed();
+        }
+        var em = holder.getEntityManager();
+        if (em.getTransaction().isActive()) {
+            return call.proceed(); // let REQUIRES_NEW suspend the real outer transaction
+        }
+        // The request EntityManager may itself be a Spring proxy.
+        releaseReportConnection(em.unwrap(SessionImplementor.class));
+        TransactionSynchronizationManager.unbindResource(factory);
+        try {
+            return call.proceed();
+        } finally {
+            TransactionSynchronizationManager.bindResource(factory, holder);
+        }
+    }
+
+    private static void releaseReportConnection(SessionImplementor session) {
+        // Return only a provider-owned connection after a completed read. Preserve
+        // the persistence context, open cursors and any pending unit of work.
+        var jdbc = session.getJdbcCoordinator().getLogicalConnection();
+        if (jdbc instanceof LogicalConnectionManagedImpl && jdbc.isPhysicallyConnected()
+                && !jdbc.getResourceRegistry().hasRegisteredResources() && !session.isDirty()) {
+            jdbc.manualDisconnect();
         }
     }
 
