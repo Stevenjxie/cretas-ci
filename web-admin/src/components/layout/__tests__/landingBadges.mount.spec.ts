@@ -43,6 +43,9 @@ async function landing(role: string, pendingReceiving?: Promise<unknown>) {
   const error = vi.spyOn(ElMessage, 'error');
   overview.mockResolvedValue({ success: true, data: null });
   get.mockImplementation(async (url: string) => {
+    if (url === '/F006/reports/dashboard/overview') {
+      return { success: true, data: { todayOutput: useAuthStore().user?.id === 1 ? 731 : 942 } };
+    }
     if (url.endsWith('/feature-config')) {
       return { success: true, data: [{ moduleId: 'integrations', integrations: {} }] };
     }
@@ -86,6 +89,27 @@ afterEach(() => {
 });
 
 describe('B860 dashboard sidebar', () => {
+  it('isolates native production across same-role viewer logins', async () => {
+    const { wrapper } = await landing('viewer');
+    try {
+      await vi.waitFor(() => expect(wrapper.text()).toContain('731 kg'));
+      get.mockClear();
+      overview.mockClear();
+      identify('viewer', 2);
+      await flushPromises();
+      expect(wrapper.text()).not.toContain('731 kg');
+      expect(get).not.toHaveBeenCalledWith('/F006/reports/dashboard/overview');
+      expect(overview).not.toHaveBeenCalled();
+
+      loadPermissions('viewer', 2);
+      await vi.waitFor(() => expect(wrapper.text()).toContain('942 kg'));
+      expect(wrapper.text()).not.toContain('731 kg');
+      expect(overview).toHaveBeenCalledTimes(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('isolates late viewer responses across same-factory logins inside the badge TTL', async () => {
     let finishReceiving!: (value: unknown) => void;
     let finishOverview!: (value: unknown) => void;

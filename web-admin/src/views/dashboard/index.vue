@@ -34,12 +34,13 @@ const overviewFactory = computed(() => {
     factoryType: authStore.factoryType,
     role: authStore.currentRole,
     isPlatform: authStore.isPlatform,
-  }, permission) ? factoryId : '';
+  }, permission) ? factoryId : null;
 });
+const accountScope = computed(() => JSON.stringify([authStore.user?.id, authStore.currentRole]));
 const { data, cost, error, costError, costLoading, showNative } = useBlacklakeOverview(
   overviewFactory,
   computed(() => permission.canRead('analytics')),
-  computed(() => JSON.stringify([authStore.user?.id, authStore.currentRole])),
+  accountScope,
 );
 
 // 获取当前角色对应的 Dashboard 组件名称（含工厂类型覆盖）
@@ -71,11 +72,9 @@ const CurrentDashboard = computed(() => {
   return dashboardComponents[componentName] || dashboardComponents.DashboardDefault;
 });
 
-const productionDashboardProps = computed(() => {
-  const displaysProduction = ['DashboardAdmin', 'DashboardProduction', 'DashboardDefault']
-    .includes(dashboardComponentName.value);
-  return displaysProduction ? { showNativeProduction: showNative.value } : {};
-});
+const displaysProduction = computed(() => ['DashboardAdmin', 'DashboardProduction', 'DashboardDefault']
+  .includes(dashboardComponentName.value));
+const productionDashboardProps = computed(() => displaysProduction.value ? { showNativeProduction: showNative.value } : {});
 </script>
 
 <template>
@@ -87,7 +86,13 @@ const productionDashboardProps = computed(() => {
     <!-- 客户 2026-07-30「审核后 库存没有过来」: 同厂调拨审批通过后还差一次「确认入库」库存才动,
          客户不知道这一步, 单子一卡就是几周。首页主动摆出来 (仅仓储角色/超管可见, 无待办自动隐藏)。 -->
     <PendingTransferConfirmWidget />
-    <component :is="CurrentDashboard" v-bind="productionDashboardProps" />
+    <!-- Native dashboards fetch on mount and retain their own account data. -->
+    <component
+      v-if="!displaysProduction || overviewFactory !== null"
+      :is="CurrentDashboard"
+      :key="displaysProduction ? accountScope : undefined"
+      v-bind="productionDashboardProps"
+    />
   </div>
 </template>
 

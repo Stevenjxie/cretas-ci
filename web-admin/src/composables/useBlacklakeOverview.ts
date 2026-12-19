@@ -9,7 +9,7 @@ import { getFactoryExternalAuthorizations, isExternalAuthorized } from '@/api/ex
 import { i18n } from '@/i18n';
 
 export function useBlacklakeOverview(
-  factoryId: Ref<string>, canReadOverview: Ref<boolean> = ref(true), accountScope: Ref<string> = ref(''),
+  factoryId: Ref<string | null>, canReadOverview: Ref<boolean> = ref(true), accountScope: Ref<string> = ref(''),
 ) {
   const native = inject(explicitNativeBiSource, ref(false));
   const { t } = i18n.global;
@@ -24,7 +24,8 @@ export function useBlacklakeOverview(
   watch([factoryId, refresh, native, canReadOverview, accountScope], async ([factory, , useNative, allowed, scope], _, onCleanup) => {
     let cancelled = false;
     onCleanup(() => { cancelled = true; });
-    source.value = factory && !useNative ? 'pending' : 'native';
+    // null waits for the account's permissions. An empty string keeps the native-only view.
+    source.value = factory === null || (factory && !useNative) ? 'pending' : 'native';
     data.value = null;
     cost.value = null;
     error.value = '';
