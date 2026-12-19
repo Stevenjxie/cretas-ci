@@ -183,8 +183,25 @@ async def test_share_refuses_wrong_day(plan):
 END_FILTER = {**REVERSED_DAY, "value": "2026-10-03"}
 
 
+@pytest.mark.parametrize("symbol,op,accepted", [
+    ("≥", ">=", True), ("≥", "==", False), ("≥", ">", False),
+    (" >= ", ">=", True), ("≤", "<=", True), ("<=", "<", False),
+    ("<", "<", True), ("<", "<=", False), (">", ">=", False),
+])
+async def test_group_share_date_comparison_prefix(symbol, op, accepted):
+    plan = {**GROUP_SHARE, "filters": [{**DAY_FILTER, "op": op}]}
+    outcome, calls = await _ask(f"日期{symbol}2026-10-02 的各产品产量占比", plan)
+    assert len(calls) == 1
+    if accepted:
+        assert outcome.kind == "computed", outcome.text
+    else:
+        assert outcome.kind == "refuse" and "2026-10-02" in outcome.text
+        assert not outcome.answer and not outcome.facts and outcome.result is None
+
+
 @pytest.mark.parametrize("period,bounds", [
     ("10月2日", [{**DAY_FILTER, "op": "=="}]),
+    ("≥10月2日", [DAY_FILTER]),
     ("10月2日以后", [DAY_FILTER]),
     ("10月2日至10月3日", [DAY_FILTER, END_FILTER]),
 ])

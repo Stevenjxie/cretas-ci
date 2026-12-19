@@ -3262,9 +3262,14 @@ def _dropped_share_day(question, plan, frame, field_meta):
         parts = _calendar_parts(match)
         if parts[2] is None:
             continue
+        prefix = question[previous.end() if previous else 0:match.start()]
+        comparison = re.search(r"([<>]=?|≥|≤)\s*$", prefix)
         suffix = question[match.end():].lstrip()
         allowed = None
-        if suffix.startswith(("以后", "之后")):
+        if comparison:
+            symbol = comparison[1]
+            allowed = ({"≥": ">=", "≤": "<="}.get(symbol, symbol),)
+        elif suffix.startswith(("以后", "之后")):
             allowed = (">", ">=")
         elif suffix.startswith(("以前", "之前")):
             allowed = ("<", "<=")
@@ -3275,7 +3280,6 @@ def _dropped_share_day(question, plan, frame, field_meta):
             if connector in {"到", "至", "-", "–", "—", "~", "～", "to", "through", "until", "al", "fino al"} or (
                     between and connector in {"和", "与", "and", "e"}):
                 ranges.add(len(requested) - 1)
-        prefix = question[previous.end() if previous else 0:match.start()]
         requested.append((match[0], parts, allowed, named_date_column(prefix)))
         previous = match
     if not requested:
