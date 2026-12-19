@@ -39,7 +39,8 @@ class ItalianProductionPeriodContractTest {
 
     @Test
     void doesNotInferASingleMonthFromNamesSubstringsOrComparisons() {
-        for (String input : new String[]{"Cliente Ottobre", "in ottobrefest", "in ottobre e novembre", "in ottobre scorso"}) {
+        for (String input : new String[]{"Cliente Ottobre", "in ottobrefest", "in ottobre e novembre", "in ottobre scorso",
+                QUESTION.replace("in ottobre", "in ottobre dello scorso anno")}) {
             assertFalse(TimeRangeFilter.mentionsTime(input), input);
             assertFalse(preprocessor.preprocessRulesOnly(input, NOW).hasTimeRange(), input);
         }

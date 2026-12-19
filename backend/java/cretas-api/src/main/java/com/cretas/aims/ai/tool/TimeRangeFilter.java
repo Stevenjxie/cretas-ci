@@ -110,7 +110,7 @@ public final class TimeRangeFilter {
     private static final Pattern ITALIAN_MONTH = Pattern.compile(
             "(?iu)\\b(in\\h+)?(" + String.join("|", ITALIAN_MONTHS.keySet()) + ")\\b");
     private static final Pattern MONTH_MODIFIER = Pattern.compile(
-            "(?iu)\\h*(?:scorso|passato|prossimo|di|del|dell['’]anno)\\b");
+            "(?iu)\\h*(?:scorso|passato|prossimo|di|del|dello|dell['’]anno)\\b");
 
     // 仅取单独的无年份月份实体。裸月名可能是名称，并列月份不能只取其中一个。
     private static Month italianCalendarMonth(String text) {
