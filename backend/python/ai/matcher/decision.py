@@ -178,6 +178,7 @@ def role_line(role: Optional[str]) -> str:
 
 
 _ORDER_OPTION_DESCRIPTIONS = {
+    "PURCHASE_ORDER_PERIOD_SUMMARY": "按下单月份或日期范围汇总未税采购金额，可同时返回单数。仅查单数选采购订单查询。",
     "ORDER_LIST": "列出或计数销售订单，可限定下单日期区间或筛选状态。",
     "ORDER_STATUS": "查询一笔指定销售订单的当前状态。",
     "SHIPMENT_STATS": "汇总实际出货记录，按出货日期统计件数、数量或金额。",
