@@ -88,24 +88,60 @@ def test_memory_shared_camera_isolation(memory_repo):
         ctx.reset_factory_id(token)
 
 
-def test_memory_tracking_scope(repo):
-    from smartbi.database.factory_scope import tracking_sync_maintenance
-
+@pytest.fixture
+def tracking_repo(repo):
     repo._use_database = False
     repo._tracking_records = {}
     repo._trajectories = {}
+    return repo
+
+
+@pytest.mark.parametrize("maintenance", [False, True])
+@pytest.mark.parametrize("tracking_id", ["B", "missing"])
+def test_memory_trajectory_requires_matching_record(tracking_repo, maintenance, tracking_id):
+    from contextlib import nullcontext
+    from copy import deepcopy
+    from smartbi.database.factory_scope import tracking_sync_maintenance
+
+    repo = tracking_repo
+    now = datetime.utcnow()
+    with tracking_sync_maintenance():
+        repo.save_tracking_feature("B", "B", {}, "cam", now)
+        repo.save_trajectory_point("B", "B", "cam", now)
+
+    token = None if maintenance else ctx.set_factory_id("A")
+    try:
+        with tracking_sync_maintenance() if maintenance else nullcontext():
+            repo.save_tracking_feature("A", "A", {}, "cam", now)
+            repo.save_trajectory_point("A", "A", "cam", now)
+            assert len(repo.get_trajectory("A")) == 1
+            before = deepcopy(repo._trajectories)
+            stats = repo.get_tracking_statistics()
+            with pytest.raises(ctx.TenantContextMissingError):
+                repo.save_trajectory_point(tracking_id, "A", "wrong", now)
+            assert repo._trajectories == before
+            assert repo.get_tracking_statistics() == stats
+    finally:
+        if token is not None:
+            ctx.reset_factory_id(token)
+
+
+def test_memory_tracking_scope(tracking_repo):
+    from smartbi.database.factory_scope import tracking_sync_maintenance
+
+    repo = tracking_repo
     now = datetime.utcnow()
     with tracking_sync_maintenance():
         for factory in ("A", "B"):
             repo.save_tracking_feature(factory, factory, {}, "cam", now)
-            repo.save_trajectory_point("shared", factory, factory, now)
+            repo.save_trajectory_point(factory, factory, factory, now)
         assert len(repo.get_all_tracking_records()) == 2
         assert [r["factory_id"] for r in repo.get_all_tracking_records("B")] == ["B"]
 
     with pytest.raises(ctx.TenantContextMissingError):
         repo.get_all_tracking_records()
     with pytest.raises(ctx.TenantContextMissingError):
-        repo.save_trajectory_point("shared", "A", "cam", now)
+        repo.save_trajectory_point("A", "A", "cam", now)
 
     token = ctx.set_factory_id("A")
     try:
@@ -115,13 +151,18 @@ def test_memory_tracking_scope(repo):
         assert repo.get_tracking_record("B") is None
         assert not repo.link_tracking_to_worker("B", 1)
         assert repo.link_tracking_to_worker("A", 1)
+        assert [p["camera_id"] for p in repo.get_trajectory("A")] == ["A"]
+        assert repo.get_trajectory("B") == []
+        # Legacy points under the same ID must still be filtered individually.
+        repo._trajectories["shared"] = repo._trajectories["A"] + repo._trajectories["B"]
         assert [p["camera_id"] for p in repo.get_trajectory("shared")] == ["A"]
+        del repo._trajectories["shared"]
         stats = repo.get_tracking_statistics()
         assert stats["total_tracks"] == stats["total_trajectory_points"] == 1
         with pytest.raises(ctx.TenantContextMissingError):
             repo.save_tracking_feature("B", "A", {}, "cam", now)
         with pytest.raises(ctx.TenantContextMissingError):
-            repo.save_trajectory_point("shared", "B", "cam", now)
+            repo.save_trajectory_point("B", "B", "cam", now)
     finally:
         ctx.reset_factory_id(token)
 

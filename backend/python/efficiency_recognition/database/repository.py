@@ -284,6 +284,9 @@ class EfficiencyRepository:
                 )
                 session.add(point)
         else:
+            record = self._tracking_records.get(tracking_id)
+            if record is None or record.get("factory_id") != factory_id:
+                raise tenant_ctx.TenantContextMissingError("Matching tracking feature required")
             if tracking_id not in self._trajectories:
                 self._trajectories[tracking_id] = []
             self._trajectories[tracking_id].append({
