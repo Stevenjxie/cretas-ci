@@ -1,0 +1,47 @@
+package com.cretas.aims.service.execution;
+
+import com.cretas.aims.ai.tool.TimeRangeFilter;
+import com.cretas.aims.config.ColloquialMappings;
+import com.cretas.aims.config.TimeNormalizationRules;
+import com.cretas.aims.service.impl.QueryPreprocessorServiceImpl;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ItalianProductionPeriodContractTest {
+    private static final String QUESTION = "Quanti lotti sono stati prodotti in ottobre e quanti kg in totale?";
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 15, 12, 0);
+    private final QueryPreprocessorServiceImpl preprocessor = new QueryPreprocessorServiceImpl(
+            new TimeNormalizationRules(), new ColloquialMappings(), null, null, new ObjectMapper(), null, null);
+
+    @Test
+    void bothTurnsSupplyOctoberToDispatchWithoutChangingTheItalianQuestion() {
+        for (String input : new String[]{QUESTION, "10月一共生产了多少批，总产量多少公斤"}) {
+            var query = preprocessor.preprocessRulesOnly(input, NOW);
+            assertTrue(query.hasTimeRange(), input);
+            assertTrue(TimeRangeFilter.mentionsTime(input), input);
+            assertEquals(LocalDate.of(2026, 10, 1), query.getPrimaryTimeRange().getStart().toLocalDate());
+            assertEquals(LocalDate.of(2026, 10, 31), query.getPrimaryTimeRange().getEnd().toLocalDate());
+            if (QUESTION.equals(input)) assertEquals(input.replace("?", ""), query.getFinalQuery());
+        }
+    }
+
+    @Test
+    void factoryClockDeterminesMostRecentMonthAndLeapYear() {
+        var query = preprocessor.preprocessRulesOnly("Produzione in FEBBRAIO?", LocalDateTime.of(2025, 1, 1, 0, 0));
+        assertTrue(TimeRangeFilter.mentionsTime(query.getOriginalInput()));
+        assertEquals(LocalDate.of(2024, 2, 29), query.getPrimaryTimeRange().getEnd().toLocalDate());
+    }
+
+    @Test
+    void doesNotInferASingleMonthFromNamesSubstringsOrComparisons() {
+        for (String input : new String[]{"Cliente Ottobre", "in ottobrefest", "in ottobre e novembre", "in ottobre scorso"}) {
+            assertFalse(TimeRangeFilter.mentionsTime(input), input);
+            assertFalse(preprocessor.preprocessRulesOnly(input, NOW).hasTimeRange(), input);
+        }
+    }
+}
