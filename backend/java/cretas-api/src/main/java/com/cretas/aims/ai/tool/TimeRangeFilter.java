@@ -114,7 +114,8 @@ public final class TimeRangeFilter {
     private static final String RELATIVE_MONTH_MODIFIER =
             "(?:scors[oi]|passat[oi]|prossim[oi]|quest[oi]|ultim[oi]|precedent[ei]|corrent[ei]|successiv[oi])";
     private static final Pattern ITALIAN_RELATIVE_MONTH = Pattern.compile(
-            "(?iu)\\b(?:mes[ei]\\s+" + RELATIVE_MONTH_MODIFIER + "|" + RELATIVE_MONTH_MODIFIER + "\\s+mes[ei])\\b");
+            "(?iu)\\b(?:mes[ei]\\s+(?:" + RELATIVE_MONTH_MODIFIER + "|fa)"
+                    + "|" + RELATIVE_MONTH_MODIFIER + "\\s+mes[ei])\\b");
     private static final Pattern MONTH_MODIFIER = Pattern.compile(
             "(?iu)\\h*(?:scorso|passato|prossimo|di|del|dello|dell['’]anno)\\b");
 

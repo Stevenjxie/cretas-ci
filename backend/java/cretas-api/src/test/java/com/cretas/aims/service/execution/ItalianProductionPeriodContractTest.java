@@ -42,7 +42,9 @@ class ItalianProductionPeriodContractTest {
         for (String input : new String[]{"Produzione in ottobre rispetto al mese scorso",
                 "Rispetto allo scorso MESE, produzione in ottobre?",
                 "Produzione in ottobre rispetto a questo mese",
-                "Produzione in ottobre rispetto ai mesi precedenti"}) {
+                "Produzione in ottobre rispetto ai mesi precedenti",
+                "Produzione in ottobre rispetto a due mesi fa",
+                "Rispetto a un MESE FA, produzione in ottobre?"}) {
             assertFalse(preprocessor.preprocessRulesOnly(input, NOW).hasTimeRange(), input);
             assertFalse(TimeRangeFilter.mentionsTime(input), input);
         }
