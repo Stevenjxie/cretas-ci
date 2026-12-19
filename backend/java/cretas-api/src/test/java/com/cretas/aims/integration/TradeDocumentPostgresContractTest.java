@@ -207,6 +207,23 @@ class TradeDocumentPostgresContractTest {
     }
 
     @Test
+    void smallBatchesCannotExhaustTheFeeBeforeTheLargestBatch() {
+        for (int i = 1; i <= 5; i++) {
+            String id = "extra" + i;
+            db.update("INSERT INTO material_batches VALUES (?,'A',?,1,25,null)", id, id);
+            db.update("INSERT INTO purchase_receive_items VALUES ('r',?,1,'kg',null)", id);
+        }
+        tx.executeWithoutResult(s -> fees.register("A", new BatchFeeService.Registration("five-cents",
+                new BigDecimal("0.05"), List.of("small", "extra1", "extra2", "extra3", "extra4", "extra5", "medium"))));
+        var detail = fees.detail("A", "five-cents", false);
+        assertThat(detail.lines().getFirst().batchNumber()).isEqualTo("medium");
+        assertThat(detail.lines()).extracting(BatchFeeService.Line::allocated)
+                .containsExactly("0.01", "0.01", "0.01", "0.01", "0.01", "0.00", "0.00");
+        assertThat(detail.lines().stream().map(line -> new BigDecimal(line.allocated()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add)).isEqualByComparingTo(detail.amount());
+    }
+
+    @Test
     void smallFeesBreakEqualRemaindersByActualMass() {
         tx.executeWithoutResult(s -> fees.register("A", new BatchFeeService.Registration("tiny",
                 new BigDecimal("0.03"), List.of("small", "medium", "heavy"))));

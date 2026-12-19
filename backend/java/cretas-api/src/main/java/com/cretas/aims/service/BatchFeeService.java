@@ -96,9 +96,11 @@ public class BatchFeeService {
         BigDecimal total = weights.stream().map(Weight::kg).reduce(BigDecimal.ZERO, BigDecimal::add);
         var result = new ArrayList<BigDecimal>();
         // The query puts the largest measured batch first, with batch ID as the tie breaker.
-        // Leave exact half-cent ties to that batch. Cap the other shares so many tiny
-        // rounded amounts can never make the balancing line negative.
-        BigDecimal remaining = fee;
+        // Protect the largest batch's whole cents (at least one for a positive fee).
+        // Smaller batches can only round up within the remaining budget.
+        BigDecimal reserved = fee.multiply(weights.getFirst().kg()).divide(total, 2, RoundingMode.DOWN)
+                .max(new BigDecimal("0.01"));
+        BigDecimal remaining = fee.subtract(reserved);
         result.add(fee);
         for (var weight : weights.subList(1, weights.size())) {
             BigDecimal share = fee.multiply(weight.kg()).divide(total, 2, RoundingMode.HALF_DOWN)
@@ -106,7 +108,7 @@ public class BatchFeeService {
             result.add(share);
             remaining = remaining.subtract(share);
         }
-        result.set(0, remaining);
+        result.set(0, reserved.add(remaining));
         return result;
     }
 }
